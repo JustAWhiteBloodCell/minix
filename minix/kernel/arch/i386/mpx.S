@@ -90,7 +90,7 @@ IMPORT(multiboot_init)
 	PIC_IRQ_HANDLER(irq)						;\
 	movb	$END_OF_INT, %al					;\
 	outb	$INT_CTL	/* reenable interrupts in master pic */	;\
-	CLEAR_IF(10*4(%esp))						;\
+	IDLE_INT_RETURN_FIXUP						;\
 	popa								;\
 	iret								;
 
@@ -152,7 +152,7 @@ ENTRY(hwint07)
 	movb	$END_OF_INT, %al					;\
 	outb	$INT_CTL	/* reenable interrupts in master pic */	;\
 	outb	$INT2_CTL	/* reenable slave 8259		  */	;\
-	CLEAR_IF(10*4(%esp))						;\
+	IDLE_INT_RETURN_FIXUP						;\
 	popa								;\
 	iret								;
 

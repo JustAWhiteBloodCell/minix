@@ -30,7 +30,7 @@ ENTRY(apic_hwint##irq)							\
 	pusha								;\
 	call	_C_LABEL(context_stop_idle)				;\
 	APIC_IRQ_HANDLER(irq)						;\
-	CLEAR_IF(10*4(%esp))						;\
+	IDLE_INT_RETURN_FIXUP						;\
 	popa								;\
 	iret								;
 
@@ -59,7 +59,7 @@ ENTRY(apic_hwint##irq)							\
 	pusha								;\
 	call	_C_LABEL(context_stop_idle)				;\
 	LAPIC_INTR_HANDLER(func)					;\
-	CLEAR_IF(10*4(%esp))						;\
+	IDLE_INT_RETURN_FIXUP						;\
 	popa								;\
 	iret								;
 

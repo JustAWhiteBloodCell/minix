@@ -97,4 +97,22 @@
 	andl	$0xfffffdff, %eax					;\
 	mov	%eax, where						;
 
+/*
+ * Prepare the return from an interrupt that came while the CPU was idle in
+ * halt_cpu(). Use after pusha: the iret frame (EIP, CS, EFLAGS) is above the
+ * eight saved registers.
+ *
+ * Clear IF, so that halt_cpu() returns with interrupts disabled. And if the
+ * saved EIP is the hlt instruction itself, move it past the hlt. Otherwise
+ * iret executes hlt again with interrupts disabled, and the CPU stops
+ * forever. Real hardware saves the address after the hlt, but KVM can
+ * deliver the interrupt with the address of the hlt.
+ */
+#define IDLE_INT_RETURN_FIXUP					\
+	CLEAR_IF(10*4(%esp))						;\
+	cmpl	$_C_LABEL(halt_cpu_hlt), 8*4(%esp)			;\
+	jne	1f							;\
+	incl	8*4(%esp)	/* hlt is one byte */			;\
+1:
+
 #endif /* __SCONST_H__ */
