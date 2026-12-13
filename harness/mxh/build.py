@@ -1,0 +1,147 @@
+"""Build MINIX in a container and keep each result as a build snapshot.
+
+A build snapshot is a directory below <state>/builds that holds everything a
+node needs to boot: the disk image, the kernel and the boot modules. Nodes
+refer to a snapshot, so a new build does not change a node that runs.
+"""
+
+import datetime
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+from .config import Config, HarnessError
+
+DISK_IMAGE = "disk.img"
+MANIFEST = "manifest.json"
+LATEST = "latest"
+
+
+def container_tag(cfg: Config) -> str:
+    """Return the tag of the build container. It changes when the Containerfile changes."""
+    if "MXH_CONTAINER" in os.environ:
+        return os.environ["MXH_CONTAINER"]
+    digest = hashlib.sha256((cfg.containerfile_dir / "Containerfile").read_bytes())
+    return "localhost/mxh-build:" + digest.hexdigest()[:12]
+
+
+def ensure_container(cfg: Config) -> str:
+    tag = container_tag(cfg)
+    if subprocess.run(["podman", "image", "exists", tag]).returncode != 0:
+        print(f"mxh: making build container {tag}")
+        _check(subprocess.run(["podman", "build", "-t", tag, str(cfg.containerfile_dir)]))
+    return tag
+
+
+def _check(result: subprocess.CompletedProcess) -> None:
+    if result.returncode != 0:
+        cmd = result.args[0] if isinstance(result.args, list) else result.args
+        raise HarnessError(f"{cmd} failed with status {result.returncode}")
+
+
+def git(cfg: Config, *args: str) -> str:
+    out = subprocess.run(["git", "-C", str(cfg.repo), *args], capture_output=True, text=True)
+    return out.stdout.strip() if out.returncode == 0 else ""
+
+
+def run_in_container(cfg: Config, command: list[str], env: dict[str, str],
+                     log: Path | None = None) -> None:
+    """Run a command in the build container, with the source tree at its host path.
+
+    If log is given, write the output to the log and to the terminal.
+    """
+    tag = ensure_container(cfg)
+    cfg.state.mkdir(parents=True, exist_ok=True)
+    mounts = [cfg.repo, cfg.state]
+    # A git worktree keeps its object store outside the worktree.
+    common = git(cfg, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    if common:
+        mounts.append(Path(common))
+    cmd = ["podman", "run", "--rm", "--userns=keep-id",
+           "--security-opt", "label=disable", "-w", str(cfg.repo)]
+    for path in dict.fromkeys(mounts):
+        cmd += ["-v", f"{path}:{path}"]
+    for key, value in env.items():
+        cmd += ["-e", f"{key}={value}"]
+    cmd += [tag, *command]
+
+    if log is None:
+        _check(subprocess.run(cmd))
+        return
+    with open(log, "ab") as logfile, subprocess.Popen(
+            cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as proc:
+        for line in proc.stdout:
+            logfile.write(line)
+            sys.stdout.buffer.write(line)
+            sys.stdout.flush()
+    _check(subprocess.CompletedProcess(cmd, proc.returncode))
+
+
+def build(cfg: Config, image_only: bool = False) -> Path:
+    """Build MINIX incrementally, make the disk image and keep it as a snapshot."""
+    scratch_img = cfg.obj / "minix_x86.img"
+    env = {"OBJ": str(cfg.obj), "JOBS": str(cfg.jobs), "IMG": str(scratch_img),
+           # The image build copies this file to /usr/etc/rc.local.
+           "RC": str(cfg.guest_dir / "rc.local")}
+    if image_only:
+        env["CREATE_IMAGE_ONLY"] = "1"
+    log = cfg.state / "build.log"
+    log.unlink(missing_ok=True)
+    print(f"mxh: building MINIX with {cfg.jobs} jobs (log: {log})")
+    run_in_container(cfg, ["bash", "releasetools/x86_hdimage.sh"], env, log)
+    return snapshot(cfg, scratch_img)
+
+
+def snapshot(cfg: Config, image: Path) -> Path:
+    """Copy the disk image, the kernel and the boot modules to a new build snapshot."""
+    moddir = cfg.obj / "destdir.i386" / "boot" / "minix" / ".temp"
+    if not image.is_file() or not (moddir / "kernel").is_file():
+        raise HarnessError(f"build output is missing: {image} or {moddir}/kernel")
+
+    rev = git(cfg, "rev-parse", "--short=12", "HEAD") or "unknown"
+    dirty = bool(git(cfg, "status", "--porcelain", "--untracked-files=no"))
+    stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+    name = f"{stamp}-{rev}{'-dirty' if dirty else ''}"
+    dest = cfg.builds / name
+    dest.mkdir(parents=True)
+
+    # A reflink copy is instant on file systems that support it.
+    subprocess.run(["cp", "--reflink=auto", "--sparse=always", str(image), str(dest / DISK_IMAGE)],
+                   check=True)
+    modules = sorted(p.name for p in moddir.glob("mod*"))
+    for item in ["kernel", *modules]:
+        shutil.copy2(moddir / item, dest / item)
+    manifest = {"name": name, "git_rev": rev, "dirty": dirty,
+                "created": datetime.datetime.now().isoformat(timespec="seconds"),
+                "modules": modules}
+    (dest / MANIFEST).write_text(json.dumps(manifest, indent=2) + "\n")
+
+    latest = cfg.builds / LATEST
+    latest.unlink(missing_ok=True)
+    latest.symlink_to(name)
+    print(f"mxh: build snapshot {name}")
+    return dest
+
+
+def resolve(cfg: Config, name: str | None) -> Path:
+    """Return the snapshot directory for a name. No name means the latest snapshot."""
+    path = cfg.builds / (name or LATEST)
+    if not (path / MANIFEST).is_file():
+        hint = "run 'mxh build' first" if name is None else "run 'mxh build list'"
+        raise HarnessError(f"no build snapshot '{name or LATEST}': {hint}")
+    return path.resolve()
+
+
+def manifest(snapshot_dir: Path) -> dict:
+    return json.loads((snapshot_dir / MANIFEST).read_text())
+
+
+def list_snapshots(cfg: Config) -> list[dict]:
+    if not cfg.builds.is_dir():
+        return []
+    return [manifest(p) for p in sorted(cfg.builds.iterdir())
+            if not p.is_symlink() and (p / MANIFEST).is_file()]

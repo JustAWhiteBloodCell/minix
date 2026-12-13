@@ -1,0 +1,396 @@
+"""Command line of the MINIX development harness. Run 'mxh --help'."""
+
+import argparse
+import os
+import select
+import shutil
+import stat
+import sys
+import termios
+import time
+import tty
+from pathlib import Path
+
+from . import build, config, fuse, mfs, suites
+from .channel import SerialChannel
+from .config import MAX_NODES, Config, HarnessError
+from .node import Node
+
+ESCAPE = b"\x1d"  # Ctrl-]
+
+
+def _nodes(cfg: Config, names: list[str], all_nodes: bool = False,
+           existing: bool = False) -> list[Node]:
+    if all_nodes:
+        nodes = [Node(cfg, f"node{i}") for i in range(1, MAX_NODES + 1)]
+        return [n for n in nodes if n.exists()] if existing else nodes
+    return [Node(cfg, name) for name in (names or ["node1"])]
+
+
+# --- Build ------------------------------------------------------------------
+
+def cmd_build(cfg: Config, args) -> int:
+    if args.action == "list":
+        for item in build.list_snapshots(cfg):
+            dirty = " (uncommitted changes)" if item["dirty"] else ""
+            print(f"{item['name']}  {item['created']}{dirty}")
+        return 0
+    if args.action == "shell":
+        build.run_in_container(cfg, ["bash"], {"OBJ": str(cfg.obj)})
+        return 0
+    build.build(cfg, image_only=args.image_only)
+    return 0
+
+
+# --- Node lifecycle ---------------------------------------------------------
+
+def cmd_up(cfg: Config, args) -> int:
+    names = args.nodes or [f"node{i}" for i in range(1, args.count + 1)]
+    for node in _nodes(cfg, names):
+        if args.fresh and node.exists():
+            node.destroy()
+        if not node.exists():
+            node.create(args.build)
+        if args.share is not None:
+            node.set_share(Path(args.share) if args.share else None)
+        if node.machine.running():
+            print(f"{node.name}: runs already")
+            continue
+        seconds = node.start(gui=args.gui, extra=args.qemu_arg, wait=not args.no_wait)
+        ready = f"ready in {seconds:.1f} s" if seconds is not None else "started"
+        print(f"{node.name}: {ready} (build {node.info()['build']})")
+    return 0
+
+
+def cmd_down(cfg: Config, args) -> int:
+    for node in _nodes(cfg, args.nodes, args.all, existing=True):
+        if node.machine.running():
+            node.machine.stop(force=args.force)
+            print(f"{node.name}: stopped")
+    return 0
+
+
+def cmd_restart(cfg: Config, args) -> int:
+    for node in _nodes(cfg, args.nodes):
+        node.machine.stop(force=args.force)
+        seconds = node.start()
+        print(f"{node.name}: ready in {seconds:.1f} s")
+    return 0
+
+
+def cmd_destroy(cfg: Config, args) -> int:
+    for node in _nodes(cfg, args.nodes, args.all, existing=True):
+        if node.exists():
+            node.destroy()
+            print(f"{node.name}: destroyed")
+    return 0
+
+
+def cmd_status(cfg: Config, args) -> int:
+    print(f"{'node':6} {'state':8} {'ssh port':8}  {'build':32} share")
+    for i in range(1, MAX_NODES + 1):
+        node = Node(cfg, f"node{i}")
+        if not node.exists():
+            print(f"{node.name:6} {'-':8}")
+            continue
+        running = node.machine.running()
+        port = node.machine.runtime().get("ssh_port", "-") if running else "-"
+        print(f"{node.name:6} {'running' if running else 'stopped':8} {port!s:8}  "
+              f"{node.info()['build']:32} {node.share() or '-'}")
+    return 0
+
+
+# --- Communication ----------------------------------------------------------
+
+def cmd_console(cfg: Config, args) -> int:
+    """Connect the terminal to the system console of a node. Ctrl-] disconnects."""
+    node = Node(cfg, args.node)
+    node.require_running()
+    if not sys.stdin.isatty():
+        raise HarnessError("the console needs a terminal")
+    print(f"mxh: console of {node.name}; type Ctrl-] to disconnect\r")
+    old = termios.tcgetattr(sys.stdin)
+    with SerialChannel(node.machine.console_sock) as chan:
+        try:
+            tty.setraw(sys.stdin)
+            chan.send(b"\n")
+            while True:
+                ready, _, _ = select.select([sys.stdin, chan.sock], [], [])
+                if chan.sock in ready:
+                    data = chan.sock.recv(65536)
+                    if not data:
+                        break
+                    os.write(sys.stdout.fileno(), data)
+                if sys.stdin in ready:
+                    data = os.read(sys.stdin.fileno(), 1024)
+                    if ESCAPE in data:
+                        break
+                    chan.send(data)
+        finally:
+            termios.tcsetattr(sys.stdin, termios.TCSADRAIN, old)
+    print("\nmxh: disconnected")
+    return 0
+
+
+def cmd_exec(cfg: Config, args) -> int:
+    node = Node(cfg, args.node)
+    command = " ".join(args.command) if len(args.command) > 1 else "".join(args.command)
+    if command == "-":
+        command = sys.stdin.read()
+    if not command.strip():
+        raise HarnessError("no command: use 'mxh exec NODE -- COMMAND'")
+    result = node.run(command, timeout=args.timeout,
+                      on_output=lambda text: print(text, end="", flush=True))
+    return result.status
+
+
+def cmd_push(cfg: Config, args) -> int:
+    Node(cfg, args.node).push([Path(p) for p in args.sources], args.dest)
+    return 0
+
+
+def cmd_pull(cfg: Config, args) -> int:
+    Node(cfg, args.node).pull(args.sources, Path(args.dest))
+    return 0
+
+
+def cmd_ssh(cfg: Config, args) -> int:
+    node = Node(cfg, args.node)
+    node.require_running()
+    port = node.machine.runtime()["ssh_port"]
+    os.execvp("ssh", ["ssh", "-p", str(port), "-o", "StrictHostKeyChecking=no",
+                      "-o", "UserKnownHostsFile=/dev/null", "root@127.0.0.1", *args.command])
+    return 1
+
+
+# --- Tests and benchmarks ---------------------------------------------------
+
+def cmd_test(cfg: Config, args) -> int:
+    node = Node(cfg, args.node)
+    node.require_running()
+    return 0 if suites.run_tests(cfg, node, args.suite, args.only) == 0 else 1
+
+
+def cmd_bench(cfg: Config, args) -> int:
+    if args.action == "list":
+        for path in sorted(cfg.bench.glob("*.json")) if cfg.bench.is_dir() else []:
+            print(path.name)
+        return 0
+    if args.action == "compare":
+        if len(args.results) != 2:
+            raise HarnessError("use 'mxh bench compare BASE NEW'")
+        print(suites.compare_bench(*(suites.load_bench(cfg, r) for r in args.results)))
+        return 0
+    node = Node(cfg, args.node)
+    suites.run_bench(cfg, node, args.repeat, args.label, args.boot)
+    return 0
+
+
+# --- File systems -----------------------------------------------------------
+
+def _open_fs(cfg: Config, target: str, part: str) -> tuple[mfs.Image, mfs.MinixFS]:
+    """Open the file system of a node disk, a build snapshot or an image file."""
+    if Path(target).is_file():
+        path = Path(target)
+    elif target.startswith("build:"):
+        path = build.resolve(cfg, target[6:] or None) / build.DISK_IMAGE
+    else:
+        node = Node(cfg, target)
+        node.info()
+        if node.machine.running():
+            print(f"mxh: warning: {node.name} runs; the data can be inconsistent",
+                  file=sys.stderr)
+        path = node.disk
+    image = mfs.open_image(path)
+    partition = mfs.find_partition(image, part)
+    return image, mfs.MinixFS(image, partition.offset)
+
+
+def _mode_string(mode: int) -> str:
+    return stat.filemode(mode)
+
+
+def cmd_fs(cfg: Config, args) -> int:
+    image, fs = _open_fs(cfg, args.target, args.part)
+    try:
+        inode = fs.resolve(args.path)
+        if args.action == "ls":
+            entries = fs.readdir(inode) if inode.is_dir else [(args.path, inode.number)]
+            for name, number in sorted(entries):
+                child = fs.inode(number)
+                when = time.strftime("%Y-%m-%d %H:%M", time.gmtime(child.mtime))
+                print(f"{_mode_string(child.mode)} {child.nlinks:3} {child.uid:5} "
+                      f"{child.gid:5} {child.size:10} {when} {name}")
+        elif args.action == "cat":
+            sys.stdout.buffer.write(fs.read(inode, 0, inode.size))
+        elif args.action == "get":
+            _copy_out(fs, inode, Path(args.dest) / Path(args.path.rstrip("/") or "root").name)
+    except FileNotFoundError:
+        raise HarnessError(f"{args.path}: no such file") from None
+    finally:
+        image.close()
+    return 0
+
+
+def _copy_out(fs: mfs.MinixFS, inode: mfs.Inode, dest: Path) -> None:
+    if inode.is_dir:
+        dest.mkdir(parents=True, exist_ok=True)
+        for name, number in fs.readdir(inode):
+            if name not in (".", ".."):
+                _copy_out(fs, fs.inode(number), dest / name)
+    elif stat.S_ISLNK(inode.mode):
+        dest.unlink(missing_ok=True)
+        dest.symlink_to(fs.readlink(inode))
+    elif stat.S_ISREG(inode.mode):
+        dest.write_bytes(fs.read(inode, 0, inode.size))
+        dest.chmod(stat.S_IMODE(inode.mode) & 0o777)
+
+
+def cmd_mount(cfg: Config, args) -> int:
+    mountpoint = Path(args.mountpoint)
+    mountpoint.mkdir(parents=True, exist_ok=True)
+    image, fs = _open_fs(cfg, args.target, args.part)
+    server = fuse.FuseServer(fs, str(mountpoint.resolve()), f"mxh-{args.target}-{args.part}")
+    print(f"mxh: mounted {args.target} {args.part} read-only on {mountpoint}")
+    if args.background:
+        if os.fork():
+            server.close()
+            return 0
+        os.setsid()
+        devnull = os.open(os.devnull, os.O_RDWR)
+        for fd in (0, 1, 2):
+            os.dup2(devnull, fd)
+    else:
+        print("mxh: type Ctrl-C or run 'mxh umount' to unmount")
+    try:
+        server.serve()
+    except KeyboardInterrupt:
+        fuse.unmount(str(mountpoint.resolve()))
+    finally:
+        server.close()
+        image.close()
+    return 0
+
+
+def cmd_umount(cfg: Config, args) -> int:
+    fuse.unmount(str(Path(args.mountpoint).resolve()))
+    return 0
+
+
+# --- Parser -----------------------------------------------------------------
+
+def parser() -> argparse.ArgumentParser:
+    top = argparse.ArgumentParser(
+        prog="mxh", description="Build, run, test and benchmark MINIX in QEMU.",
+        epilog="See harness/README.md for the full instructions.")
+    sub = top.add_subparsers(dest="subcommand", required=True, metavar="COMMAND")
+
+    def add(name, func, help_text):
+        p = sub.add_parser(name, help=help_text, description=help_text)
+        p.set_defaults(func=func)
+        return p
+
+    node_names = f"node1 to node{MAX_NODES} (or 1 to {MAX_NODES})"
+
+    p = add("build", cmd_build, "Build MINIX and the disk image in the build container.")
+    p.add_argument("action", nargs="?", choices=["run", "list", "shell"], default="run",
+                   help="run: build (default); list: show snapshots; shell: open the container")
+    p.add_argument("--image-only", action="store_true",
+                   help="make only the disk image from the last build")
+
+    p = add("up", cmd_up, "Create and start nodes. Wait until each node is ready.")
+    p.add_argument("nodes", nargs="*", help=f"{node_names}; default: node1")
+    p.add_argument("-n", "--count", type=int, default=1, choices=range(1, MAX_NODES + 1),
+                   help="start node1 to nodeN, if you give no node names")
+    p.add_argument("--build", help="build snapshot for new nodes (default: latest)")
+    p.add_argument("--fresh", action="store_true", help="discard the node disk first")
+    p.add_argument("--gui", action="store_true", help="show the VGA screen in a window")
+    p.add_argument("--share", metavar="DIR",
+                   help="mount this host directory on /mnt/host with virtiofs "
+                        "(kept for the node; use --share '' to remove it)")
+    p.add_argument("--no-wait", action="store_true", help="do not wait for the agent")
+    p.add_argument("--qemu-arg", action="append", default=[], metavar="ARG",
+                   help="add an argument to the QEMU command (repeat as needed)")
+
+    for name, func, text in [("down", cmd_down, "Stop nodes (shut down, then power off)."),
+                             ("destroy", cmd_destroy, "Stop nodes and delete their disks.")]:
+        p = add(name, func, text)
+        p.add_argument("nodes", nargs="*", help=f"{node_names}; default: node1")
+        p.add_argument("-a", "--all", action="store_true", help="all nodes")
+        if name == "down":
+            p.add_argument("-f", "--force", action="store_true", help="power off at once")
+
+    p = add("restart", cmd_restart, "Stop and start nodes.")
+    p.add_argument("nodes", nargs="*", help=f"{node_names}; default: node1")
+    p.add_argument("-f", "--force", action="store_true", help="power off at once")
+
+    add("status", cmd_status, "Show the nodes.")
+
+    p = add("console", cmd_console, "Connect to the system console (tty00) of a node.")
+    p.add_argument("node", nargs="?", default="node1")
+
+    p = add("exec", cmd_exec, "Run a shell command on a node. Use '-' to read it from stdin.")
+    p.add_argument("node")
+    p.add_argument("--timeout", type=float, default=600,
+                   help="kill the command after this many seconds (0: no limit)")
+    p.add_argument("command", nargs="*", help="command; put it after '--'")
+
+    p = add("push", cmd_push, "Copy host files to a guest directory.")
+    p.add_argument("node")
+    p.add_argument("sources", nargs="+")
+    p.add_argument("dest")
+
+    p = add("pull", cmd_pull, "Copy guest files to a host directory.")
+    p.add_argument("node")
+    p.add_argument("sources", nargs="+")
+    p.add_argument("dest")
+
+    p = add("ssh", cmd_ssh, "Connect with SSH (the guest must run sshd).")
+    p.add_argument("node")
+    p.add_argument("command", nargs="*", help="command; put it after '--'")
+
+    p = add("test", cmd_test, "Run a test suite on a node.")
+    p.add_argument("node", nargs="?", default="node1")
+    p.add_argument("--suite", default="smoke", choices=list(suites.SUITES),
+                   help="; ".join(f"{k}: {v}" for k, v in suites.SUITES.items()))
+    p.add_argument("--only", help="posix suite: test numbers, for example '1 2 74'")
+
+    p = add("bench", cmd_bench, "Run benchmarks, or show and compare results.")
+    p.add_argument("action", nargs="?", choices=["run", "list", "compare"], default="run")
+    p.add_argument("results", nargs="*", help="compare: two result names")
+    p.add_argument("--node", default="node1")
+    p.add_argument("--repeat", type=int, default=3)
+    p.add_argument("--label", default="", help="a word for the result file name")
+    p.add_argument("--boot", action="store_true", help="also measure the boot time")
+
+    p = add("fs", cmd_fs, "Read the MINIX file system of a node disk or image (read-only).")
+    p.add_argument("action", choices=["ls", "cat", "get"])
+    p.add_argument("target", help="node name, build:[SNAPSHOT], or an image file")
+    p.add_argument("path", help="absolute path in the file system")
+    p.add_argument("dest", nargs="?", default=".", help="get: host directory")
+    p.add_argument("--part", default="root", help="root, usr, home or 0-3")
+
+    p = add("mount", cmd_mount, "Mount a MINIX file system with FUSE (read-only, no root).")
+    p.add_argument("target", help="node name, build:[SNAPSHOT], or an image file")
+    p.add_argument("mountpoint")
+    p.add_argument("--part", default="usr", help="root, usr, home or 0-3")
+    p.add_argument("-b", "--background", action="store_true", help="serve in the background")
+
+    p = add("umount", cmd_umount, "Unmount a FUSE mount of mxh.")
+    p.add_argument("mountpoint")
+    return top
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parser().parse_args(argv)
+    if args.subcommand in ("exec", "ssh") and args.command[:1] == ["--"]:
+        args.command = args.command[1:]
+    try:
+        if not shutil.which("qemu-system-i386") and args.func not in (cmd_build, cmd_fs):
+            raise HarnessError("qemu-system-i386 is missing: install QEMU")
+        return args.func(config.load(), args)
+    except (HarnessError, TimeoutError) as err:
+        print(f"mxh: {err}", file=sys.stderr)
+        return 2
+    except KeyboardInterrupt:
+        return 130

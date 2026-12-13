@@ -1,0 +1,324 @@
+# MINIX development harness (mxh)
+
+The harness builds MINIX, runs MINIX in QEMU virtual machines ("nodes"), and
+tests and benchmarks MINIX. The harness is the base for all other work on
+this MINIX spin.
+
+This document uses ASD-STE100 Simplified Technical English.
+
+## 1. Requirements
+
+The host must have these items:
+
+- Linux on x86-64, with KVM (`/dev/kvm`). Without KVM, QEMU uses TCG, which
+  is approximately 10 times slower.
+- Python 3.10 or later. The harness uses only the standard library.
+- QEMU: `qemu-system-i386` and `qemu-img`.
+- Podman. The build runs in a container, so the host needs no compiler.
+- For FUSE mounts: `fusermount3` (package `fuse3`).
+- For shared directories: `virtiofsd` (package `virtiofsd`).
+
+You do not need root access for any harness command.
+
+## 2. Quick start
+
+Do these steps from the root of the source tree:
+
+1. Build MINIX and the disk image. The first build takes approximately
+   30 to 60 minutes. Later builds are incremental.
+
+   ```
+   harness/bin/mxh build
+   ```
+
+2. Start a node. The harness waits until the node is ready.
+
+   ```
+   harness/bin/mxh up
+   ```
+
+3. Run a command on the node.
+
+   ```
+   harness/bin/mxh exec node1 -- uname -a
+   ```
+
+4. Run the smoke tests.
+
+   ```
+   harness/bin/mxh test node1
+   ```
+
+5. Stop the node.
+
+   ```
+   harness/bin/mxh down
+   ```
+
+To make the command shorter, add `harness/bin` to `PATH`.
+
+## 3. Commands
+
+Run `mxh COMMAND --help` for all options of a command.
+
+| Command | Function |
+|---|---|
+| `build` | Build MINIX and the disk image in the build container. |
+| `build list` | Show the build snapshots. |
+| `build shell` | Open a shell in the build container. |
+| `up [NODE...] [-n N]` | Create and start nodes. |
+| `up NODE --share DIR` | Start a node with a host directory on `/mnt/host` (virtiofs). |
+| `down [NODE...] [-a]` | Stop nodes. |
+| `restart [NODE...]` | Stop and start nodes. |
+| `destroy [NODE...] [-a]` | Stop nodes and delete their disks. |
+| `status` | Show the nodes. |
+| `console [NODE]` | Connect to the system console. Type Ctrl-] to disconnect. |
+| `exec NODE -- CMD` | Run a shell command. The exit status of `mxh` is the exit status of the command. |
+| `push NODE SRC... DEST` | Copy host files to a guest directory. |
+| `pull NODE SRC... DEST` | Copy guest files to a host directory. |
+| `ssh NODE` | Connect with SSH. The guest must run `sshd`. |
+| `test [NODE] --suite S` | Run a test suite: `smoke`, `posix` or `kyua`. |
+| `bench` | Run the benchmarks. |
+| `bench list`, `bench compare A B` | Show and compare benchmark results. |
+| `fs ls/cat/get TARGET PATH` | Read the MINIX file system of a node disk or an image. |
+| `mount TARGET DIR` | Mount a MINIX file system with FUSE (read-only). |
+| `umount DIR` | Unmount a FUSE mount. |
+
+The node names are `node1`, `node2` and `node3`. You can also use the
+numbers `1`, `2` and `3`. If you do not give a node, the harness uses
+`node1`.
+
+## 4. Builds
+
+`mxh build` runs `releasetools/x86_hdimage.sh` in a Podman container. The
+container uses Ubuntu 18.04, because the LLVM and binutils versions in the
+source tree do not compile with current host compilers. The file
+`harness/build/Containerfile` sets up the container. When this file
+changes, the harness makes a new container automatically.
+
+The build writes its objects to `.mxh/obj.i386`. When the build is
+complete, the harness copies the result to a build snapshot:
+
+```
+.mxh/builds/<date>-<time>-<git revision>/
+    disk.img        hard disk image (MBR, partitions root, usr and home)
+    kernel, mod*    kernel and boot modules
+    manifest.json   git revision and time of the build
+```
+
+`.mxh/builds/latest` points to the last snapshot. A node uses the snapshot
+that was the latest when you created the node. Thus a new build does not
+change a node that exists. To use a new build on a node, use
+`mxh up --fresh NODE`. This deletes the disk of the node.
+
+To use a different state directory, set `MXH_STATE`. To set the number of
+build jobs, set `MXH_JOBS`.
+
+## 5. Nodes
+
+A node is one QEMU process. The harness starts QEMU directly, without
+libvirt (see section 11). Each node has these parts:
+
+| Part | Guest device | Function |
+|---|---|---|
+| `disk.qcow2` | `c0d0` (IDE) | System disk. It is a copy-on-write layer on `disk.img` of the build. |
+| `xfer.img` | `c0d1` (IDE) | Transfer disk for `push` and `pull` (512 MiB). |
+| Serial port 1 | `tty00` | System console, with a login prompt. |
+| Serial port 2 | `tty01` | Agent: a root shell for harness commands. |
+| Network card 1 | e1000 | QEMU user network. Host port to guest port 22. |
+| Network card 2 | e1000 | Private network between the nodes (multicast socket). |
+| Shared directory (optional) | `vhost-user-fs-pci` | Host directory on `/mnt/host`, through virtiofs. See section 7. |
+
+QEMU loads the kernel and the boot modules directly (multiboot), so the
+boot loader is not necessary. The kernel uses `tty00` as the console.
+
+The memory of each node is 1024 MiB. To change it, set `MXH_MEMORY_MB`.
+To add QEMU arguments, use `mxh up --qemu-arg ARG`. To see the VGA screen,
+use `mxh up --gui`.
+
+The disks of a node are in `.mxh/nodes/<node>`. The sockets, the PID file
+and the logs are in `$XDG_RUNTIME_DIR/mxh-<id>/<node>`, because the path of
+a UNIX socket must be short. The console log is `console.log` in that
+directory.
+
+## 6. Communication with a node
+
+The harness has three channels to a node:
+
+1. **Agent** (`exec`, `push`, `pull`, `test`, `bench`). The build puts
+   `harness/guest/rc.local` into the disk image as `/usr/etc/rc.local`
+   (variable `RC` of `releasetools/image.functions`). This file starts a
+   root shell on `tty01` at each boot. The harness sends each
+   command as a script and reads the output between two marker lines.
+   Only one command at a time can use the agent of a node.
+2. **Console** (`console`). This is the system console on `tty00`. Use it
+   to log in, and to see the kernel messages.
+3. **SSH** (`ssh`). The harness forwards a host port to guest port 22.
+   `mxh status` shows the port. The base system has no SSH server. Install
+   one from pkgsrc before you use this channel.
+
+`push` and `pull` copy files through the transfer disk. The harness writes
+a tar archive to the disk, and the guest reads the archive from
+`/dev/c0d1` (or the reverse). The maximum size of one transfer is 512 MiB.
+
+**WARNING:** The agent gives root access to the guest without a password.
+Use the harness only for development nodes.
+
+## 7. Shared directories (virtiofs)
+
+A node can mount a host directory through virtiofs. This is the fastest
+way to move files between the host and a node.
+
+1. Start the node with a shared directory. The node keeps this setting.
+
+   ```
+   mxh up node1 --share ~/minix-share
+   ```
+
+2. The harness mounts the directory on `/mnt/host` in the guest. Use the
+   files there as usual:
+
+   ```
+   mxh exec node1 -- ls -l /mnt/host
+   ```
+
+3. To remove the setting, use `mxh up node1 --share ''` when the node is
+   stopped.
+
+When a node has a shared directory, the harness starts `virtiofsd` for the
+node, and gives QEMU a `vhost-user-fs-pci` device with the tag `host`.
+The guest memory is then a shared memory object (memfd), because
+`virtiofsd` must read and write it. In the guest, the `virtiofs` server
+(`minix/fs/virtiofs`) connects the device to the file system. To mount a
+share by hand:
+
+```
+mount -t virtiofs -o tag=host none /mnt/host
+```
+
+The guest server uses the virtio 1.0 interface of `libvirtio`. For the
+options and limits of the server, see `virtiofs(8)`.
+
+**CAUTION:** `virtiofsd` runs as your user, without its sandbox. A guest
+can change all files in the shared directory that your user can change.
+Share only a directory for this purpose.
+
+## 8. Tests
+
+`mxh test NODE --suite SUITE` runs a test suite and writes a log to
+`.mxh/results`. The exit status is 0 if all tests pass.
+
+| Suite | Contents | Time |
+|---|---|---|
+| `smoke` | Harness and basic guest tools: agent, exit status, compiler, file transfer. With a shared directory, also virtiofs read, write, names and coherence. | 1 minute |
+| `posix` | MINIX test programs in `/usr/tests/minix-posix`. Use `--only "1 2 74"` for some tests. | 30 minutes |
+| `kyua` | NetBSD ATF tests in `/usr/tests`. | Hours |
+
+The host unit tests of the harness are in `harness/tests`. To run them:
+
+```
+cd harness && python3 -m unittest discover -s tests -t .
+```
+
+## 9. Benchmarks
+
+`mxh bench` runs a set of workloads on a node: process creation, file
+creation, file system read and write, raw disk read and compilation. Each
+workload runs 3 times (`--repeat`). If the node has a shared directory,
+the benchmarks also read and write 64 MiB through virtiofs. The harness measures the wall time on
+the host and subtracts the time of an empty agent command. Add `--boot` to
+also measure the time from QEMU start to a ready agent.
+
+The harness writes each result to `.mxh/bench` as JSON, with the git
+revision and the host data. To compare two results:
+
+```
+mxh bench compare BASE NEW
+```
+
+BASE and NEW are file names, or unique parts of file names.
+
+Use the same host and the same node settings for results that you compare.
+Stop other heavy work on the host before you run benchmarks.
+
+## 10. MINIX file systems on the host
+
+The MINIX file system is MFS V3. The Linux kernel has a driver for it
+(`minix.ko`), but a kernel mount needs root access. The harness has its own
+reader for MFS V3, raw images and qcow2 images. It needs no root access.
+
+TARGET is a node name, `build:` (the latest build), `build:SNAPSHOT`, or the
+path of an image file. `--part` selects the partition: `root`, `usr`,
+`home` or a number from 0 to 3.
+
+- Show a directory: `mxh fs ls node1 /etc`
+- Show a file: `mxh fs cat node1 /etc/rc.local --part usr`
+- Copy a file or a directory to the host: `mxh fs get node1 /etc/rc.conf .`
+- Mount with FUSE: `mxh mount node1 /tmp/n1usr --part usr`
+- Unmount: `mxh umount /tmp/n1usr`
+
+These functions only read. To change files in a guest, use `push` or the
+agent.
+
+**CAUTION:** If the node runs, its disk can change during the read. The
+result can then be incorrect. Stop the node for a correct view.
+
+## 11. Design decisions
+
+**QEMU without libvirt.** The harness starts `qemu-system-i386` directly
+and controls it through QMP and UNIX sockets. The reasons are:
+
+- The harness needs no system service and no root access.
+- Each node is one process with one directory. It is easy to see and to
+  remove.
+- The next tasks (for example virtiofs) need new QEMU devices and options.
+  Direct QEMU arguments are faster to change than libvirt domain XML.
+
+If a task needs libvirt later, it is possible to add a libvirt back end to
+`node.py`, because only `Machine.launch` and `Machine.stop` start and stop
+QEMU.
+
+**An agent on a serial port.** The MINIX base system has no SSH server and
+no virtio-serial driver. A serial port works with all MINIX versions and
+needs no network configuration.
+
+**A transfer disk for files.** A serial port is too slow for large files.
+A raw disk with a tar archive needs no guest driver and no network. With a
+shared directory (section 7), virtiofs is also available.
+
+**A kernel fix for KVM.** Before this fix, about one boot in three stopped
+on KVM. The CPU halted with interrupts disabled. The idle loop
+(`halt_cpu`) does `sti; hlt`. KVM can deliver the wake-up interrupt with
+the saved address of the `hlt` instruction, not of the next instruction.
+The kernel clears IF in the saved flags, so `iret` executed `hlt` again
+with interrupts disabled. Now the interrupt return (macro
+`IDLE_INT_RETURN_FIXUP` in `minix/kernel/arch/i386/sconst.h`) also moves
+the saved address past the `hlt`. After the fix, 56 boots out of 56 were
+correct.
+
+## 12. Limits
+
+- The MFS reader and the FUSE mount are read-only.
+- The virtiofs server shows no symbolic links and no special files.
+- MINIX uses one CPU. The build does not enable SMP.
+- The guest network is not configured automatically.
+- The agent cannot stop a command before its timeout, except when you stop
+  the node.
+
+## 13. Source files
+
+| File | Contents |
+|---|---|
+| `bin/mxh` | Command start point. |
+| `mxh/cli.py` | Command line. |
+| `mxh/config.py` | Paths and settings. |
+| `mxh/build.py` | Build container and build snapshots. |
+| `mxh/node.py` | QEMU processes, nodes, file transfer. |
+| `mxh/agent.py` | Agent protocol. |
+| `mxh/channel.py` | Serial port and QMP connections. |
+| `mxh/suites.py` | Test suites and benchmarks. |
+| `mxh/mfs.py` | Readers for MFS V3, MBR, raw and qcow2. |
+| `mxh/fuse.py` | FUSE server (kernel protocol, through `fusermount3`). |
+| `guest/rc.local` | Agent start script for the guest. |
+| `build/Containerfile` | Build container. |
+| `tests/` | Host unit tests. |

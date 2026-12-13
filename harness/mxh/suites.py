@@ -1,0 +1,263 @@
+"""Test suites and benchmarks that run on a node.
+
+Each run writes a log or a JSON result below <state>/results or
+<state>/bench, with the build snapshot and git revision of the node.
+"""
+
+import datetime
+import json
+import os
+import platform
+import shutil
+import statistics
+import subprocess
+import tempfile
+from pathlib import Path
+
+from . import build
+from .config import Config, HarnessError
+from .node import SHARE_MOUNTPOINT, Node, kvm_available
+
+
+def _stamp() -> str:
+    return datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+
+
+# --- Tests ------------------------------------------------------------------
+
+def _smoke(node: Node, log) -> int:
+    """Check the harness and the basic tools of the guest. Return the number of failures."""
+    # (title, command, expected exit status)
+    checks = [
+        ("kernel version", "uname -a", 0),
+        ("file systems are mounted", "df /usr /home", 0),
+        ("C compiler makes a working program",
+         "cd /tmp && printf 'int main(void){return 42;}\\n' > mxh_t.c && "
+         "cc -o mxh_t mxh_t.c && { ./mxh_t; test $? -eq 42; }", 0),
+        ("exit status comes back to the host", "exit 3", 3),
+    ]
+    failures = 0
+    for title, command, expected in checks:
+        result = node.run(command, timeout=120)
+        passed = result.status == expected
+        failures += not passed
+        log(f"{'PASS' if passed else 'FAIL'}  {title}\n{result.output}\n")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        payload = Path(tmp, "mxh_payload")
+        payload.mkdir()
+        (payload / "data.bin").write_bytes(bytes(range(256)) * 4096)
+        node.push([payload], "/tmp")
+        # The guest changes the file, so that the check sees a real round trip.
+        # Do not append a file to itself: cat then reads its own output forever.
+        node.run_checked("cd /tmp/mxh_payload && cp data.bin copy.bin && "
+                         "cat copy.bin >> data.bin && rm copy.bin")
+        node.pull(["/tmp/mxh_payload"], Path(tmp, "back"))
+        node.run_checked("rm -rf /tmp/mxh_payload")
+        data = Path(tmp, "back", "mxh_payload", "data.bin").read_bytes()
+        passed = data == (bytes(range(256)) * 4096) * 2
+        failures += not passed
+        log(f"{'PASS' if passed else 'FAIL'}  file transfer, host to guest and back "
+            f"({len(data)} bytes)\n")
+
+    if node.share() is not None:
+        failures += _smoke_virtiofs(node, node.share(), log)
+    return failures
+
+
+def _smoke_virtiofs(node: Node, share: Path, log) -> int:
+    """Check the virtiofs mount of the node in both directions."""
+    work = share / ".mxh_smoke"
+    guest = f"{SHARE_MOUNTPOINT}/.mxh_smoke"
+    payload = bytes(range(256)) * 1024 + b"end"  # Larger than one request.
+    shutil.rmtree(work, ignore_errors=True)
+    work.mkdir()
+    (work / "from_host.bin").write_bytes(payload)
+
+    # Each check returns the guest result and True if the check passed.
+    def guest_reads():
+        result = node.run(f"cksum < {guest}/from_host.bin")
+        host = subprocess.run(["cksum"], input=payload, capture_output=True).stdout
+        return result, result.ok and result.output.split()[:2] == host.decode().split()[:2]
+
+    def guest_writes():
+        result = node.run(f"cp {guest}/from_host.bin {guest}/from_guest.bin")
+        return result, result.ok and (work / "from_guest.bin").read_bytes() == payload
+
+    def guest_changes_names():
+        result = node.run(f"mkdir {guest}/d && mv {guest}/from_guest.bin {guest}/d/moved.bin"
+                          f" && rm {guest}/from_host.bin && ls {guest}/d")
+        return result, (result.ok and (work / "d" / "moved.bin").exists()
+                        and not (work / "from_host.bin").exists())
+
+    def guest_sees_new_host_file():
+        (work / "late.txt").write_text("late\n")
+        result = node.run(f"sleep 2; cat {guest}/late.txt")
+        return result, result.ok and result.output.strip() == "late"
+
+    checks = [("virtiofs: guest reads a host file", guest_reads),
+              ("virtiofs: guest writes a file", guest_writes),
+              ("virtiofs: mkdir, rename and unlink", guest_changes_names),
+              ("virtiofs: guest sees a new host file", guest_sees_new_host_file)]
+    failures = 0
+    try:
+        for title, check in checks:
+            result, passed = check()
+            failures += not passed
+            log(f"{'PASS' if passed else 'FAIL'}  {title}\n{result.output}\n")
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    return failures
+
+
+SUITES = {
+    "smoke": "Check the harness and the basic tools of the guest (1 minute).",
+    "posix": "Run the MINIX test programs in /usr/tests/minix-posix (about 30 minutes).",
+    "kyua": "Run the NetBSD ATF tests with kyua in /usr/tests (hours).",
+}
+
+
+def run_tests(cfg: Config, node: Node, suite: str, only: str | None) -> int:
+    """Run a test suite and return its exit status."""
+    results = cfg.state / "results"
+    results.mkdir(parents=True, exist_ok=True)
+    log_path = results / f"{_stamp()}-{node.name}-{suite}.log"
+    with open(log_path, "w") as log_file:
+        def log(text: str) -> None:
+            log_file.write(text)
+            log_file.flush()
+            print(text, end="", flush=True)
+
+        log(f"# suite {suite} on {node.name}, build {node.info()['build']}\n")
+        if suite == "smoke":
+            status = _smoke(node, log)
+        elif suite == "posix":
+            tests = f" -t '{only}'" if only else ""
+            status = node.run(f"cd /usr/tests/minix-posix && ./run{tests}",
+                              timeout=0, on_output=log).status
+        elif suite == "kyua":
+            status = node.run("cd /usr/tests && kyua test; kyua report",
+                              timeout=0, on_output=log).status
+        else:
+            raise HarnessError(f"unknown suite '{suite}': use {', '.join(SUITES)}")
+        log(f"# exit status {status}, log: {log_path}\n")
+    return status
+
+
+# --- Benchmarks -------------------------------------------------------------
+
+# Each benchmark is a shell command. The harness measures the wall time on the
+# host and subtracts the time of an empty command (the agent overhead).
+BENCHMARKS = {
+    "fork_exec_500": "i=0; while [ $i -lt 500 ]; do /bin/echo >/dev/null; i=$((i+1)); done",
+    "files_create_delete_1000":
+        "mkdir -p /tmp/mxh_b && cd /tmp/mxh_b && i=0; "
+        "while [ $i -lt 1000 ]; do : > f$i; i=$((i+1)); done; cd / && rm -rf /tmp/mxh_b",
+    "fs_write_64m":
+        "dd if=/dev/zero of=/usr/mxh_bench.dat bs=65536 count=1024 2>/dev/null && sync",
+    "fs_read_64m": "dd if=/usr/mxh_bench.dat of=/dev/null bs=65536 2>/dev/null",
+    "disk_raw_read_64m": "dd if=/dev/c0d0 of=/dev/null bs=65536 count=1024 2>/dev/null",
+    "compile_hello":
+        "cd /tmp && printf '#include <stdio.h>\\nint main(void){puts(\"x\");return 0;}\\n'"
+        " > mxh_b.c && cc -O2 -o mxh_b mxh_b.c",
+}
+BENCH_CLEANUP = "rm -f /usr/mxh_bench.dat /tmp/mxh_b.c /tmp/mxh_b"
+
+# Benchmarks for a node with a virtiofs share. The host makes the input file.
+SHARE_BENCH_FILE = ".mxh_bench.dat"
+SHARE_BENCHMARKS = {
+    "virtiofs_read_64m":
+        f"dd if={SHARE_MOUNTPOINT}/{SHARE_BENCH_FILE} of=/dev/null bs=65536 2>/dev/null",
+    "virtiofs_write_64m":
+        f"dd if=/dev/zero of={SHARE_MOUNTPOINT}/{SHARE_BENCH_FILE}.w bs=65536 count=1024"
+        " 2>/dev/null && sync",
+}
+
+
+def run_bench(cfg: Config, node: Node, repeat: int, label: str, boot: bool) -> Path:
+    """Run the benchmarks and write the result to <state>/bench. Return its path."""
+    results: dict[str, dict] = {}
+
+    def record(name: str, samples: list[float]) -> None:
+        results[name] = {"seconds": [round(s, 4) for s in samples],
+                         "median": round(statistics.median(samples), 4),
+                         "min": round(min(samples), 4)}
+        print(f"  {name:28} median {results[name]['median']:9.3f} s   "
+              f"min {results[name]['min']:9.3f} s")
+
+    print(f"mxh: benchmarks on {node.name}, {repeat} runs each")
+    if boot:
+        samples = []
+        for _ in range(repeat):
+            node.machine.stop()
+            samples.append(node.start())
+        record("boot_to_agent", samples)
+
+    node.require_running()
+    overhead = statistics.median(node.run("true").seconds for _ in range(5))
+    record("agent_round_trip", [overhead])
+    def measure(benchmarks: dict[str, str]) -> None:
+        for name, command in benchmarks.items():
+            samples = []
+            for _ in range(repeat):
+                result = node.run_checked(command, timeout=1800)
+                samples.append(max(result.seconds - overhead, 0.0))
+            record(name, samples)
+
+    measure(BENCHMARKS)
+    node.run(BENCH_CLEANUP)
+
+    share = node.share()
+    if share is not None:
+        bench_file = share / SHARE_BENCH_FILE
+        bench_file.write_bytes(os.urandom(64 * 2**20))
+        try:
+            measure(SHARE_BENCHMARKS)
+        finally:
+            bench_file.unlink(missing_ok=True)
+            Path(f"{bench_file}.w").unlink(missing_ok=True)
+
+    snapshot = node.snapshot()
+    manifest = build.manifest(snapshot)
+    report = {
+        "label": label,
+        "time": datetime.datetime.now().isoformat(timespec="seconds"),
+        "node": node.name,
+        "build": snapshot.name,
+        "git_rev": manifest["git_rev"],
+        "dirty": manifest["dirty"],
+        "host": {"machine": platform.node(), "kernel": platform.release(),
+                 "kvm": kvm_available(), "memory_mb": cfg.memory_mb},
+        "repeat": repeat,
+        "results": results,
+    }
+    cfg.bench.mkdir(parents=True, exist_ok=True)
+    name = f"{_stamp()}-{manifest['git_rev']}{'-' + label if label else ''}.json"
+    path = cfg.bench / name
+    path.write_text(json.dumps(report, indent=2) + "\n")
+    print(f"mxh: result in {path}")
+    return path
+
+
+def load_bench(cfg: Config, name: str) -> dict:
+    """Load a benchmark result by file name, path or unique part of the file name."""
+    path = Path(name)
+    if not path.is_file():
+        matches = [p for p in sorted(cfg.bench.glob("*.json")) if name in p.name] \
+            if cfg.bench.is_dir() else []
+        if len(matches) != 1:
+            raise HarnessError(f"'{name}' matches {len(matches)} benchmark results")
+        path = matches[0]
+    return json.loads(path.read_text())
+
+
+def compare_bench(base: dict, other: dict) -> str:
+    lines = [f"{'benchmark':28} {'base (s)':>10} {'new (s)':>10} {'change':>8}"]
+    for name in base["results"]:
+        if name not in other["results"]:
+            continue
+        old = base["results"][name]["median"]
+        new = other["results"][name]["median"]
+        change = f"{(new - old) / old * 100:+7.1f}%" if old else "     n/a"
+        lines.append(f"{name:28} {old:10.3f} {new:10.3f} {change:>8}")
+    return "\n".join(lines)

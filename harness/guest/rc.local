@@ -1,0 +1,33 @@
+# /usr/etc/rc.local of the MINIX development harness (mxh).
+#
+# The image build copies this file into the disk image (variable RC of
+# releasetools/image.defaults). /usr/etc/rc sources it with the argument
+# "start" at boot and "stop" at shutdown.
+#
+# At boot, start a root shell on the second serial port (tty01). The
+# harness on the host sends commands to this shell. See harness/README.md.
+#
+# WARNING: This gives root access without a password to the serial port.
+# Do not use this image on a system that other people can connect to.
+
+mxh_agent()
+{
+	while :
+	do
+		# Keep the port open from stty to sh: the tty driver resets
+		# the settings when the last process closes the port.
+		{
+			stty raw -echo
+			# sh is interactive on a tty; empty prompts keep the
+			# output clean for the framing of the harness.
+			PATH=/bin:/sbin:/usr/bin:/usr/sbin:/usr/pkg/bin:/usr/pkg/sbin \
+			HOME=/root PS1= PS2= /bin/sh
+		} < /dev/tty01 > /dev/tty01 2>&1
+		sleep 1
+	done
+}
+
+if [ "$1" = start ]
+then
+	mxh_agent > /dev/null 2>&1 &
+fi

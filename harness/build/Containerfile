@@ -1,0 +1,14 @@
+# Build environment for MINIX 3.
+#
+# The in-tree LLVM 3.x and binutils 2.23 do not compile with current host
+# compilers. Ubuntu 18.04 (GCC 7) compiles them without patches.
+FROM docker.io/library/ubuntu:18.04
+
+RUN apt-get update \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+      build-essential \
+      ca-certificates \
+      curl \
+      python3 \
+      zlib1g-dev \
+ && rm -rf /var/lib/apt/lists/*
