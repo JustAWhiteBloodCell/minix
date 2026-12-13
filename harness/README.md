@@ -121,8 +121,8 @@ libvirt (see section 11). Each node has these parts:
 
 | Part | Guest device | Function |
 |---|---|---|
-| `disk.qcow2` | `c0d0` (IDE) | System disk. It is a copy-on-write layer on `disk.img` of the build. |
-| `xfer.img` | `c0d1` (IDE) | Transfer disk for `push` and `pull` (512 MiB). |
+| `disk.qcow2` | `c0d0` (virtio-blk) | System disk. It is a copy-on-write layer on `disk.img` of the build. |
+| `xfer.img` | `c1d0` (virtio-blk) | Transfer disk for `push` and `pull` (512 MiB). |
 | Serial port 1 | `tty00` | System console, with a login prompt. |
 | Serial port 2 | `tty01` | Agent: a root shell for harness commands. |
 | Network card 1 | e1000 | QEMU user network. Host port to guest port 22. |
@@ -131,6 +131,10 @@ libvirt (see section 11). Each node has these parts:
 
 QEMU loads the kernel and the boot modules directly (multiboot), so the
 boot loader is not necessary. The kernel uses `tty00` as the console.
+
+The disks are modern (virtio 1.0) virtio-blk devices in PCI slots 16 and
+17. The ramdisk starts `virtio_blk` instance 0 for the system disk.
+`guest/rc.local` starts instance 1 for the transfer disk.
 
 The memory of each node is 1024 MiB. To change it, set `MXH_MEMORY_MB`.
 To add QEMU arguments, use `mxh up --qemu-arg ARG`. To see the VGA screen,
@@ -148,7 +152,8 @@ The harness has three channels to a node:
 1. **Agent** (`exec`, `push`, `pull`, `test`, `bench`). The build puts
    `harness/guest/rc.local` into the disk image as `/usr/etc/rc.local`
    (variable `RC` of `releasetools/image.functions`). This file starts a
-   root shell on `tty01` at each boot. The harness sends each
+   root shell on `tty01` at each boot, when the boot is complete (when
+   `getty` runs). It also starts the driver of the transfer disk. The harness sends each
    command as a script and reads the output between two marker lines.
    Only one command at a time can use the agent of a node.
 2. **Console** (`console`). This is the system console on `tty00`. Use it
@@ -159,7 +164,7 @@ The harness has three channels to a node:
 
 `push` and `pull` copy files through the transfer disk. The harness writes
 a tar archive to the disk, and the guest reads the archive from
-`/dev/c0d1` (or the reverse). The maximum size of one transfer is 512 MiB.
+`/dev/c1d0` (or the reverse). The maximum size of one transfer is 512 MiB.
 
 **WARNING:** The agent gives root access to the guest without a password.
 Use the harness only for development nodes.
@@ -205,12 +210,10 @@ Share only a directory for this purpose.
 
 Speed on KVM (`mxh bench`, median of 3 runs, 64 MiB with `dd bs=64k`):
 
-| Operation | virtiofs | IDE disk (`c0d0`) |
-|---|---|---|
-| Read, not in the cache | 0.08 s | 10.0 s (raw device) |
-| Write and `sync` | 0.25 s | 270 s (MFS on `/usr`) |
-
-The IDE disk is slow because each sector goes through emulated I/O ports.
+| Operation | virtiofs | virtio-blk disk | IDE disk (before) |
+|---|---|---|---|
+| Read, not in the cache | 0.09 s | 0.33 s (raw device) | 10.0 s |
+| Write and `sync` | 0.14 s | 0.45 s (MFS on `/usr`) | 270 s |
 
 ## 8. Tests
 

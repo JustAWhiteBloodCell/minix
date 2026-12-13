@@ -5,7 +5,7 @@ settings, and a runtime directory (short paths for UNIX sockets) with its
 sockets, PID file and logs:
 
     disk.qcow2    copy-on-write disk, backed by the disk image of a build
-    xfer.img      raw transfer disk (IDE c0d1), holds one tar archive
+    xfer.img      raw transfer disk (virtio-blk c1d0), holds one tar archive
     node.json     build snapshot and settings of the node
     console.sock  first serial port (tty00): system console, login prompt
     agent.sock    second serial port (tty01): command agent, see agent.py
@@ -31,11 +31,12 @@ from pathlib import Path
 
 from . import build
 from .agent import Agent, Result
-from .channel import Qmp, SerialChannel
+from .channel import Qmp
 from .config import MAX_NODES, Config, HarnessError
 
 XFER_SIZE = 512 * 2**20
-XFER_DEVICE = "/dev/c0d1"
+XFER_DEVICE = "/dev/c1d0"
+DISK_PCI_SLOT = 0x10  # PCI slot of the system disk; the transfer disk is next
 KERNEL_ARGS = "rootdevname=c0d0p0 console=tty00 consdev=com0"
 VIRTIOFSD_PATHS = ("/usr/libexec/virtiofsd", "/usr/lib/qemu/virtiofsd")
 SHARE_TAG = "host"
@@ -186,9 +187,13 @@ class Machine:
         ]
         cmd += [] if gui else ["-display", "none"]
         for unit, disk in enumerate(disks):
+            # Modern virtio-blk devices. The fixed PCI slots keep the order:
+            # instance 0 of virtio_blk is c0d0, instance 1 is c1d0.
             fmt = "qcow2" if disk.suffix == ".qcow2" else "raw"
             cache = "writeback" if unit == 0 else "writethrough"
-            cmd += ["-drive", f"file={disk},if=ide,index={unit},format={fmt},cache={cache}"]
+            cmd += ["-drive", f"file={disk},if=none,id=disk{unit},format={fmt},cache={cache}",
+                    "-device", (f"virtio-blk-pci,drive=disk{unit},disable-legacy=on,"
+                                f"addr={DISK_PCI_SLOT + unit:#x}")]
 
         runtime = {"index": index}
         if network:
@@ -241,10 +246,12 @@ class Machine:
         if pid is None:
             return
         if not force:
+            # Use the framed agent protocol: with a raw send and an immediate
+            # close, QEMU can drop the bytes before the guest reads them.
+            # The poweroff starts after the agent replies.
             try:
-                with SerialChannel(self.agent_sock, 2) as chan:
-                    chan.send("__MXH_EOF__\nsync; poweroff\n")
-            except HarnessError:
+                self.agent().run("sync; (sleep 1; poweroff) >/dev/null 2>&1 &", timeout=10)
+            except (HarnessError, TimeoutError, OSError):
                 pass
             deadline = time.monotonic() + timeout
             while time.monotonic() < deadline and self.running():
