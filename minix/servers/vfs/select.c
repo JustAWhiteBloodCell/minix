@@ -27,8 +27,13 @@
 #include "file.h"
 #include "vnode.h"
 
-/* max. number of simultaneously pending select() calls */
-#define MAXSELECTS 25
+/*
+ * Max. number of simultaneously pending select() calls. A process blocks in
+ * select(), so it has at most one pending call: with one slot for each process,
+ * select() never fails with ENOSPC. The old value of 25 was too low: sleep(1)
+ * and nanosleep(2) also use select(), and so do X11 clients.
+ */
+#define MAXSELECTS NR_PROCS
 #define FROM_PROC 0
 #define TO_PROC   1
 
