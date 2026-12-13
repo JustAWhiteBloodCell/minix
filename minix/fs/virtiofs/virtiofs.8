@@ -1,0 +1,66 @@
+.TH VIRTIOFS 8
+.SH NAME
+virtiofs \- virtio file system server
+.SH SYNOPSIS
+\fBmount \-t virtiofs \fR[\fB\-r\fR] [\fB\-o \fIoptions\fR] \fBnone \fImountpoint
+.SH DESCRIPTION
+The \fBvirtiofs\fR server gives access to a directory of the host system
+through a virtio-fs device. On the host, QEMU connects the device
+(\fBvhost-user-fs-pci\fR) to the \fBvirtiofsd\fR daemon, which serves the
+directory.
+.PP
+The mount command attaches the host directory to the directory
+\fImountpoint\fR. The \fB\-r\fR option makes the file system read-only.
+The \fIoptions\fR are a list of \fIkey\fB=\fIvalue\fR items, with commas
+between the items. All options are optional:
+.TP 4
+\fBtag=\fIname\fR
+Use the device with this tag. The tag is the \fBtag\fR property of the QEMU
+device. The default tag is \fBhost\fR.
+.TP
+\fBprefix=\fIpath\fR
+Use this path in the host directory as the root of the file system. The
+default is the root of the host directory.
+.TP
+\fBuid=\fInumber\fR
+Set this user ID for all files and directories. The default is \fB0\fR.
+.TP
+\fBgid=\fInumber\fR
+Set this group ID for all files and directories. The default is \fB0\fR.
+.TP
+\fBfmask=\fInumber\fR
+Apply this octal mask to the permissions of files. The default is
+\fB755\fR.
+.TP
+\fBdmask=\fInumber\fR
+Apply this octal mask to the permissions of directories. The default is
+\fB755\fR.
+.SH EXAMPLES
+On the host, start \fBvirtiofsd\fR and QEMU:
+.PP
+.nf
+virtiofsd \-\-socket\-path=/tmp/vfs.sock \-\-shared\-dir=/srv/share
+qemu-system-i386 ... \e
+    \-object memory\-backend\-memfd,id=mem,size=1024M,share=on \e
+    \-numa node,memdev=mem \e
+    \-chardev socket,id=vfs,path=/tmp/vfs.sock \e
+    \-device vhost\-user\-fs\-pci,chardev=vfs,tag=host
+.fi
+.PP
+In MINIX, mount the directory:
+.PP
+.nf
+mkdir /mnt/host
+mount \-t virtiofs none /mnt/host
+.fi
+.SH NOTES
+The server needs a virtio 1.0 ("modern") device. A device with only the
+legacy interface does not work.
+.PP
+The file system shows only directories and regular files. It does not show
+symbolic links or special files. The server sends one request to the
+device at a time.
+.SH "SEE ALSO"
+.BR mount (1),
+.BR hgfs (8),
+.BR vbfs (8)

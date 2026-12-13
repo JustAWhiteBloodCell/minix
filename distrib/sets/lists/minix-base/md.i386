@@ -26,6 +26,7 @@
 ./etc/system.conf.d/ti1225                              minix-base
 ./etc/system.conf.d/trident                             minix-base
 ./etc/system.conf.d/vbfs                                minix-base
+./etc/system.conf.d/virtiofs                            minix-base
 ./etc/system.conf.d/vbox                                minix-base
 ./etc/system.conf.d/virtio_net                          minix-base
 ./etc/system.conf.d/vt6105                              minix-base
@@ -61,6 +62,7 @@
 ./service/ti1225                                        minix-base
 ./service/trident                                       minix-base
 ./service/vbfs                                          minix-base
+./service/virtiofs                                      minix-base
 ./service/vbox                                          minix-base
 ./service/virtio_blk                                    minix-base
 ./service/virtio_net                                    minix-base

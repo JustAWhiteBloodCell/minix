@@ -7,3 +7,4 @@
 #
 ./usr/man/man8/hgfs.8                                   minix-man
 ./usr/man/man8/vbfs.8                                   minix-man
+./usr/man/man8/virtiofs.8                               minix-man

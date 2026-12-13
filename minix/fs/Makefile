@@ -12,6 +12,7 @@ SUBDIR+=	ptyfs
 .  if ${MACHINE_ARCH} == "i386"
 SUBDIR+=	hgfs
 SUBDIR+=	vbfs
+SUBDIR+=	virtiofs
 .  endif # ${MACHINE_ARCH} == "i386"
 .endif # ${MKIMAGEONLY} == "no"
 
