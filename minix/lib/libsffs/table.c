@@ -24,5 +24,6 @@ struct fsdriver sffs_dtable = {
 	.fdr_stat	= do_stat,
 	.fdr_chmod	= do_chmod,
 	.fdr_utime	= do_utime,
-	.fdr_statvfs	= do_statvfs
+	.fdr_statvfs	= do_statvfs,
+	.fdr_other	= do_other
 };

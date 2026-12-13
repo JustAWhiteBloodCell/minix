@@ -24,6 +24,8 @@ int vq_init(const char *tag);
 void vq_cleanup(void);
 int vq_call(struct vq_req *req);
 void vq_forget(u64_t nodeid, u64_t nlookup);
+void vq_intr(void);
+void vq_other(const message *m_ptr, int ipc_status);
 char *vq_databuf(size_t *size);
 
 /* node.c */

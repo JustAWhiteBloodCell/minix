@@ -5,6 +5,7 @@
 
 #include <sys/types.h>
 #include <sys/time.h>
+#include <minix/ipc.h>
 #include <minix/u64.h>
 
 typedef void *sffs_file_t;		/* handle to open file */
@@ -50,6 +51,11 @@ struct sffs_table {
   int (*t_rename)(const char *opath, const char *npath);
 
   int (*t_queryvol)(const char *path, u64_t *free, u64_t *total);
+
+  /* Optional: receives messages that are not file system requests, for
+   * example interrupt notifications. NULL ignores them.
+   */
+  void (*t_other)(const message *m_ptr, int ipc_status);
 };
 
 struct sffs_params {

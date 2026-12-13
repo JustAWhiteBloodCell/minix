@@ -2,6 +2,7 @@
  *
  * The entry points into this file are:
  *   do_statvfs		perform the STATVFS file system call
+ *   do_other		pass other messages (e.g. interrupts) to the back end
  *
  * Created:
  *   April 2009 (D.C. van Moolenbroek)
@@ -50,4 +51,16 @@ int do_statvfs(struct statvfs *st)
   st->f_namemax = NAME_MAX;
 
   return OK;
+}
+
+/*===========================================================================*
+ *				do_other				     *
+ *===========================================================================*/
+void do_other(const message *m_ptr, int ipc_status)
+{
+/* Pass a message that is not a file system request to the back end.
+ */
+
+  if (sffs_table->t_other != NULL)
+	sffs_table->t_other(m_ptr, ipc_status);
 }

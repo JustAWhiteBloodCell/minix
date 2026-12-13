@@ -88,15 +88,34 @@ wait_for(int qidx, size_t *len)
 	int r, ipc_status;
 
 	while (virtio_from_queue(dev, qidx, &data, len) != 0) {
-		/* The IRQ is disabled after each interrupt; enable it again. */
-		virtio_irq_enable(dev);
-
 		if ((r = sef_receive_status(HARDWARE, &m, &ipc_status)) != OK)
 			panic("virtiofs: receive failed: %d", r);
-
-		/* Read and clear the ISR, also for a shared IRQ line. */
-		(void)virtio_had_irq(dev);
+		vq_intr();
 	}
+}
+
+/*
+ * Handle an interrupt. Read the ISR to clear it, and enable the IRQ again at
+ * once. The kernel keeps a shared IRQ line masked until all drivers on the
+ * line enable it again, so an IRQ that stays disabled also stops the other
+ * devices on the line (for example a virtio-blk disk).
+ */
+void
+vq_intr(void)
+{
+	(void)virtio_had_irq(dev);
+	virtio_irq_enable(dev);
+}
+
+/*
+ * Handle a message that is not a file system request. While virtiofs waits
+ * for VFS, interrupts can still come from other devices on a shared IRQ line.
+ */
+void
+vq_other(const message *m_ptr, int ipc_status)
+{
+	if (is_ipc_notify(ipc_status) && m_ptr->m_source == HARDWARE)
+		vq_intr();
 }
 
 /*

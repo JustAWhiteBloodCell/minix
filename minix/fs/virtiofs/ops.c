@@ -604,4 +604,6 @@ const struct sffs_table virtiofs_table = {
 	.t_rename	= vfs_rename,
 
 	.t_queryvol	= vfs_queryvol,
+
+	.t_other	= vq_other,
 };

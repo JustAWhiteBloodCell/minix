@@ -41,6 +41,7 @@ int main(int argc, char *argv[]);
 
 /* misc.c */
 int do_statvfs(struct statvfs *statvfs);
+void do_other(const message *m_ptr, int ipc_status);
 
 /* mount.c */
 int do_mount(dev_t dev, unsigned int flags, struct fsdriver_node *root_node,
