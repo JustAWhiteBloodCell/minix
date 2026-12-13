@@ -203,6 +203,15 @@ options and limits of the server, see `virtiofs(8)`.
 can change all files in the shared directory that your user can change.
 Share only a directory for this purpose.
 
+Speed on KVM (`mxh bench`, median of 3 runs, 64 MiB with `dd bs=64k`):
+
+| Operation | virtiofs | IDE disk (`c0d0`) |
+|---|---|---|
+| Read, not in the cache | 0.08 s | 10.0 s (raw device) |
+| Write and `sync` | 0.25 s | 270 s (MFS on `/usr`) |
+
+The IDE disk is slow because each sector goes through emulated I/O ports.
+
 ## 8. Tests
 
 `mxh test NODE --suite SUITE` runs a test suite and writes a log to
