@@ -19,10 +19,85 @@
 #include <machine/vmparam.h>			/* PAGE_SIZE */
 
 #include <minix/syslib.h>			/* umap, vumap, alloc_..*/
+#include <minix/vm.h>				/* vm_map_phys() */
+#include <sys/mman.h>				/* MAP_FAILED */
 #include <minix/sysutil.h>			/* panic(), at least */
 #include <minix/virtio.h>			/* virtio system include */
 
 #include "virtio_ring.h"			/* virtio types / helper */
+
+/*
+ * About transports:
+ *
+ * The library drives two kinds of virtio PCI devices:
+ *
+ *  - Legacy (and transitional) devices, with PCI device IDs 0x1000-0x103F.
+ *    All registers are in I/O space at BAR 0. The existing drivers (blk,
+ *    net) were written for this interface, so the library uses it whenever
+ *    a device offers it.
+ *
+ *  - Modern (virtio 1.0) devices, with PCI device IDs 0x1040 and up. These
+ *    devices have no legacy interface (for example vhost-user-fs). Their
+ *    registers are memory mapped; vendor-specific PCI capabilities tell
+ *    where the common, notification, ISR and device configuration areas
+ *    are. The library negotiates VIRTIO_F_VERSION_1 for these devices.
+ *
+ * The functions tr_*() below hide the difference from the rest of the file.
+ */
+
+/* Legacy register layout (I/O space, BAR 0). */
+#define LEGACY_HOST_F_OFF			0x0000
+#define LEGACY_GUEST_F_OFF			0x0004
+#define LEGACY_QADDR_OFF			0x0008
+#define LEGACY_QSIZE_OFF			0x000C
+#define LEGACY_QSEL_OFF				0x000E
+#define LEGACY_QNOTIFY_OFF			0x0010
+#define LEGACY_DEV_STATUS_OFF			0x0012
+#define LEGACY_ISR_STATUS_OFF			0x0013
+#define LEGACY_DEV_SPECIFIC_OFF			0x0014
+/* if msi is enabled, device specific headers shift by 4 */
+#define LEGACY_MSI_ADD_OFF			0x0004
+
+/* PCI IDs */
+#define VIRTIO_LEGACY_DID_FIRST			0x1000
+#define VIRTIO_LEGACY_DID_LAST			0x103F
+#define VIRTIO_MODERN_DID_BASE			0x1040
+
+/* Modern: vendor-specific PCI capability (struct virtio_pci_cap). */
+#define PCI_CAP_ID_VNDR				0x09
+#define VIRTIO_PCI_CAP_CFG_TYPE			3	/* offsets in cap */
+#define VIRTIO_PCI_CAP_BAR			4
+#define VIRTIO_PCI_CAP_OFFSET			8
+#define VIRTIO_PCI_CAP_LENGTH			12
+#define VIRTIO_PCI_CAP_NOTIFY_MULT		16
+#define VIRTIO_PCI_CAP_COMMON_CFG		1	/* cfg_type values */
+#define VIRTIO_PCI_CAP_NOTIFY_CFG		2
+#define VIRTIO_PCI_CAP_ISR_CFG			3
+#define VIRTIO_PCI_CAP_DEVICE_CFG		4
+
+/* Modern: common configuration structure (struct virtio_pci_common_cfg). */
+#define COMMON_DFSELECT				0x00
+#define COMMON_DF				0x04
+#define COMMON_GFSELECT				0x08
+#define COMMON_GF				0x0C
+#define COMMON_MSIX				0x10
+#define COMMON_NUMQ				0x12
+#define COMMON_STATUS				0x14
+#define COMMON_CFGGEN				0x15
+#define COMMON_Q_SELECT				0x16
+#define COMMON_Q_SIZE				0x18
+#define COMMON_Q_MSIX				0x1A
+#define COMMON_Q_ENABLE				0x1C
+#define COMMON_Q_NOFF				0x1E
+#define COMMON_Q_DESCLO				0x20
+#define COMMON_Q_DESCHI				0x24
+#define COMMON_Q_AVAILLO			0x28
+#define COMMON_Q_AVAILHI			0x2C
+#define COMMON_Q_USEDLO				0x30
+#define COMMON_Q_USEDHI				0x34
+
+#define VIRTIO_MSI_NO_VECTOR			0xFFFF
+#define PCI_NUM_BARS				6
 
 /*
  * About indirect descriptors:
@@ -66,6 +141,8 @@ struct virtio_queue {
 	u16_t free_tail;			/* last free descriptor */
 	u16_t last_used;			/* we checked in used */
 
+	volatile u16_t *notify;			/* modern: notify register */
+
 	void **data;				/* points to pointers */
 };
 
@@ -73,7 +150,17 @@ struct virtio_device {
 
 	const char *name;			/* for debugging */
 
-	u16_t  port;				/* io port */
+	int modern;				/* virtio 1.0 transport? */
+
+	u16_t  port;				/* legacy: io port */
+
+	volatile u8_t *common;			/* modern: common config */
+	volatile u8_t *notify_base;		/* modern: notify area */
+	u32_t notify_mult;			/* modern: notify offset unit */
+	volatile u8_t *isr;			/* modern: ISR status */
+	volatile u8_t *devcfg;			/* modern: device config */
+	void *bar_vaddr[PCI_NUM_BARS];		/* modern: mapped BARs */
+	u32_t bar_size[PCI_NUM_BARS];
 
 	struct virtio_feature *features;	/* host / guest features */
 	u8_t num_features;			/* max 32 */
@@ -83,6 +170,7 @@ struct virtio_device {
 
 	int irq;				/* interrupt line */
 	int irq_hook;				/* hook id */
+	int irq_registered;			/* IRQ policy set? */
 	int msi;				/* is MSI enabled? */
 
 	int threads;				/* max number of threads */
@@ -91,8 +179,10 @@ struct virtio_device {
 	int num_indirect;
 };
 
-static int is_matching_device(u16_t expected_sdid, u16_t vid, u16_t sdid);
+static int is_matching_device(u16_t type, u16_t vid, u16_t did, u16_t sdid);
 static int init_device(int devind, struct virtio_device *dev);
+static int init_legacy_device(int devind, struct virtio_device *dev);
+static int init_modern_device(int devind, struct virtio_device *dev);
 static int init_phys_queues(struct virtio_device *dev);
 static int exchange_features(struct virtio_device *dev);
 static int alloc_phys_queue(struct virtio_queue *q);
@@ -104,9 +194,21 @@ static void virtio_irq_register(struct virtio_device *dev);
 static void virtio_irq_unregister(struct virtio_device *dev);
 static int wants_kick(struct virtio_queue *q);
 static void kick_queue(struct virtio_device *dev, int qidx);
+static void unmap_bars(struct virtio_device *dev);
+
+static u8_t tr_get_status(struct virtio_device *dev);
+static void tr_set_status(struct virtio_device *dev, u8_t status);
+static void tr_reset(struct virtio_device *dev);
+static u64_t tr_host_features(struct virtio_device *dev);
+static void tr_set_guest_features(struct virtio_device *dev, u64_t features);
+static u16_t tr_queue_size(struct virtio_device *dev, int qidx);
+static int tr_queue_activate(struct virtio_device *dev, int qidx,
+	struct virtio_queue *q);
+static void tr_notify(struct virtio_device *dev, int qidx);
+static u8_t tr_read_isr(struct virtio_device *dev);
 
 struct virtio_device *
-virtio_setup_device(u16_t subdevid, const char *name,
+virtio_setup_device(u16_t type, const char *name,
 		struct virtio_feature *features, int num_features,
 		int threads, int skip)
 {
@@ -124,7 +226,7 @@ virtio_setup_device(u16_t subdevid, const char *name,
 
 	while (r > 0) {
 		sdid = pci_attr_r16(devind, PCI_SUBDID);
-		if (is_matching_device(subdevid, vid, sdid)) {
+		if (is_matching_device(type, vid, did, sdid)) {
 
 			/* this is the device we are looking for */
 			if (skip == 0)
@@ -157,11 +259,13 @@ virtio_setup_device(u16_t subdevid, const char *name,
 
 	if (init_device(devind, ret) != OK) {
 		printf("%s: Could not initialize device\n", ret->name);
-		goto err;
+		free(ret);
+		return NULL;
 	}
 
 	/* Ack the device */
-	virtio_write8(ret, VIRTIO_DEV_STATUS_OFF, VIRTIO_STATUS_ACK);
+	tr_set_status(ret, VIRTIO_STATUS_ACK);
+	tr_set_status(ret, VIRTIO_STATUS_ACK | VIRTIO_STATUS_DRV);
 
 	if (exchange_features(ret) != OK) {
 		printf("%s: Could not exchange features\n", ret->name);
@@ -173,13 +277,12 @@ virtio_setup_device(u16_t subdevid, const char *name,
 		goto err;
 	}
 
-	/* We know how to drive the device... */
-	virtio_write8(ret, VIRTIO_DEV_STATUS_OFF, VIRTIO_STATUS_DRV);
-
 	return ret;
 
 /* Error path */
 err:
+	tr_set_status(ret, VIRTIO_STATUS_FAIL);
+	unmap_bars(ret);
 	free(ret);
 	return NULL;
 }
@@ -187,31 +290,24 @@ err:
 static int
 init_device(int devind, struct virtio_device *dev)
 {
-	u32_t base, size;
-	int iof, r;
+	u16_t did;
+	int r;
 
 	pci_reserve(devind);
 
-	if ((r = pci_get_bar(devind, PCI_BAR, &base, &size, &iof)) != OK) {
-		printf("%s: Could not get BAR (%d)", dev->name, r);
+	did = pci_attr_r16(devind, PCI_DID);
+	dev->modern = (did >= VIRTIO_MODERN_DID_BASE);
+
+	if (dev->modern)
+		r = init_modern_device(devind, dev);
+	else
+		r = init_legacy_device(devind, dev);
+
+	if (r != OK)
 		return r;
-	}
-
-	if (!iof) {
-		printf("%s: PCI not IO space?", dev->name);
-		return EINVAL;
-	}
-
-	if (base & 0xFFFF0000) {
-		printf("%s: IO port weird (%08x)", dev->name, base);
-		return EINVAL;
-	}
-
-	/* store the I/O port */
-	dev->port = base;
 
 	/* Reset the device */
-	virtio_write8(dev, VIRTIO_DEV_STATUS_OFF, 0);
+	tr_reset(dev);
 
 	/* Read IRQ line */
 	dev->irq = pci_attr_r8(devind, PCI_ILR);
@@ -220,25 +316,203 @@ init_device(int devind, struct virtio_device *dev)
 }
 
 static int
+init_legacy_device(int devind, struct virtio_device *dev)
+{
+	u32_t base, size;
+	int iof, r;
+
+	if ((r = pci_get_bar(devind, PCI_BAR, &base, &size, &iof)) != OK) {
+		printf("%s: Could not get BAR (%d)\n", dev->name, r);
+		return r;
+	}
+
+	if (!iof) {
+		printf("%s: PCI not IO space?\n", dev->name);
+		return EINVAL;
+	}
+
+	if (base & 0xFFFF0000) {
+		printf("%s: IO port weird (%08x)\n", dev->name, base);
+		return EINVAL;
+	}
+
+	/* store the I/O port */
+	dev->port = base;
+
+	return OK;
+}
+
+/*
+ * Map the BAR that a modern capability points to, and return the virtual
+ * address of the structure at the given offset in it.
+ */
+static volatile u8_t *
+map_cap(int devind, struct virtio_device *dev, int bar, u32_t offset,
+	u32_t length)
+{
+	u32_t base, size;
+	int iof, r;
+
+	if (bar < 0 || bar >= PCI_NUM_BARS)
+		return NULL;
+
+	if (dev->bar_vaddr[bar] == NULL) {
+		r = pci_get_bar(devind, PCI_BAR + 4 * bar, &base, &size, &iof);
+		if (r != OK || iof) {
+			printf("%s: BAR %d is not usable memory (%d)\n",
+				dev->name, bar, r);
+			return NULL;
+		}
+
+		dev->bar_vaddr[bar] = vm_map_phys(SELF, (void *)base, size);
+		if (dev->bar_vaddr[bar] == MAP_FAILED) {
+			printf("%s: Could not map BAR %d\n", dev->name, bar);
+			dev->bar_vaddr[bar] = NULL;
+			return NULL;
+		}
+		dev->bar_size[bar] = size;
+	}
+
+	if (offset + length > dev->bar_size[bar] || offset + length < offset)
+		return NULL;
+
+	return (volatile u8_t *)dev->bar_vaddr[bar] + offset;
+}
+
+static int
+init_modern_device(int devind, struct virtio_device *dev)
+{
+	u8_t pos, type, bar;
+	u32_t offset, length;
+	volatile u8_t *ptr;
+	int loops;
+
+	/* Make sure that memory space and bus mastering are enabled. */
+	pci_attr_w16(devind, PCI_CR, pci_attr_r16(devind, PCI_CR) |
+		PCI_CR_MEM_EN | PCI_CR_MAST_EN);
+
+	if (!(pci_attr_r16(devind, PCI_SR) & PSR_CAPPTR)) {
+		printf("%s: device has no capability list\n", dev->name);
+		return EINVAL;
+	}
+
+	/* Walk the capability list; at most 48 entries fit in config space. */
+	pos = pci_attr_r8(devind, PCI_CAPPTR) & ~3;
+	for (loops = 0; pos != 0 && loops < 48; loops++) {
+		if (pci_attr_r8(devind, pos) != PCI_CAP_ID_VNDR)
+			goto next;
+
+		type = pci_attr_r8(devind, pos + VIRTIO_PCI_CAP_CFG_TYPE);
+		bar = pci_attr_r8(devind, pos + VIRTIO_PCI_CAP_BAR);
+		offset = pci_attr_r32(devind, pos + VIRTIO_PCI_CAP_OFFSET);
+		length = pci_attr_r32(devind, pos + VIRTIO_PCI_CAP_LENGTH);
+
+		/* Use the first capability of each type (see the spec). */
+		switch (type) {
+		case VIRTIO_PCI_CAP_COMMON_CFG:
+		case VIRTIO_PCI_CAP_NOTIFY_CFG:
+		case VIRTIO_PCI_CAP_ISR_CFG:
+		case VIRTIO_PCI_CAP_DEVICE_CFG:
+			break;
+		default:
+			goto next;
+		}
+
+		if ((type == VIRTIO_PCI_CAP_COMMON_CFG && dev->common) ||
+		    (type == VIRTIO_PCI_CAP_NOTIFY_CFG && dev->notify_base) ||
+		    (type == VIRTIO_PCI_CAP_ISR_CFG && dev->isr) ||
+		    (type == VIRTIO_PCI_CAP_DEVICE_CFG && dev->devcfg))
+			goto next;
+
+		if ((ptr = map_cap(devind, dev, bar, offset, length)) == NULL)
+			goto next;
+
+		switch (type) {
+		case VIRTIO_PCI_CAP_COMMON_CFG:
+			dev->common = ptr;
+			break;
+		case VIRTIO_PCI_CAP_NOTIFY_CFG:
+			dev->notify_base = ptr;
+			dev->notify_mult = pci_attr_r32(devind,
+				pos + VIRTIO_PCI_CAP_NOTIFY_MULT);
+			break;
+		case VIRTIO_PCI_CAP_ISR_CFG:
+			dev->isr = ptr;
+			break;
+		case VIRTIO_PCI_CAP_DEVICE_CFG:
+			dev->devcfg = ptr;
+			break;
+		}
+next:
+		pos = pci_attr_r8(devind, pos + 1) & ~3;
+	}
+
+	if (!dev->common || !dev->notify_base || !dev->isr) {
+		printf("%s: modern device lacks required capabilities\n",
+			dev->name);
+		unmap_bars(dev);
+		return EINVAL;
+	}
+
+	return OK;
+}
+
+static void
+unmap_bars(struct virtio_device *dev)
+{
+	int i;
+
+	for (i = 0; i < PCI_NUM_BARS; i++) {
+		if (dev->bar_vaddr[i] != NULL)
+			vm_unmap_phys(SELF, dev->bar_vaddr[i],
+				dev->bar_size[i]);
+		dev->bar_vaddr[i] = NULL;
+	}
+	dev->common = dev->notify_base = dev->isr = dev->devcfg = NULL;
+}
+
+static int
 exchange_features(struct virtio_device *dev)
 {
-	u32_t guest_features = 0, host_features = 0;
+	u64_t guest_features = 0, host_features;
 	struct virtio_feature *f;
 
-	host_features = virtio_read32(dev, VIRTIO_HOST_F_OFF);
+	host_features = tr_host_features(dev);
 
 	for (int i = 0; i < dev->num_features; i++) {
 		f = &dev->features[i];
 
 		/* prepare the features the driver supports */
-		guest_features |= (f->guest_support << f->bit);
+		guest_features |= ((u64_t)f->guest_support << f->bit);
 
 		/* just load the host feature int the struct */
-		f->host_support =  ((host_features >> f->bit) & 1);
+		f->host_support = ((host_features >> f->bit) & 1);
 	}
 
+	if (dev->modern) {
+		if (!((host_features >> VIRTIO_F_VERSION_1) & 1)) {
+			printf("%s: modern device without VERSION_1\n",
+				dev->name);
+			return EINVAL;
+		}
+		guest_features |= (u64_t)1 << VIRTIO_F_VERSION_1;
+	}
+
+	/* Only offer what the host supports. */
+	guest_features &= host_features;
+
 	/* let the device know about our features */
-	virtio_write32(dev, VIRTIO_GUEST_F_OFF, guest_features);
+	tr_set_guest_features(dev, guest_features);
+
+	if (dev->modern) {
+		tr_set_status(dev, tr_get_status(dev) |
+			VIRTIO_STATUS_FEATURES_OK);
+		if (!(tr_get_status(dev) & VIRTIO_STATUS_FEATURES_OK)) {
+			printf("%s: device did not accept features\n",
+				dev->name);
+			return EINVAL;
+		}
+	}
 
 	return OK;
 }
@@ -281,12 +555,10 @@ init_phys_queues(struct virtio_device *dev)
 
 	for (i = 0; i < dev->num_queues; i++) {
 		q = &dev->queues[i];
-		/* select the queue */
-		virtio_write16(dev, VIRTIO_QSEL_OFF, i);
-		q->num = virtio_read16(dev, VIRTIO_QSIZE_OFF);
+		q->num = tr_queue_size(dev, i);
 
-		if (q->num & (q->num - 1)) {
-			printf("%s: Queue %d num=%d not ^2", dev->name, i,
+		if (q->num == 0 || (q->num & (q->num - 1))) {
+			printf("%s: Queue %d num=%d not ^2\n", dev->name, i,
 							     q->num);
 			r = EINVAL;
 			goto free_phys_queues;
@@ -297,8 +569,11 @@ init_phys_queues(struct virtio_device *dev)
 
 		init_phys_queue(q);
 
-		/* Let the host know about the guest physical page */
-		virtio_write32(dev, VIRTIO_QADDR_OFF, q->page);
+		/* Let the host know where the queue is */
+		if ((r = tr_queue_activate(dev, i, q)) != OK) {
+			free_phys_queue(q);
+			goto free_phys_queues;
+		}
 	}
 
 	return OK;
@@ -306,7 +581,7 @@ init_phys_queues(struct virtio_device *dev)
 /* Error path */
 free_phys_queues:
 	for (j = 0; j < i; j++)
-		free_phys_queue(&dev->queues[i]);
+		free_phys_queue(&dev->queues[j]);
 
 	return r;
 }
@@ -345,7 +620,7 @@ virtio_device_ready(struct virtio_device *dev)
 	virtio_irq_register(dev);
 
 	/* Driver is ready to go! */
-	virtio_write8(dev, VIRTIO_DEV_STATUS_OFF, VIRTIO_STATUS_DRV_OK);
+	tr_set_status(dev, tr_get_status(dev) | VIRTIO_STATUS_DRV_OK);
 }
 
 void
@@ -372,8 +647,8 @@ free_phys_queue(struct virtio_queue *q)
 	free_contig(q->vaddr, q->ring_size);
 	q->vaddr = NULL;
 	q->paddr = 0;
+	free_contig(q->data, sizeof(q->data[0]) * q->num);
 	q->num = 0;
-	free_contig(q->data, sizeof(q->data[0]));
 	q->data = NULL;
 }
 
@@ -424,6 +699,7 @@ virtio_free_device(struct virtio_device *dev)
 	free(dev->indirect);
 	dev->indirect = NULL;
 
+	unmap_bars(dev);
 	free(dev);
 }
 
@@ -434,10 +710,11 @@ init_indirect_desc_table(struct indirect_desc_table *desc)
 	desc->len = (MAPVEC_NR + MAPVEC_NR / 2) * sizeof(struct vring_desc);
 
 	desc->descs = alloc_contig(desc->len, AC_ALIGN4K, &desc->paddr);
-	memset(desc->descs, 0, desc->len);
 
 	if (desc->descs == NULL)
 		return ENOMEM;
+
+	memset(desc->descs, 0, desc->len);
 
 	return OK;
 }
@@ -611,7 +888,7 @@ virtio_to_queue(struct virtio_device *dev, int qidx, struct vumap_phys *bufs,
 	struct virtio_queue *q = &dev->queues[qidx];
 	struct vring *vring = &q->vring;
 
-	assert(0 <= qidx && qidx <= dev->num_queues);
+	assert(0 <= qidx && qidx < dev->num_queues);
 
 	if (!data)
 		panic("%s: NULL data received queue %d", dev->name, qidx);
@@ -735,14 +1012,14 @@ virtio_from_queue(struct virtio_device *dev, int qidx, void **data,
 int
 virtio_had_irq(struct virtio_device *dev)
 {
-	return virtio_read8(dev, VIRTIO_ISR_STATUS_OFF) & 1;
+	return tr_read_isr(dev) & 1;
 }
 
 void
 virtio_reset_device(struct virtio_device *dev)
 {
 	virtio_irq_unregister(dev);
-	virtio_write8(dev, VIRTIO_DEV_STATUS_OFF, 0);
+	tr_reset(dev);
 }
 
 
@@ -775,15 +1052,29 @@ kick_queue(struct virtio_device *dev, int qidx)
 	assert(0 <= qidx && qidx < dev->num_queues);
 
 	if (wants_kick(&dev->queues[qidx]))
-		virtio_write16(dev, VIRTIO_QNOTFIY_OFF, qidx);
+		tr_notify(dev, qidx);
 
 	return;
 }
 
 static int
-is_matching_device(u16_t expected_sdid, u16_t vid, u16_t sdid)
+is_matching_device(u16_t type, u16_t vid, u16_t did, u16_t sdid)
 {
-	return vid == VIRTIO_VENDOR_ID && sdid == expected_sdid;
+	if (vid != VIRTIO_VENDOR_ID)
+		return 0;
+
+	/* Legacy and transitional devices: the subsystem ID is the type. */
+	if (did >= VIRTIO_LEGACY_DID_FIRST && did <= VIRTIO_LEGACY_DID_LAST)
+		return sdid == type;
+
+	/* Modern devices: the device ID is 0x1040 plus the type. */
+	return did == VIRTIO_MODERN_DID_BASE + type;
+}
+
+int
+virtio_is_modern(struct virtio_device *dev)
+{
+	return dev->modern;
 }
 
 static void
@@ -792,14 +1083,20 @@ virtio_irq_register(struct virtio_device *dev)
 	int r;
 	if ((r = sys_irqsetpolicy(dev->irq, 0, &dev->irq_hook)) != OK)
 		panic("%s: Unable to register IRQ %d", dev->name, r);
+	dev->irq_registered = 1;
 }
 
 static void
 virtio_irq_unregister(struct virtio_device *dev)
 {
 	int r;
+
+	/* A device that never became ready has no IRQ policy. */
+	if (!dev->irq_registered)
+		return;
 	if ((r = sys_irqrmpolicy(&dev->irq_hook)) != OK)
 		panic("%s: Unable to unregister IRQ %d", dev->name, r);
+	dev->irq_registered = 0;
 }
 
 static int
@@ -828,10 +1125,10 @@ virtio_guest_supports(struct virtio_device *dev, int bit)
 }
 
 
-/* Just some wrappers around sys_read */
-#define VIRTIO_READ_XX(xx, suff)					\
-u##xx##_t								\
-virtio_read##xx(struct virtio_device *dev, i32_t off)			\
+/* Legacy transport: I/O port accessors. */
+#define LEGACY_READ_XX(xx, suff)					\
+static u##xx##_t							\
+legacy_read##xx(struct virtio_device *dev, i32_t off)			\
 {									\
 	int r;								\
 	u32_t ret;							\
@@ -844,14 +1141,13 @@ virtio_read##xx(struct virtio_device *dev, i32_t off)			\
 	return ret;							\
 }
 
-VIRTIO_READ_XX(32, l)
-VIRTIO_READ_XX(16, w)
-VIRTIO_READ_XX(8, b)
+LEGACY_READ_XX(32, l)
+LEGACY_READ_XX(16, w)
+LEGACY_READ_XX(8, b)
 
-/* Just some wrappers around sys_write */
-#define VIRTIO_WRITE_XX(xx, suff)					\
-void									\
-virtio_write##xx(struct virtio_device *dev, i32_t off, u##xx##_t val)	\
+#define LEGACY_WRITE_XX(xx, suff)					\
+static void								\
+legacy_write##xx(struct virtio_device *dev, i32_t off, u##xx##_t val)	\
 {									\
 	int r;								\
 	if ((r = sys_out##suff(dev->port + off, val)) != OK)		\
@@ -861,53 +1157,181 @@ virtio_write##xx(struct virtio_device *dev, i32_t off, u##xx##_t val)	\
 						     r);		\
 }
 
-VIRTIO_WRITE_XX(32, l)
-VIRTIO_WRITE_XX(16, w)
-VIRTIO_WRITE_XX(8, b)
+LEGACY_WRITE_XX(32, l)
+LEGACY_WRITE_XX(16, w)
+LEGACY_WRITE_XX(8, b)
 
-/* Just some wrappers around sys_read */
-#define VIRTIO_SREAD_XX(xx, suff)					\
+/* Modern transport: memory mapped accessors. */
+#define MMIO(type, base, off)	(*(volatile type *)((base) + (off)))
+
+static u8_t
+tr_get_status(struct virtio_device *dev)
+{
+	if (dev->modern)
+		return MMIO(u8_t, dev->common, COMMON_STATUS);
+	return legacy_read8(dev, LEGACY_DEV_STATUS_OFF);
+}
+
+static void
+tr_set_status(struct virtio_device *dev, u8_t status)
+{
+	if (dev->modern)
+		MMIO(u8_t, dev->common, COMMON_STATUS) = status;
+	else
+		legacy_write8(dev, LEGACY_DEV_STATUS_OFF, status);
+}
+
+static void
+tr_reset(struct virtio_device *dev)
+{
+	tr_set_status(dev, 0);
+
+	/* A modern device can take some time to reset (spec 4.1.4.3.2). */
+	for (int i = 0; dev->modern && tr_get_status(dev) != 0; i++) {
+		if (i == 1000)
+			panic("%s: device does not reset", dev->name);
+		micro_delay(1000);
+	}
+}
+
+static u64_t
+tr_host_features(struct virtio_device *dev)
+{
+	u32_t lo, hi;
+
+	if (!dev->modern)
+		return legacy_read32(dev, LEGACY_HOST_F_OFF);
+
+	MMIO(u32_t, dev->common, COMMON_DFSELECT) = 0;
+	lo = MMIO(u32_t, dev->common, COMMON_DF);
+	MMIO(u32_t, dev->common, COMMON_DFSELECT) = 1;
+	hi = MMIO(u32_t, dev->common, COMMON_DF);
+	return ((u64_t)hi << 32) | lo;
+}
+
+static void
+tr_set_guest_features(struct virtio_device *dev, u64_t features)
+{
+	if (!dev->modern) {
+		legacy_write32(dev, LEGACY_GUEST_F_OFF, (u32_t)features);
+		return;
+	}
+
+	MMIO(u32_t, dev->common, COMMON_GFSELECT) = 0;
+	MMIO(u32_t, dev->common, COMMON_GF) = (u32_t)features;
+	MMIO(u32_t, dev->common, COMMON_GFSELECT) = 1;
+	MMIO(u32_t, dev->common, COMMON_GF) = (u32_t)(features >> 32);
+}
+
+static u16_t
+tr_queue_size(struct virtio_device *dev, int qidx)
+{
+	if (!dev->modern) {
+		legacy_write16(dev, LEGACY_QSEL_OFF, qidx);
+		return legacy_read16(dev, LEGACY_QSIZE_OFF);
+	}
+
+	if (qidx >= MMIO(u16_t, dev->common, COMMON_NUMQ))
+		return 0;
+	MMIO(u16_t, dev->common, COMMON_Q_SELECT) = qidx;
+	return MMIO(u16_t, dev->common, COMMON_Q_SIZE);
+}
+
+static void
+mmio_write64(volatile u8_t *base, int lo_off, int hi_off, u64_t val)
+{
+	MMIO(u32_t, base, lo_off) = (u32_t)val;
+	MMIO(u32_t, base, hi_off) = (u32_t)(val >> 32);
+}
+
+static int
+tr_queue_activate(struct virtio_device *dev, int qidx, struct virtio_queue *q)
+{
+	u16_t noff;
+	u32_t pos;
+
+	if (!dev->modern) {
+		legacy_write16(dev, LEGACY_QSEL_OFF, qidx);
+		legacy_write32(dev, LEGACY_QADDR_OFF, q->page);
+		return OK;
+	}
+
+	MMIO(u16_t, dev->common, COMMON_Q_SELECT) = qidx;
+	MMIO(u16_t, dev->common, COMMON_Q_SIZE) = q->num;
+	MMIO(u16_t, dev->common, COMMON_Q_MSIX) = VIRTIO_MSI_NO_VECTOR;
+
+	/* The ring uses the legacy layout: all parts are in one block. */
+	mmio_write64(dev->common, COMMON_Q_DESCLO, COMMON_Q_DESCHI,
+		q->paddr);
+	mmio_write64(dev->common, COMMON_Q_AVAILLO, COMMON_Q_AVAILHI,
+		q->paddr + ((u8_t *)q->vring.avail - (u8_t *)q->vaddr));
+	mmio_write64(dev->common, COMMON_Q_USEDLO, COMMON_Q_USEDHI,
+		q->paddr + ((u8_t *)q->vring.used - (u8_t *)q->vaddr));
+
+	noff = MMIO(u16_t, dev->common, COMMON_Q_NOFF);
+	pos = (u32_t)noff * dev->notify_mult;
+	q->notify = (volatile u16_t *)(dev->notify_base + pos);
+
+	MMIO(u16_t, dev->common, COMMON_Q_ENABLE) = 1;
+	return OK;
+}
+
+static void
+tr_notify(struct virtio_device *dev, int qidx)
+{
+	if (dev->modern)
+		*dev->queues[qidx].notify = qidx;
+	else
+		legacy_write16(dev, LEGACY_QNOTIFY_OFF, qidx);
+}
+
+static u8_t
+tr_read_isr(struct virtio_device *dev)
+{
+	if (dev->modern)
+		return *dev->isr;
+	return legacy_read8(dev, LEGACY_ISR_STATUS_OFF);
+}
+
+/* Device specific configuration space. */
+static i32_t
+devcfg_offset(struct virtio_device *dev, i32_t off)
+{
+	off += LEGACY_DEV_SPECIFIC_OFF;
+	if (dev->msi)
+		off += LEGACY_MSI_ADD_OFF;
+	return off;
+}
+
+#define VIRTIO_SREAD_XX(xx)						\
 u##xx##_t								\
 virtio_sread##xx(struct virtio_device *dev, i32_t off)			\
 {									\
-	int r;								\
-	u32_t ret;							\
-	off += VIRTIO_DEV_SPECIFIC_OFF; 				\
-									\
-	if (dev->msi)							\
-		off += VIRTIO_MSI_ADD_OFF;				\
-									\
-	if ((r = sys_in##suff(dev->port + off, &ret)) != OK)		\
-		panic("%s: Read failed %d %d r=%d", dev->name,		\
-						    dev->port,		\
-						    off,		\
-						    r);			\
-									\
-	return ret;							\
+	if (dev->modern) {						\
+		if (dev->devcfg == NULL)				\
+			panic("%s: device has no config", dev->name);	\
+		return MMIO(u##xx##_t, dev->devcfg, off);		\
+	}								\
+	return legacy_read##xx(dev, devcfg_offset(dev, off));		\
 }
 
-VIRTIO_SREAD_XX(32, l)
-VIRTIO_SREAD_XX(16, w)
-VIRTIO_SREAD_XX(8, b)
+VIRTIO_SREAD_XX(32)
+VIRTIO_SREAD_XX(16)
+VIRTIO_SREAD_XX(8)
 
-/* Just some wrappers around sys_write */
-#define VIRTIO_SWRITE_XX(xx, suff)					\
+#define VIRTIO_SWRITE_XX(xx)						\
 void									\
 virtio_swrite##xx(struct virtio_device *dev, i32_t off, u##xx##_t val)	\
 {									\
-	int r;								\
-	off += VIRTIO_DEV_SPECIFIC_OFF; 				\
-									\
-	if (dev->msi)							\
-		off += VIRTIO_MSI_ADD_OFF;				\
-									\
-	if ((r = sys_out##suff(dev->port + off, val)) != OK)		\
-		panic("%s: Write failed %d %d r=%d", dev->name,		\
-						     dev->port,		\
-						     off,		\
-						     r);		\
+	if (dev->modern) {						\
+		if (dev->devcfg == NULL)				\
+			panic("%s: device has no config", dev->name);	\
+		MMIO(u##xx##_t, dev->devcfg, off) = val;		\
+		return;							\
+	}								\
+	legacy_write##xx(dev, devcfg_offset(dev, off), val);		\
 }
 
-VIRTIO_SWRITE_XX(32, l)
-VIRTIO_SWRITE_XX(16, w)
-VIRTIO_SWRITE_XX(8, b)
+VIRTIO_SWRITE_XX(32)
+VIRTIO_SWRITE_XX(16)
+VIRTIO_SWRITE_XX(8)

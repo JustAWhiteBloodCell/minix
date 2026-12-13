@@ -15,23 +15,19 @@
 
 #define VIRTIO_VENDOR_ID			0x1AF4
 
-#define VIRTIO_HOST_F_OFF			0x0000
-#define VIRTIO_GUEST_F_OFF			0x0004
-#define VIRTIO_QADDR_OFF			0x0008
-
-#define VIRTIO_QSIZE_OFF			0x000C
-#define VIRTIO_QSEL_OFF				0x000E
-#define VIRTIO_QNOTFIY_OFF			0x0010
-
-#define VIRTIO_DEV_STATUS_OFF			0x0012
-#define VIRTIO_ISR_STATUS_OFF			0x0013
-#define VIRTIO_DEV_SPECIFIC_OFF			0x0014
-/* if msi is enabled, device specific headers shift by 4 */
-#define VIRTIO_MSI_ADD_OFF			0x0004
 #define VIRTIO_STATUS_ACK			0x01
 #define VIRTIO_STATUS_DRV			0x02
 #define VIRTIO_STATUS_DRV_OK			0x04
+#define VIRTIO_STATUS_FEATURES_OK		0x08
 #define VIRTIO_STATUS_FAIL			0x80
+
+/* Device types (virtio 1.0 spec, section 5). */
+#define VIRTIO_TYPE_NET				1
+#define VIRTIO_TYPE_BLOCK			2
+#define VIRTIO_TYPE_FS				26
+
+/* Transport feature bits. The library negotiates VERSION_1 itself. */
+#define VIRTIO_F_VERSION_1			32
 
 
 /* Feature description */
@@ -56,6 +52,9 @@ struct virtio_device *virtio_setup_device(u16_t subdevid,
 		struct virtio_feature *features,
 		int feature_count,
 		int threads, int skip);
+
+/* Return true if the device uses the virtio 1.0 interface. */
+int virtio_is_modern(struct virtio_device *dev);
 
 /* Attempt to allocate queue_cnt memory for queues */
 int virtio_alloc_queues(struct virtio_device *dev, int num_queues);
@@ -115,20 +114,9 @@ void virtio_irq_disable(struct virtio_device *dev);
 int virtio_had_irq(struct virtio_device *dev);
 
 
-u32_t virtio_read32(struct virtio_device *dev, i32_t offset);
-u16_t virtio_read16(struct virtio_device *dev, i32_t offset);
-u8_t virtio_read8(struct virtio_device *dev, i32_t offset);
-void virtio_write32(struct virtio_device *dev, i32_t offset, u32_t val);
-void virtio_write16(struct virtio_device *dev, i32_t offset, u16_t val);
-void virtio_write8(struct virtio_device *dev, i32_t offset, u8_t val);
-
-
 /*
- * Device specific reads take MSI offset into account and all reads
- * are at offset 20.
- *
- * Something like:
- * read(off) --> readX(20 + (msi ? 4 : 0) + off)
+ * Access the device specific configuration space. The offset is relative
+ * to the start of that space, for both the legacy and the modern interface.
  */
 u32_t virtio_sread32(struct virtio_device *dev, i32_t offset);
 u16_t virtio_sread16(struct virtio_device *dev, i32_t offset);

@@ -6,7 +6,7 @@
 #define EXTERN
 #endif
 
-EXTERN char *sffs_name;				/* file server name */
+EXTERN const char *sffs_name;				/* file server name */
 EXTERN const struct sffs_table *sffs_table;	/* call table */
 EXTERN struct sffs_params *sffs_params;		/* parameters */
 

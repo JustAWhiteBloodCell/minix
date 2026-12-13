@@ -112,7 +112,7 @@ virtio_net_probe(unsigned int skip)
 {
 	/* virtio-net has at least 2 queues */
 	int queues = 2;
-	net_dev= virtio_setup_device(0x00001, netdriver_name(), netf,
+	net_dev= virtio_setup_device(VIRTIO_TYPE_NET, netdriver_name(), netf,
 				     sizeof(netf) / sizeof(netf[0]),
 				     1 /* threads */, skip);
 	if (net_dev == NULL)

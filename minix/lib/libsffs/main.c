@@ -14,7 +14,7 @@
 /*===========================================================================*
  *				sffs_init				     *
  *===========================================================================*/
-int sffs_init(char *name, const struct sffs_table *table,
+int sffs_init(const char *name, const struct sffs_table *table,
   struct sffs_params *params)
 {
 /* Initialize this file server. Called at startup time.

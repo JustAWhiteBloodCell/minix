@@ -61,7 +61,7 @@ struct sffs_params {
   int p_case_insens;		/* case insensitivity flag */
 };
 
-int sffs_init(char *name, const struct sffs_table *table,
+int sffs_init(const char *name, const struct sffs_table *table,
   struct sffs_params *params);
 void sffs_signal(int signo);
 void sffs_loop(void);

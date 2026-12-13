@@ -656,7 +656,7 @@ virtio_blk_probe(int skip)
 	int r;
 
 	/* sub device id for virtio-blk is 0x0002 */
-	blk_dev = virtio_setup_device(0x0002, name, blkf,
+	blk_dev = virtio_setup_device(VIRTIO_TYPE_BLOCK, name, blkf,
 				      sizeof(blkf) / sizeof(blkf[0]),
 				      VIRTIO_BLK_NUM_THREADS, skip);
 	if (!blk_dev)
