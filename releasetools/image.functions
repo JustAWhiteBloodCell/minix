@@ -61,9 +61,10 @@ build_workdir()
 			(cd ${ROOT_DIR}; ${CROSS_TOOLS}/nbpax -rnz -f ${SETS_DIR}/${set}.tgz .)
 		done
 
-		# add rc (if any)
+		# add rc (if any); without a spec entry the file is not in the image
 		if [ -f ${RC} ]; then
 			cp ${RC} ${ROOT_DIR}/usr/etc/rc.local
+			add_file_spec "usr/etc/rc.local" extra.rc
 		fi
 
 		# Build login/password files
