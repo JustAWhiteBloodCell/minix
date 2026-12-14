@@ -29,7 +29,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import build
+from . import build, capture
 from .agent import Agent, Result
 from .channel import Qmp
 from .config import MAX_NODES, Config, HarnessError
@@ -355,7 +355,14 @@ class Node:
                             share=share)
         if not wait:
             return None
-        seconds = self.machine.wait_ready()
+        try:
+            seconds = self.machine.wait_ready()
+        except HarnessError as err:
+            if not self.machine.running():
+                raise
+            # The guest does not answer: keep its state for 'mxh inspect'.
+            raise HarnessError(f"{err}; {capture.capture_on_failure(self, f'boot: {err}')}") \
+                from None
         if share is not None:
             self.run_checked(f"mkdir -p {SHARE_MOUNTPOINT} && "
                              f"mount -t virtiofs -o tag={SHARE_TAG} none {SHARE_MOUNTPOINT}",

@@ -80,6 +80,9 @@ Run `mxh COMMAND --help` for all options of a command.
 | `pull NODE SRC... DEST` | Copy guest files to a host directory. |
 | `ssh NODE` | Connect with SSH. The guest must run `sshd`. |
 | `test [NODE] --suite S` | Run a test suite: `smoke`, `threads`, `regress`, `posix` or `kyua`. |
+| `capture [NODE]` | Stop a node and save its memory, registers, machine state and disks. See section 9. |
+| `inspect [CAPTURE] [PROCESS]` | Show the processes of a capture, or examine a process with GDB. |
+| `revive [CAPTURE]` | Start a stopped machine from a capture, with a GDB server. |
 | `bench` | Run the benchmarks. |
 | `bench list`, `bench compare A B` | Show and compare benchmark results. |
 | `fs ls/cat/get TARGET PATH` | Read the MINIX file system of a node disk or an image. |
@@ -143,7 +146,7 @@ For an X server without a screen, use `Xvfb :1 &` and `DISPLAY=:1`.
 ## 5. Nodes
 
 A node is one QEMU process. The harness starts QEMU directly, without
-libvirt (see section 11). Each node has these parts:
+libvirt (see section 12). Each node has these parts:
 
 | Part | Guest device | Function |
 |---|---|---|
@@ -281,7 +284,71 @@ The host unit tests of the harness are in `harness/tests`. To run them:
 cd harness && python3 -m unittest discover -s tests -t .
 ```
 
-## 9. Benchmarks
+## 9. Captures of stuck nodes
+
+When a node does not answer, keep its state before you stop it. Then you
+can examine the memory of each process, with the symbols and the debug
+information of the build of the node.
+
+### Make a capture
+
+```
+mxh capture node1 --reason "boot stops at Building databases"
+```
+
+The guest stops. The capture is a directory in `.mxh/captures`. It holds
+all guest memory (`memory.elf`), the registers of each CPU, the machine
+state (`vmstate`), copies of the disks, the console log and the screen.
+Use `--resume` to let the guest continue after the capture. Use
+`mxh capture --list` to show the captures.
+
+The harness makes a capture automatically in these cases:
+
+* `mxh up` waits for the agent, but the agent does not answer.
+* `mxh test` does not get an answer from the guest in time.
+
+The error message gives the capture directory.
+
+### Examine a capture
+
+```
+mxh inspect                      # process report of the latest capture
+mxh inspect CAPTURE vfs          # GDB on the memory of VFS
+mxh inspect CAPTURE pm --ex 'p mproc[5]' --ex bt
+mxh inspect CAPTURE kernel       # GDB on the kernel
+```
+
+The process report shows each process of the kernel process table: its
+endpoint, name, program counter, and what it waits for ("send to vfs",
+"receive from ANY"). If processes wait for each other in a cycle, the
+report shows the cycle as a deadlock.
+
+GDB gets the program file of the process from the build snapshot of the
+node: the kernel, the boot modules and the programs in `/service`. These
+files have debug information (see `share/mk/minix.service.mk`), so GDB knows
+the types of all variables. The core file has the saved registers of the
+process, so `bt` shows where the process waits. For other programs, GDB
+has the memory and the registers, but no symbols.
+
+How it works: each MINIX process has its own page table. The harness walks
+the page table of the process (32-bit paging, 4 KiB and 4 MiB pages) in
+the physical memory dump. It writes an ELF core file of the virtual address
+space to `CAPTURE/inspect/`.
+
+### Start the machine again
+
+```
+mxh revive CAPTURE
+```
+
+QEMU loads the machine state of the capture and stays stopped. Connect GDB
+to its GDB server (the command shows the port) and continue the machine
+from the point of the capture. The machine uses copies of the disks and is
+not connected to the network of the nodes. A capture of a node with a
+shared directory (virtiofs) has no machine state, because QEMU cannot save
+the state of a virtiofs device.
+
+## 10. Benchmarks
 
 `mxh bench` runs a set of workloads on a node: process creation, file
 creation, file system read and write, raw disk read and compilation. Each
@@ -302,7 +369,7 @@ BASE and NEW are file names, or unique parts of file names.
 Use the same host and the same node settings for results that you compare.
 Stop other heavy work on the host before you run benchmarks.
 
-## 10. MINIX file systems on the host
+## 11. MINIX file systems on the host
 
 The MINIX file system is MFS V3. The Linux kernel has a driver for it
 (`minix.ko`), but a kernel mount needs root access. The harness has its own
@@ -324,7 +391,7 @@ agent.
 **CAUTION:** If the node runs, its disk can change during the read. The
 result can then be incorrect. Stop the node for a correct view.
 
-## 11. Design decisions
+## 12. Design decisions
 
 **QEMU without libvirt.** The harness starts `qemu-system-i386` directly
 and controls it through QMP and UNIX sockets. The reasons are:
@@ -355,7 +422,7 @@ disabled, and the CPU would stop. The interrupt return (macro
 `IDLE_INT_RETURN_FIXUP` in `minix/kernel/arch/i386/sconst.h`) moves the
 saved address past the `hlt`.
 
-## 12. Limits
+## 13. Limits
 
 - The MFS reader and the FUSE mount are read-only.
 - The virtiofs server shows no symbolic links and no special files.
@@ -364,7 +431,7 @@ saved address past the `hlt`.
 - The agent cannot stop a command before its timeout, except when you stop
   the node.
 
-## 13. Source files
+## 14. Source files
 
 | File | Contents |
 |---|---|
@@ -376,6 +443,8 @@ saved address past the `hlt`.
 | `mxh/agent.py` | Agent protocol. |
 | `mxh/channel.py` | Serial port and QMP connections. |
 | `mxh/suites.py` | Test suites and benchmarks. |
+| `mxh/capture.py` | Captures of nodes, and `revive`. |
+| `mxh/inspect.py` | Memory dump reader, page walk, core files for GDB, process report. |
 | `mxh/mfs.py` | Readers for MFS V3, MBR, raw and qcow2. |
 | `mxh/fuse.py` | FUSE server (kernel protocol, through `fusermount3`). |
 | `guest/rc.local` | Agent start script for the guest. |

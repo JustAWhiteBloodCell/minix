@@ -4,17 +4,19 @@ import argparse
 import os
 import select
 import shutil
+import signal
 import stat
 import sys
+import tempfile
 import termios
 import time
 import tty
 from pathlib import Path
 
-from . import build, config, fuse, mfs, suites
+from . import build, capture, config, fuse, inspect, mfs, suites
 from .channel import SerialChannel
 from .config import MAX_NODES, Config, HarnessError
-from .node import FB_DISPLAY_ID, Node
+from .node import FB_DISPLAY_ID, Node, run_root
 
 ESCAPE = b"\x1d"  # Ctrl-]
 
@@ -173,10 +175,64 @@ def cmd_ssh(cfg: Config, args) -> int:
 
 # --- Tests and benchmarks ---------------------------------------------------
 
+def cmd_capture(cfg: Config, args) -> int:
+    if args.list:
+        for item in capture.list_captures(cfg):
+            print(f"{item['name']:<28} build {item['build']:<36} {item['reason']}")
+        return 0
+    node = Node(cfg, args.node)
+    path = capture.capture(node, args.reason, resume=args.resume)
+    state = "continues" if args.resume else "is stopped (use 'mxh down -f' to stop the node)"
+    print(f"mxh: capture {path}; the guest {state}")
+    return 0
+
+
+def cmd_inspect(cfg: Config, args) -> int:
+    cap = inspect.Capture(cfg, capture.resolve(cfg, args.capture))
+    if args.process is None:
+        print(inspect.report(cap))
+        return 0
+    if args.process == "kernel":
+        program, core = cap.kernel_file(), cap.kernel_core()
+    else:
+        proc = cap.find(args.process)
+        program, core = cap.program_file(proc["name"]), cap.process_core(proc)
+        if program is None:
+            print(f"mxh: no program file with symbols for '{proc['name']}'", file=sys.stderr)
+    if args.ex:
+        print(inspect.run_gdb(program, core, commands=args.ex), end="")
+    else:
+        inspect.run_gdb(program, core, interactive=True)
+    return 0
+
+
+def cmd_revive(cfg: Config, args) -> int:
+    path = capture.resolve(cfg, args.capture)
+    # UNIX socket paths must be short: use the runtime directory of the nodes.
+    run_dir = Path(tempfile.mkdtemp(prefix="revive-", dir=run_root(cfg)))
+    proc, port = capture.revive(cfg, path, run_dir, gui=args.gui)
+    kernel = build.resolve(cfg, capture.manifest(path)["build"]) / "kernel"
+    print(f"mxh: the machine of {path.name} is loaded and stopped (QEMU PID {proc.pid}).\n"
+          f"     Connect: gdb {kernel} -ex 'target remote 127.0.0.1:{port}'\n"
+          f"     Files and QMP socket: {run_dir}\n"
+          f"     Press Ctrl-C here to stop the machine.", flush=True)
+    signal.signal(signal.SIGTERM, lambda *_: proc.terminate())
+    try:
+        return proc.wait()
+    except KeyboardInterrupt:
+        proc.terminate()
+        proc.wait()
+        return 0
+
+
 def cmd_test(cfg: Config, args) -> int:
     node = Node(cfg, args.node)
     node.require_running()
-    return 0 if suites.run_tests(cfg, node, args.suite, args.only) == 0 else 1
+    try:
+        return 0 if suites.run_tests(cfg, node, args.suite, args.only) == 0 else 1
+    except TimeoutError as err:
+        # The guest does not answer: keep its state for 'mxh inspect'.
+        raise HarnessError(f"{err}; {capture.capture_on_failure(node, f'test {args.suite}: {err}')}")
 
 
 def cmd_bench(cfg: Config, args) -> int:
@@ -371,6 +427,26 @@ def parser() -> argparse.ArgumentParser:
                    help="; ".join(f"{k}: {v}" for k, v in suites.SUITES.items()))
     p.add_argument("--only", help="posix suite: test numbers, for example '1 2 74'")
 
+    p = add("capture", cmd_capture,
+            "Stop a node and save its memory, registers, machine state and disks.")
+    p.add_argument("node", nargs="?", default="node1")
+    p.add_argument("--reason", default="manual capture", help="a note for the capture")
+    p.add_argument("--resume", action="store_true", help="let the guest continue after")
+    p.add_argument("--list", action="store_true", help="show the captures")
+
+    p = add("inspect", cmd_inspect,
+            "Show the processes of a capture, or examine a process with GDB.")
+    p.add_argument("capture", nargs="?", help="capture name or directory (default: latest)")
+    p.add_argument("process", nargs="?",
+                   help="process name or endpoint, or 'kernel': open GDB on it")
+    p.add_argument("--ex", action="append", metavar="COMMAND",
+                   help="run this GDB command and exit (repeat as needed)")
+
+    p = add("revive", cmd_revive,
+            "Start a stopped machine from a capture, with a GDB server.")
+    p.add_argument("capture", nargs="?", help="capture name or directory (default: latest)")
+    p.add_argument("--gui", action="store_true", help="show the VGA screen in a window")
+
     p = add("bench", cmd_bench, "Run benchmarks, or show and compare results.")
     p.add_argument("action", nargs="?", choices=["run", "list", "compare"], default="run")
     p.add_argument("results", nargs="*", help="compare: two result names")
@@ -402,7 +478,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.subcommand in ("exec", "ssh") and args.command[:1] == ["--"]:
         args.command = args.command[1:]
     try:
-        if not shutil.which("qemu-system-i386") and args.func not in (cmd_build, cmd_fs):
+        if not shutil.which("qemu-system-i386") and args.func not in (cmd_build, cmd_fs, cmd_inspect):
             raise HarnessError("qemu-system-i386 is missing: install QEMU")
         return args.func(config.load(), args)
     except (HarnessError, TimeoutError) as err:

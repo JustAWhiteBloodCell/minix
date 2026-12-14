@@ -135,6 +135,8 @@ def snapshot(cfg: Config, image: Path) -> Path:
     modules = sorted(p.name for p in moddir.glob("mod*"))
     for item in ["kernel", *modules]:
         shutil.copy2(moddir / item, dest / item)
+    # The services with symbols and debug information, for 'mxh inspect'.
+    shutil.copytree(cfg.obj / "destdir.i386" / "service", dest / "service", symlinks=True)
     manifest = {"name": name, "git_rev": rev, "dirty": dirty,
                 "created": datetime.datetime.now().isoformat(timespec="seconds"),
                 "modules": modules}

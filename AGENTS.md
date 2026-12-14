@@ -20,6 +20,10 @@ desktop. The north star is Debian/MINIX-CS, with Linux driver domains. See
    `harness/bin/mxh test` runs it. Put guest programs in `harness/guest`.
 5. If the issue was there before your change, write the test also. Record
    the issue and its test in the commit message.
+6. If a node stops or does not answer, do not stop it at once. Make a
+   capture (`harness/bin/mxh capture NODE`) and examine it with
+   `harness/bin/mxh inspect`. See "Captures of stuck nodes" in
+   `harness/README.md`.
 
 ## Code
 

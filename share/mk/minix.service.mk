@@ -7,6 +7,12 @@
 AFLAGS+= -D__ASSEMBLY__
 COPTS+= -fno-builtin
 
+# Keep debug information in the kernel, the servers and the drivers. The
+# boot loader and exec load only the program segments, so the debug
+# sections do not use memory at run time. "mxh inspect" uses them to read
+# the data structures in a memory dump.
+COPTS+= -g
+
 # For MKCOVERAGE builds, enable coverage options.
 .if ${MKCOVERAGE:Uno} == "yes"
 CPPFLAGS+= ${COVCPPFLAGS}
