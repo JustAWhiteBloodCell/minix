@@ -126,6 +126,7 @@ void minix_stack_fill(const char *path, int argc, char * const *argv,
 	 * address space.) */
 	char *fp;	/* byte aligned */
 	char **fpw;	/* word aligned */
+	char *strings;	/* start of the strings */
 
 	size_t const min_size = STACK_MIN_SZ;
 
@@ -138,9 +139,10 @@ void minix_stack_fill(const char *path, int argc, char * const *argv,
 
 	/* The strings themselves are stored after the aux vectors,
 	 * cf. top comment. */
-	fp = frame + (min_size - sizeof(struct ps_strings)) + 
+	strings = frame + (min_size - sizeof(struct ps_strings)) +
 		(envc + argc) * sizeof(char *);
-	
+	fp = strings;
+
 	/* Fill in argv and the environment, as well as copy the strings
 	 * themselves. */
 	for (p = argv; *p != NULL; p++) {
@@ -158,6 +160,12 @@ void minix_stack_fill(const char *path, int argc, char * const *argv,
 		fp += n;
 	}
 	*fpw++ = NULL;
+
+	/* Make an empty aux vector: all entries are AT_NULL. The exec code
+	 * of VFS fills in the entries. Other exec code, for example the exec
+	 * of RS, does not: then libc must not find stale data.
+	 */
+	memset(fpw, 0, strings - (char *)fpw);
 
 	/* Padding, because of the stack alignement. */
 	while ((size_t)fp % sizeof(void *)) *fp++= 0;
