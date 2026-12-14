@@ -2,6 +2,7 @@
 
 DRIVER=		xf86-video-neomagic
 DRIVER_NAME=	neomagic_drv
+DRIVER_SUBMODULES=	vgahw
 
 SRCS=		neo_2070.c neo_2090.c neo_2097.c neo_2200.c
 SRCS+=		neo_cursor.c neo_dga.c  neo_driver.c neo_i2c.c

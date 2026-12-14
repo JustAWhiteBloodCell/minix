@@ -11,7 +11,9 @@ SUBDIR=	xorg-server
 # We only make drivers if we make the actual Xorg server,
 # as opposed to Xvfb and Xnest.
 .if ${MKXORG_SERVER} != "no"
-SUBDIR+= drivers
+# Some drivers link with server modules (DRIVER_SUBMODULES): install the
+# server first.
+SUBDIR+= .WAIT drivers
 .endif
 
 .include <bsd.subdir.mk>

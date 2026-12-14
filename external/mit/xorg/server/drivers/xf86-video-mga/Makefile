@@ -4,6 +4,7 @@
 
 DRIVER=		xf86-video-mga
 DRIVER_NAME=	mga_drv
+DRIVER_SUBMODULES=	vgahw
 
 SRCS=		mga_bios.c mga_dac3026.c mga_dacG.c
 SRCS+=		mga_dga.c mga_dh.c mga_driver.c mga_g450pll.c

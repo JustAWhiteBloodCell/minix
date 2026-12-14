@@ -2,6 +2,7 @@
 
 DRIVER=		xf86-video-chips
 DRIVER_NAME=	chips_drv
+DRIVER_SUBMODULES=	vgahw
 
 SRCS=		ct_accel.c ct_bank.c ct_cursor.c ct_ddc.c ct_dga.c
 SRCS+=		ct_driver.c ct_regs.c ct_shadow.c ct_video.c

@@ -2,6 +2,7 @@
 
 DRIVER=		xf86-video-siliconmotion
 DRIVER_NAME=	siliconmotion_drv
+DRIVER_SUBMODULES=	vgahw
 
 SRCS=		smi_501.c smi_accel.c smi_xaa.c smi_exa.c smi_dac.c
 SRCS+=		smi_driver.c smi_i2c.c smi_video.c

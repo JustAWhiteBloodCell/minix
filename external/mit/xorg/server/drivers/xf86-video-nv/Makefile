@@ -2,6 +2,7 @@
 
 DRIVER=		xf86-video-nv
 DRIVER_NAME=	nv_drv
+DRIVER_SUBMODULES=	vgahw
 
 SRCS=		nv_cursor.c nv_dac.c nv_dga.c nv_driver.c nv_hw.c
 SRCS+=		nv_setup.c nv_shadow.c nv_video.c nv_xaa.c riva_cursor.c

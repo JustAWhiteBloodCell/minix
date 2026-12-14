@@ -2,6 +2,7 @@
 
 DRIVER=		xf86-video-savage
 DRIVER_NAME=	savage_drv
+DRIVER_SUBMODULES=	vgahw
 
 SRCS=	\
 	savage_accel.c \

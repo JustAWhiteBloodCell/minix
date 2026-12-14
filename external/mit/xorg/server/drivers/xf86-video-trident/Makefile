@@ -2,6 +2,7 @@
 
 DRIVER=		xf86-video-trident
 DRIVER_NAME=	trident_drv
+DRIVER_SUBMODULES=	vgahw
 
 SRCS=		blade_accel.c blade_accel_exa.c image_accel.c
 SRCS+=		trident_accel.c trident_bank.c trident_dac.c

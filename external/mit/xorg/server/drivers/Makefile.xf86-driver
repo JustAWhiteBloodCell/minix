@@ -45,6 +45,19 @@ CPPFLAGS+=	-DPACKAGE_VERSION_MINOR=${PACKAGE_MINOR}
 CPPFLAGS+=	-DPACKAGE_VERSION_PATCHLEVEL=${PACKAGE_PATCH}
 CPPFLAGS+=	-DXORG_VERSION_CURRENT=${XORG_VERSION_CURRENT}
 
+# DRIVER_SUBMODULES lists the server modules (for example vgahw) that the
+# driver takes the address of a function or variable from. The dynamic linker
+# must resolve these references when the server loads the driver, before the
+# driver loads the submodule itself. Thus record each submodule as a
+# dependency of the driver, so that the dynamic linker loads it first.
+.if defined(DRIVER_SUBMODULES)
+.for _m in ${DRIVER_SUBMODULES}
+LDADD+=		-L${DESTDIR}${X11USRLIBDIR}/modules -l${_m}
+DPADD+=		${DESTDIR}${X11USRLIBDIR}/modules/lib${_m}.so
+.endfor
+LDFLAGS+=	-Wl,-rpath,${X11USRLIBDIR}/modules
+.endif
+
 .PATH:	${X11SRCDIR.${DRIVER}}/src
 .PATH:	${X11SRCDIR.${DRIVER}}/man
 

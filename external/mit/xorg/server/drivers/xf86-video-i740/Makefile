@@ -2,6 +2,7 @@
 
 DRIVER=		xf86-video-i740
 DRIVER_NAME=	i740_drv
+DRIVER_SUBMODULES=	vgahw
 
 SRCS=		i740_accel.c i740_cursor.c i740_dga.c i740_driver.c
 SRCS+=		i740_i2c.c i740_io.c i740_video.c

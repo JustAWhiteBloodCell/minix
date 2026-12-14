@@ -2,6 +2,7 @@
 
 DRIVER=		xf86-video-xgi
 DRIVER_NAME=	xgi_drv
+DRIVER_SUBMODULES=	vgahw
 
 SRCS=		init.c vb_ext.c vb_i2c.c vb_setmode.c xgi_accel.c
 #SRC+=		vb_init.c

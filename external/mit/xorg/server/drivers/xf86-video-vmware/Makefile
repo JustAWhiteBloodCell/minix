@@ -2,6 +2,7 @@
 
 DRIVER=		xf86-video-vmware
 DRIVER_NAME=	vmware_drv
+DRIVER_SUBMODULES=	vgahw
 
 SRCS=	\
 	bits2pixels.c \

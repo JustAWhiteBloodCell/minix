@@ -3036,7 +3036,6 @@
 ./usr/libdata/debug/usr/X11R7/lib/modules/extensions	base-sys-usr	xorg
 ./usr/libdata/debug/usr/X11R7/libexec			base-sys-usr	xorg
 ./var/db/obsolete/xbase					xbase-sys-root	xorg
-./etc/X11/xorg.conf					minix-base	xorg
 #./usr/X11R7						minix-base	xorg
 #./usr/X11R7/bin					minix-base	xorg
 ./usr/X11R7/bin/makekeys				minix-base	xorg

@@ -2,6 +2,7 @@
 
 DRIVER=		xf86-video-geode
 DRIVER_NAME=	geode_drv
+DRIVER_SUBMODULES=	vgahw
 
 SRCS=	\
 	geode_driver.c \

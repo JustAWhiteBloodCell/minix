@@ -2,6 +2,7 @@
 
 DRIVER=		xf86-video-ark
 DRIVER_NAME=	ark_drv
+DRIVER_SUBMODULES=	vgahw
 
 SRCS=		ark_accel.c ark_driver.c
 
