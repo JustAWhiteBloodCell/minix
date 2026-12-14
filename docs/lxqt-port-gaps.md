@@ -49,8 +49,7 @@ The test programs ran on a node with the `17231890d` build.
 | `clock_gettime(CLOCK_MONOTONIC)` | Works | |
 | 64-bit compare-and-swap | Works | |
 | SysV shared memory (`shmget`, `shmat`) | Works | The `ipc` service supplies it. |
-| `__thread` in the main thread | Works | Dynamic and static programs. |
-| `__thread` in a second thread | **Fails** | The process gets SIGSEGV. |
+| `__thread` | **Fails** | The process gets SIGSEGV. MINIX has no TLS: libc and `ld.elf_so` do not set up a thread control block, and `%gs` has a base of 0. |
 | Thread preemption | **Fails** | A thread runs only when the running thread yields. |
 | Blocking call in a thread | **Fails** | A blocking `read` stops all threads of the process. |
 | `mmap` of a file, `MAP_SHARED`, writable | **Fails** | VM returns `ENXIO`. |
@@ -74,9 +73,8 @@ It has these gaps, in addition to the results above:
 * There is no `pthread_cancel`, `pthread_cond_timedwait`, or
   `pthread_condattr_setclock`. Qt uses `pthread_cancel`. D-Bus needs
   `pthread_cond_timedwait`.
-* The thread switch does not change the TLS pointer. Thus `__thread` and
-  C++ `thread_local` are not per thread. Qt uses `thread_local` in
-  `qthread_unix.cpp` without a condition.
+* There is no TLS. Thus `__thread` and C++ `thread_local` do not work. Qt
+  uses `thread_local` in `qthread_unix.cpp` without a condition.
 
 ## Requirements of the packages
 
@@ -151,7 +149,7 @@ The work items are in order of dependency. Each estimate is approximate.
 
 | No. | Item | Size | Depends on |
 |---|---|---|---|
-| 1 | Kernel threads: kernel and PM support for more than one thread in a process, with a per-thread TLS pointer (`%gs`). | Very large | — |
+| 1 | Kernel threads: more than one thread in a process, with a per-thread TLS base (`%gs`). See `kernel-threads.md`. | Very large | — |
 | 2 | `libpthread` on kernel threads, with `pthread.h`. Include the missing functions: cancel, timed wait, mutex types, condition clocks. | Large | 1 |
 | 3 | `mprotect` in VM and libc. Then enable the `mprotect` code in the dynamic linker. | Medium | — |
 | 4 | Writable `MAP_SHARED` file mappings and shared anonymous mappings across `fork`. Then `shm_open` on a memory file system. | Large | — |

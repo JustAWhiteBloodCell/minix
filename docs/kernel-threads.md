@@ -1,0 +1,155 @@
+# Kernel threads: design
+
+This document describes how MINIX supplies kernel threads. Each thread is a
+process slot. All threads of a process share one address space and one
+file descriptor table. PM shows the threads as one process with one PID.
+
+For the reasons, see `lxqt-port-gaps.md`.
+
+## Terms
+
+| Term | Meaning |
+|---|---|
+| Slot | An entry in the process tables of the kernel, PM, VM, VFS and SCHED. A slot has one endpoint. |
+| Thread | A slot that shares its address space with other slots. |
+| Leader | The first thread of a process. The leader slot owns the shared state. |
+| Group | The leader and all the threads that share its address space. |
+| Thread ID | The endpoint of the slot of a thread. |
+
+## Rules
+
+1. Each thread has its own slot, endpoint, registers, FPU state, TLS base,
+   signal mask and scheduling state.
+2. All threads of a group share the address space, the file descriptor
+   table, the working and root directories, the umask, the PID, the user
+   and group IDs, and the signal actions.
+3. The leader slot stays in use until all other threads of the group have
+   exited. If the leader thread calls `pthread_exit` before the other
+   threads, the leader thread waits. It does not release the slot.
+4. A call to `exit` from any thread ends the whole group.
+5. A call to `fork` from a thread makes a child with one thread. The child
+   gets a copy of the address space and the file descriptor table.
+6. A call to `exec` from a thread first ends all other threads of the group.
+7. The first version supports uniprocessor kernels only. See "SMP".
+
+## Kernel
+
+### TLS base
+
+The kernel keeps a TLS base for each slot, `p_seg.p_tls_base`.
+
+* The GDT has one TLS descriptor for each CPU (`TLS_INDEX(cpu)`). The
+  descriptor is a user data segment with a limit of 4 GiB.
+* Before the kernel returns to a user process, the kernel writes the TLS
+  base of the process into the descriptor of the CPU. Then it loads `%gs`
+  with the TLS selector. The kernel does this on all three return paths
+  (`int`, `sysenter`, `syscall`).
+* A process with a TLS base of 0 sees the same memory through `%gs` as
+  through `%ds`.
+* `sys_fork` copies the TLS base. `sys_exec` sets it to 0.
+* A new kernel call, `SYS_SETTLS`, sets the TLS base of a slot. Only PM
+  can use it.
+
+libc uses TLS variant II, as on NetBSD i386. `%gs:0` holds a pointer to the
+thread control block.
+
+### Address space switch
+
+`__switch_address_space` sets `ptproc` to the next process at each switch.
+It does this also when the next process has the same `%cr3`. Thus `ptproc`
+is never a thread slot that the kernel has already cleared.
+
+### Thread start
+
+The kernel needs no new call to start a thread. PM and VM use the existing
+calls:
+
+1. VM calls `sys_fork` to copy the slot of the calling thread to the new
+   slot.
+2. VM binds the new slot to the page table of the leader (`pt_bind`).
+3. PM calls `sys_exec` with the entry point, the stack pointer and the
+   argument. `sys_exec` puts the argument in `%ebx`.
+4. PM calls `SYS_SETTLS` with the TLS base of the new thread.
+5. PM starts scheduling for the new slot.
+
+## VM
+
+* A thread slot has its own `vmproc` entry. The entry has the flag
+  `VMF_THREAD` and the slot number of the leader in `vm_leader`.
+* `vm_space(vmp)` gives the `vmproc` of the leader for a thread, and `vmp`
+  for all other entries. All code that uses the regions or the page table
+  uses `vm_space`. This includes page faults, `mmap`, `munmap`, `brk`,
+  `fork` and the memory requests from VFS.
+* Replies, `sys_kill` and `VMCTL_CLEAR_PAGEFAULT` use the endpoint of the
+  calling slot, not the endpoint of the leader.
+* A new request, `VM_THREAD`, makes a thread slot. VM calls `sys_fork`
+  without a copy of the address space, then binds the new slot to the page
+  table of the leader.
+* `VM_EXIT` for a thread slot clears the slot only. The address space stays
+  until the leader exits.
+* The sanity checks skip thread slots, because the leader owns the regions.
+
+## PM
+
+* A thread slot has its own `mproc` entry, with the flag `THREAD` and the
+  leader slot in `mp_leader`. `mp_pid`, `mp_parent` and the user and group
+  IDs are the same as those of the leader.
+* `mp_sigact` of a thread points to the signal actions of the leader. The
+  signal mask is per thread.
+* New calls:
+
+  | Call | Effect |
+  |---|---|
+  | `PM_THREAD_CREATE` | Makes a thread. The arguments are the entry point, the stack pointer, the argument and the TLS base. The reply is the thread ID. |
+  | `PM_THREAD_EXIT` | Ends the calling thread. For the leader, this waits until the other threads exit. |
+  | `PM_SETTLS` | Sets the TLS base of the calling thread. |
+  | `PM_THREAD_KILL` | Sends a signal to one thread of the group of the caller. |
+
+* PM sends a signal for the process to the leader slot. A fatal signal ends
+  the whole group.
+* `exit`, a fatal signal, and `exec` end the group in this order: stop all
+  threads, end each thread slot, then end the leader as usual.
+* `kill`, `waitpid` and the process list use the leader slot only.
+
+## VFS
+
+* A thread slot has its own `fproc` entry. The entry holds the per-thread
+  state: the blocked call, the worker and the message.
+* The file descriptor table, the close-on-exec set, the working and root
+  directories, and the umask are in the leader entry. A thread entry uses
+  the table of its leader through one function, `fp_shared(fp)`.
+* A new request from PM, `VFS_PM_THREAD`, makes the `fproc` entry of a
+  thread. VFS does not copy the file descriptors.
+* `VFS_PM_EXIT` for a thread slot does not close the file descriptors.
+
+## SCHED
+
+PM starts scheduling for a thread with the leader as the parent. Thus the
+thread gets the priority and the quantum of the leader.
+
+## libc and libpthread
+
+* `lib/libc/tls` and the TLS code of `ld.elf_so` are enabled on MINIX.
+  `_lwp_setprivate` sends `PM_SETTLS`.
+* A new `libpthread` uses the PM calls. It supplies `pthread.h`.
+  Mutexes and condition variables use a wait queue in the library and
+  block in PM until a wake-up.
+* `libmthread` stays for the system services that use it.
+
+## SMP
+
+The first version supports uniprocessor kernels only. For SMP, these items
+are necessary:
+
+* VM must set `RTS_VMINHIBIT` on all slots of a group, and flush the TLB of
+  all CPUs that run a slot of the group, when VM changes the page table.
+* `p_stale_tlb` must apply to the group, not to one slot.
+
+## Stages
+
+| Stage | Content | Test |
+|---|---|---|
+| 1 | TLS base in the kernel, `PM_SETTLS`, TLS in libc and `ld.elf_so`. | `__thread` works in a single-threaded program. |
+| 2 | `VM_THREAD` and `vm_space`. | A thread slot runs in the address space of its leader. |
+| 3 | `PM_THREAD_CREATE`, `PM_THREAD_EXIT`, group exit, signals; `VFS_PM_THREAD`. | Two threads run at the same time. A blocking `read` in one thread does not stop the other. |
+| 4 | `libpthread` and `pthread.h`. | The threads part of the probe program in `lxqt-port-gaps.md` passes. libc++ `std::thread` compiles and runs. |
