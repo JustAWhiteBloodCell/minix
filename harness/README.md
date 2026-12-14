@@ -74,7 +74,7 @@ Run `mxh COMMAND --help` for all options of a command.
 | `destroy [NODE...] [-a]` | Stop nodes and delete their disks. |
 | `status` | Show the nodes. |
 | `console [NODE]` | Connect to the system console. Type Ctrl-] to disconnect. |
-| `screenshot [NODE] [FILE]` | Write the VGA screen to a PNG file. |
+| `screenshot [NODE] [FILE] [--fb]` | Write the VGA screen (or with `--fb`, the `/dev/fb0` screen) to a PNG file. |
 | `exec NODE -- CMD` | Run a shell command. The exit status of `mxh` is the exit status of the command. |
 | `push NODE SRC... DEST` | Copy host files to a guest directory. |
 | `pull NODE SRC... DEST` | Copy guest files to a host directory. |
@@ -124,16 +124,21 @@ repository. The first X11 build clones the `xsrc` repository of MINIX
 The first X11 build takes approximately 7 minutes more than a usual build
 (16 jobs).
 
-To start a virtual X server and some clients on a node:
+To start X on a node, run `startx` in the guest. There is no
+`xorg.conf`: Xorg finds the VMware SVGA device (section 5) and the
+keyboard and mouse (`/dev/kbdmux`, `/dev/mousemux`) automatically. The
+screen size is 800x600. Use `mxh up --gui` or `mxh screenshot` to see the
+screen. While Xorg runs, it is the only reader of the input devices, thus
+the input checks of the smoke suite show SKIP.
 
-```
-export PATH=$PATH:/usr/X11R7/bin DISPLAY=:1
-Xvfb :1 -screen 0 1024x768x24 &
-twm & xterm &
-xwd -root -silent > /tmp/root.xwd
-```
+Some Xorg drivers (for example `vmware`) take the address of a function in
+the server module `vgahw`. The dynamic linker must resolve this address
+when the server loads the driver, before the driver loads `vgahw`. Thus
+the build records `vgahw` as a dependency of these drivers (variable
+`DRIVER_SUBMODULES` in
+`external/mit/xorg/server/drivers/Makefile.xf86-driver`).
 
-Use `mxh pull` to copy the window dump to the host.
+For an X server without a screen, use `Xvfb :1 &` and `DISPLAY=:1`.
 
 ## 5. Nodes
 
@@ -161,18 +166,26 @@ The memory of each node is 1024 MiB. To change it, set `MXH_MEMORY_MB`.
 To add QEMU arguments, use `mxh up --qemu-arg ARG`. To see the VGA screen,
 use `mxh up --gui`, or use `mxh screenshot` to get it as an image.
 
-The VGA device is the QEMU standard VGA (Bochs display interface, PCI
-1234:1111). The `fb` driver uses it as the framebuffer `/dev/fb0`. The
-driver does not start at boot. To start it, run this command in the guest:
+A node has two display devices:
+
+| Device | QEMU | MINIX use |
+|---|---|---|
+| VGA | VMware SVGA II (`-vga vmware`) | Text console; Xorg with the `vmware` driver. |
+| Second display | Bochs display (`bochs-display`, PCI 1234:1111) | Framebuffer `/dev/fb0` (`fb` driver). |
+
+The QEMU standard VGA is not the VGA device, because Xorg uses its `vesa`
+driver for it, and this driver stops the guest.
+
+The `fb` driver does not start at boot. To start it, run this command in
+the guest:
 
 ```
 minix-service up /service/fb -dev /dev/fb0 -args mode=1280x800
 ```
 
 The default mode is 1024x768. The pixel format is 32-bit XRGB, and the
-virtual screen is two screens high for `FBIOPAN_DISPLAY`. When the driver
-starts, the VGA screen shows the framebuffer and not the text console. The
-serial console does not change.
+virtual screen is two screens high for `FBIOPAN_DISPLAY`. To see the
+framebuffer, use `mxh screenshot --fb`.
 
 The disks of a node are in `.mxh/nodes/<node>`. The sockets, the PID file
 and the logs are in `$XDG_RUNTIME_DIR/mxh-<id>/<node>`, because the path of

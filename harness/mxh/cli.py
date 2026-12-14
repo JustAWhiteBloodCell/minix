@@ -14,7 +14,7 @@ from pathlib import Path
 from . import build, config, fuse, mfs, suites
 from .channel import SerialChannel
 from .config import MAX_NODES, Config, HarnessError
-from .node import Node
+from .node import FB_DISPLAY_ID, Node
 
 ESCAPE = b"\x1d"  # Ctrl-]
 
@@ -105,7 +105,7 @@ def cmd_status(cfg: Config, args) -> int:
 def cmd_screenshot(cfg: Config, args) -> int:
     node = Node(cfg, args.node)
     path = Path(args.file or f"{node.name}-screen.png")
-    node.screenshot(path)
+    node.screenshot(path, device=FB_DISPLAY_ID if args.fb else None)
     print(f"mxh: wrote {path}")
     return 0
 
@@ -342,6 +342,8 @@ def parser() -> argparse.ArgumentParser:
     p = add("screenshot", cmd_screenshot, "Write the VGA screen of a node to a PNG file.")
     p.add_argument("node", nargs="?", default="node1")
     p.add_argument("file", nargs="?", help="output file (default: NODE-screen.png)")
+    p.add_argument("--fb", action="store_true",
+                   help="the /dev/fb0 screen (Bochs display), not the VGA screen")
 
     p = add("exec", cmd_exec, "Run a shell command on a node. Use '-' to read it from stdin.")
     p.add_argument("node")

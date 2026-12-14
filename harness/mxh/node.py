@@ -41,6 +41,10 @@ KERNEL_ARGS = "rootdevname=c0d0p0 console=tty00 consdev=com0"
 VIRTIOFSD_PATHS = ("/usr/libexec/virtiofsd", "/usr/lib/qemu/virtiofsd")
 SHARE_TAG = "host"
 SHARE_MOUNTPOINT = "/mnt/host"
+# Display devices. The VGA device is a VMware SVGA II: Xorg configures its
+# vmware driver automatically. The second device is a Bochs display, for the
+# MINIX fb driver (/dev/fb0).
+FB_DISPLAY_ID = "fbdisplay"
 BOOT_TIMEOUT = 180.0
 STOP_TIMEOUT = 60.0
 
@@ -185,6 +189,7 @@ class Machine:
             "-qmp", f"unix:{self.qmp_sock},server=on,wait=off",
             "-pidfile", str(self.pidfile), "-daemonize",
         ]
+        cmd += ["-vga", "vmware", "-device", f"bochs-display,id={FB_DISPLAY_ID}"]
         cmd += [] if gui else ["-display", "none"]
         for unit, disk in enumerate(disks):
             # Modern virtio-blk devices. The fixed PCI slots keep the order:
@@ -372,11 +377,17 @@ class Node:
         with Qmp(self.machine.qmp_sock) as qmp:
             qmp.execute("input-send-event", events=events)
 
-    def screenshot(self, path: Path, fmt: str = "png") -> None:
-        """Write the VGA screen of the node to a file (format "png" or "ppm")."""
+    def screenshot(self, path: Path, fmt: str = "png", device: str | None = None) -> None:
+        """Write a screen of the node to a file (format "png" or "ppm").
+
+        The default is the VGA screen; FB_DISPLAY_ID gives the /dev/fb0 screen.
+        """
         self.require_running()
+        arguments = {"filename": str(path.resolve()), "format": fmt}
+        if device:
+            arguments["device"] = device
         with Qmp(self.machine.qmp_sock) as qmp:
-            qmp.execute("screendump", filename=str(path.resolve()), format=fmt)
+            qmp.execute("screendump", **arguments)
 
     def run(self, command: str, timeout: float = 600, on_output=None) -> Result:
         self.require_running()

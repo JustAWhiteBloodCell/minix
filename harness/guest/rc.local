@@ -28,7 +28,7 @@ mxh_agent()
 			stty raw -echo
 			# sh is interactive on a tty; empty prompts keep the
 			# output clean for the framing of the harness.
-			PATH=/bin:/sbin:/usr/bin:/usr/sbin:/usr/pkg/bin:/usr/pkg/sbin \
+			PATH=/bin:/sbin:/usr/bin:/usr/sbin:/usr/pkg/bin:/usr/pkg/sbin:/usr/X11R7/bin \
 			HOME=/root PS1= PS2= /bin/sh
 		} < /dev/tty01 > /dev/tty01 2>&1
 		sleep 1

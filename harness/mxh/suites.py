@@ -17,7 +17,7 @@ from pathlib import Path
 
 from . import build
 from .config import Config, HarnessError
-from .node import SHARE_MOUNTPOINT, Node, kvm_available
+from .node import FB_DISPLAY_ID, SHARE_MOUNTPOINT, Node, kvm_available
 
 
 def _stamp() -> str:
@@ -72,14 +72,15 @@ def _smoke_input(node: Node, log) -> int:
     """Send a key and a mouse movement, and read them from the input devices.
 
     Each device gives one struct input_event (20 bytes) for each event:
-    page, code, value, flags, device ID and reserved bytes.
+    page, code, value, flags, device ID and reserved bytes. A device has one
+    reader at a time: when a program such as Xorg has it open, skip the check.
     """
-    key_event = struct.pack("<HHiH", 0x07, 0xE1, 1, 0)       # Left Shift down
-    mouse_event = struct.pack("<HHiH", 0x01, 0x30, 10, 0x04)  # X + 10, relative
-    node.run("rm -f /tmp/mxh_kbd /tmp/mxh_mouse; "
-             "(dd if=/dev/kbdmux of=/tmp/mxh_kbd bs=20 count=1 &) >/dev/null 2>&1; "
-             "(dd if=/dev/mousemux of=/tmp/mxh_mouse bs=20 count=1 &) >/dev/null 2>&1; "
-             "sleep 1")
+    checks = [("keyboard", "kbdmux", struct.pack("<HHiH", 0x07, 0xE1, 1, 0)),  # Left Shift down
+              ("mouse", "mousemux", struct.pack("<HHiH", 0x01, 0x30, 10, 0x04))]  # X + 10
+    node.run(" ".join(f"rm -f /tmp/mxh_{dev} /tmp/mxh_{dev}.err; "
+                      f"(dd if=/dev/{dev} of=/tmp/mxh_{dev} bs=20 count=1 "
+                      f"2>/tmp/mxh_{dev}.err &) >/dev/null;" for _, dev, _ in checks)
+             + " sleep 1")
     # Shift does not type a character on the consoles.
     for down in (True, False):
         node.send_input([{"type": "key", "data": {
@@ -87,15 +88,20 @@ def _smoke_input(node: Node, log) -> int:
     node.send_input([{"type": "rel", "data": {"axis": "x", "value": 10}}])
 
     failures = 0
-    for title, path, expected in [("keyboard", "/tmp/mxh_kbd", key_event),
-                                  ("mouse", "/tmp/mxh_mouse", mouse_event)]:
-        result = node.run(f"sleep 1; od -An -tx1 {path}")
-        got = bytes.fromhex(result.output.replace("\n", " "))
+    for title, dev, expected in checks:
+        if "busy" in node.run(f"sleep 1; cat /tmp/mxh_{dev}.err").output:
+            log(f"SKIP  input: {title}: /dev/{dev} is in use (by Xorg?)\n")
+            continue
+        result = node.run(f"od -An -tx1 /tmp/mxh_{dev}")
+        try:
+            got = bytes.fromhex(result.output)
+        except ValueError:
+            got = b""
         passed = got[:len(expected)] == expected
         failures += not passed
-        log(f"{'PASS' if passed else 'FAIL'}  input: {title} event comes from the "
-            f"mux device\n{result.output}\n")
-    node.run("rm -f /tmp/mxh_kbd /tmp/mxh_mouse")
+        log(f"{'PASS' if passed else 'FAIL'}  input: {title} event comes from "
+            f"/dev/{dev}\n{result.output}\n")
+    node.run(" ".join(f"rm -f /tmp/mxh_{dev} /tmp/mxh_{dev}.err;" for _, dev, _ in checks))
     return failures
 
 
@@ -109,10 +115,7 @@ def _read_ppm(path: Path) -> tuple[int, int, bytes]:
 
 
 def _smoke_framebuffer(node: Node, log) -> int:
-    """Write a pixel to /dev/fb0 and find it on the VGA screen of QEMU.
-
-    After this check, the VGA screen shows the framebuffer, not the text console.
-    """
+    """Write a pixel to /dev/fb0 and find it on the Bochs display of QEMU."""
     # Start the service again: a new instance sets the default mode, without pan.
     node.run("minix-service down fb 2>/dev/null; "
              "minix-service up /service/fb -dev /dev/fb0")
@@ -120,7 +123,7 @@ def _smoke_framebuffer(node: Node, log) -> int:
     result = node.run("printf '\\000\\000\\377\\000' > /dev/fb0")
     with tempfile.TemporaryDirectory() as tmp:
         screen = Path(tmp, "screen.ppm")
-        node.screenshot(screen, fmt="ppm")
+        node.screenshot(screen, fmt="ppm", device=FB_DISPLAY_ID)
         width, height, pixels = _read_ppm(screen)
     passed = result.status == 0 and pixels[:3] == b"\xff\x00\x00"
     log(f"{'PASS' if passed else 'FAIL'}  framebuffer: pixel written to /dev/fb0 is on "
