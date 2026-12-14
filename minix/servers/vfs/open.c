@@ -130,12 +130,12 @@ int common_open(char path[PATH_MAX], int oflags, mode_t omode, int for_exec)
   }
 
   /* Claim the file descriptor and filp slot and fill them in. */
-  fp->fp_filp[fd] = filp;
+  fp->fp_fdt->fd_filp[fd] = filp;
   filp->filp_count = 1;
   filp->filp_vno = vp;
   filp->filp_flags = oflags;
   if (oflags & O_CLOEXEC)
-	FD_SET(fd, &fp->fp_cloexec_set);
+	FD_SET(fd, &fp->fp_fdt->fd_cloexec_set);
 
   /* Only do the normal open code if we didn't just create the file. */
   if (exist) {
@@ -244,7 +244,7 @@ int common_open(char path[PATH_MAX], int oflags, mode_t omode, int for_exec)
 				filp->filp_count = 0; /* don't find self */
 				if ((filp2 = find_filp(vp, b)) != NULL) {
 				    /* Co-reader or writer found. Use it.*/
-				    fp->fp_filp[fd] = filp2;
+				    fp->fp_fdt->fd_filp[fd] = filp2;
 				    filp2->filp_count++;
 				    filp2->filp_vno = vp;
 				    filp2->filp_flags = oflags;
@@ -280,7 +280,7 @@ int common_open(char path[PATH_MAX], int oflags, mode_t omode, int for_exec)
   /* If error, release inode. */
   if (r != OK) {
 	if (r != SUSPEND) {
-		fp->fp_filp[fd] = NULL;
+		fp->fp_fdt->fd_filp[fd] = NULL;
 		filp->filp_count = 0;
 		filp->filp_vno = NULL;
 		put_vnode(vp);
@@ -703,11 +703,11 @@ close_fd(struct fproc * rfp, int fd_nr, int may_suspend)
   /* first, make all future get_filp2()'s fail; otherwise
    * we might try to close the same fd in different threads
    */
-  rfp->fp_filp[fd_nr] = NULL;
+  rfp->fp_fdt->fd_filp[fd_nr] = NULL;
 
   r = close_filp(rfilp, may_suspend);
 
-  FD_CLR(fd_nr, &rfp->fp_cloexec_set);
+  FD_CLR(fd_nr, &rfp->fp_fdt->fd_cloexec_set);
 
   /* Check to see if the file is locked.  If so, release all locks. */
   if (nr_locks > 0) {

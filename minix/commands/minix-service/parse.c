@@ -730,6 +730,7 @@ struct
 {
 	{ "EXIT",		VM_EXIT },
 	{ "FORK",		VM_FORK },
+	{ "THREAD",		VM_THREAD },
 	{ "EXEC_NEWMEM",	VM_EXEC_NEWMEM },
 	{ "PUSH_SIG",		0 },
 	{ "WILLEXIT",		VM_WILLEXIT },
@@ -846,8 +847,8 @@ struct
 	{ "VMCTL",		SYS_VMCTL },
 	{ "MEMSET",		SYS_MEMSET },
 	{ "PADCONF",		SYS_PADCONF },
-	{ NULL,		0 }
 	{ "SETTLS",		SYS_SETTLS },
+	{ NULL,		0 }
 };
 
 static void do_system(config_t *cpe, struct rs_start *rs_start)

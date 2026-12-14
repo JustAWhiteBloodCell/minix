@@ -18,3 +18,8 @@
 
 #define SEND_PRIORITY      1	/* send current priority queue to scheduler */
 #define SEND_TIME_SLICE    2    /* send current time slice to scheduler */
+
+/* How PM does a call for a thread: see thread_call(). */
+#define THREAD_CALL_SELF	0	/* for the thread itself */
+#define THREAD_CALL_LEADER	1	/* for the leader of the process */
+#define THREAD_CALL_NO		2	/* not for a thread */

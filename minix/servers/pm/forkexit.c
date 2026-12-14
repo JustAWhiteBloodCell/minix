@@ -39,6 +39,38 @@ static void tracer_died(struct mproc *child);
 static void cleanup(register struct mproc *rmp);
 
 /*===========================================================================*
+ *				get_free_slot				     *
+ *===========================================================================*/
+int
+get_free_slot(struct mproc *caller)
+{
+/* Find a free slot for a new process or thread. Return the slot number, or
+ * -1 if the table is full. The last few slots are for the superuser.
+ */
+  static unsigned int next_child = 0;
+  int n = 0;
+
+  if ((procs_in_use == NR_PROCS) ||
+  		(procs_in_use >= NR_PROCS-LAST_FEW && caller->mp_effuid != 0))
+  {
+  	printf("PM: warning, process table is full!\n");
+  	return(-1);
+  }
+
+  /* A slot must exist. */
+  do {
+        next_child = (next_child+1) % NR_PROCS;
+	n++;
+  } while((mproc[next_child].mp_flags & IN_USE) && n <= NR_PROCS);
+  if(n > NR_PROCS)
+	panic("get_free_slot can't find a slot");
+  if(next_child >= NR_PROCS || (mproc[next_child].mp_flags & IN_USE))
+	panic("get_free_slot finds wrong slot: %d", next_child);
+
+  return next_child;
+}
+
+/*===========================================================================*
  *				do_fork					     *
  *===========================================================================*/
 int
@@ -48,46 +80,37 @@ do_fork(void)
   register struct mproc *rmp;	/* pointer to parent */
   register struct mproc *rmc;	/* pointer to child */
   pid_t new_pid;
-  static unsigned int next_child = 0;
-  int i, n = 0, s;
+  int i, next_child, s;
   endpoint_t child_ep;
   message m;
 
  /* If tables might fill up during FORK, don't even start since recovery half
   * way through is such a nuisance.
   */
-  rmp = mp;
-  if ((procs_in_use == NR_PROCS) ||
-  		(procs_in_use >= NR_PROCS-LAST_FEW && rmp->mp_effuid != 0))
-  {
-  	printf("PM: warning, process table is full!\n");
-  	return(EAGAIN);
-  }
+  if ((next_child = get_free_slot(mp)) < 0)
+	return(EAGAIN);
 
-  /* Find a slot in 'mproc' for the child process.  A slot must exist. */
-  do {
-        next_child = (next_child+1) % NR_PROCS;
-	n++;
-  } while((mproc[next_child].mp_flags & IN_USE) && n <= NR_PROCS);
-  if(n > NR_PROCS)
-	panic("do_fork can't find child slot");
-  if(next_child >= NR_PROCS || (mproc[next_child].mp_flags & IN_USE))
-	panic("do_fork finds wrong child slot: %d", next_child);
-
-  /* Memory part of the forking. */
-  if((s=vm_fork(rmp->mp_endpoint, next_child, &child_ep)) != OK) {
+  /* Memory part of the forking. VM copies the registers of the calling
+   * thread and the address space of its process.
+   */
+  if((s=vm_fork(mp->mp_endpoint, next_child, &child_ep)) != OK) {
 	return s;
   }
 
   /* PM may not fail fork after call to vm_fork(), as VM calls sys_fork(). */
 
+  /* The child is a copy of the process; its only thread is the caller. */
+  rmp = group_leader(mp);
   rmc = &mproc[next_child];
   /* Set up the child and its memory map; copy its 'mproc' slot from parent. */
   procs_in_use++;
   *rmc = *rmp;			/* copy parent's process slot to child's */
   rmc->mp_sigact = mpsigact[next_child];	/* restore mp_sigact ptr */
   memcpy(rmc->mp_sigact, rmp->mp_sigact, sizeof(mpsigact[next_child]));
-  rmc->mp_parent = who_p;			/* record child's parent */
+  rmc->mp_sigmask = mp->mp_sigmask;
+  rmc->mp_parent = (int) (rmp - mproc);		/* record child's parent */
+  rmc->mp_creator = who_p;			/* the caller gets the reply */
+  rmc->mp_threads = 0;
   if (!(rmc->mp_trace_flags & TO_TRACEFORK)) {
 	rmc->mp_tracer = NO_TRACER;		/* no tracer attached */
 	rmc->mp_trace_flags = 0;
@@ -103,7 +126,8 @@ do_fork(void)
   }
 
   /* Inherit only these flags. In normal fork(), PRIV_PROC is not inherited. */
-  rmc->mp_flags &= (IN_USE|DELAY_CALL|TAINTED);
+  rmc->mp_flags &= (IN_USE|TAINTED);
+  rmc->mp_flags |= (mp->mp_flags & DELAY_CALL);
   rmc->mp_child_utime = 0;		/* reset administration */
   rmc->mp_child_stime = 0;		/* reset administration */
   rmc->mp_exitstatus = 0;
@@ -122,7 +146,7 @@ do_fork(void)
   memset(&m, 0, sizeof(m));
   m.m_type = VFS_PM_FORK;
   m.VFS_PM_ENDPT = rmc->mp_endpoint;
-  m.VFS_PM_PENDPT = rmp->mp_endpoint;
+  m.VFS_PM_PENDPT = mp->mp_endpoint;
   m.VFS_PM_CPID = rmc->mp_pid;
   m.VFS_PM_REUID = -1;	/* Not used by VFS_PM_FORK */
   m.VFS_PM_REGID = -1;	/* Not used by VFS_PM_FORK */
@@ -203,6 +227,8 @@ do_srv_fork(void)
   rmc->mp_exitstatus = 0;
   rmc->mp_sigstatus = 0;
   rmc->mp_endpoint = child_ep;		/* passed back by VM */
+  rmc->mp_threads = 0;
+  rmc->mp_creator = who_p;
   rmc->mp_realuid = m_in.m_lsys_pm_srv_fork.uid;
   rmc->mp_effuid = m_in.m_lsys_pm_srv_fork.uid;
   rmc->mp_svuid = m_in.m_lsys_pm_srv_fork.uid;
@@ -281,6 +307,12 @@ exit_proc(
   clock_t user_time, sys_time;
   message m;
 
+  /* A process with threads ends its threads first. */
+  if ((rmp->mp_flags & THREAD) || rmp->mp_threads > 0) {
+	group_exit(rmp, exit_status, dump_core);
+	return;
+  }
+
   /* Do not create core files for set uid execution */
   if (dump_core && rmp->mp_realuid != rmp->mp_effuid)
 	dump_core = FALSE;
@@ -295,7 +327,7 @@ exit_proc(
   proc_nr_e = rmp->mp_endpoint;
 
   /* Remember a session leader's process group. */
-  procgrp = (rmp->mp_pid == mp->mp_procgrp) ? mp->mp_procgrp : 0;
+  procgrp = (rmp->mp_pid == rmp->mp_procgrp) ? rmp->mp_procgrp : 0;
 
   /* If the exited process has a timer pending, kill it. */
   if (rmp->mp_flags & ALARM_ON) set_alarm(rmp, (clock_t) 0);
@@ -440,8 +472,10 @@ void exit_restart(struct mproc *rmp)
    * (such as sched_nice). */
   rmp->mp_scheduler = NONE;
 
-  /* For core dumps, now is the right time to try to contact the parent. */
-  if (!(rmp->mp_flags & (TRACE_ZOMBIE | ZOMBIE | TOLD_PARENT)))
+  /* For core dumps, now is the right time to try to contact the parent.
+   * A thread has no parent to tell.
+   */
+  if (!(rmp->mp_flags & (TRACE_ZOMBIE | ZOMBIE | TOLD_PARENT | THREAD)))
 	zombify(rmp);
 
   if (!(rmp->mp_flags & PRIV_PROC))
@@ -454,6 +488,11 @@ void exit_restart(struct mproc *rmp)
   /* Release the memory occupied by the child. */
   if((r=vm_exit(rmp->mp_endpoint)) != OK) {
   	panic("exit_restart: vm_exit failed: %d", r);
+  }
+
+  if (rmp->mp_flags & THREAD) {
+	thread_done(rmp);
+	return;
   }
 
   if (rmp->mp_flags & TRACE_EXIT)
@@ -499,7 +538,8 @@ do_wait4(void)
    */
   children = 0;
   for (rp = &mproc[0]; rp < &mproc[NR_PROCS]; rp++) {
-	if ((rp->mp_flags & (IN_USE | TOLD_PARENT)) != IN_USE) continue;
+	if ((rp->mp_flags & (IN_USE | TOLD_PARENT | THREAD)) != IN_USE)
+		continue;
 	if (rp->mp_parent != who_p && rp->mp_tracer != who_p) continue;
 	if (rp->mp_parent != who_p && (rp->mp_flags & ZOMBIE)) continue;
 

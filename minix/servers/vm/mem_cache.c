@@ -111,7 +111,7 @@ do_mapcache(message *msg)
 	}
 
 	if(vm_isokendpt(msg->m_source, &n) != OK) panic("bogus source");
-	caller = &vmproc[n];
+	caller = vm_space(&vmproc[n]);
 
 	if(bytes < VM_PAGE_SIZE) return EINVAL;
 
@@ -213,7 +213,7 @@ do_setcache(message *msg)
 	}
 
 	if(vm_isokendpt(msg->m_source, &n) != OK) panic("bogus source");
-	caller = &vmproc[n];
+	caller = vm_space(&vmproc[n]);
 
 	for(offset = 0; offset < bytes; offset += VM_PAGE_SIZE) {
 		struct vir_region *region;

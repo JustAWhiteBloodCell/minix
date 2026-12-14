@@ -185,6 +185,8 @@ THREAD_CHECKS = [
      "cc -o tls -DWITH_MODULE tls.c && cc -shared -fPIC -o tlsmod.so tlsmod.c",
      "./tls"),
     ("TLS, static program", "cc -static -o tls-static tls.c", "./tls-static"),
+    ("kernel threads, dynamic program", "cc -o lwp lwp.c", "./lwp"),
+    ("kernel threads, static program", "cc -static -o lwp-static lwp.c", "./lwp-static"),
 ]
 
 # The checks of harness/guest/regress. Each check shows the root cause of an

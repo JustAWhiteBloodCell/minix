@@ -79,6 +79,18 @@ SANITYCHECK(SCL_FUNCTIONS);
 	    num_vm_instances--;
 	}
 
+	if(vmp->vm_flags & VMF_THREAD) {
+		/* The address space stays with the leader. */
+		vm_space(vmp)->vm_threads--;
+		clear_proc(vmp);
+		return OK;
+	}
+
+	/* PM ends all threads of a process before the leader. */
+	if(vmp->vm_threads != 0)
+		panic("VM: VM_EXIT %d with %d threads", msg->VME_ENDPOINT,
+			vmp->vm_threads);
+
 	{
 		/* Free pagetable and pages allocated by pt code. */
 SANITYCHECK(SCL_DETAIL);
@@ -131,6 +143,9 @@ int do_procctl(message *msg, int transid)
 			if(msg->m_source != RS_PROC_NR
 				&& msg->m_source != VFS_PROC_NR)
 				return EPERM;
+			/* PM ends the other threads before an exec. */
+			if((vmp->vm_flags & VMF_THREAD) || vmp->vm_threads != 0)
+				return EBUSY;
 			free_proc(vmp);
 			if(pt_new(&vmp->vm_pt) != OK)
 				panic("VMPPARAM_CLEAR: pt_new failed");
@@ -141,7 +156,7 @@ int do_procctl(message *msg, int transid)
 			if(msg->m_source != VFS_PROC_NR)
 				return EPERM;
 
-                        handle_memory_start(vmp, msg->VMPCTL_M1,
+                        handle_memory_start(vm_space(vmp), msg->VMPCTL_M1,
 				msg->VMPCTL_LEN, msg->VMPCTL_FLAGS,
                                 VFS_PROC_NR, VFS_PROC_NR, transid, 1);
 

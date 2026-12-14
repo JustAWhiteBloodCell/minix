@@ -12,6 +12,8 @@ SRCS+=	setjmp.S _setjmp.S sigsetjmp.S
 # Already defined in minix/lib/libc/arch/i386/sys
 SRCS+=	resumecontext.S swapcontext.S
 SRCS+=	_lwp.c makecontext.c
+.elif defined(__MINIX)
+SRCS+=	_lwp.c
 .endif
 
 SRCS+=	bswap64.c

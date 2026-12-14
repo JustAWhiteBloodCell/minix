@@ -22,6 +22,8 @@ struct vmproc {
 	vir_bytes  vm_region_top;	/* highest vaddr last inserted */
 	int vm_acl;
 	int vm_slot;		/* process table slot */
+	int vm_leader;		/* VMF_THREAD: slot that owns the address space */
+	int vm_threads;		/* number of VMF_THREAD slots that use this one */
 #if VMSTATS
 	int vm_bytecopies;
 #endif
@@ -35,5 +37,6 @@ struct vmproc {
 #define VMF_INUSE	0x001	/* slot contains a process */
 #define VMF_EXITING	0x002	/* PM is cleaning up this process */
 #define VMF_VM_INSTANCE 0x010   /* This is a VM process instance */
+#define VMF_THREAD	0x020	/* slot uses the address space of vm_leader */
 
 #endif

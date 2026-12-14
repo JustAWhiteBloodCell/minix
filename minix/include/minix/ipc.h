@@ -548,6 +548,15 @@ typedef struct {
 _ASSERT_MSG_SIZE(mess_lc_pm_settls);
 
 typedef struct {
+	vir_bytes entry;	/* first instruction of the thread */
+	vir_bytes stack;	/* initial stack pointer */
+	vir_bytes tls;		/* TLS base */
+
+	uint8_t padding[44];
+} mess_lc_pm_thread;
+_ASSERT_MSG_SIZE(mess_lc_pm_thread);
+
+typedef struct {
 	int how;
 	vir_bytes ctx;
 	sigset_t set;
@@ -2482,6 +2491,7 @@ typedef struct noxfer_message {
 		mess_lc_pm_setuid	m_lc_pm_setuid;
 		mess_lc_pm_sig		m_lc_pm_sig;
 		mess_lc_pm_settls	m_lc_pm_settls;
+		mess_lc_pm_thread	m_lc_pm_thread;
 		mess_lc_pm_sigset	m_lc_pm_sigset;
 		mess_lc_pm_sprof	m_lc_pm_sprof;
 		mess_lc_pm_sysuname	m_lc_pm_sysuname;

@@ -95,6 +95,20 @@ int vm_isokendpt(endpoint_t endpoint, int *procn)
 
 
 /*===========================================================================*
+ *                              vm_space                               	     *
+ *===========================================================================*/
+struct vmproc *vm_space(struct vmproc *vmp)
+{
+/* Return the process that owns the address space of 'vmp'. The regions and
+ * the page table of a thread are those of its leader. Use the slot of the
+ * thread itself for its endpoint: for replies, signals and the kernel.
+ */
+	if (vmp->vm_flags & VMF_THREAD)
+		return &vmproc[vmp->vm_leader];
+	return vmp;
+}
+
+/*===========================================================================*
  *                              do_info                                      *
  *===========================================================================*/
 int do_info(message *m)
@@ -108,7 +122,7 @@ int do_info(message *m)
 
 	if (vm_isokendpt(m->m_source, &pr) != OK)
 		return EINVAL;
-	vmp = &vmproc[pr];
+	vmp = vm_space(&vmproc[pr]);
 
 	ptr = (vir_bytes) m->m_lsys_vm_info.ptr;
 
@@ -132,7 +146,7 @@ int do_info(message *m)
 			get_usage_info_kernel(&vui);
 		else if (vm_isokendpt(m->m_lsys_vm_info.ep, &pr) != OK)
 			return EINVAL;
-		else get_usage_info(&vmproc[pr], &vui);
+		else get_usage_info(vm_space(&vmproc[pr]), &vui);
 
 		addr = (vir_bytes) &vui;
 		size = sizeof(vui);
@@ -149,7 +163,7 @@ int do_info(message *m)
 		count = MIN(m->m_lsys_vm_info.count, MAX_VRI_COUNT);
 		next = m->m_lsys_vm_info.next;
 
-		count = get_region_info(&vmproc[pr], vri, count, &next);
+		count = get_region_info(vm_space(&vmproc[pr]), vri, count, &next);
 
 		m->m_lsys_vm_info.count = count;
 		m->m_lsys_vm_info.next = next;
@@ -441,7 +455,7 @@ int do_getrusage(message *m)
 	if ((res = vm_isokendpt(m->m_lsys_vm_rusage.endpt, &slot)) != OK)
 		return ESRCH;
 
-	vmp = &vmproc[slot];
+	vmp = vm_space(&vmproc[slot]);
 
 	/* We are going to change only a few fields, so copy in the rusage
 	 * structure first. The structure is still in PM's address space at

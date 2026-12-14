@@ -39,6 +39,10 @@ do_exec(void)
 {
 	message m;
 
+	/* The threads of the process must end before exec. */
+	if (mp->mp_threads > 0)
+		return EBUSY;
+
 	/* Forward call to VFS */
 	memset(&m, 0, sizeof(m));
 	m.m_type = VFS_PM_EXEC;

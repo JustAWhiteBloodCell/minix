@@ -79,6 +79,11 @@ EXTERN struct mproc {
 
   char mp_name[PROC_NAME_LEN];	/* process name */
 
+  /* Threads. A process is a group of slots: the leader and its threads. */
+  int mp_leader;		/* THREAD: slot of the leader */
+  int mp_threads;		/* leader: number of THREAD slots */
+  int mp_creator;		/* slot that waits for the fork or thread reply */
+
   int mp_magic;			/* sanity check, MP_MAGIC */
 } mproc[NR_PROCS];
 
@@ -93,7 +98,7 @@ EXTERN struct mproc {
 #define TRACE_STOPPED	0x00080	/* set if process stopped for tracing */
 #define SIGSUSPENDED	0x00100	/* set by SIGSUSPEND system call */
 #define VFS_CALL       	0x00400	/* set if waiting for VFS (normal calls) */
-#define NEW_PARENT	0x00800	/* process's parent changed during VFS call */
+#define NEW_PARENT	0x00800	/* the creator is gone; no reply after VFS call */
 #define UNPAUSED	0x01000	/* VFS has replied to unpause request */
 #define PRIV_PROC	0x02000	/* system process, special privileges */
 #define PARTIAL_EXEC	0x04000	/* process got a new map but no content */
@@ -102,5 +107,10 @@ EXTERN struct mproc {
 #define DELAY_CALL	0x20000	/* waiting for call before sending signal */
 #define TAINTED		0x40000 /* process is 'tainted' */
 #define EVENT_CALL	0x80000	/* waiting for process event subscriber */
+#define THREAD		0x100000 /* not the leader of its process */
+#define GROUP_EXIT	0x200000 /* leader: process exits after its threads */
+#define GROUP_CORE	0x400000 /* leader: GROUP_EXIT with a core dump */
+#define THREAD_WAIT	0x800000 /* leader: waits in PM_THREAD_EXIT */
+#define THREAD_END	0x1000000 /* thread ends after its VFS call */
 
 #define MP_MAGIC	0xC0FFEE0

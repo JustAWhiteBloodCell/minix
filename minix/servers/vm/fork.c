@@ -51,7 +51,10 @@ int do_fork(message *msg)
 	return EINVAL;
   }
 
-  vmp = &vmproc[proc];		/* parent */
+  /* A thread forks the address space of its process. The kernel copies the
+   * registers of the thread itself (VMF_ENDPOINT).
+   */
+  vmp = vm_space(&vmproc[proc]);	/* parent */
   vmc = &vmproc[childproc];	/* child */
   assert(vmc->vm_slot == childproc);
 
@@ -81,12 +84,13 @@ int do_fork(message *msg)
 
   /* Only inherit these flags. */
   vmc->vm_flags &= VMF_INUSE;
+  vmc->vm_threads = 0;
 
   /* Deal with ACLs. */
   acl_fork(vmc);
 
   /* Tell kernel about the (now successful) FORK. */
-  if((r=sys_fork(vmp->vm_endpoint, childproc,
+  if((r=sys_fork(msg->VMF_ENDPOINT, childproc,
 	&vmc->vm_endpoint, PFF_VMINHIBIT, &msgaddr)) != OK) {
         panic("do_fork can't sys_fork: %d", r);
   }
@@ -114,3 +118,74 @@ int do_fork(message *msg)
   return OK;
 }
 
+
+/*===========================================================================*
+ *				do_thread				     *
+ *===========================================================================*/
+int do_thread(message *msg)
+{
+/* Make a thread: a new slot that uses the address space of the process of
+ * the caller (VMF_ENDPOINT). The kernel copies the registers of the caller;
+ * PM sets the entry point and the stack of the thread after this call.
+ */
+  int r, proc, childproc;
+  struct vmproc *leader, *vmc;
+  pt_t origpt;
+  vir_bytes msgaddr;
+
+  SANITYCHECK(SCL_FUNCTIONS);
+
+  if(vm_isokendpt(msg->VMF_ENDPOINT, &proc) != OK) {
+	printf("VM: bogus endpoint VM_THREAD %d\n", msg->VMF_ENDPOINT);
+	return EINVAL;
+  }
+
+  childproc = msg->VMF_SLOTNO;
+  if(childproc < 0 || childproc >= NR_PROCS ||
+	(vmproc[childproc].vm_flags & VMF_INUSE)) {
+	printf("VM: bogus slotno VM_THREAD %d\n", msg->VMF_SLOTNO);
+	return EINVAL;
+  }
+
+  leader = vm_space(&vmproc[proc]);
+  vmc = &vmproc[childproc];
+  assert(vmc->vm_slot == childproc);
+
+  /* The new slot has no regions and no page table of its own. */
+  origpt = vmc->vm_pt;
+  *vmc = *leader;
+  vmc->vm_slot = childproc;
+  region_init(&vmc->vm_regions_avl);
+  vmc->vm_region_top = 0;
+  vmc->vm_endpoint = NONE;	/* In case someone tries to use it. */
+  vmc->vm_pt = origpt;
+  vmc->vm_flags = VMF_INUSE | VMF_THREAD;
+  vmc->vm_leader = leader->vm_slot;
+  vmc->vm_threads = 0;
+  vmc->vm_total = vmc->vm_total_max = 0;
+  vmc->vm_minor_page_fault = vmc->vm_major_page_fault = 0;
+#if VMSTATS
+  vmc->vm_bytecopies = 0;
+#endif
+
+  acl_fork(vmc);
+
+  if((r=sys_fork(msg->VMF_ENDPOINT, childproc,
+	&vmc->vm_endpoint, PFF_VMINHIBIT, &msgaddr)) != OK) {
+        panic("do_thread can't sys_fork: %d", r);
+  }
+
+  /* Load the page table of the leader for the new slot. */
+  if((r=pt_bind(&leader->vm_pt, vmc)) != OK)
+	panic("do_thread can't pt_bind: %d", r);
+
+  leader->vm_threads++;
+
+  if (handle_memory_once(leader, msgaddr, sizeof(message), 1) != OK)
+	panic("do_thread: handle_memory failed\n");
+
+  msg->VMF_CHILD_ENDPOINT = vmc->vm_endpoint;
+
+  SANITYCHECK(SCL_FUNCTIONS);
+  return OK;
+}

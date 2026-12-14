@@ -74,7 +74,7 @@ static int getsrc(struct vir_region *region,
                 return EINVAL;
 	}
 
-	*vmp = &vmproc[srcproc];
+	*vmp = vm_space(&vmproc[srcproc]);
 
 	if(!(*r=map_lookup(*vmp, region->param.shared.vaddr, NULL))) {
 		printf("VM: shared memory with missing vaddr 0x%lx.\n",

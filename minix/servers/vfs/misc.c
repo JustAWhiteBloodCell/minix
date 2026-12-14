@@ -9,6 +9,7 @@
  *   pm_setsid:	  perform VFS's side of setsid system call
  *   pm_reboot:	  sync disks and prepare for shutdown
  *   pm_fork:	  adjust the tables after PM has performed a FORK system call
+ *   pm_thread:	  adjust the tables after PM has made a thread
  *   do_exec:	  handle files with FD_CLOEXEC on after PM has done an EXEC
  *   do_exit:	  a process has exited; note that in the tables
  *   do_set:	  set uid or gid for some process
@@ -139,10 +140,10 @@ int do_fcntl(void)
 	if (fcntl_argx < 0 || fcntl_argx >= OPEN_MAX) r = EINVAL;
 	else if ((r = get_fd(fp, fcntl_argx, 0, &new_fd, NULL)) == OK) {
 		f->filp_count++;
-		fp->fp_filp[new_fd] = f;
-		assert(!FD_ISSET(new_fd, &fp->fp_cloexec_set));
+		fp->fp_fdt->fd_filp[new_fd] = f;
+		assert(!FD_ISSET(new_fd, &fp->fp_fdt->fd_cloexec_set));
 		if (fcntl_req == F_DUPFD_CLOEXEC)
-			FD_SET(new_fd, &fp->fp_cloexec_set);
+			FD_SET(new_fd, &fp->fp_fdt->fd_cloexec_set);
 		r = new_fd;
 	}
 	break;
@@ -150,16 +151,16 @@ int do_fcntl(void)
     case F_GETFD:
 	/* Get close-on-exec flag (FD_CLOEXEC in POSIX Table 6-2). */
 	r = 0;
-	if (FD_ISSET(fd, &fp->fp_cloexec_set))
+	if (FD_ISSET(fd, &fp->fp_fdt->fd_cloexec_set))
 		r = FD_CLOEXEC;
 	break;
 
     case F_SETFD:
 	/* Set close-on-exec flag (FD_CLOEXEC in POSIX Table 6-2). */
 	if (fcntl_argx & FD_CLOEXEC)
-		FD_SET(fd, &fp->fp_cloexec_set);
+		FD_SET(fd, &fp->fp_fdt->fd_cloexec_set);
 	else
-		FD_CLR(fd, &fp->fp_cloexec_set);
+		FD_CLR(fd, &fp->fp_fdt->fd_cloexec_set);
 	break;
 
     case F_GETFL:
@@ -367,7 +368,7 @@ int dupvm(struct fproc *rfp, int pfd, int *vmfd, struct filp **newfilp)
 
 	f->filp_count++;
 	assert(f->filp_count > 0);
-	vmf->fp_filp[procfd] = f;
+	vmf->fp_fdt->fd_filp[procfd] = f;
 
 	*newfilp = f;
 
@@ -607,14 +608,20 @@ void pm_fork(endpoint_t pproc, endpoint_t cproc, pid_t cpid)
   fproc[childno] = fproc[parentno];
   fproc[childno].fp_lock = c_fp_lock;
 
-  /* Increase the counters in the 'filp' table. */
+  /* The child gets its own copy of the file descriptor table. */
   cp = &fproc[childno];
+  cp->fp_fdt = &fdtable[childno];
+  memcpy(cp->fp_fdt->fd_filp, fproc[parentno].fp_fdt->fd_filp,
+	sizeof(cp->fp_fdt->fd_filp));
+  cp->fp_fdt->fd_cloexec_set = fproc[parentno].fp_fdt->fd_cloexec_set;
+
+  /* Increase the counters in the 'filp' table. */
 #if !defined(NDEBUG)
   pp = &fproc[parentno];
 #endif /* !defined(NDEBUG) */
 
   for (i = 0; i < OPEN_MAX; i++)
-	if (cp->fp_filp[i] != NULL) cp->fp_filp[i]->filp_count++;
+	if (cp->fp_fdt->fd_filp[i] != NULL) cp->fp_fdt->fd_filp[i]->filp_count++;
 
   /* Fill in new process and endpoint id. */
   cp->fp_pid = cpid;
@@ -634,6 +641,43 @@ void pm_fork(endpoint_t pproc, endpoint_t cproc, pid_t cpid)
 }
 
 /*===========================================================================*
+ *				pm_thread				     *
+ *===========================================================================*/
+void pm_thread(endpoint_t leader_e, endpoint_t thread_e, pid_t pid)
+{
+/* PM has made a thread of the process of 'leader_e'. The thread shares the
+ * file descriptor table of the leader, and has its own copy of the working
+ * and root directories. Only PM makes this call.
+ */
+  struct fproc *tp;
+  int leaderno, threadno;
+  mutex_t t_fp_lock;
+
+  okendpt(leader_e, &leaderno);
+
+  threadno = _ENDPOINT_P(thread_e);
+  if (threadno < 0 || threadno >= NR_PROCS)
+	panic("VFS: bogus thread endpoint: %d", thread_e);
+  if (fproc[threadno].fp_pid != PID_FREE)
+	panic("VFS: thread on top of in-use slot: %d", threadno);
+
+  /* The mutex variable belongs to a slot and must stay the same. */
+  tp = &fproc[threadno];
+  t_fp_lock = tp->fp_lock;
+  *tp = fproc[leaderno];
+  tp->fp_lock = t_fp_lock;
+
+  tp->fp_pid = pid;
+  tp->fp_endpoint = thread_e;
+  tp->fp_flags = FP_THREAD;
+  tp->fp_blocked_on = FP_BLOCKED_ON_NONE;
+  tp->fp_worker = NULL;
+
+  if (tp->fp_rd) dup_vnode(tp->fp_rd);
+  if (tp->fp_wd) dup_vnode(tp->fp_wd);
+}
+
+/*===========================================================================*
  *				free_proc				     *
  *===========================================================================*/
 static void free_proc(int flags)
@@ -650,9 +694,12 @@ static void free_proc(int flags)
   if (fp_is_blocked(fp))
 	unpause();
 
-  /* Loop on file descriptors, closing any that are open. */
-  for (i = 0; i < OPEN_MAX; i++) {
-	(void) close_fd(fp, i, FALSE /*may_suspend*/);
+  /* Loop on file descriptors, closing any that are open. The file
+   * descriptors of a thread belong to its process.
+   */
+  if (!(fp->fp_flags & FP_THREAD)) {
+	for (i = 0; i < OPEN_MAX; i++)
+		(void) close_fd(fp, i, FALSE /*may_suspend*/);
   }
 
   /* Release root and working directories. */
@@ -687,7 +734,7 @@ static void free_proc(int flags)
           if (rfp->fp_tty == dev) rfp->fp_tty = 0;
 
           for (i = 0; i < OPEN_MAX; i++) {
-		if ((rfilp = rfp->fp_filp[i]) == NULL) continue;
+		if ((rfilp = rfp->fp_fdt->fd_filp[i]) == NULL) continue;
 		if (rfilp->filp_mode == FILP_CLOSED) continue;
 		vp = rfilp->filp_vno;
 		if (!S_ISCHR(vp->v_mode)) continue;
@@ -705,6 +752,7 @@ static void free_proc(int flags)
   fp->fp_endpoint = NONE;
   fp->fp_pid = PID_FREE;
   fp->fp_flags = FP_NOFLAGS;
+  fp->fp_fdt = &fdtable[fp - fproc];
 }
 
 /*===========================================================================*

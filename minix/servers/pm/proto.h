@@ -22,6 +22,7 @@ void exec_restart(struct mproc *rmp, int result, vir_bytes pc, vir_bytes sp,
 	vir_bytes ps_str);
 
 /* forkexit.c */
+int get_free_slot(struct mproc *caller);
 int do_fork(void);
 int do_srv_fork(void);
 int do_exit(void);
@@ -29,6 +30,15 @@ void exit_proc(struct mproc *rmp, int exit_status, int dump_core);
 void exit_restart(struct mproc *rmp);
 int do_wait4(void);
 int wait_test(struct mproc *rmp, struct mproc *child);
+
+/* thread.c */
+struct mproc *group_leader(struct mproc *rmp);
+int do_thread_create(void);
+int do_thread_exit(void);
+int thread_call(int call_nr);
+void thread_end(struct mproc *rmp);
+void thread_done(struct mproc *rmp);
+void group_exit(struct mproc *rmp, int exit_status, int dump_core);
 
 /* getset.c */
 int do_get(void);

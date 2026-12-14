@@ -59,8 +59,10 @@
 #define PM_GETPROCNR		(PM_BASE + 46)
 #define PM_GETSYSINFO		(PM_BASE + 47)
 #define PM_SETTLS		(PM_BASE + 48)
+#define PM_THREAD_CREATE	(PM_BASE + 49)
+#define PM_THREAD_EXIT		(PM_BASE + 50)
 
-#define NR_PM_CALLS		49	/* highest number from base plus one */
+#define NR_PM_CALLS		51	/* highest number from base plus one */
 
 /*===========================================================================*
  *				Calls to VFS				     *

@@ -12,6 +12,15 @@
  * possible or even necessary to tell when a slot is free here.
  */
 #define LOCK_DEBUG 0
+/* A file descriptor table. Each slot has one, but the threads of a process
+ * use the table of the leader of the process.
+ */
+EXTERN struct fdtable {
+  struct filp *fd_filp[OPEN_MAX];/* the file descriptors (free if NULL) */
+  fd_set fd_cloexec_set;	/* bit map for POSIX Table 6-2 FD_CLOEXEC */
+  mutex_t fd_lock;		/* one VFS call at a time changes the table */
+} fdtable[NR_PROCS];
+
 EXTERN struct fproc {
   unsigned fp_flags;
 
@@ -21,8 +30,7 @@ EXTERN struct fproc {
   struct vnode *fp_wd;		/* working directory; NULL during reboot */
   struct vnode *fp_rd;		/* root directory; NULL during reboot */
 
-  struct filp *fp_filp[OPEN_MAX];/* the file descriptor table (free if NULL) */
-  fd_set fp_cloexec_set;	/* bit map for POSIX Table 6-2 FD_CLOEXEC */
+  struct fdtable *fp_fdt;	/* the file descriptor table */
 
   dev_t fp_tty;			/* major/minor of controlling tty */
 
@@ -96,6 +104,7 @@ EXTERN struct fproc {
 #define FP_PENDING	 0010	/* Set if process has pending work */
 #define FP_EXITING	 0020	/* Set if process is exiting */
 #define FP_PM_WORK	 0040	/* Set if process has a postponed PM request */
+#define FP_THREAD	 0100	/* Set if slot is a thread, not a leader */
 
 /* Field values. */
 #define NOT_REVIVING       0xC0FFEEE	/* process is not being revived */

@@ -29,7 +29,9 @@ For the reasons, see `lxqt-port-gaps.md`.
 4. A call to `exit` from any thread ends the whole group.
 5. A call to `fork` from a thread makes a child with one thread. The child
    gets a copy of the address space and the file descriptor table.
-6. A call to `exec` from a thread first ends all other threads of the group.
+6. The first version does not support `exec` in a group with more than one
+   thread. `exec` from a thread fails with `ENOTSUP`. `exec` from a leader
+   that has threads fails with `EBUSY`.
 7. The first version supports uniprocessor kernels only. See "SMP".
 
 ## Kernel
@@ -67,8 +69,8 @@ calls:
 1. VM calls `sys_fork` to copy the slot of the calling thread to the new
    slot.
 2. VM binds the new slot to the page table of the leader (`pt_bind`).
-3. PM calls `sys_exec` with the entry point, the stack pointer and the
-   argument. `sys_exec` puts the argument in `%ebx`.
+3. PM calls `sys_exec` with the entry point and the stack pointer.
+   `_lwp_makecontext` puts the argument of the thread function on the stack.
 4. PM calls `SYS_SETTLS` with the TLS base of the new thread.
 5. PM starts scheduling for the new slot.
 
@@ -92,34 +94,47 @@ calls:
 ## PM
 
 * A thread slot has its own `mproc` entry, with the flag `THREAD` and the
-  leader slot in `mp_leader`. `mp_pid`, `mp_parent` and the user and group
-  IDs are the same as those of the leader.
-* `mp_sigact` of a thread points to the signal actions of the leader. The
-  signal mask is per thread.
+  leader slot in `mp_leader`. `mp_pid` and the user and group IDs are the
+  same as those of the leader. `mp_parent` of a thread is the leader slot.
+  `getppid` gives the parent of the leader.
+* `mp_sigact` of a thread points to the signal actions of the leader.
+  `mp_catch` and `mp_ignore` of the leader apply to all threads. The signal
+  mask is per thread.
+* The reply to `fork` and `PM_THREAD_CREATE` goes to the slot in
+  `mp_creator`. A child of `fork` from a thread has the leader as parent.
+* `sigaction` and `setitimer` from a thread change the state of the leader.
+  `wait4`, `exec`, `ptrace`, the calls that set IDs, and `setsid` from a
+  thread fail with `ENOTSUP`.
 * New calls:
 
   | Call | Effect |
   |---|---|
-  | `PM_THREAD_CREATE` | Makes a thread. The arguments are the entry point, the stack pointer, the argument and the TLS base. The reply is the thread ID. |
+  | `PM_THREAD_CREATE` | Makes a thread. The arguments are the entry point, the stack pointer and the TLS base. The reply is the endpoint of the thread, which is also the thread ID. |
   | `PM_THREAD_EXIT` | Ends the calling thread. For the leader, this waits until the other threads exit. |
   | `PM_SETTLS` | Sets the TLS base of the calling thread. |
   | `PM_THREAD_KILL` | Sends a signal to one thread of the group of the caller. |
 
 * PM sends a signal for the process to the leader slot. A fatal signal ends
   the whole group.
-* `exit`, a fatal signal, and `exec` end the group in this order: stop all
-  threads, end each thread slot, then end the leader as usual.
+* `exit` and a fatal signal end the group in this order: stop the leader
+  and all threads, end each thread slot, then end the leader as usual. A
+  slot that waits for VFS ends after the VFS reply.
 * `kill`, `waitpid` and the process list use the leader slot only.
 
 ## VFS
 
 * A thread slot has its own `fproc` entry. The entry holds the per-thread
   state: the blocked call, the worker and the message.
-* The file descriptor table, the close-on-exec set, the working and root
-  directories, and the umask are in the leader entry. A thread entry uses
-  the table of its leader through one function, `fp_shared(fp)`.
+* Each slot has a file descriptor table in `fdtable`, with the
+  close-on-exec set. `fp_fdt` of a slot points to its own table. `fp_fdt`
+  of a thread points to the table of its leader.
+* Each table has a lock. VFS does one call at a time on a table, so two
+  threads cannot get the same new file descriptor. A call that suspends,
+  for example a `read` from a pipe, releases the lock.
 * A new request from PM, `VFS_PM_THREAD`, makes the `fproc` entry of a
-  thread. VFS does not copy the file descriptors.
+  thread. The entry gets a copy of the working and root directories and of
+  the umask of the leader. In the first version, `chdir`, `chroot` and
+  `umask` change only the calling thread.
 * `VFS_PM_EXIT` for a thread slot does not close the file descriptors.
 
 ## SCHED
@@ -151,5 +166,5 @@ are necessary:
 |---|---|---|
 | 1 | TLS base in the kernel, `PM_SETTLS`, TLS in libc and `ld.elf_so`. | `__thread` works in a single-threaded program. |
 | 2 | `VM_THREAD` and `vm_space`. | A thread slot runs in the address space of its leader. |
-| 3 | `PM_THREAD_CREATE`, `PM_THREAD_EXIT`, group exit, signals; `VFS_PM_THREAD`. | Two threads run at the same time. A blocking `read` in one thread does not stop the other. |
-| 4 | `libpthread` and `pthread.h`. | The threads part of the probe program in `lxqt-port-gaps.md` passes. libc++ `std::thread` compiles and runs. |
+| 3 | `PM_THREAD_CREATE`, `PM_THREAD_EXIT`, `_lwp_create`, `_lwp_exit`, group exit, signals; `VFS_PM_THREAD`. | Two threads run at the same time. A blocking `read` in one thread does not stop the other. |
+| 4 | `PM_THREAD_KILL`, `libpthread` and `pthread.h`. | The threads part of the probe program in `lxqt-port-gaps.md` passes. libc++ `std::thread` compiles and runs. |

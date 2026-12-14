@@ -531,6 +531,7 @@
 #define VFS_PM_UNPAUSE	(VFS_PM_RQ_BASE + 9)	/* Interrupt process call */
 #define VFS_PM_REBOOT	(VFS_PM_RQ_BASE + 10)	/* System reboot */
 #define VFS_PM_SETGROUPS	(VFS_PM_RQ_BASE + 11)	/* Set groups */
+#define VFS_PM_THREAD	(VFS_PM_RQ_BASE + 12)	/* New thread of a process */
 
 /* Replies from VFS to PM */
 #define VFS_PM_SETUID_REPLY	(VFS_PM_RS_BASE + 1)
@@ -543,6 +544,7 @@
 #define VFS_PM_SRV_FORK_REPLY	(VFS_PM_RS_BASE + 8)
 #define VFS_PM_UNPAUSE_REPLY	(VFS_PM_RS_BASE + 9)
 #define VFS_PM_REBOOT_REPLY	(VFS_PM_RS_BASE + 10)
+#define VFS_PM_THREAD_REPLY	(VFS_PM_RS_BASE + 12)
 #define VFS_PM_SETGROUPS_REPLY	(VFS_PM_RS_BASE + 11)
 
 /* Standard parameters for all requests and replies, except PM_REBOOT */
@@ -767,8 +769,11 @@
 
 #define VM_RS_PREPARE		(VM_RQ_BASE+48)
 
+/* Calls from PM: make a thread. Same arguments as VM_FORK. */
+#define VM_THREAD		(VM_RQ_BASE+49)
+
 /* Total. */
-#define NR_VM_CALLS				49
+#define NR_VM_CALLS				50
 #define VM_CALL_MASK_SIZE			BITMAP_CHUNKS(NR_VM_CALLS)
 
 /* not handled as a normal VM call, thus at the end of the reserved rage */

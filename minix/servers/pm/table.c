@@ -59,5 +59,7 @@ int (* const call_vec[NR_PM_CALLS])(void) = {
 	CALL(PM_GETEPINFO)	= do_getepinfo,		/* getepinfo(2) */
 	CALL(PM_GETPROCNR)	= do_getprocnr,		/* getprocnr(2) */
 	CALL(PM_GETSYSINFO)	= do_getsysinfo,	/* getsysinfo(2) */
-	CALL(PM_SETTLS)		= do_settls		/* _lwp_setprivate(2) */
+	CALL(PM_SETTLS)		= do_settls,		/* _lwp_setprivate(2) */
+	CALL(PM_THREAD_CREATE)	= do_thread_create,	/* _lwp_create(2) */
+	CALL(PM_THREAD_EXIT)	= do_thread_exit	/* _lwp_exit(2) */
 };

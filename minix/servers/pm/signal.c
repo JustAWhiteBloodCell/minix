@@ -42,12 +42,16 @@ int do_sigaction(void)
   int r, sig_nr;
   struct sigaction svec;
   struct sigaction *svp;
+  struct mproc *lp;
 
   assert(!(mp->mp_flags & (PROC_STOPPED | VFS_CALL | UNPAUSED | EVENT_CALL)));
 
   sig_nr = m_in.m_lc_pm_sig.nr;
   if (sig_nr == SIGKILL) return(OK);
   if (sig_nr < 1 || sig_nr >= _NSIG) return(EINVAL);
+
+  /* The signal actions of a process are in its leader slot. */
+  lp = group_leader(mp);
 
   svp = &mp->mp_sigact[sig_nr];
   if (m_in.m_lc_pm_sig.oact != 0) {
@@ -65,23 +69,23 @@ int do_sigaction(void)
   if (r != OK) return(r);
 
   if (svec.sa_handler == SIG_IGN) {
-	sigaddset(&mp->mp_ignore, sig_nr);
-	sigdelset(&mp->mp_sigpending, sig_nr);
-	sigdelset(&mp->mp_ksigpending, sig_nr);
-	sigdelset(&mp->mp_catch, sig_nr);
+	sigaddset(&lp->mp_ignore, sig_nr);
+	sigdelset(&lp->mp_sigpending, sig_nr);
+	sigdelset(&lp->mp_ksigpending, sig_nr);
+	sigdelset(&lp->mp_catch, sig_nr);
   } else if (svec.sa_handler == SIG_DFL) {
-	sigdelset(&mp->mp_ignore, sig_nr);
-	sigdelset(&mp->mp_catch, sig_nr);
+	sigdelset(&lp->mp_ignore, sig_nr);
+	sigdelset(&lp->mp_catch, sig_nr);
   } else {
-	sigdelset(&mp->mp_ignore, sig_nr);
-	sigaddset(&mp->mp_catch, sig_nr);
+	sigdelset(&lp->mp_ignore, sig_nr);
+	sigaddset(&lp->mp_catch, sig_nr);
   }
   mp->mp_sigact[sig_nr].sa_handler = svec.sa_handler;
   sigdelset(&svec.sa_mask, SIGKILL);
   sigdelset(&svec.sa_mask, SIGSTOP);
   mp->mp_sigact[sig_nr].sa_mask = svec.sa_mask;
   mp->mp_sigact[sig_nr].sa_flags = svec.sa_flags;
-  mp->mp_sigreturn = m_in.m_lc_pm_sig.ret;
+  lp->mp_sigreturn = m_in.m_lc_pm_sig.ret;
   return(OK);
 }
 
@@ -276,7 +280,9 @@ static void try_resume_proc(struct mproc *rmp)
    * VFS or event call is replied to.  If the process has died, do not resume
    * it either.
    */
-  if (rmp->mp_flags & (VFS_CALL | EVENT_CALL | EXITING))
+  if (rmp->mp_flags & (VFS_CALL | EVENT_CALL | EXITING | THREAD_END))
+	return;
+  if (group_leader(rmp)->mp_flags & GROUP_EXIT)
 	return;
 
   if ((r = sys_resume(rmp->mp_endpoint)) != OK)
@@ -479,12 +485,18 @@ sig_proc(
 	return;
   }
 
-  /* Handle user processes now. See if the signal cannot be safely ignored. */
+  /* A process that ends its threads gets no more signals. */
+  if (group_leader(rmp)->mp_flags & GROUP_EXIT)
+	return;
+
+  /* Handle user processes now. See if the signal cannot be safely ignored.
+   * The signal actions of a process are in its leader slot.
+   */
   badignore = ksig && sigismember(&noign_sset, signo) && (
-	  sigismember(&rmp->mp_ignore, signo) ||
+	  sigismember(&group_leader(rmp)->mp_ignore, signo) ||
 	  sigismember(&rmp->mp_sigmask, signo));
 
-  if (!badignore && sigismember(&rmp->mp_ignore, signo)) {
+  if (!badignore && sigismember(&group_leader(rmp)->mp_ignore, signo)) {
 	/* Signal should be ignored. */
 	return;
   }
@@ -506,7 +518,7 @@ sig_proc(
 		sigaddset(&rmp->mp_ksigpending, signo);
 	return;
   }
-  if (!badignore && sigismember(&rmp->mp_catch, signo)) {
+  if (!badignore && sigismember(&group_leader(rmp)->mp_catch, signo)) {
 	/* Signal is caught. First interrupt the process's current call, if
 	 * applicable. This may involve a roundtrip to VFS, in which case we'll
 	 * have to check back later.
@@ -596,6 +608,9 @@ int ksig;			/* non-zero means signal comes from kernel  */
   error_code = ESRCH;
   for (rmp = &mproc[NR_PROCS-1]; rmp >= &mproc[0]; rmp--) {
 	if (!(rmp->mp_flags & IN_USE)) continue;
+
+	/* A signal for a process goes to the leader of the process. */
+	if (rmp->mp_flags & THREAD) continue;
 
 	/* Check for selection. */
 	if (proc_id > 0 && proc_id != rmp->mp_pid) continue;
@@ -692,6 +707,19 @@ restart_sigs(struct mproc *rmp)
 
   if (rmp->mp_flags & (VFS_CALL | EVENT_CALL | EXITING)) return;
 
+  /* A thread or a process that had to wait for VFS before its exit. */
+  if (rmp->mp_flags & THREAD_END) {
+	rmp->mp_flags &= ~THREAD_END;
+	thread_end(rmp);
+	return;
+  }
+  if (rmp->mp_flags & GROUP_EXIT) {
+	if (rmp->mp_threads == 0)
+		exit_proc(rmp, rmp->mp_exitstatus,
+		    !!(rmp->mp_flags & GROUP_CORE));
+	return;
+  }
+
   if (rmp->mp_flags & TRACE_EXIT) {
 	/* Tracer requested exit with specific exit value */
 	exit_proc(rmp, rmp->mp_exitstatus, FALSE /*dump_core*/);
@@ -741,8 +769,10 @@ unpause(
   if (rmp->mp_flags & DELAY_CALL)
 	return FALSE;
 
-  /* Check to see if process is hanging on a WAIT or SIGSUSPEND call. */
-  if (rmp->mp_flags & (WAITING | SIGSUSPENDED)) {
+  /* Check to see if process is hanging on a WAIT, SIGSUSPEND or THREAD_EXIT
+   * call.
+   */
+  if (rmp->mp_flags & (WAITING | SIGSUSPENDED | THREAD_WAIT)) {
 	/* Stop the process from running. Do not interrupt the actual call yet.
 	 * sig_send() will interrupt the call and resume the process afterward.
 	 * No delay calls: we know for a fact that the process called us.
@@ -796,7 +826,7 @@ sig_send(
   sigmsg.sm_signo = signo;
   sigmsg.sm_sighandler =
 	(vir_bytes) rmp->mp_sigact[signo].sa_handler;
-  sigmsg.sm_sigreturn = rmp->mp_sigreturn;
+  sigmsg.sm_sigreturn = group_leader(rmp)->mp_sigreturn;
   for (i = 1; i < _NSIG; i++) {
 	if (sigismember(&rmp->mp_sigact[signo].sa_mask, i))
 		sigaddset(&rmp->mp_sigmask, i);
@@ -808,7 +838,7 @@ sig_send(
 	sigaddset(&rmp->mp_sigmask, signo);
 
   if (sigflags & SA_RESETHAND) {
-	sigdelset(&rmp->mp_catch, signo);
+	sigdelset(&group_leader(rmp)->mp_catch, signo);
 	rmp->mp_sigact[signo].sa_handler = SIG_DFL;
   }
   sigdelset(&rmp->mp_sigpending, signo);
@@ -829,8 +859,8 @@ sig_send(
   }
 
   /* Was the process suspended in PM? Then interrupt the blocking call. */
-  if (rmp->mp_flags & (WAITING | SIGSUSPENDED)) {
-	rmp->mp_flags &= ~(WAITING | SIGSUSPENDED);
+  if (rmp->mp_flags & (WAITING | SIGSUSPENDED | THREAD_WAIT)) {
+	rmp->mp_flags &= ~(WAITING | SIGSUSPENDED | THREAD_WAIT);
 
 	reply(slot, EINTR);
 

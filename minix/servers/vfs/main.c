@@ -233,7 +233,7 @@ static void do_pending_pipe(void)
   nbytes = job_m_in.m_lc_vfs_readwrite.len;
   cum_io = job_m_in.m_lc_vfs_readwrite.cum_io;
 
-  f = fp->fp_filp[fd];
+  f = fp->fp_fdt->fd_filp[fd];
   assert(f != NULL);
 
   locktype = (job_call_nr == VFS_READ) ? VNODE_READ : VNODE_WRITE;
@@ -287,7 +287,13 @@ static void do_work(void)
 #if ENABLE_SYSCALL_STATS
 		calls_stats[call_index]++;
 #endif
+		/* The threads of a process share a file descriptor
+		 * table. Do one call at a time on the table, so that two
+		 * threads cannot get the same new file descriptor.
+		 */
+		lock_fdtable(fp);
 		error = (*call_vec[call_index])();
+		unlock_fdtable(fp);
 	} else
 		error = ENOSYS;
   } else
@@ -405,6 +411,7 @@ static int sef_cb_init_fresh(int UNUSED(type), sef_init_info_t *info)
   for (rfp = &fproc[0]; rfp < &fproc[NR_PROCS]; rfp++) {
 	rfp->fp_endpoint = NONE;
 	rfp->fp_pid = PID_FREE;
+	rfp->fp_fdt = &fdtable[rfp - fproc];
   }
 
   /* Initialize the process table with help of the process manager messages.
@@ -468,6 +475,8 @@ static int sef_cb_init_fresh(int UNUSED(type), sef_init_info_t *info)
   for (rfp = &fproc[0]; rfp < &fproc[NR_PROCS]; rfp++) {
 	if (mutex_init(&rfp->fp_lock, NULL) != 0)
 		panic("unable to initialize fproc lock");
+	if (mutex_init(&fdtable[rfp - fproc].fd_lock, NULL) != 0)
+		panic("unable to initialize file descriptor table lock");
 	rfp->fp_worker = NULL;
 #if LOCK_DEBUG
 	rfp->fp_vp_rdlocks = 0;
@@ -478,7 +487,7 @@ static int sef_cb_init_fresh(int UNUSED(type), sef_init_info_t *info)
 	 * correct values.
 	 */
 	for (i = 0; i < OPEN_MAX; i++)
-		rfp->fp_filp[i] = NULL;
+		rfp->fp_fdt->fd_filp[i] = NULL;
 	rfp->fp_rd = NULL;
 	rfp->fp_wd = NULL;
   }
@@ -539,6 +548,36 @@ void lock_proc(struct fproc *rfp)
 	panic("unable to lock fproc lock: %d", r);
 
   worker_resume(org_self);
+}
+
+/*===========================================================================*
+ *				lock_fdtable				     *
+ *===========================================================================*/
+void lock_fdtable(struct fproc *rfp)
+{
+  int r;
+  struct worker_thread *org_self;
+
+  r = mutex_trylock(&rfp->fp_fdt->fd_lock);
+  if (r == 0) return;
+
+  org_self = worker_suspend();
+
+  if ((r = mutex_lock(&rfp->fp_fdt->fd_lock)) != 0)
+	panic("unable to lock file descriptor table: %d", r);
+
+  worker_resume(org_self);
+}
+
+/*===========================================================================*
+ *				unlock_fdtable				     *
+ *===========================================================================*/
+void unlock_fdtable(struct fproc *rfp)
+{
+  int r;
+
+  if ((r = mutex_unlock(&rfp->fp_fdt->fd_lock)) != 0)
+	panic("unable to unlock file descriptor table: %d", r);
 }
 
 /*===========================================================================*
@@ -872,6 +911,11 @@ static void service_pm(void)
 
 		m_out.VFS_PM_ENDPT = proc_e;
 	}
+	break;
+  case VFS_PM_THREAD:
+	pm_thread(m_in.VFS_PM_PENDPT, m_in.VFS_PM_ENDPT, m_in.VFS_PM_CPID);
+	m_out.m_type = VFS_PM_THREAD_REPLY;
+	m_out.VFS_PM_ENDPT = m_in.VFS_PM_ENDPT;
 	break;
   case VFS_PM_SETGROUPS:
 	{

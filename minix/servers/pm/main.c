@@ -43,6 +43,37 @@ static void sef_local_startup(void);
 static int sef_cb_init_fresh(int type, sef_init_info_t *info);
 
 /*===========================================================================*
+ *				do_call					     *
+ *===========================================================================*/
+static int
+do_call(unsigned int call_index)
+{
+/* Do a PM call for 'mp'. A thread does some calls for its process: then do
+ * the call for the leader, and give the reply of the leader to the thread.
+ */
+  struct mproc *caller;
+  int result;
+
+  if (!(mp->mp_flags & THREAD))
+	return (*call_vec[call_index])();
+
+  switch (thread_call(call_nr)) {
+  case THREAD_CALL_SELF:
+	return (*call_vec[call_index])();
+  case THREAD_CALL_LEADER:
+	caller = mp;
+	mp = group_leader(caller);
+	result = (*call_vec[call_index])();
+	assert(result != SUSPEND);
+	caller->mp_reply = mp->mp_reply;
+	mp = caller;
+	return result;
+  default:
+	return ENOTSUP;
+  }
+}
+
+/*===========================================================================*
  *				main					     *
  *===========================================================================*/
 int
@@ -96,7 +127,7 @@ main(void)
 			calls_stats[call_index]++;
 #endif
 
-			result = (*call_vec[call_index])();
+			result = do_call(call_index);
 		} else
 			result = ENOSYS;
 	} else
@@ -382,7 +413,7 @@ handle_vfs_reply(void)
 
 		/* Wake up the parent with a failed fork (unless dead) */
 		if (!new_parent)
-			reply(rmp->mp_parent, -1);
+			reply(rmp->mp_creator, -1);
 	}
 	else {
 		/* Wake up the child */
@@ -390,13 +421,32 @@ handle_vfs_reply(void)
 
 		/* Wake up the parent, unless the parent is already dead */
 		if (!new_parent)
-			reply(rmp->mp_parent, rmp->mp_pid);
+			reply(rmp->mp_creator, rmp->mp_pid);
 	}
 
 	break;
 
   case VFS_PM_SRV_FORK_REPLY:
 	/* Nothing to do */
+
+	break;
+
+  case VFS_PM_THREAD_REPLY:
+	/* Start scheduling the thread. sys_exec() has set its registers. */
+	r = OK;
+	if (rmp->mp_scheduler != KERNEL && rmp->mp_scheduler != NONE)
+		r = sched_start_user(rmp->mp_scheduler, rmp);
+
+	if (r != OK) {
+		rmp->mp_scheduler = NONE;	/* don't try to stop scheduling */
+		thread_end(rmp);
+	}
+
+	/* Wake up the creator with the endpoint of the thread, unless the
+	 * creator is already dead.
+	 */
+	if (!new_parent)
+		reply(rmp->mp_creator, r == OK ? rmp->mp_endpoint : r);
 
 	break;
 

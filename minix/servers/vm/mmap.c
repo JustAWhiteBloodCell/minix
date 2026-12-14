@@ -147,7 +147,7 @@ int do_vfs_mmap(message *m)
 
 	if((r=vm_isokendpt(m->m_vm_vfs_mmap.who, &n)) != OK)
 		panic("bad ep %d from vfs", m->m_vm_vfs_mmap.who);
-	vmp = &vmproc[n];
+	vmp = vm_space(&vmproc[n]);
 
 	return mmap_file(vmp, m->m_vm_vfs_mmap.fd, m->m_vm_vfs_mmap.offset,
 		MAP_PRIVATE | MAP_FIXED,
@@ -190,7 +190,8 @@ static void mmap_file_cont(struct vmproc *vmp, message *replymsg, void *cbarg,
 	mmap_reply.m_type = result;
 	mmap_reply.m_mmap.retaddr = (void *) v;
 
-	if(ipc_send(vmp->vm_endpoint, &mmap_reply) != OK)
+	if(ipc_send((origmsg->m_mmap.flags & MAP_THIRDPARTY) ?
+		vmp->vm_endpoint : origmsg->m_source, &mmap_reply) != OK)
 		panic("VM: mmap_file_cont: ipc_send() failed");
 }
 
@@ -222,7 +223,7 @@ int do_mmap(message *m)
 		}
 	}
 
-	vmp = &vmproc[n];
+	vmp = vm_space(&vmproc[n]);
 
 	/* "SUSv3 specifies that mmap() should fail if length is 0" */
 	if(len <= 0) {
@@ -339,7 +340,7 @@ int do_map_phys(message *m)
 		return EPERM;
 	}
 
-	vmp = &vmproc[n];
+	vmp = vm_space(&vmproc[n]);
 
 	offset = startaddr % VM_PAGE_SIZE;
 	len += offset;
@@ -391,8 +392,8 @@ int do_remap(message *m)
 	if ((r = vm_isokendpt((endpoint_t) m->m_lsys_vm_vmremap.source, &sn)) != OK)
 		return EINVAL;
 
-	dvmp = &vmproc[dn];
-	svmp = &vmproc[sn];
+	dvmp = vm_space(&vmproc[dn]);
+	svmp = vm_space(&vmproc[sn]);
 
 	if (!(src_region = map_lookup(svmp, sa, NULL)))
 		return EINVAL;
@@ -449,7 +450,7 @@ int do_get_phys(message *m)
 	if ((r = vm_isokendpt(target, &n)) != OK)
 		return EINVAL;
 
-	vmp = &vmproc[n];
+	vmp = vm_space(&vmproc[n]);
 
 	r = map_get_phys(vmp, addr, &ret);
 
@@ -474,7 +475,7 @@ int do_get_refcount(message *m)
 	if ((r = vm_isokendpt(target, &n)) != OK)
 		return EINVAL;
 
-	vmp = &vmproc[n];
+	vmp = vm_space(&vmproc[n]);
 
 	r = map_get_ref(vmp, addr, &cnt);
 
@@ -530,7 +531,7 @@ int do_munmap(message *m)
                 panic("do_mmap: message from strange source: %d", m->m_source);
         }
 
-        vmp = &vmproc[n];
+        vmp = vm_space(&vmproc[n]);
 
 	if(m->m_source == VM_PROC_NR) {
 		/* VM munmap is a special case, the region we want to
