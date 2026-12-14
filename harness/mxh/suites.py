@@ -176,8 +176,45 @@ def _smoke_virtiofs(node: Node, share: Path, log) -> int:
     return failures
 
 
+# Each thread check is (title, build command, run command). The commands run
+# in the guest directory that holds the sources of harness/guest/threads.
+THREAD_CHECKS = [
+    ("TLS, dynamic program",
+     "cc -o tls -DWITH_MODULE tls.c && cc -shared -fPIC -o tlsmod.so tlsmod.c",
+     "./tls"),
+    ("TLS, static program", "cc -static -o tls-static tls.c", "./tls-static"),
+]
+
+# A check that deadlocks must not stop the guest agent: run the program in the
+# background and kill it after a time.
+THREAD_CHECK_SECONDS = 20
+
+
+def _watchdog(command: str, seconds: int) -> str:
+    return (f"{command} & p=$!; ( sleep {seconds}; kill -9 $p 2>/dev/null ) & w=$!; "
+            f"wait $p; s=$?; kill $w 2>/dev/null; exit $s")
+
+
+def _threads(cfg: Config, node: Node, log) -> int:
+    """Build and run the thread checks in the guest. Return the number of failures."""
+    guest_dir = "/tmp/threads"
+    node.run_checked(f"rm -rf {guest_dir}")
+    node.push([cfg.guest_dir / "threads"], "/tmp")
+    failures = 0
+    for title, build_command, run_command in THREAD_CHECKS:
+        result = node.run(f"cd {guest_dir} && {build_command}", timeout=300)
+        if result.ok:
+            result = node.run(f"cd {guest_dir} && "
+                              + _watchdog(run_command, THREAD_CHECK_SECONDS),
+                              timeout=THREAD_CHECK_SECONDS + 60)
+        failures += not result.ok
+        log(f"{'PASS' if result.ok else 'FAIL'}  {title}\n{result.output}\n")
+    return failures
+
+
 SUITES = {
     "smoke": "Check the harness and the basic tools of the guest (1 minute).",
+    "threads": "Build and run the TLS and thread checks of harness/guest/threads.",
     "posix": "Run the MINIX test programs in /usr/tests/minix-posix (about 30 minutes).",
     "kyua": "Run the NetBSD ATF tests with kyua in /usr/tests (hours).",
 }
@@ -197,6 +234,8 @@ def run_tests(cfg: Config, node: Node, suite: str, only: str | None) -> int:
         log(f"# suite {suite} on {node.name}, build {node.info()['build']}\n")
         if suite == "smoke":
             status = _smoke(node, log)
+        elif suite == "threads":
+            status = _threads(cfg, node, log)
         elif suite == "posix":
             tests = f" -t '{only}'" if only else ""
             status = node.run(f"cd /usr/tests/minix-posix && ./run{tests}",

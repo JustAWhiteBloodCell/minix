@@ -105,6 +105,9 @@ SUBDIR+= pkgconfig
 .include "${.CURDIR}/time/Makefile.inc"
 .if defined(__MINIX)
 .include "${NETBSDSRCDIR}/minix/lib/libc/sys/Makefile.inc"
+.if ${MACHINE_ARCH} == "i386"
+.include "${.CURDIR}/tls/Makefile.inc"
+.endif
 .else
 .if ${RUMPRUN} != "yes"
 .include "${.CURDIR}/tls/Makefile.inc"

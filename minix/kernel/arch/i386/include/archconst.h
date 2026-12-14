@@ -18,7 +18,9 @@
 #define LDT_INDEX            5
 #define TSS_INDEX_FIRST      6
 #define TSS_INDEX(cpu)       (TSS_INDEX_FIRST + (cpu)) /* per cpu kernel tss */
-#define GDT_SIZE             (TSS_INDEX(CONFIG_MAX_CPUS))	/* LDT descriptor */
+#define TLS_INDEX_FIRST      TSS_INDEX(CONFIG_MAX_CPUS)
+#define TLS_INDEX(cpu)       (TLS_INDEX_FIRST + (cpu)) /* per cpu user %gs */
+#define GDT_SIZE             (TLS_INDEX(CONFIG_MAX_CPUS))
 
 #define SEG_SELECTOR(i)          ((i)*8)
 #define KERN_CS_SELECTOR SEG_SELECTOR(KERN_CS_INDEX)
@@ -27,6 +29,7 @@
 #define USER_DS_SELECTOR (SEG_SELECTOR(USER_DS_INDEX) | USER_PRIVILEGE)
 #define LDT_SELECTOR SEG_SELECTOR(LDT_INDEX)
 #define TSS_SELECTOR(cpu)	SEG_SELECTOR(TSS_INDEX(cpu))
+#define TLS_SELECTOR(cpu)	(SEG_SELECTOR(TLS_INDEX(cpu)) | USER_PRIVILEGE)
 
 #define DESC_SIZE	8
 

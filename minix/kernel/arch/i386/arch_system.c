@@ -166,6 +166,7 @@ void arch_proc_reset(struct proc *pr)
         	reg.psw = INIT_PSW;
 
 	pr->p_seg.fpu_state = v;
+	pr->p_seg.p_tls_base = 0;
 
 	/* Initialize the fundamentals that are (initially) the same for all
 	 * processes - the segment selectors it gets to use.
@@ -583,6 +584,8 @@ void restore_user_context(struct proc *p)
 #endif
 
 	p->p_seg.p_kern_trap_style = KTS_NONE;
+
+	load_tls(p);
 
 	if(trap_style == KTS_SYSENTER) {
 		restore_user_context_sysenter(p);

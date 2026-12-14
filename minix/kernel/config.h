@@ -50,6 +50,10 @@
 #define USE_PADCONF        1	/* configure pinmux */
 #endif /* __arm__ */
 
+#if defined(__i386__)
+#define USE_SETTLS         1	/* set the TLS base of a process */
+#endif /* __i386__ */
+
 /* This section contains defines for valuable system resources that are used
  * by device drivers. The number of elements of the vectors is determined by 
  * the maximum needed by any given driver. The number of interrupt hooks may

@@ -34,6 +34,7 @@ typedef struct segframe {
 	u32_t	*p_cr3_v;
 	char	*fpu_state;
 	int	p_kern_trap_style;
+	reg_t	p_tls_base;	/* base of the %gs segment (TLS) */
 } segframe_t;
 
 struct cpu_info {

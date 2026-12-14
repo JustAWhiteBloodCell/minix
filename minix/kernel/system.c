@@ -257,6 +257,7 @@ void system_init(void)
   map(SYS_READBIOS, do_readbios);	/* read from BIOS locations */
   map(SYS_IOPENABLE, do_iopenable); 	/* Enable I/O */
   map(SYS_SDEVIO, do_sdevio);		/* phys_insb, _insw, _outsb, _outsw */
+  map(SYS_SETTLS, do_settls);		/* set the TLS base of a process */
 #endif
 
   /* Machine state switching. */

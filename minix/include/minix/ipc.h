@@ -541,6 +541,13 @@ typedef struct {
 _ASSERT_MSG_SIZE(mess_lc_pm_sig);
 
 typedef struct {
+	vir_bytes base;
+
+	uint8_t padding[52];
+} mess_lc_pm_settls;
+_ASSERT_MSG_SIZE(mess_lc_pm_settls);
+
+typedef struct {
 	int how;
 	vir_bytes ctx;
 	sigset_t set;
@@ -1176,6 +1183,14 @@ typedef struct {
 	uint8_t padding[44];
 } mess_lsys_krn_sys_fork;
 _ASSERT_MSG_SIZE(mess_lsys_krn_sys_fork);
+
+typedef struct {
+	endpoint_t endpt;
+	vir_bytes base;
+
+	uint8_t padding[48];
+} mess_lsys_krn_sys_settls;
+_ASSERT_MSG_SIZE(mess_lsys_krn_sys_settls);
 
 typedef struct {
 	int request;
@@ -2466,6 +2481,7 @@ typedef struct noxfer_message {
 		mess_lc_pm_setgid	m_lc_pm_setgid;
 		mess_lc_pm_setuid	m_lc_pm_setuid;
 		mess_lc_pm_sig		m_lc_pm_sig;
+		mess_lc_pm_settls	m_lc_pm_settls;
 		mess_lc_pm_sigset	m_lc_pm_sigset;
 		mess_lc_pm_sprof	m_lc_pm_sprof;
 		mess_lc_pm_sysuname	m_lc_pm_sysuname;
@@ -2537,6 +2553,7 @@ typedef struct noxfer_message {
 		mess_lsys_krn_sys_devio m_lsys_krn_sys_devio;
 		mess_lsys_krn_sys_diagctl m_lsys_krn_sys_diagctl;
 		mess_lsys_krn_sys_exec	m_lsys_krn_sys_exec;
+		mess_lsys_krn_sys_settls m_lsys_krn_sys_settls;
 		mess_lsys_krn_sys_fork	m_lsys_krn_sys_fork;
 		mess_lsys_krn_sys_getinfo m_lsys_krn_sys_getinfo;
 		mess_lsys_krn_sys_getmcontext m_lsys_krn_sys_getmcontext;

@@ -444,12 +444,13 @@ ENTRY(restore_user_context_int)
 	movl	PCREG(%ebp), %eax
 	push	%eax
 
-	/* Restore segments as the user should see them. */
+	/* Restore segments as the user should see them. load_tls() has
+	 * already loaded %gs.
+	 */
 	movw	$USER_DS_SELECTOR, %si
         movw    %si, %ds
         movw    %si, %es
         movw    %si, %fs
-        movw    %si, %gs
 
 	/* Same for general-purpose registers. */
 	RESTORE_GP_REGS(%ebp)

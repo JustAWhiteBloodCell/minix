@@ -206,5 +206,10 @@ int do_padconf(struct proc * caller, message *m_ptr);
 #define do_padconf NULL
 #endif
 
+int do_settls(struct proc * caller, message *m_ptr);
+#if ! USE_SETTLS
+#define do_settls NULL
+#endif
+
 #endif	/* SYSTEM_H */
 

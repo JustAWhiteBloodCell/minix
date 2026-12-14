@@ -1,4 +1,4 @@
-_lwp_*
+_lwp_* /* except _lwp_setprivate and _lwp_getprivate */
 acct
 lchmod
 lchown

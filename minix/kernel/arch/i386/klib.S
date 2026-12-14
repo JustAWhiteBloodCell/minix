@@ -602,7 +602,9 @@ ENTRY(ia32_msr_write)
  *
  * sets the %cr3 register to the supplied value if it is not already set to the
  * same value in which case it would only result in an extra TLB flush which is
- * not desirable
+ * not desirable. ptproc becomes p also if %cr3 does not change, because the
+ * threads of a process share one page table: the thread that loaded %cr3 can
+ * exit while another thread runs.
  */
 ENTRY(__switch_address_space)
 	/* read the process pointer */
@@ -619,9 +621,10 @@ ENTRY(__switch_address_space)
 	 */
 	mov	%cr3, %ecx
 	cmp	%ecx, %eax
-	je	0f
+	je	1f
 	mov	%eax, %cr3
-	/* get ptproc */
+1:
+	/* set ptproc */
 	mov	8(%esp), %eax
 	mov	%edx, (%eax)
 0:

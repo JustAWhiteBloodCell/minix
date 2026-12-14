@@ -420,9 +420,7 @@ static int stack_prepare_elf(struct vfs_exec_info *execi, char *frame, size_t *f
 		(frame + (*frame_size - sizeof(struct ps_strings)));
 
 	size_t const execname_len = strlen(execi->execname);
-
-	if (!execi->is_dyn)
-		return OK;
+	vir_bytes phdr_addr;
 
 	if (execi->args.hdr_len < sizeof(*elf_header)) {
 		printf("VFS: malformed ELF headers for exec\n");
@@ -477,17 +475,23 @@ static int stack_prepare_elf(struct vfs_exec_info *execi, char *frame, size_t *f
 		} \
 	} while(0)
 
-	AUXINFO(aux_vec, AT_BASE, execi->args.load_base);
-	AUXINFO(aux_vec, AT_ENTRY, execi->args.pc);
-	AUXINFO(aux_vec, AT_EXECFD, execi->elf_main_fd);
-#if 0
-	AUXINFO(aux_vec, AT_PHDR, XXX ); /* should be &phdr[0] */
-	AUXINFO(aux_vec, AT_PHENT, elf_header->e_phentsize);
-	AUXINFO(aux_vec, AT_PHNUM, elf_header->e_phnum);
-
-	AUXINFO(aux_vec, AT_RUID, XXX);
-	AUXINFO(aux_vec, AT_RGID, XXX);
-#endif
+	if (execi->is_dyn) {
+		/* The dynamic linker finds the program headers of the main
+		 * program through AT_EXECFD.
+		 */
+		AUXINFO(aux_vec, AT_BASE, execi->args.load_base);
+		AUXINFO(aux_vec, AT_ENTRY, execi->args.pc);
+		AUXINFO(aux_vec, AT_EXECFD, execi->elf_main_fd);
+	} else if (elf_phdr(execi->args.hdr, execi->args.hdr_len,
+	    &phdr_addr) == OK) {
+		/* libc of a static program uses the program headers to find
+		 * its TLS segment (dl_iterate_phdr(3)).
+		 */
+		AUXINFO(aux_vec, AT_PHDR, phdr_addr);
+		AUXINFO(aux_vec, AT_PHENT, elf_header->e_phentsize);
+		AUXINFO(aux_vec, AT_PHNUM, elf_header->e_phnum);
+		AUXINFO(aux_vec, AT_ENTRY, execi->args.pc);
+	}
 	AUXINFO(aux_vec, AT_EUID, execi->args.new_uid);
 	AUXINFO(aux_vec, AT_EGID, execi->args.new_gid);
 	AUXINFO(aux_vec, AT_PAGESZ, PAGE_SIZE);

@@ -847,6 +847,7 @@ struct
 	{ "MEMSET",		SYS_MEMSET },
 	{ "PADCONF",		SYS_PADCONF },
 	{ NULL,		0 }
+	{ "SETTLS",		SYS_SETTLS },
 };
 
 static void do_system(config_t *cpe, struct rs_start *rs_start)

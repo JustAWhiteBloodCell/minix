@@ -46,6 +46,7 @@ int do_setmcontext(void);
 int do_reboot(void);
 int do_sysuname(void);
 int do_getsysinfo(void);
+int do_settls(void);
 int do_getprocnr(void);
 int do_getepinfo(void);
 int do_svrctl(void);

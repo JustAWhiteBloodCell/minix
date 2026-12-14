@@ -124,6 +124,36 @@ int elf_has_interpreter(char *exec_hdr,		/* executable header */
   return 0;
 }
 
+/* Find the address of the program headers in the memory image of the
+ * executable. Return OK and set *phdr_addr, or return ENOEXEC if no segment
+ * contains the program headers.
+ */
+int elf_phdr(char *exec_hdr, size_t hdr_len, vir_bytes *phdr_addr)
+{
+  Elf_Ehdr *hdr = NULL;
+  Elf_Phdr *phdr = NULL;
+  int e, i;
+
+  if((e=elf_unpack(exec_hdr, hdr_len, &hdr, &phdr)) != OK) return e;
+
+  for (i = 0; i < hdr->e_phnum; i++) {
+	if (phdr[i].p_type == PT_PHDR) {
+		*phdr_addr = phdr[i].p_vaddr;
+		return OK;
+	}
+  }
+
+  for (i = 0; i < hdr->e_phnum; i++) {
+	if (phdr[i].p_type == PT_LOAD && phdr[i].p_offset <= hdr->e_phoff &&
+	    hdr->e_phoff < phdr[i].p_offset + phdr[i].p_filesz) {
+		*phdr_addr = phdr[i].p_vaddr + (hdr->e_phoff - phdr[i].p_offset);
+		return OK;
+	}
+  }
+
+  return ENOEXEC;
+}
+
 int libexec_load_elf(struct exec_info *execi)
 {
 	Elf_Ehdr *hdr = NULL;

@@ -75,6 +75,25 @@ void enable_iop(struct proc *pp)
 }
 
 /*===========================================================================*
+ *				load_tls				     *
+ *===========================================================================*/
+void load_tls(const struct proc *p)
+{
+/* Make the %gs segment of this CPU start at the TLS base of process 'p', and
+ * load %gs. The segment register keeps a copy of the descriptor, thus load
+ * %gs each time, also when the descriptor does not change.
+ */
+  static reg_t tls_base[CONFIG_MAX_CPUS];
+  unsigned cpu = cpuid;
+
+  if (tls_base[cpu] != p->p_seg.p_tls_base) {
+	sdesc(&gdt[TLS_INDEX(cpu)], p->p_seg.p_tls_base, 0);
+	tls_base[cpu] = p->p_seg.p_tls_base;
+  }
+  x86_load_gs(TLS_SELECTOR(cpu));
+}
+
+/*===========================================================================*
  *				init_dataseg				     *
  *===========================================================================*/
 void init_param_dataseg(register struct segdesc_s *segdp,
@@ -321,6 +340,7 @@ void prot_load_selectors(void)
 void prot_init(void)
 {
   extern char k_boot_stktop;
+  unsigned cpu;
 
   if(_cpufeature(_CPUF_I386_SYSENTER))
 	minix_feature_flags |= MKF_I386_INTEL_SYSENTER;
@@ -345,6 +365,8 @@ void prot_init(void)
   init_dataseg(KERN_DS_INDEX, INTR_PRIVILEGE);
   init_codeseg(USER_CS_INDEX, USER_PRIVILEGE);
   init_dataseg(USER_DS_INDEX, USER_PRIVILEGE);
+  for (cpu = 0; cpu < CONFIG_MAX_CPUS; cpu++)
+	init_dataseg(TLS_INDEX(cpu), USER_PRIVILEGE);
 
   /* Currently the multiboot segments are loaded; which is fine, but
    * let's replace them with the ones from our own GDT so we test

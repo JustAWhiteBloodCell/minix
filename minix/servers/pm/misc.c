@@ -8,6 +8,7 @@
  *   do_getsetpriority: get/set process priority
  *   do_svrctl: process manager control
  *   do_getrusage: obtain process resource usage information
+ *   do_settls: set the TLS base of the caller
  */
 
 #include "pm.h"
@@ -444,4 +445,15 @@ do_getrusage(void)
 	/* Finally copy the structure to the caller. */
 	return sys_datacopy(SELF, (vir_bytes)&r_usage, who_e,
 	    m_in.m_lc_pm_rusage.addr, (vir_bytes)sizeof(r_usage));
+}
+
+/*===========================================================================*
+ *				do_settls				     *
+ *===========================================================================*/
+int
+do_settls(void)
+{
+/* Set the TLS base of the caller. The kernel loads it into %gs. */
+
+	return sys_settls(mp->mp_endpoint, m_in.m_lc_pm_settls.base);
 }
