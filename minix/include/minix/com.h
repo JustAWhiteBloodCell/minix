@@ -802,6 +802,16 @@
 #define IPC_SEMCTL	(IPC_BASE+6)
 #define IPC_SEMOP	(IPC_BASE+7)
 
+/* POSIX semaphores (sem_init(3), sem_open(3)) */
+#define IPC_KSEM_INIT		(IPC_BASE+8)
+#define IPC_KSEM_OPEN		(IPC_BASE+9)
+#define IPC_KSEM_CLOSE		(IPC_BASE+10)
+#define IPC_KSEM_UNLINK		(IPC_BASE+11)
+#define IPC_KSEM_DESTROY	(IPC_BASE+12)
+#define IPC_KSEM_POST		(IPC_BASE+13)
+#define IPC_KSEM_WAIT		(IPC_BASE+14)
+#define IPC_KSEM_GETVALUE	(IPC_BASE+15)
+
 /*===========================================================================*
  *                Messages for Scheduling				     *
  *===========================================================================*/

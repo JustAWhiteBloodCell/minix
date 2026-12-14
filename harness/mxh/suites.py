@@ -200,6 +200,8 @@ THREAD_CHECKS = [
      "LD_LIBRARY_PATH=. ./tbss"),
     ("park and unpark, dynamic program", "cc -o park park.c", "./park"),
     ("park and unpark, static program", "cc -static -o park-static park.c", "./park-static"),
+    ("POSIX semaphores", "cc -o semaphore semaphore.c -lpthread",
+     "./semaphore"),
     ("sigwait and sigtimedwait",
      "cc -o sigwait sigwait.c -lpthread", "./sigwait"),
     ("libpthread, dynamic program", "cc -o pthread pthread.c -lpthread", "./pthread"),

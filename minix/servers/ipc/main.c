@@ -1,6 +1,7 @@
 #include "inc.h"
 
 #define SEM_EVENTS	0x01	/* semaphore code wants process events */
+#define KSEM_EVENTS	0x02	/* POSIX semaphore code wants process events */
 static unsigned int event_mask = 0;
 
 static int verbose = 0;
@@ -17,6 +18,14 @@ static int (* const call_vec[])(message *) = {
 	CALL(IPC_SEMGET)	= do_semget,
 	CALL(IPC_SEMCTL)	= do_semctl,
 	CALL(IPC_SEMOP)		= do_semop,
+	CALL(IPC_KSEM_INIT)	= do_ksem_init,
+	CALL(IPC_KSEM_OPEN)	= do_ksem_open,
+	CALL(IPC_KSEM_CLOSE)	= do_ksem_close,
+	CALL(IPC_KSEM_UNLINK)	= do_ksem_unlink,
+	CALL(IPC_KSEM_DESTROY)	= do_ksem_destroy,
+	CALL(IPC_KSEM_POST)	= do_ksem_post,
+	CALL(IPC_KSEM_WAIT)	= do_ksem_wait,
+	CALL(IPC_KSEM_GETVALUE)	= do_ksem_getvalue,
 };
 
 /*
@@ -108,7 +117,7 @@ sef_cb_signal_handler(int signo)
 	 * Check if there are still IPC keys around.  If not, we can safely
 	 * exit immediately.  Otherwise, warn the system administrator.
 	 */
-	if (is_sem_nil() && is_shm_nil()) {
+	if (is_sem_nil() && is_shm_nil() && is_ksem_nil()) {
 		rmib_deregister(&kern_ipc_node);
 
 		sef_exit(0);
@@ -185,6 +194,21 @@ update_sem_sub(int want_events)
 }
 
 /*
+ * Update the process event subscription mask for the POSIX semaphore code.
+ */
+void
+update_ksem_sub(int want_events)
+{
+	unsigned int new_mask;
+
+	new_mask = event_mask & ~KSEM_EVENTS;
+	if (want_events)
+		new_mask |= KSEM_EVENTS;
+
+	update_sub(new_mask);
+}
+
+/*
  * PM sent us a process event message.  Handle it, and reply.
  */
 static void
@@ -196,12 +220,14 @@ got_proc_event(message * m)
 	endpt = m->m_pm_lsys_proc_event.endpt;
 	has_exited = (m->m_pm_lsys_proc_event.event == PROC_EVENT_EXIT);
 
-	/*
-	 * Currently, only semaphore handling needs to know about processes
-	 * being signaled and exiting.
+	/* The semaphore code needs to know about processes being signaled
+	 * and exiting.
 	 */
 	if (event_mask & SEM_EVENTS)
 		sem_process_event(endpt, has_exited);
+	if (event_mask & KSEM_EVENTS)
+		ksem_process_event(endpt, m->m_pm_lsys_proc_event.pid,
+		    m->m_pm_lsys_proc_event.thread, has_exited);
 
 	/* Echo the request as a reply back to PM. */
 	m->m_type = PROC_EVENT_REPLY;
@@ -232,8 +258,12 @@ main(int argc, char ** argv)
 			printf("IPC: got %d from %d\n", m.m_type, m.m_source);
 
 		if (is_ipc_notify(ipc_status)) {
-			printf("IPC: ignoring notification from %d\n",
-			    m.m_source);
+			/* The clock tells that a time-out has come. */
+			if (m.m_source == CLOCK)
+				expire_timers(m.m_notify.timestamp);
+			else
+				printf("IPC: ignoring notification from %d\n",
+				    m.m_source);
 			continue;
 		}
 

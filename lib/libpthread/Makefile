@@ -64,12 +64,7 @@ SRCS+=	pthread_specific.c
 SRCS+=	pthread_spin.c
 SRCS+=	pthread_tsd.c
 SRCS+=	res_state.c
-.if defined(__MINIX)
-# MINIX has no kernel semaphores.
-SRCS+=	sem_user.c
-.else
 SRCS+=	sem.c
-.endif
 # Architecture-dependent files
 .if exists(${ARCHDIR}/pthread_md.S)
 SRCS+= pthread_md.S

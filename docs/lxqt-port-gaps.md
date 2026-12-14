@@ -65,7 +65,6 @@ The test programs ran on a node with the `17231890d` build.
 
 ### `libpthread` gaps
 
-* Process-shared and named semaphores (`sem_open`) return `ENOSYS`.
 * There are no guard pages on thread stacks, because VM has no `mprotect`.
 
 ## Requirements of the packages

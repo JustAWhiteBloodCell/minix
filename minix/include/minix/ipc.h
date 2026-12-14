@@ -388,6 +388,25 @@ typedef struct {
 } mess_lc_ipc_semop;
 _ASSERT_MSG_SIZE(mess_lc_ipc_semop);
 
+/* IPC_KSEM_* */
+typedef struct {
+	int64_t sec;		/* WAIT: time-out (CLOCK_REALTIME) */
+	int32_t nsec;
+	int32_t flags;		/* IPC_KSEM_TIMEOUT, IPC_KSEM_TRY */
+	intptr_t id;		/* semaphore ID; INIT, OPEN: reply */
+	vir_bytes name;		/* OPEN, UNLINK: name of the semaphore */
+	size_t namelen;		/* length of the name, with the null byte */
+	int32_t oflag;		/* OPEN: O_CREAT, O_EXCL */
+	uint32_t mode;		/* OPEN: permissions of a new semaphore */
+	uint32_t value;		/* INIT, OPEN: value; GETVALUE: reply */
+
+	uint8_t padding[16];
+} mess_lc_ipc_ksem;
+_ASSERT_MSG_SIZE(mess_lc_ipc_ksem);
+
+#define IPC_KSEM_TIMEOUT 0x1	/* WAIT: the call has a time-out */
+#define IPC_KSEM_TRY	0x2	/* WAIT: do not wait (sem_trywait(3)) */
+
 typedef struct {
 	int		id;
 	const void	*addr;
@@ -1874,8 +1893,10 @@ _ASSERT_MSG_SIZE(mess_pm_lsys_getprocnr);
 typedef struct {
 	endpoint_t endpt;
 	unsigned int event;
+	pid_t pid;		/* process ID of the slot */
+	int thread;		/* nonzero: a thread, not the whole process */
 
-	uint8_t padding[48];
+	uint8_t padding[40];
 } mess_pm_lsys_proc_event;
 _ASSERT_MSG_SIZE(mess_pm_lsys_proc_event);
 
@@ -2515,6 +2536,7 @@ typedef struct noxfer_message {
 		mess_lc_ipc_semctl	m_lc_ipc_semctl;
 		mess_lc_ipc_semget	m_lc_ipc_semget;
 		mess_lc_ipc_semop	m_lc_ipc_semop;
+		mess_lc_ipc_ksem	m_lc_ipc_ksem;
 		mess_lc_ipc_shmat	m_lc_ipc_shmat;
 		mess_lc_ipc_shmctl	m_lc_ipc_shmctl;
 		mess_lc_ipc_shmdt	m_lc_ipc_shmdt;

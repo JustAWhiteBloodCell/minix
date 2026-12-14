@@ -10,6 +10,7 @@
 #include <minix/type.h>
 #include <minix/syslib.h>
 #include <minix/rmib.h>
+#include <minix/timers.h>
 
 #include <sys/types.h>
 #include <sys/param.h>
@@ -43,6 +44,7 @@
 
 /* main.c */
 void update_sem_sub(int);
+void update_ksem_sub(int);
 
 /* shm.c */
 int do_shmget(message *);
@@ -60,6 +62,18 @@ int do_semop(message *);
 int get_sem_mib_info(struct rmib_oldp *);
 int is_sem_nil(void);
 void sem_process_event(endpoint_t, int);
+
+/* ksem.c */
+int do_ksem_init(message *);
+int do_ksem_open(message *);
+int do_ksem_close(message *);
+int do_ksem_unlink(message *);
+int do_ksem_destroy(message *);
+int do_ksem_post(message *);
+int do_ksem_wait(message *);
+int do_ksem_getvalue(message *);
+int is_ksem_nil(void);
+void ksem_process_event(endpoint_t, pid_t, int, int);
 
 /* utility.c */
 int check_perm(struct ipc_perm *, endpoint_t, int);

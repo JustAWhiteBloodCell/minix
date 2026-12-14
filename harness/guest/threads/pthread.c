@@ -418,7 +418,7 @@ static int semaphores(void)
 	sem_post(&sem);
 	if (sem_getvalue(&sem, &value) != 0 || value != 1)
 		return 5;
-	if (sem_init(&sem, 1, 0) != -1 || errno != ENOSYS)
+	if (sem_destroy(&sem) != 0)
 		return 6;
 	return 0;
 }

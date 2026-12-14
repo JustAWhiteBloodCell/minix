@@ -173,13 +173,17 @@ thread gets the priority and the quantum of the leader.
   destructors of the C++ `thread_local` objects of the thread. libc++ is
   built with thread support: `std::thread`, `std::mutex` and the other
   thread classes need `-pthread`.
+* The IPC server keeps the POSIX semaphores (the `_ksem_*` calls of libc),
+  so processes can share them: unnamed semaphores with `pshared`, and named
+  semaphores (`sem_open`). A thread that waits blocks in the IPC server.
+  When a process ends, the server releases its semaphores. For this, the
+  process events of PM give the process ID and tell if the slot is a
+  thread.
 * Each system call that is a cancellation point has the name `_sys_X` in
   libc. libpthread supplies `X`, which tests for cancellation and then calls
   `_sys_X`.
 * These parts are not available on MINIX:
   * guard pages of thread stacks, because VM has no `mprotect`;
-  * process-shared and named semaphores (`sem_open`): the semaphores are a
-    mutex and a condition variable in the process;
   * `_lwp_suspend`, `_lwp_continue` and the CPU affinity calls, which return
     `ENOTSUP`;
   * the cancellation points that MINIX libc does not have: `pselect`,
