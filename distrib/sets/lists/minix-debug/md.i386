@@ -25,6 +25,7 @@
 ./usr/libdata/debug/service/e1000.debug                 minix-debug     debug
 ./usr/libdata/debug/service/es1370.debug                minix-debug     debug
 ./usr/libdata/debug/service/es1371.debug                minix-debug     debug
+./usr/libdata/debug/service/fb.debug                    minix-debug     debug
 ./usr/libdata/debug/service/fbd.debug                   minix-debug     debug
 ./usr/libdata/debug/service/filter.debug                minix-debug     debug
 ./usr/libdata/debug/service/floppy.debug                minix-debug     debug

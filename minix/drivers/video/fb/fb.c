@@ -52,7 +52,7 @@ static struct chardriver fb_tab =
 
 /** Represents the /dev/fb device. */
 static int has_restarted = 0;
-static u64_t has_restarted_t1, has_restarted_t2;
+static clock_t has_restarted_at;	/* Clock ticks at the restart logo */
 
 static int open_counter[FB_DEV_NR];		/* Open count */
 
@@ -75,7 +75,7 @@ fb_open(devminor_t minor, int UNUSED(access), endpoint_t UNUSED(user_endpt))
 		open_counter[minor]++;
 		if (!initialized) {
 			if (has_restarted) {
-				read_frclock_64(&has_restarted_t1);
+				has_restarted_at = getticks();
 				paint_restartlogo(minor);
 			} else {
 				paint_bootlogo(minor);
@@ -318,15 +318,8 @@ main(int argc, char *argv[])
 static int
 keep_displaying_restarted()
 {
-	u64_t delta;
-	u32_t micro_delta;
-
-	read_frclock_64(&has_restarted_t2);
-	delta = delta_frclock_64(has_restarted_t1, has_restarted_t2);
-	micro_delta = frclock_64_to_micros(delta);
-
-#define DISPLAY_1SEC 1000000	/* 1 second in microseconds */
-	if (micro_delta < DISPLAY_1SEC) {
+	/* Show the restart logo for one second. */
+	if (getticks() - has_restarted_at < (clock_t) sys_hz()) {
 		return 1;
 	}
 
