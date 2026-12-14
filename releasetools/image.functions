@@ -458,7 +458,8 @@ do
 
 		X)	MKX11=yes
 			export MKX11
-			BUILDVARS="$BUILDVARS -X $OPTARG";;
+			# build.sh does not take MKX11 from the environment.
+			BUILDVARS="$BUILDVARS -x -X $OPTARG";;
 
 		b)      # bitcode build: increase partition sizes
 			ROOT_SIZE="$((${ROOT_SIZE} + 192*(2**20)))"

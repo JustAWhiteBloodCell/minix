@@ -59,6 +59,10 @@ NetBSD.dist:	NetBSD.dist.tmp
 		echo "Updating NetBSD.dist"; \
 		mv NetBSD.dist.tmp NetBSD.dist; \
 	}
+# Make the temporary file each time: the file list depends on options such
+# as MKX11, and an old file can be newer than a file that is new in the list.
+# The cmp above keeps NetBSD.dist when its contents do not change.
+.PHONY: NetBSD.dist.tmp
 NetBSD.dist.tmp:: ${.CURDIR}/NetBSD.dist.base ${EXTRA_DIST_FILES}
 	${TOOL_CAT} ${.CURDIR}/NetBSD.dist.base ${EXTRA_DIST_FILES} > \
 	    ${.TARGET}
