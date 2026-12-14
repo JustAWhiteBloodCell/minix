@@ -7,8 +7,8 @@ Overview
 This is the driver for the frame buffer. It supports these devices:
 
 	earm: the DM37XX (BeagleBoard-xM).
-	i386: the Bochs display interface (PCI 1234:1111). QEMU ("-vga std"
-	      and "-device bochs-display") and Bochs supply this device.
+	i386: the Bochs display interface (PCI 1234:1111) of QEMU
+	      ("-vga std" and "-device bochs-display").
 
 The common code is in fb.c. The code for each architecture is in
 arch/<arch>/fb_arch.c.

@@ -2,9 +2,10 @@
  * Architecture-dependent part of the framebuffer driver for i386.
  *
  * This file supports the Bochs display interface ("DISPI", also known as
- * BGA). QEMU ("-vga std" and "-device bochs-display"), Bochs and VirtualBox
- * supply this interface. It is a PCI device with the linear framebuffer in
- * BAR 0 and the mode registers in the MMIO region of BAR 2.
+ * BGA) of QEMU ("-vga std" and "-device bochs-display"). It is a PCI device
+ * with the linear framebuffer in BAR 0 and the mode registers in the MMIO
+ * region of BAR 2. Other emulators with this interface (Bochs, VirtualBox)
+ * have no MMIO region, thus the driver does not support them.
  *
  * The legacy I/O ports of the interface (0x1CE and 0x1CF) are not used: the
  * data port is at an odd address, and the kernel refuses unaligned 16-bit
