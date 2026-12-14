@@ -190,11 +190,30 @@ THREAD_CHECKS = [
     ("stack of the main thread, dynamic program", "cc -o stack stack.c", "./stack"),
     ("stack of the main thread, static program",
      "cc -static -o stack-static stack.c", "./stack-static"),
+    ("rtld locks its state",
+     "cc -shared -fPIC -o tlsmod.so tlsmod.c && "
+     "cc -o rtld_lock rtld_lock.c -lpthread", "./rtld_lock"),
+    ("static TLS of a shared object with only .tbss",
+     "cc -shared -fPIC -o tbssmod.so tbssmod.c && "
+     "cc -shared -fPIC -o tbssie.so tbssie.c ./tbssmod.so && "
+     "cc -o tbss tbss.c ./tbssmod.so ./tbssie.so -lpthread",
+     "LD_LIBRARY_PATH=. ./tbss"),
     ("park and unpark, dynamic program", "cc -o park park.c", "./park"),
     ("park and unpark, static program", "cc -static -o park-static park.c", "./park-static"),
     ("libpthread, dynamic program", "cc -o pthread pthread.c -lpthread", "./pthread"),
     ("libpthread, static program",
      "cc -static -o pthread-static pthread.c -lpthread", "./pthread-static"),
+    ("thread_local destructors, dynamic program",
+     "c++ -std=c++11 -pthread -o thread_local_dtor thread_local_dtor.cpp",
+     "./thread_local_dtor"),
+    ("thread_local destructors, static program",
+     "c++ -std=c++11 -static -pthread -o thread_local_dtor-static thread_local_dtor.cpp",
+     "./thread_local_dtor-static"),
+    ("libc++ threads, dynamic program",
+     "c++ -std=c++14 -pthread -o std_thread std_thread.cpp", "./std_thread"),
+    ("libc++ threads, static program",
+     "c++ -std=c++14 -static -pthread -o std_thread-static std_thread.cpp",
+     "./std_thread-static"),
 ]
 
 # The checks of harness/guest/regress. Each check shows the root cause of an

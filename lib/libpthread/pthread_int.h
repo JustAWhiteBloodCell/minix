@@ -185,6 +185,9 @@ extern int	pthread_keys_max;
 
 extern int	__uselibcstub;
 
+/* libc: run the C++ thread_local destructors of the calling thread. */
+void	__cxa_thread_run_atexit(void);
+
 /* Flag to be used in a ucontext_t's uc_flags indicating that
  * the saved register state is "user" state only, not full
  * trap state.

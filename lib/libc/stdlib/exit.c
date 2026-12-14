@@ -55,6 +55,10 @@ exit(int status)
 {
 
 #ifdef _LIBC
+	/* The thread_local objects of the main thread go before the static
+	 * objects.
+	 */
+	__cxa_thread_run_atexit();
 	__cxa_finalize(NULL);
 #endif
 	if (__cleanup)

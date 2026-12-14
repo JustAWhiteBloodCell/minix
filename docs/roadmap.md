@@ -25,7 +25,7 @@ it are complete, if it does not need them.
 |---|---|---|
 | QEMU harness (`harness/`) | Done | All items |
 | virtiofs | Done | Fast builds and tests |
-| Kernel threads (`kernel-threads.md`) | Open: stages 1 to 4 done, except libc++ threads | LXQt (Qt, GLib), Debian, all later items |
+| Kernel threads (`kernel-threads.md`) | Open: stages 1 to 4 done | LXQt (Qt, GLib), Debian, all later items |
 | amd64 port | Not started | Speed, Debian, VMs with large memory |
 | Items of `lxqt-port-gaps.md` | Not started | LXQt |
 | `kqueue` | Not started | LXQt (GLib, libevent), Debian |
@@ -39,23 +39,34 @@ it are complete, if it does not need them.
 Kernel threads are a base for most later items. These parts are not
 complete:
 
-1. libc++ threads: `std::thread` and `std::mutex`. libc++ is built with
-   `_LIBCPP_HAS_NO_THREADS` on MINIX.
-2. `exec` in a process with threads: end the other threads first.
-3. The working directory, the root directory and the umask for all
+1. `exec` in a process with threads: end the other threads first.
+2. The working directory, the root directory and the umask for all
    threads of a process, not for each thread.
-4. Calls that threads cannot do yet: `wait4`, `ptrace`, the calls that set
+3. Calls that threads cannot do yet: `wait4`, `ptrace`, the calls that set
    IDs, and `setsid`.
-5. SMP: a change of the page table must apply to all CPUs that run a thread
+4. SMP: a change of the page table must apply to all CPUs that run a thread
    of the process.
-6. A signal for the process goes to the leader only. It must go to a
+5. A signal for the process goes to the leader only. It must go to a
    thread that does not block the signal.
-7. Cancellation does not interrupt a thread that waits in VFS, for example
+6. Cancellation does not interrupt a thread that waits in VFS, for example
    in `read` from a pipe. The thread sees the cancellation when the call
    ends.
-8. Guard pages of thread stacks need `mprotect` in VM.
-9. Process-shared and named semaphores, `sigwait`, `_lwp_suspend` and
-   `_lwp_continue`.
+7. `_lwp_suspend` and `_lwp_continue`.
+8. `dlclose` of a shared object that has registered `thread_local`
+   destructors is not detected. rtld needs a reference count for each
+   object (`__dl_cxa_refcount`).
+
+libpthread has these changes for MINIX. Each change goes away when MINIX-CS
+gets the capability in the right column. Then libpthread is the NetBSD code
+without changes.
+
+| Change in libpthread | Capability that removes it |
+|---|---|
+| Thread stacks have no guard pages (`guardsize` is 0). | `mprotect` in VM and libc. |
+| `sem_user.c` replaces `sem.c`. Process-shared and named semaphores fail. | Kernel semaphores: the `_ksem_*` calls in a server. |
+| No cancellation wrappers for calls that libc does not have. | `sigwait`, `sigtimedwait`, `pselect`, `pollts`, `fdatasync`, `fsync_range`, `msync`, `msgsnd`, `msgrcv`, `mq_*`, `aio_suspend` and `kevent` in libc. |
+| No call to `rasctl`. | A `rasctl` in libc that returns `ENOSYS`. |
+| `pthread_curcpu_np` returns 0. | The kernel writes the CPU of each thread in its `lwpctl` page at each context switch. SMP needs this too, so that lock waiters spin only while the lock owner runs. |
 
 ## Notes
 

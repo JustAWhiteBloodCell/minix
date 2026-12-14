@@ -61,7 +61,7 @@ The test programs ran on a node with the `17231890d` build.
 | `pthread.h`, `libpthread` | Works | NetBSD libpthread on kernel threads. Link with `-lpthread`. |
 | C++14 | Works | Clang 3.6, libc++. |
 | C++17 (`-std=c++1z`) | **Fails** | `<optional>` and other C++17 headers are not in libc++. |
-| `std::thread`, `std::mutex` | **Fails** | libc++ is built with `_LIBCPP_HAS_NO_THREADS`. |
+| `std::thread`, `std::mutex` | Works | Compile with `-std=c++11 -pthread` or later. |
 
 ### `libpthread` gaps
 

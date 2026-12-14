@@ -165,6 +165,13 @@ thread gets the priority and the quantum of the leader.
 * libc is built with `_REENTRANT`. `errno` is per thread, and `malloc`,
   stdio, `gdtoa` and `arc4random` use locks when the process has more than
   one thread. `fork` runs the `pthread_atfork` handlers.
+* `ld.elf_so` locks its state with `_lwp_park` and `_lwp_unpark`, so
+  threads can allocate TLS, call `dlopen` and resolve symbols at the same
+  time.
+* libc supplies `__cxa_thread_atexit`. `pthread_exit` and `exit` call the
+  destructors of the C++ `thread_local` objects of the thread. libc++ is
+  built with thread support: `std::thread`, `std::mutex` and the other
+  thread classes need `-pthread`.
 * Each system call that is a cancellation point has the name `_sys_X` in
   libc. libpthread supplies `X`, which tests for cancellation and then calls
   `_sys_X`.
@@ -194,4 +201,4 @@ are necessary:
 | 1 | TLS base in the kernel, `PM_SETTLS`, TLS in libc and `ld.elf_so`. | `__thread` works in a single-threaded program. |
 | 2 | `VM_THREAD` and `vm_space`. | A thread slot runs in the address space of its leader. |
 | 3 | `PM_THREAD_CREATE`, `PM_THREAD_EXIT`, `_lwp_create`, `_lwp_exit`, group exit, signals; `VFS_PM_THREAD`. | Two threads run at the same time. A blocking `read` in one thread does not stop the other. |
-| 4 | `PM_THREAD_KILL`, the park calls, `libpthread` and `pthread.h`, thread-safe libc. | The `threads` suite of the harness passes. libc++ `std::thread` compiles and runs (open). |
+| 4 | `PM_THREAD_KILL`, the park calls, `libpthread` and `pthread.h`, thread-safe libc. | The `threads` suite of the harness passes. libc++ `std::thread` compiles and runs. |

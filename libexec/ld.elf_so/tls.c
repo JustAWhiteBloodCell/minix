@@ -133,8 +133,13 @@ _rtld_tls_allocate_locked(void)
 	SET_DTV_MAX_INDEX(tcb->tcb_dtv, _rtld_tls_max_index);
 	SET_DTV_GENERATION(tcb->tcb_dtv, _rtld_tls_dtv_generation);
 
+	/*
+	 * Each module with a static TLS offset gets its block in the static
+	 * space, also when the block has no initial data (only .tbss). The
+	 * xcalloc() above sets the rest of the block to zero.
+	 */
 	for (obj = _rtld_objlist; obj != NULL; obj = obj->next) {
-		if (obj->tlsinitsize && obj->tls_done) {
+		if (obj->tlssize && obj->tls_done) {
 #ifdef __HAVE_TLS_VARIANT_I
 			q = p + obj->tlsoffset;
 #else

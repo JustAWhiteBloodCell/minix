@@ -625,6 +625,9 @@ pthread_exit(void *retval)
 		goto out;
 	}
 
+	/* The destructors of the C++ thread_local objects of the thread. */
+	__cxa_thread_run_atexit();
+
 	self = pthread__self();
 
 	/* Disable cancellability. */
