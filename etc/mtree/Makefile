@@ -60,8 +60,9 @@ NetBSD.dist:	NetBSD.dist.tmp
 		mv NetBSD.dist.tmp NetBSD.dist; \
 	}
 # Make the temporary file each time: the file list depends on options such
-# as MKX11, and an old file can be newer than a file that is new in the list.
-# The cmp above keeps NetBSD.dist when its contents do not change.
+# as MKX11, and a file that an option adds to the list can be older than the
+# temporary file. The cmp above keeps NetBSD.dist when its contents do not
+# change.
 .PHONY: NetBSD.dist.tmp
 NetBSD.dist.tmp:: ${.CURDIR}/NetBSD.dist.base ${EXTRA_DIST_FILES}
 	${TOOL_CAT} ${.CURDIR}/NetBSD.dist.base ${EXTRA_DIST_FILES} > \

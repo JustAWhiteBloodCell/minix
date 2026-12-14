@@ -244,7 +244,7 @@ Share only a directory for this purpose.
 
 Speed on KVM (`mxh bench`, median of 3 runs, 64 MiB with `dd bs=64k`):
 
-| Operation | virtiofs | virtio-blk disk | IDE disk (before) |
+| Operation | virtiofs | virtio-blk disk | IDE disk |
 |---|---|---|---|
 | Read, not in the cache | 0.09 s | 0.33 s (raw device) | 10.0 s |
 | Write and `sync` | 0.14 s | 0.45 s (MFS on `/usr`) | 270 s |
@@ -332,15 +332,13 @@ needs no network configuration.
 A raw disk with a tar archive needs no guest driver and no network. With a
 shared directory (section 7), virtiofs is also available.
 
-**A kernel fix for KVM.** Before this fix, about one boot in three stopped
-on KVM. The CPU halted with interrupts disabled. The idle loop
-(`halt_cpu`) does `sti; hlt`. KVM can deliver the wake-up interrupt with
-the saved address of the `hlt` instruction, not of the next instruction.
-The kernel clears IF in the saved flags, so `iret` executed `hlt` again
-with interrupts disabled. Now the interrupt return (macro
-`IDLE_INT_RETURN_FIXUP` in `minix/kernel/arch/i386/sconst.h`) also moves
-the saved address past the `hlt`. After the fix, 56 boots out of 56 were
-correct.
+**Idle interrupts on KVM.** The idle loop (`halt_cpu`) does `sti; hlt`.
+KVM can deliver the wake-up interrupt with the saved address of the `hlt`
+instruction, not of the next instruction. The kernel clears IF in the
+saved flags, thus `iret` would execute `hlt` again with interrupts
+disabled, and the CPU would stop. The interrupt return (macro
+`IDLE_INT_RETURN_FIXUP` in `minix/kernel/arch/i386/sconst.h`) moves the
+saved address past the `hlt`.
 
 ## 12. Limits
 
