@@ -9,10 +9,15 @@
 #include <string.h>
 #include <signal.h>
 
-int sigprocmask(how, set, oset)
-int how;
-const sigset_t *set;
-sigset_t *oset;
+int _sys___sigprocmask14(int, const sigset_t *, sigset_t *);
+
+#ifdef __weak_alias
+__weak_alias(__sigprocmask14, _sys___sigprocmask14)
+__weak_alias(sigprocmask, _sys___sigprocmask14)
+#endif
+
+int
+_sys___sigprocmask14(int how, const sigset_t *set, sigset_t *oset)
 {
   message m;
 
@@ -29,7 +34,3 @@ sigset_t *oset;
 
   return(m.m_type);
 }
-
-#if defined(__minix) && defined(__weak_alias)
-__weak_alias(sigprocmask, __sigprocmask14)
-#endif

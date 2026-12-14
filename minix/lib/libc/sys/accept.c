@@ -53,7 +53,13 @@ __accept(int fd, struct sockaddr * __restrict address,
 	return r;
 }
 
-int accept(int sock, struct sockaddr *__restrict address,
+int _sys_accept(int, struct sockaddr *__restrict, socklen_t *__restrict);
+
+#ifdef __weak_alias
+__weak_alias(accept, _sys_accept)
+#endif
+
+int _sys_accept(int sock, struct sockaddr *__restrict address,
 	socklen_t *__restrict address_len)
 {
 	int r;

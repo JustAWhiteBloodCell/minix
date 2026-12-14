@@ -127,6 +127,7 @@ do_fork(void)
 
   /* Inherit only these flags. In normal fork(), PRIV_PROC is not inherited. */
   rmc->mp_flags &= (IN_USE|TAINTED);
+  init_timer(&rmc->mp_park_timer);	/* the copy is not in the timer list */
   rmc->mp_flags |= (mp->mp_flags & DELAY_CALL);
   rmc->mp_child_utime = 0;		/* reset administration */
   rmc->mp_child_stime = 0;		/* reset administration */
@@ -222,6 +223,7 @@ do_srv_fork(void)
   }
   /* inherit only these flags */
   rmc->mp_flags &= (IN_USE|PRIV_PROC|DELAY_CALL);
+  init_timer(&rmc->mp_park_timer);	/* the copy is not in the timer list */
   rmc->mp_child_utime = 0;		/* reset administration */
   rmc->mp_child_stime = 0;		/* reset administration */
   rmc->mp_exitstatus = 0;
@@ -331,6 +333,7 @@ exit_proc(
 
   /* If the exited process has a timer pending, kill it. */
   if (rmp->mp_flags & ALARM_ON) set_alarm(rmp, (clock_t) 0);
+  park_cancel(rmp);
 
   /* Do accounting: fetch usage times and save with dead child process.
    * POSIX forbids accumulation at parent until child has been waited for.

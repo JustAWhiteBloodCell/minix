@@ -6,7 +6,14 @@
 #include <sys/time.h>
 #include <sys/select.h>
 
-int select(int nfds,
+int _sys___select50(int, fd_set *, fd_set *, fd_set *, struct timeval *);
+
+#ifdef __weak_alias
+__weak_alias(__select50, _sys___select50)
+__weak_alias(select, _sys___select50)
+#endif
+
+int _sys___select50(int nfds,
 	fd_set *readfds, fd_set *writefds, fd_set *errorfds,
 	struct timeval *timeout)
 {
@@ -21,8 +28,3 @@ int select(int nfds,
 
   return (_syscall(VFS_PROC_NR, VFS_SELECT, &m));
 }
-
-
-#if defined(__minix) && defined(__weak_alias)
-__weak_alias(select, __select50)
-#endif

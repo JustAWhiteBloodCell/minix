@@ -187,6 +187,14 @@ THREAD_CHECKS = [
     ("TLS, static program", "cc -static -o tls-static tls.c", "./tls-static"),
     ("kernel threads, dynamic program", "cc -o lwp lwp.c", "./lwp"),
     ("kernel threads, static program", "cc -static -o lwp-static lwp.c", "./lwp-static"),
+    ("stack of the main thread, dynamic program", "cc -o stack stack.c", "./stack"),
+    ("stack of the main thread, static program",
+     "cc -static -o stack-static stack.c", "./stack-static"),
+    ("park and unpark, dynamic program", "cc -o park park.c", "./park"),
+    ("park and unpark, static program", "cc -static -o park-static park.c", "./park-static"),
+    ("libpthread, dynamic program", "cc -o pthread pthread.c -lpthread", "./pthread"),
+    ("libpthread, static program",
+     "cc -static -o pthread-static pthread.c -lpthread", "./pthread-static"),
 ]
 
 # The checks of harness/guest/regress. Each check shows the root cause of an
@@ -197,6 +205,8 @@ REGRESS_CHECKS = [
      "su bin -c ./sh_ps1"),
     ("minix_stack_fill(3) makes an empty aux vector",
      "cc -o stack_aux stack_aux.c", "./stack_aux"),
+    ("arc4random(3) gets a new key in the child of fork(2)",
+     "cc -o arc4random_fork arc4random_fork.c", "./arc4random_fork"),
 ]
 
 # A check that deadlocks must not stop the guest agent: run the program in the

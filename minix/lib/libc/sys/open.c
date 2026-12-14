@@ -6,7 +6,13 @@
 #include <stdarg.h>
 #include <string.h>
 
-int open(const char *name, int flags, ...)
+int _sys_open(const char *, int, ...);
+
+#ifdef __weak_alias
+__weak_alias(open, _sys_open)
+#endif
+
+int _sys_open(const char *name, int flags, ...)
 {
   va_list argp;
   message m;

@@ -85,6 +85,11 @@ __RCSID("$NetBSD: pthread_cancelstub.c,v 1.38 2013/03/21 16:49:12 christos Exp $
 
 int	pthread__cancel_stub_binder;
 
+/*
+ * On MINIX, the functions in "#ifndef __minix" blocks are not available in
+ * libc, so they are not cancellation points.
+ */
+
 int	_sys_accept(int, struct sockaddr *, socklen_t *);
 int	_sys___aio_suspend50(const struct aiocb * const [], int,
 	    const struct timespec *);
@@ -149,6 +154,7 @@ accept(int s, struct sockaddr *addr, socklen_t *addrlen)
 	return retval;
 }
 
+#ifndef __minix
 int
 __aio_suspend50(const struct aiocb * const list[], int nent,
     const struct timespec *timeout)
@@ -163,7 +169,9 @@ __aio_suspend50(const struct aiocb * const list[], int nent,
 
 	return retval;
 }
+#endif /* !__minix */
 
+#ifndef __minix
 int
 __kevent50(int fd, const struct kevent *ev, size_t nev, struct kevent *rev,
     size_t nrev, const struct timespec *ts)
@@ -178,6 +186,7 @@ __kevent50(int fd, const struct kevent *ev, size_t nev, struct kevent *rev,
 
 	return retval;
 }
+#endif /* !__minix */
 
 int
 close(int d)
@@ -224,6 +233,7 @@ fcntl(int fd, int cmd, ...)
 	return retval;
 }
 
+#ifndef __minix
 int
 fdatasync(int d)
 {
@@ -237,6 +247,7 @@ fdatasync(int d)
 	
 	return retval;
 }
+#endif /* !__minix */
 
 int
 fsync(int d)
@@ -252,6 +263,7 @@ fsync(int d)
 	return retval;
 }
 
+#ifndef __minix
 int
 fsync_range(int d, int f, off_t s, off_t e)
 {
@@ -265,7 +277,9 @@ fsync_range(int d, int f, off_t s, off_t e)
 
 	return retval;
 }
+#endif /* !__minix */
 
+#ifndef __minix
 int
 mq_send(mqd_t mqdes, const char *msg_ptr, size_t msg_len, unsigned msg_prio)
 {
@@ -279,7 +293,9 @@ mq_send(mqd_t mqdes, const char *msg_ptr, size_t msg_len, unsigned msg_prio)
 
 	return retval;
 }
+#endif /* !__minix */
 
+#ifndef __minix
 ssize_t
 mq_receive(mqd_t mqdes, char *msg_ptr, size_t msg_len, unsigned *msg_prio)
 {
@@ -293,7 +309,9 @@ mq_receive(mqd_t mqdes, char *msg_ptr, size_t msg_len, unsigned *msg_prio)
 
 	return retval;
 }
+#endif /* !__minix */
 
+#ifndef __minix
 int
 __mq_timedsend50(mqd_t mqdes, const char *msg_ptr, size_t msg_len,
     unsigned msg_prio, const struct timespec *abst)
@@ -308,7 +326,9 @@ __mq_timedsend50(mqd_t mqdes, const char *msg_ptr, size_t msg_len,
 
 	return retval;
 }
+#endif /* !__minix */
 
+#ifndef __minix
 ssize_t
 __mq_timedreceive50(mqd_t mqdes, char *msg_ptr, size_t msg_len, unsigned *msg_prio,
     const struct timespec *abst)
@@ -323,7 +343,9 @@ __mq_timedreceive50(mqd_t mqdes, char *msg_ptr, size_t msg_len, unsigned *msg_pr
 
 	return retval;
 }
+#endif /* !__minix */
 
+#ifndef __minix
 ssize_t
 msgrcv(int msgid, void *msgp, size_t msgsz, long msgtyp, int msgflg)
 {
@@ -337,7 +359,9 @@ msgrcv(int msgid, void *msgp, size_t msgsz, long msgtyp, int msgflg)
 
 	return retval;
 }
+#endif /* !__minix */
 
+#ifndef __minix
 int
 msgsnd(int msgid, const void *msgp, size_t msgsz, int msgflg)
 {
@@ -351,7 +375,9 @@ msgsnd(int msgid, const void *msgp, size_t msgsz, int msgflg)
 
 	return retval;
 }
+#endif /* !__minix */
 
+#ifndef __minix
 int
 __msync13(void *addr, size_t len, int flags)
 {
@@ -365,6 +391,7 @@ __msync13(void *addr, size_t len, int flags)
 
 	return retval;
 }
+#endif /* !__minix */
 
 int
 open(const char *path, int flags, ...)
@@ -415,6 +442,7 @@ poll(struct pollfd *fds, nfds_t nfds, int timeout)
 	return retval;
 }
 
+#ifndef __minix
 int
 __pollts50(struct pollfd *fds, nfds_t nfds, const struct timespec *ts,
     const sigset_t *sigmask)
@@ -429,6 +457,7 @@ __pollts50(struct pollfd *fds, nfds_t nfds, const struct timespec *ts,
 
 	return retval;
 }
+#endif /* !__minix */
 
 ssize_t
 pread(int d, void *buf, size_t nbytes, off_t offset)
@@ -444,6 +473,7 @@ pread(int d, void *buf, size_t nbytes, off_t offset)
 	return retval;
 }
 
+#ifndef __minix
 int
 __pselect50(int nfds, fd_set *readfds, fd_set *writefds, fd_set *exceptfds, 
     const struct timespec *timeout, const sigset_t *sigmask)
@@ -459,6 +489,7 @@ __pselect50(int nfds, fd_set *readfds, fd_set *writefds, fd_set *exceptfds,
 
 	return retval;
 }
+#endif /* !__minix */
 
 ssize_t
 pwrite(int d, const void *buf, size_t nbytes, off_t offset)
@@ -573,6 +604,7 @@ __sigsuspend14(const sigset_t *sigmask)
 	return retval;
 }
 
+#ifndef __minix
 int
 __sigtimedwait50(const sigset_t * __restrict set, siginfo_t * __restrict info,
     const struct timespec * __restrict timeout)
@@ -594,7 +626,9 @@ __sigtimedwait50(const sigset_t * __restrict set, siginfo_t * __restrict info,
 
 	return retval;
 }
+#endif /* !__minix */
 
+#ifndef __minix
 int
 sigwait(const sigset_t * __restrict set, int * __restrict sig)
 {
@@ -616,17 +650,60 @@ sigwait(const sigset_t * __restrict set, int * __restrict sig)
 	*sig = retval;
 	return 0;
 }
+#endif /* !__minix */
+
+
+__strong_alias(_close, close)
+
+__strong_alias(_fcntl, fcntl)
+
+__strong_alias(_fdatasync, fdatasync)
+
+__strong_alias(_fsync, fsync)
+
+__weak_alias(fsync_range, _fsync_range)
+
+__strong_alias(_mq_send, mq_send)
+
+__strong_alias(_mq_receive, mq_receive)
+
+__strong_alias(_msgrcv, msgrcv)
+
+__strong_alias(_msgsnd, msgsnd)
+
+__strong_alias(___msync13, __msync13)
+
+__strong_alias(___nanosleep50, __nanosleep50)
+
+__strong_alias(_open, open)
+
+__strong_alias(_poll, poll)
+
+__strong_alias(_pread, pread)
+
+__strong_alias(_pwrite, pwrite)
+
+__strong_alias(_read, read)
+
+__strong_alias(_readv, readv)
+
+__strong_alias(_sigwait, sigwait)
+
 
 __strong_alias(_close, close)
 __strong_alias(_fcntl, fcntl)
+#ifndef __minix
 __strong_alias(_fdatasync, fdatasync)
+#endif
 __strong_alias(_fsync, fsync)
+#ifndef __minix
 __weak_alias(fsync_range, _fsync_range)
 __strong_alias(_mq_send, mq_send)
 __strong_alias(_mq_receive, mq_receive)
 __strong_alias(_msgrcv, msgrcv)
 __strong_alias(_msgsnd, msgsnd)
 __strong_alias(___msync13, __msync13)
+#endif
 __strong_alias(___nanosleep50, __nanosleep50)
 __strong_alias(_open, open)
 __strong_alias(_poll, poll)
@@ -634,7 +711,9 @@ __strong_alias(_pread, pread)
 __strong_alias(_pwrite, pwrite)
 __strong_alias(_read, read)
 __strong_alias(_readv, readv)
+#ifndef __minix
 __strong_alias(_sigwait, sigwait)
+#endif
 __strong_alias(_write, write)
 __strong_alias(_writev, writev)
 

@@ -63,7 +63,8 @@ ENTRY(_getcontext)
  *	program execution continues as if the corresponding call of getcontext()
  *	had just returned. If ucp was created with makecontext(), program
  *	execution continues with the function passed to makecontext(). */
-ENTRY(setcontext)
+WEAK_ALIAS(setcontext, _sys_setcontext)
+ENTRY(_sys_setcontext)
 	/* In case a process does not use the FPU and is neither interested in
 	 * restoring its signal mask, then we can skip the context switch to
 	 * PM and kernel altogether and restore state here. */

@@ -4,11 +4,14 @@
 #include <errno.h>
 #include <unistd.h>
 
+ssize_t _sys_pread(int, void *, size_t, off_t);
+
 #ifdef __weak_alias
-__weak_alias(pread, _pread)
+__weak_alias(pread, _sys_pread)
+__weak_alias(_pread, _sys_pread)
 #endif
 
-ssize_t pread(int fd, void *buffer, size_t nbytes, off_t where)
+ssize_t _sys_pread(int fd, void *buffer, size_t nbytes, off_t where)
 {
 	off_t here;
 	ssize_t r;

@@ -84,6 +84,10 @@ pthread_curcpu_np(void)
 	if (__predict_false(__uselibcstub))
 		return __libc_thr_curcpu_stub();
 
+#ifdef __minix
+	/* The kernel does not tell the CPU of a thread: see _lwp_ctl(). */
+	return 0;
+#else
 	{
 		const int curcpu = pthread__self()->pt_lwpctl->lc_curcpu;
 
@@ -92,6 +96,7 @@ pthread_curcpu_np(void)
 		pthread__assert(curcpu >= 0);
 		return curcpu;
 	}
+#endif
 }
 
 /*

@@ -5,6 +5,13 @@
  * The entry points into this file are:
  *   do_thread_create:	make a thread in the process of the caller
  *   do_thread_exit:	end the calling thread
+ *   do_thread_park:	wait until another thread unparks the caller
+ *   do_thread_unpark:	let parked threads continue
+ *   do_thread_kill:	send a signal to one thread
+ *   do_thread_self:	give the thread ID of the caller
+ *   do_thread_name:	set or get the name of a thread
+ *   do_sched_yield:	let other threads and processes run
+ *   park_cancel:	stop the time-out of a park
  *   thread_call:	tell how to do a PM call from a thread
  *   thread_end:	start to end a thread slot
  *   thread_done:	release a thread slot after its exit
@@ -13,11 +20,17 @@
 
 #include "pm.h"
 #include <assert.h>
+#include <limits.h>
 #include <minix/callnr.h>
 #include <minix/com.h>
 #include <minix/vm.h>
 #include <signal.h>
+#include <string.h>
+#include <time.h>
 #include "mproc.h"
+
+/* The most thread IDs that one PM_THREAD_UNPARK call accepts. */
+#define UNPARK_MAX	64
 
 /*===========================================================================*
  *				group_leader				     *
@@ -84,6 +97,8 @@ do_thread_create(void)
 	rmc->mp_sigstatus = 0;
 	memset(rmc->mp_interval, 0, sizeof(rmc->mp_interval));
 	rmc->mp_started = getticks();
+	init_timer(&rmc->mp_timer);
+	init_timer(&rmc->mp_park_timer);
 	leader->mp_threads++;
 
 	/* Set the registers and the TLS base of the thread. sys_exec() also
@@ -281,4 +296,304 @@ group_exit(struct mproc *rmp, int exit_status, int dump_core)
 		    tmp->mp_leader == leader - mproc)
 			thread_end(tmp);
 	}
+}
+
+/*===========================================================================*
+ *				group_thread				     *
+ *===========================================================================*/
+static struct mproc *
+group_thread(int lwp)
+{
+/* Return the slot of thread 'lwp' in the process of the caller, or NULL if
+ * the process has no such thread. Thread ID 0 is the caller.
+ */
+	struct mproc *rmp;
+	int slot;
+
+	if (lwp == 0)
+		return mp;
+
+	if (pm_isokendpt(lwp, &slot) != OK)
+		return NULL;
+
+	rmp = &mproc[slot];
+	if ((rmp->mp_flags & (IN_USE | EXITING)) != IN_USE ||
+	    group_leader(rmp) != group_leader(mp))
+		return NULL;
+
+	return rmp;
+}
+
+/*===========================================================================*
+ *				park_timeout				     *
+ *===========================================================================*/
+static void
+park_timeout(int slot)
+{
+/* The time-out of a park has come. */
+	struct mproc *rmp;
+
+	rmp = &mproc[slot];
+	if (!(rmp->mp_flags & PARKED))
+		return;
+
+	rmp->mp_flags &= ~PARKED;
+	reply(slot, ETIMEDOUT);
+}
+
+/*===========================================================================*
+ *				park_cancel				     *
+ *===========================================================================*/
+void
+park_cancel(struct mproc *rmp)
+{
+/* Stop the time-out of a park. Call this when the park ends for a different
+ * cause: an unpark, a signal or an exit.
+ */
+
+	if (tmr_is_set(&rmp->mp_park_timer))
+		cancel_timer(&rmp->mp_park_timer);
+}
+
+/*===========================================================================*
+ *				park_ticks				     *
+ *===========================================================================*/
+static int
+park_ticks(clock_t *ticksp)
+{
+/* Change the time-out of the PM_THREAD_PARK request in 'm_in' to a number of
+ * clock ticks from now. Return ETIMEDOUT if the time-out has already come.
+ */
+	clock_t uptime, realtime, now;
+	time_t boottime;
+	int64_t sec, ticks;
+	long nsec;
+	int r;
+
+	sec = m_in.m_lc_pm_park.sec;
+	nsec = m_in.m_lc_pm_park.nsec;
+	if (sec < 0 || nsec < 0 || nsec >= 1000000000L)
+		return EINVAL;
+
+	/* Round up: the thread must not continue before the time-out. */
+	ticks = sec * system_hz +
+	    ((int64_t) nsec * system_hz + 999999999) / 1000000000;
+
+	if (m_in.m_lc_pm_park.flags & PM_PARK_ABSTIME) {
+		/* Use the same clocks as clock_gettime(2): see time.c. */
+		if ((r = getuptime(&uptime, &realtime, &boottime)) != OK)
+			panic("park_ticks: getuptime failed: %d", r);
+
+		switch (m_in.m_lc_pm_park.clock_id) {
+		case CLOCK_REALTIME:	now = realtime; break;
+		case CLOCK_MONOTONIC:	now = uptime;	break;
+		default:		return EINVAL;
+		}
+
+		ticks -= (int64_t) boottime * system_hz + now;
+	}
+
+	if (ticks <= 0)
+		return ETIMEDOUT;
+	if (ticks > INT_MAX)
+		ticks = INT_MAX;
+
+	*ticksp = (clock_t) ticks;
+	return OK;
+}
+
+/*===========================================================================*
+ *				unpark					     *
+ *===========================================================================*/
+static void
+unpark(struct mproc *rmp, int wakeup)
+{
+/* Let thread 'rmp' continue from a park. If it is not parked, its next park
+ * returns at once, but not for a wake-up.
+ */
+
+	if (rmp->mp_flags & PARKED) {
+		park_cancel(rmp);
+		rmp->mp_flags &= ~PARKED;
+		reply((int) (rmp - mproc), wakeup ? EINTR : OK);
+	} else if (!wakeup) {
+		rmp->mp_flags |= UNPARKED;
+	}
+}
+
+/*===========================================================================*
+ *				do_thread_park				     *
+ *===========================================================================*/
+int
+do_thread_park(void)
+{
+/* Wait until another thread unparks the caller, a signal comes, or the
+ * time-out comes. First unpark the thread in 'unpark', if it is not 0: the
+ * two steps are one atomic operation. Return EALREADY if an unpark came
+ * before this call.
+ */
+	struct mproc *rmp;
+	clock_t ticks;
+	int r;
+
+	if (m_in.m_lc_pm_park.unpark != 0) {
+		if ((rmp = group_thread(m_in.m_lc_pm_park.unpark)) == NULL)
+			return ESRCH;
+		unpark(rmp, FALSE /*wakeup*/);
+	}
+
+	if (mp->mp_flags & UNPARKED) {
+		mp->mp_flags &= ~UNPARKED;
+		return EALREADY;
+	}
+
+	if (m_in.m_lc_pm_park.flags & PM_PARK_TIMEOUT) {
+		if ((r = park_ticks(&ticks)) != OK)
+			return r;
+		set_timer(&mp->mp_park_timer, ticks, park_timeout, who_p);
+	}
+
+	mp->mp_flags |= PARKED;
+	return SUSPEND;
+}
+
+/*===========================================================================*
+ *				do_thread_unpark			     *
+ *===========================================================================*/
+int
+do_thread_unpark(void)
+{
+/* Unpark one thread, or the threads in an array. With 'addr' 0 and 'count'
+ * 0, give the most thread IDs that one call accepts. An ID that is not a
+ * thread of the process is an error for one thread, and ignored in an
+ * array.
+ */
+	struct mproc *rmp;
+	int lwps[UNPARK_MAX];
+	int i, r, wakeup;
+	size_t count;
+
+	wakeup = !!(m_in.m_lc_pm_lwp.flags & PM_UNPARK_WAKEUP);
+
+	if (m_in.m_lc_pm_lwp.addr == 0) {
+		if (m_in.m_lc_pm_lwp.count == 0 && m_in.m_lc_pm_lwp.lwp == 0)
+			return UNPARK_MAX;
+		if ((rmp = group_thread(m_in.m_lc_pm_lwp.lwp)) == NULL)
+			return ESRCH;
+		if (wakeup && !(rmp->mp_flags & PARKED))
+			return ENODEV;
+		unpark(rmp, wakeup);
+		return OK;
+	}
+
+	count = m_in.m_lc_pm_lwp.count;
+	if (count > UNPARK_MAX)
+		return EINVAL;
+
+	if ((r = sys_datacopy(who_e, m_in.m_lc_pm_lwp.addr, SELF,
+	    (vir_bytes) lwps, count * sizeof(lwps[0]))) != OK)
+		return r;
+
+	for (i = 0; i < (int) count; i++) {
+		if ((rmp = group_thread(lwps[i])) != NULL)
+			unpark(rmp, wakeup);
+	}
+
+	return OK;
+}
+
+/*===========================================================================*
+ *				do_thread_kill				     *
+ *===========================================================================*/
+int
+do_thread_kill(void)
+{
+/* Send a signal to one thread of the process of the caller. Signal 0 only
+ * checks that the thread exists.
+ */
+	struct mproc *rmp;
+	int sig;
+
+	sig = m_in.m_lc_pm_lwp.sig;
+	if (sig < 0 || sig >= _NSIG)
+		return EINVAL;
+
+	if ((rmp = group_thread(m_in.m_lc_pm_lwp.lwp)) == NULL)
+		return ESRCH;
+
+	if (group_leader(rmp)->mp_flags & GROUP_EXIT)
+		return ESRCH;
+
+	if (sig != 0)
+		sig_proc(rmp, sig, TRUE /*trace*/, FALSE /*ksig*/);
+
+	/* The signal can end the caller. Then the caller gets no reply. */
+	if (!(mp->mp_flags & IN_USE) || (mp->mp_flags & EXITING) ||
+	    (group_leader(mp)->mp_flags & GROUP_EXIT))
+		return SUSPEND;
+
+	return OK;
+}
+
+/*===========================================================================*
+ *				do_thread_self				     *
+ *===========================================================================*/
+int
+do_thread_self(void)
+{
+/* Give the thread ID of the caller: its endpoint. */
+
+	return mp->mp_endpoint;
+}
+
+/*===========================================================================*
+ *				do_thread_name				     *
+ *===========================================================================*/
+int
+do_thread_name(void)
+{
+/* Set or get the name of a thread of the process of the caller. The name is
+ * also the name of the slot in the process list of PM.
+ */
+	struct mproc *rmp;
+	char name[PROC_NAME_LEN];
+	size_t len;
+	int r;
+
+	if ((rmp = group_thread(m_in.m_lc_pm_lwp.lwp)) == NULL)
+		return ESRCH;
+
+	len = m_in.m_lc_pm_lwp.count;
+
+	if (m_in.m_lc_pm_lwp.flags & PM_NAME_SET) {
+		if (len > sizeof(name) - 1)
+			len = sizeof(name) - 1;
+		if ((r = sys_datacopy(who_e, m_in.m_lc_pm_lwp.addr, SELF,
+		    (vir_bytes) name, len)) != OK)
+			return r;
+		name[len] = '\0';
+		strlcpy(rmp->mp_name, name, sizeof(rmp->mp_name));
+		return OK;
+	}
+
+	if (len == 0)
+		return EINVAL;
+	if (len > strlen(rmp->mp_name) + 1)
+		len = strlen(rmp->mp_name) + 1;
+	strlcpy(name, rmp->mp_name, len);
+	return sys_datacopy(SELF, (vir_bytes) name, who_e,
+	    m_in.m_lc_pm_lwp.addr, len);
+}
+
+/*===========================================================================*
+ *				do_sched_yield				     *
+ *===========================================================================*/
+int
+do_sched_yield(void)
+{
+/* Let other processes and threads run. The caller blocks for the PM call,
+ * and the kernel puts it at the end of its run queue when the reply comes.
+ */
+
+	return OK;
 }

@@ -55,8 +55,8 @@ CPPFLAGS+=	${X11FLAGS.THREADLIB}
 CFLAGS+=	-fno-strict-aliasing -fvisibility=hidden -pthread -fno-builtin-memcmp
 .else
 CFLAGS+=	-fno-strict-aliasing -fvisibility=hidden -fno-builtin-memcmp
-LDADD+= -lmthread
-DPADD+= ${LIBMTHREAD}
+LDADD+= -lpthread
+DPADD+= ${LIBPTHREAD}
 .endif # !defined(__MINIX)
 
 CPPFLAGS+=	\

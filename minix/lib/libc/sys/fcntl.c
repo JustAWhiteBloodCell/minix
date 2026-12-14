@@ -6,7 +6,13 @@
 #include <fcntl.h>
 #include <stdarg.h>
 
-int fcntl(int fd, int cmd, ...)
+int _sys_fcntl(int, int, ...);
+
+#ifdef __weak_alias
+__weak_alias(fcntl, _sys_fcntl)
+#endif
+
+int _sys_fcntl(int fd, int cmd, ...)
 {
   va_list argp;
   message m;

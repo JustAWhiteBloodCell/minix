@@ -148,8 +148,8 @@ CFLAGS+=	-fvisibility=hidden -fno-strict-aliasing -fno-builtin-memcmp
 .if !defined(__MINIX)
 CFLAGS+=	-pthread
 .else
-LDADD+= -lmthread
-DPADD+= ${LIBMTHREAD}
+LDADD+= -lpthread
+DPADD+= ${LIBPTHREAD}
 CWARNFLAGS.clang+=	-Wno-\#warnings
 .endif # !defined(__MINIX)
 

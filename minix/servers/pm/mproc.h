@@ -60,6 +60,7 @@ EXTERN struct mproc {
   ixfer_sigaction *mp_sigact;	/* as in sigaction(2), pointer into mpsigact */
   vir_bytes mp_sigreturn; 	/* address of C library __sigreturn function */
   minix_timer_t mp_timer;	/* watchdog timer for alarm(2), setitimer(2) */
+  minix_timer_t mp_park_timer;	/* time-out of _lwp_park(2) */
   clock_t mp_interval[NR_ITIMERS];	/* setitimer(2) repetition intervals */
   clock_t mp_started;		/* when the process was started, for ps(1) */
 
@@ -112,5 +113,10 @@ EXTERN struct mproc {
 #define GROUP_CORE	0x400000 /* leader: GROUP_EXIT with a core dump */
 #define THREAD_WAIT	0x800000 /* leader: waits in PM_THREAD_EXIT */
 #define THREAD_END	0x1000000 /* thread ends after its VFS call */
+#define PARKED		0x2000000 /* waits in PM_THREAD_PARK */
+#define UNPARKED	0x4000000 /* next PM_THREAD_PARK returns at once */
+
+/* The calls that wait in PM. A signal interrupts them with EINTR. */
+#define PM_SUSPENDED	(WAITING | SIGSUSPENDED | THREAD_WAIT | PARKED)
 
 #define MP_MAGIC	0xC0FFEE0

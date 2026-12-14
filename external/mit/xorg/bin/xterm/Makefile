@@ -37,8 +37,8 @@ LDADD+=	-lXpm -lXext -lX11 -lcurses -lterminfo -lutil
 DPADD+=	${LIBXPM} ${LIBXEXT} ${LIBX11} ${LIBCURSES} ${LIBTERMINFO} ${LIBUTIL}
 
 .if defined(__MINIX)
-LDADD+= -lmthread
-DPADD+= ${LIBMTHREAD}
+LDADD+= -lpthread
+DPADD+= ${LIBPTHREAD}
 .endif # defined(__MINIX)
 
 SUBDIR=	resize uxterm

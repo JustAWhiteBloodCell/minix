@@ -84,14 +84,12 @@
  *
  */
 
-#if !defined(__minix) || !defined(_LIBC_REENTRANT_H)
-#ifdef __minix
+#ifndef _LIBC_REENTRANT_H
 /*
- * If _REENTRANT is not defined, the header may not be included more than once.
- * This is probably a NetBSD libc bug, but for now we solve it for MINIX3 only.
+ * If _REENTRANT is not defined, the header may not be included more than
+ * once: it defines static functions.
  */
 #define _LIBC_REENTRANT_H
-#endif /* __minix */
 
 /*
  * Abstract thread interface for thread-safe libraries.  These routines
@@ -99,8 +97,6 @@
  * pthread library, and the real function in the pthread library if it
  * is.
  */
-
-#ifndef __minix
 
 #include <pthread.h>
 #include <signal.h>
@@ -132,15 +128,6 @@
 
 #define	once_t			pthread_once_t
 #define	ONCE_INITIALIZER	PTHREAD_ONCE_INIT
-
-#else /* __minix */
-
-typedef struct {
-	int pto_done;
-} once_t;
-#define ONCE_INITIALIZER	{ .pto_done = 0 }
-
-#endif /* __minix */
 
 #ifdef _REENTRANT
 
@@ -350,4 +337,4 @@ thr_once(once_t *once_control, void (*routine)(void))
 
 #endif /* _REENTRANT */
 
-#endif /* !defined(__minix) || !defined(_LIBC_REENTRANT_H) */
+#endif /* !_LIBC_REENTRANT_H */

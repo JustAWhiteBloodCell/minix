@@ -12,6 +12,14 @@
 #include <sys/uio.h>
 #include <unistd.h>
 
+ssize_t _sys_readv(int, const struct iovec *, int);
+ssize_t _sys_writev(int, const struct iovec *, int);
+
+#ifdef __weak_alias
+__weak_alias(readv, _sys_readv)
+__weak_alias(writev, _sys_writev)
+#endif
+
 /*
  * Create a single temporary buffer for the entire vector.  For writes, also
  * copy the actual data into the temporary buffer.
@@ -116,7 +124,7 @@ _vectorio_cleanup(const struct iovec * iov, int iovcnt, char * buffer,
  * Read a vector.
  */
 ssize_t
-readv(int fd, const struct iovec * iov, int iovcnt)
+_sys_readv(int fd, const struct iovec * iov, int iovcnt)
 {
 	char *ptr;
 	ssize_t r;
@@ -140,7 +148,7 @@ readv(int fd, const struct iovec * iov, int iovcnt)
  * Write a vector.
  */
 ssize_t
-writev(int fd, const struct iovec * iov, int iovcnt)
+_sys_writev(int fd, const struct iovec * iov, int iovcnt)
 {
 	char *ptr;
 	ssize_t r;

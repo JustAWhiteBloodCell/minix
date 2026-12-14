@@ -461,6 +461,13 @@ arc4random_prng_addrandom(struct arc4random_prng *prng, const void *data,
 static struct arc4random_prng *
 arc4random_prng_create(void)
 {
+#if defined(__minix)
+	/*
+	 * VM has no minherit(2), so the child of a fork would get the same
+	 * per-thread state. Use the global state, with its lock.
+	 */
+	return NULL;
+#else
 	struct arc4random_prng *prng;
 	const size_t size = roundup(sizeof(*prng), sysconf(_SC_PAGESIZE));
 
@@ -474,6 +481,7 @@ arc4random_prng_create(void)
 
 fail1:	(void)munmap(prng, size);
 fail0:	return NULL;
+#endif /* !defined(__minix) */
 }
 #endif
 
@@ -545,12 +553,10 @@ arc4random_initialize(void)
 	if (!arc4random_global.initialized) {
 		if (crypto_core_selftest() != 0)
 			abort();
-#if !defined(__minix)
 		if (pthread_atfork(&arc4random_atfork_prepare,
 			&arc4random_atfork_parent, &arc4random_atfork_child)
 		    != 0)
 			abort();
-#endif /* !defined(__minix) */
 #ifdef _REENTRANT
 		if (thr_keycreate(&arc4random_global.thread_key,
 			&arc4random_tsd_destructor) != 0)

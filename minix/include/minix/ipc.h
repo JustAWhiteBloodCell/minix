@@ -556,6 +556,36 @@ typedef struct {
 } mess_lc_pm_thread;
 _ASSERT_MSG_SIZE(mess_lc_pm_thread);
 
+/* PM_THREAD_PARK */
+typedef struct {
+	int64_t sec;		/* time-out, if 'flags' has PM_PARK_TIMEOUT */
+	long nsec;
+	int clock_id;		/* CLOCK_REALTIME or CLOCK_MONOTONIC */
+	int flags;		/* PM_PARK_TIMEOUT, PM_PARK_ABSTIME */
+	int unpark;		/* thread to unpark first, or 0 */
+
+	uint8_t padding[32];
+} mess_lc_pm_park;
+_ASSERT_MSG_SIZE(mess_lc_pm_park);
+
+#define PM_PARK_TIMEOUT	0x1	/* the call has a time-out */
+#define PM_PARK_ABSTIME	0x2	/* the time-out is a time, not an interval */
+
+/* PM_THREAD_UNPARK, PM_THREAD_KILL, PM_THREAD_NAME */
+typedef struct {
+	int lwp;		/* thread ID; 0 for the caller */
+	int sig;		/* PM_THREAD_KILL: signal number */
+	vir_bytes addr;		/* UNPARK: thread IDs; NAME: name buffer */
+	size_t count;		/* UNPARK: number of IDs; NAME: buffer size */
+	int flags;		/* PM_UNPARK_WAKEUP, PM_NAME_SET */
+
+	uint8_t padding[36];
+} mess_lc_pm_lwp;
+_ASSERT_MSG_SIZE(mess_lc_pm_lwp);
+
+#define PM_UNPARK_WAKEUP 0x1	/* interrupt a park; do not keep an unpark */
+#define PM_NAME_SET	0x1	/* set the name, not get it */
+
 typedef struct {
 	int how;
 	vir_bytes ctx;
@@ -2492,6 +2522,8 @@ typedef struct noxfer_message {
 		mess_lc_pm_sig		m_lc_pm_sig;
 		mess_lc_pm_settls	m_lc_pm_settls;
 		mess_lc_pm_thread	m_lc_pm_thread;
+		mess_lc_pm_park		m_lc_pm_park;
+		mess_lc_pm_lwp		m_lc_pm_lwp;
 		mess_lc_pm_sigset	m_lc_pm_sigset;
 		mess_lc_pm_sprof	m_lc_pm_sprof;
 		mess_lc_pm_sysuname	m_lc_pm_sysuname;

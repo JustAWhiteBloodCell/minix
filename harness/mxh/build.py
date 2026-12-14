@@ -85,13 +85,24 @@ XSRC_URL = "https://github.com/Stichting-MINIX-Research-Foundation/xsrc.git"
 XSRC_BRANCH = "3.4.0"
 
 
+XSRC_PATCHES = Path(__file__).resolve().parent.parent / "build" / "xsrc-patches"
+
+
 def fetch_xsrc(cfg: Config) -> None:
-    """Clone the X11 source tree, if it is not there."""
-    if cfg.xsrc.is_dir():
-        return
-    print(f"mxh: cloning the X11 sources to {cfg.xsrc}")
-    _check(subprocess.run(["git", "clone", "--depth", "1", "-b", XSRC_BRANCH,
-                           XSRC_URL, str(cfg.xsrc)]))
+    """Clone the X11 source tree, if it is not there, and apply the patches
+    of MINIX-CS to it."""
+    if not cfg.xsrc.is_dir():
+        print(f"mxh: cloning the X11 sources to {cfg.xsrc}")
+        _check(subprocess.run(["git", "clone", "--depth", "1", "-b", XSRC_BRANCH,
+                               XSRC_URL, str(cfg.xsrc)]))
+    for patch in sorted(XSRC_PATCHES.glob("*.patch")):
+        git = ["git", "-C", str(cfg.xsrc), "apply"]
+        # A patch that applies in reverse is already in the tree.
+        if subprocess.run(git + ["--reverse", "--check", str(patch)],
+                          capture_output=True).returncode == 0:
+            continue
+        print(f"mxh: applying {patch.name} to the X11 sources")
+        _check(subprocess.run(git + [str(patch)]))
 
 
 def build(cfg: Config, image_only: bool = False, x11: bool = False) -> Path:

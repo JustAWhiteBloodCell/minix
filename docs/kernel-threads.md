@@ -113,6 +113,15 @@ calls:
   | `PM_THREAD_EXIT` | Ends the calling thread. For the leader, this waits until the other threads exit. |
   | `PM_SETTLS` | Sets the TLS base of the calling thread. |
   | `PM_THREAD_KILL` | Sends a signal to one thread of the group of the caller. |
+  | `PM_THREAD_PARK` | Stops the calling thread until an unpark, a signal or a time-out. It can first unpark one other thread. If an unpark came before the park, the call returns `EALREADY` at once. |
+  | `PM_THREAD_UNPARK` | Unparks one thread or an array of threads. With a flag, it interrupts the park with `EINTR` (`_lwp_wakeup`). |
+  | `PM_THREAD_SELF` | Gives the thread ID of the caller. |
+  | `PM_THREAD_NAME` | Sets or gets the name of a thread. |
+  | `PM_SCHED_YIELD` | Gives the CPU to the next process of the same priority. |
+
+* PM keeps the park state in the flags `PARKED` and `UNPARKED` of the
+  slot. The time-out of a park uses the timer `mp_park_timer`. `exit` and
+  a signal stop this timer.
 
 * PM sends a signal for the process to the leader slot. A fatal signal ends
   the whole group.
@@ -146,9 +155,27 @@ thread gets the priority and the quantum of the leader.
 
 * `lib/libc/tls` and the TLS code of `ld.elf_so` are enabled on MINIX.
   `_lwp_setprivate` sends `PM_SETTLS`.
-* A new `libpthread` uses the PM calls. It supplies `pthread.h`.
-  Mutexes and condition variables use a wait queue in the library and
-  block in PM until a wake-up.
+* `exec` puts `AT_STACKBASE`, the top of the main stack, in the aux
+  vector. `getrlimit(RLIMIT_STACK)` gives the size of that stack.
+* `libpthread` is the NetBSD library. It uses the `_lwp_*` calls of libc,
+  which send the PM calls above. Mutexes and condition variables keep a
+  wait queue in the library and park in PM until a wake-up.
+* `_lwp_ctl` gives `LWPCTL_CPU_NONE` as the CPU of all threads. Thus a
+  thread that waits for a lock parks at once, and does not spin.
+* libc is built with `_REENTRANT`. `errno` is per thread, and `malloc`,
+  stdio, `gdtoa` and `arc4random` use locks when the process has more than
+  one thread. `fork` runs the `pthread_atfork` handlers.
+* Each system call that is a cancellation point has the name `_sys_X` in
+  libc. libpthread supplies `X`, which tests for cancellation and then calls
+  `_sys_X`.
+* These parts are not available on MINIX:
+  * guard pages of thread stacks, because VM has no `mprotect`;
+  * process-shared and named semaphores (`sem_open`): the semaphores are a
+    mutex and a condition variable in the process;
+  * `_lwp_suspend`, `_lwp_continue` and the CPU affinity calls, which return
+    `ENOTSUP`;
+  * the cancellation points that MINIX libc does not have, for example
+    `sigwait`, `pselect` and the message queues.
 * `libmthread` stays for the system services that use it.
 
 ## SMP
@@ -167,4 +194,4 @@ are necessary:
 | 1 | TLS base in the kernel, `PM_SETTLS`, TLS in libc and `ld.elf_so`. | `__thread` works in a single-threaded program. |
 | 2 | `VM_THREAD` and `vm_space`. | A thread slot runs in the address space of its leader. |
 | 3 | `PM_THREAD_CREATE`, `PM_THREAD_EXIT`, `_lwp_create`, `_lwp_exit`, group exit, signals; `VFS_PM_THREAD`. | Two threads run at the same time. A blocking `read` in one thread does not stop the other. |
-| 4 | `PM_THREAD_KILL`, `libpthread` and `pthread.h`. | The threads part of the probe program in `lxqt-port-gaps.md` passes. libc++ `std::thread` compiles and runs. |
+| 4 | `PM_THREAD_KILL`, the park calls, `libpthread` and `pthread.h`, thread-safe libc. | The `threads` suite of the harness passes. libc++ `std::thread` compiles and runs (open). |

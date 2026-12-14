@@ -21,6 +21,12 @@
 #define MALLOC_NO_SYSCALLS
 #define wrtwarning(w) printf("libminc malloc warning: %s\n", w)
 #define wrterror(w) panic("libminc malloc error: %s\n", w)
+#elif defined(_REENTRANT)
+/* Make malloc/free/realloc thread-safe for programs with threads. */
+#include <reentrant.h>
+static mutex_t thread_lock = MUTEX_INITIALIZER;
+#define _MALLOC_LOCK()		if (__isthreaded) mutex_lock(&thread_lock);
+#define _MALLOC_UNLOCK()	if (__isthreaded) mutex_unlock(&thread_lock);
 #endif
 #endif /* defined(__minix) */
 

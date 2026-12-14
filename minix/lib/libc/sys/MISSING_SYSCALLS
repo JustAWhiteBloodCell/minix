@@ -1,4 +1,7 @@
-_lwp_* /* except _lwp_create, _lwp_exit, _lwp_setprivate and _lwp_getprivate */
+_lwp_detach
+_lwp_wait
+_lwp_suspend /* ENOTSUP */
+_lwp_continue /* ENOTSUP */
 acct
 lchmod
 lchown
@@ -47,7 +50,8 @@ pwritev
 quotactl
 rasctl
 sa_*
-_sched_*
+_sched_getaffinity /* ENOTSUP */
+_sched_setaffinity /* ENOTSUP */
 semconfig
 setpgid
 setpgrp

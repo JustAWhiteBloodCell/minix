@@ -5,7 +5,13 @@
 #include <string.h>
 #include <unistd.h>
 
-int fsync(int fd)
+int _sys_fsync(int);
+
+#ifdef __weak_alias
+__weak_alias(fsync, _sys_fsync)
+#endif
+
+int _sys_fsync(int fd)
 {
   message m;
 

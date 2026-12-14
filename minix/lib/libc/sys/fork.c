@@ -5,11 +5,18 @@
 #include <string.h>
 #include <unistd.h>
 
-#ifdef __weak_alias
-__weak_alias(fork, _fork)
+/* The fork system call. fork() in gen/pthread_atfork.c calls it, and runs
+ * the pthread_atfork(3) handlers around it.
+ */
+pid_t __fork(void);
+
+#if defined(_LIBMINC) && defined(__weak_alias)
+/* System services have no pthread_atfork(3) handlers. */
+__weak_alias(fork, __fork)
 #endif
 
-pid_t fork(void)
+pid_t
+__fork(void)
 {
   message m;
 

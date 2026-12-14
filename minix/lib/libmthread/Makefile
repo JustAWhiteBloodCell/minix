@@ -10,10 +10,9 @@ SRCS=	\
 	key.c \
 	misc.c \
 	mutex.c \
-	pthread_compat.c \
 	queue.c \
 	rwlock.c \
-	scheduler.c \
+	scheduler.c
 
 WARNS?=	4
 

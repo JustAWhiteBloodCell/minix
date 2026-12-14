@@ -19,7 +19,14 @@
 #define USEC_PER_SEC (USEC_PER_MSEC * MSEC_PER_SEC)
 #define NSEC_PER_SEC (NSEC_PER_USEC * USEC_PER_SEC)
 
-int nanosleep(const struct timespec *rqtp, struct timespec *rmtp)
+int _sys___nanosleep50(const struct timespec *, struct timespec *);
+
+#ifdef __weak_alias
+__weak_alias(__nanosleep50, _sys___nanosleep50)
+__weak_alias(nanosleep, _sys___nanosleep50)
+#endif
+
+int _sys___nanosleep50(const struct timespec *rqtp, struct timespec *rmtp)
 {
 	struct timeval timeout, timestart = { 0, 0 }, timeend;
 	int errno_select, r;
@@ -93,8 +100,3 @@ int nanosleep(const struct timespec *rqtp, struct timespec *rmtp)
 
 	return r;
 }
-
-
-#if defined(__minix) && defined(__weak_alias)
-__weak_alias(nanosleep, __nanosleep50)
-#endif

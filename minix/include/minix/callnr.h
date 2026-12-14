@@ -61,8 +61,14 @@
 #define PM_SETTLS		(PM_BASE + 48)
 #define PM_THREAD_CREATE	(PM_BASE + 49)
 #define PM_THREAD_EXIT		(PM_BASE + 50)
+#define PM_THREAD_PARK		(PM_BASE + 51)
+#define PM_THREAD_UNPARK	(PM_BASE + 52)
+#define PM_THREAD_KILL		(PM_BASE + 53)
+#define PM_THREAD_SELF		(PM_BASE + 54)
+#define PM_THREAD_NAME		(PM_BASE + 55)
+#define PM_SCHED_YIELD		(PM_BASE + 56)
 
-#define NR_PM_CALLS		51	/* highest number from base plus one */
+#define NR_PM_CALLS		57	/* highest number from base plus one */
 
 /*===========================================================================*
  *				Calls to VFS				     *

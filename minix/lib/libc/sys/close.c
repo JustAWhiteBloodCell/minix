@@ -5,8 +5,14 @@
 #include <string.h>
 #include <unistd.h>
 
+int _sys_close(int);
+
+#ifdef __weak_alias
+__weak_alias(close, _sys_close)
+#endif
+
 int
-close(int fd)
+_sys_close(int fd)
 {
 	message m;
 

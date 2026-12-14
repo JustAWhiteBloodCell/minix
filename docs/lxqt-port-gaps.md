@@ -58,23 +58,15 @@ The test programs ran on a node with the `17231890d` build.
 | `mprotect` | **Missing** | Not in libc. The dynamic linker maps all segments writable. |
 | `shm_open`, `shm_unlink` | **Missing** | Not in libc. |
 | `sigaltstack` | **Missing** | Not in libc. |
-| `pthread.h`, `libpthread` | **Missing** | `libmthread` supplies the `pthread_*` names. Compile with `-D_MTHREADIFY_PTHREADS` and include `<minix/mthread.h>`. |
+| `pthread.h`, `libpthread` | Works | NetBSD libpthread on kernel threads. Link with `-lpthread`. |
 | C++14 | Works | Clang 3.6, libc++. |
 | C++17 (`-std=c++1z`) | **Fails** | `<optional>` and other C++17 headers are not in libc++. |
-| `std::thread`, `std::mutex` | **Fails** | libc++ includes `pthread.h`, which does not exist. |
+| `std::thread`, `std::mutex` | **Fails** | libc++ is built with `_LIBCPP_HAS_NO_THREADS`. |
 
-### `libmthread` gaps
+### `libpthread` gaps
 
-`libmthread` is a user-space thread library. It does not use the kernel.
-It has these gaps, in addition to the results above:
-
-* `pthread_mutexattr_settype` always returns `EINVAL`. D-Bus needs it to
-  make recursive mutexes.
-* There is no `pthread_cancel`, `pthread_cond_timedwait`, or
-  `pthread_condattr_setclock`. Qt uses `pthread_cancel`. D-Bus needs
-  `pthread_cond_timedwait`.
-* There is no TLS. Thus `__thread` and C++ `thread_local` do not work. Qt
-  uses `thread_local` in `qthread_unix.cpp` without a condition.
+* Process-shared and named semaphores (`sem_open`) return `ENOSYS`.
+* There are no guard pages on thread stacks, because VM has no `mprotect`.
 
 ## Requirements of the packages
 
@@ -109,7 +101,7 @@ It has these gaps, in addition to the results above:
 | GLib 2.50 or later (libfm-qt) | Gap: not ported. Needs libffi and PCRE (GLib can use its internal PCRE). |
 | menu-cache 1.1.0, libfm-extra, libexif | Gap: not ported. |
 | libdbusmenu-qt5 | Gap: not ported. |
-| D-Bus session bus (`startlxqt` runs `dbus-launch`) | Gap: not ported. Needs expat (present) and the `libmthread` fixes above. |
+| D-Bus session bus (`startlxqt` runs `dbus-launch`) | Gap: not ported. Needs expat (present). |
 
 These components are optional. A minimal session can omit them:
 
@@ -140,8 +132,8 @@ credentials. This is not an error.
 ### D-Bus 1.12
 
 D-Bus needs expat, `pthread_cond_timedwait`, `pthread_mutexattr_init` and
-`pthread_mutexattr_settype`. MINIX has expat. The thread functions are the
-`libmthread` gaps above. D-Bus finds `LOCAL_PEEREID` for credentials.
+`pthread_mutexattr_settype`. MINIX has expat and libpthread. D-Bus finds
+`LOCAL_PEEREID` for credentials.
 
 ## Work items
 
@@ -149,8 +141,8 @@ The work items are in order of dependency. Each estimate is approximate.
 
 | No. | Item | Size | Depends on |
 |---|---|---|---|
-| 1 | Kernel threads: more than one thread in a process, with a per-thread TLS base (`%gs`). See `kernel-threads.md`. | Very large | — |
-| 2 | `libpthread` on kernel threads, with `pthread.h`. Include the missing functions: cancel, timed wait, mutex types, condition clocks. | Large | 1 |
+| 1 | Kernel threads: more than one thread in a process, with a per-thread TLS base (`%gs`). See `kernel-threads.md`. **Done.** | Very large | — |
+| 2 | `libpthread` on kernel threads, with `pthread.h`. Include the missing functions: cancel, timed wait, mutex types, condition clocks. **Done.** | Large | 1 |
 | 3 | `mprotect` in VM and libc. Then enable the `mprotect` code in the dynamic linker. | Medium | — |
 | 4 | Writable `MAP_SHARED` file mappings and shared anonymous mappings across `fork`. Then `shm_open` on a memory file system. | Large | — |
 | 5 | `sigaltstack` in PM and libc. | Small | — |
@@ -171,7 +163,7 @@ Compile a test program with the cross compiler of the build:
 ```sh
 R=.mxh/obj.i386
 $R/tooldir.*/bin/i586-elf32-minix-clang --sysroot=$R/destdir.i386 \
-    -D_MTHREADIFY_PTHREADS -o probe probe.c -lmthread
+    -o probe probe.c -lpthread
 ```
 
 Copy the program to a node and run it:

@@ -5,11 +5,14 @@
 #include <string.h>
 #include <unistd.h>
 
+ssize_t _sys_read(int, void *, size_t);
+
 #ifdef __weak_alias
-__weak_alias(read, _read)
+__weak_alias(read, _sys_read)
+__weak_alias(_read, _sys_read)
 #endif
 
-ssize_t read(int fd, void *buffer, size_t nbytes)
+ssize_t _sys_read(int fd, void *buffer, size_t nbytes)
 {
   message m;
 

@@ -5,8 +5,15 @@
 #include <string.h>
 #include <signal.h>
 
-int sigsuspend(set)
-const sigset_t *set;
+int _sys___sigsuspend14(const sigset_t *);
+
+#ifdef __weak_alias
+__weak_alias(__sigsuspend14, _sys___sigsuspend14)
+__weak_alias(sigsuspend, _sys___sigsuspend14)
+#endif
+
+int
+_sys___sigsuspend14(const sigset_t *set)
 {
   message m;
 
@@ -14,7 +21,3 @@ const sigset_t *set;
   m.m_lc_pm_sigset.set = *set;
   return(_syscall(PM_PROC_NR, PM_SIGSUSPEND, &m));
 }
-
-#if defined(__minix) && defined(__weak_alias)
-__weak_alias(sigsuspend, __sigsuspend14)
-#endif

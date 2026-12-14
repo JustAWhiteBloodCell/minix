@@ -11,6 +11,7 @@
 
 #include <errno.h>
 #include <limits.h>
+#include <minix/sys_config.h>
 #include <sys/resource.h>
 #include <unistd.h>
 
@@ -23,7 +24,6 @@ int getrlimit(int resource, struct rlimit *rlp)
 		case RLIMIT_CPU:
 		case RLIMIT_FSIZE:
 		case RLIMIT_DATA:
-		case RLIMIT_STACK:
 		case RLIMIT_CORE:
 		case RLIMIT_RSS:
 		case RLIMIT_MEMLOCK:
@@ -35,6 +35,13 @@ int getrlimit(int resource, struct rlimit *rlp)
 			 * may apply) 
 			 */	
 			limit = RLIM_INFINITY;
+			break;
+
+		case RLIMIT_STACK:
+			/* exec makes a stack of fixed size for the main
+			 * thread.
+			 */
+			limit = DEFAULT_STACK_LIMIT;
 			break;
 
 		case RLIMIT_NPROC:

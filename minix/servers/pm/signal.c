@@ -769,10 +769,8 @@ unpause(
   if (rmp->mp_flags & DELAY_CALL)
 	return FALSE;
 
-  /* Check to see if process is hanging on a WAIT, SIGSUSPEND or THREAD_EXIT
-   * call.
-   */
-  if (rmp->mp_flags & (WAITING | SIGSUSPENDED | THREAD_WAIT)) {
+  /* Check to see if process is hanging on a call that waits in PM. */
+  if (rmp->mp_flags & PM_SUSPENDED) {
 	/* Stop the process from running. Do not interrupt the actual call yet.
 	 * sig_send() will interrupt the call and resume the process afterward.
 	 * No delay calls: we know for a fact that the process called us.
@@ -859,8 +857,9 @@ sig_send(
   }
 
   /* Was the process suspended in PM? Then interrupt the blocking call. */
-  if (rmp->mp_flags & (WAITING | SIGSUSPENDED | THREAD_WAIT)) {
-	rmp->mp_flags &= ~(WAITING | SIGSUSPENDED | THREAD_WAIT);
+  if (rmp->mp_flags & PM_SUSPENDED) {
+	park_cancel(rmp);
+	rmp->mp_flags &= ~PM_SUSPENDED;
 
 	reply(slot, EINTR);
 

@@ -39,8 +39,14 @@
 #include <sys/poll.h>
 #include <errno.h>
 
+int _sys_poll(struct pollfd *, nfds_t, int);
+
+#ifdef __weak_alias
+__weak_alias(poll, _sys_poll)
+#endif
+
 int
-poll(struct pollfd *p, nfds_t nfds, int timout)
+_sys_poll(struct pollfd *p, nfds_t nfds, int timout)
 {
 	fd_set rd, wr, except;
 	struct timeval tv;

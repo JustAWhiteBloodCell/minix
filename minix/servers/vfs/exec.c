@@ -495,6 +495,10 @@ static int stack_prepare_elf(struct vfs_exec_info *execi, char *frame, size_t *f
 	AUXINFO(aux_vec, AT_EUID, execi->args.new_uid);
 	AUXINFO(aux_vec, AT_EGID, execi->args.new_gid);
 	AUXINFO(aux_vec, AT_PAGESZ, PAGE_SIZE);
+	/* libpthread finds the stack of the main thread with this address and
+	 * RLIMIT_STACK.
+	 */
+	AUXINFO(aux_vec, AT_STACKBASE, execi->args.stack_high);
 
 	if(execname_len < PMEF_EXECNAMELEN1) {
 		char *spacestart;

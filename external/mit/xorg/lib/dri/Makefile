@@ -26,8 +26,8 @@ CPPFLAGS+= \
 #CPPFLAGS+=	-D_NETBSD_SOURCE -DPTHREADS
 .if defined(__MINIX)
 CPPFLAGS+=	-DHAVE_PTHREAD=1
-LDADD+=		-lmthread
-DPADD+=		 ${LIBMTHREAD}
+LDADD+=		-lpthread
+DPADD+=		 ${LIBPTHREAD}
 CWARNFLAGS.clang+=	-Wno-\#warnings
 #LSC: For clang 3.4
 CWARNFLAGS.clang+=	-Wno-attributes

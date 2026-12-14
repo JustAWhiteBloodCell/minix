@@ -5,7 +5,13 @@
 #include <string.h>
 #include <unistd.h>
 
-ssize_t write(int fd, const void *buffer, size_t nbytes)
+ssize_t _sys_write(int, const void *, size_t);
+
+#ifdef __weak_alias
+__weak_alias(write, _sys_write)
+#endif
+
+ssize_t _sys_write(int fd, const void *buffer, size_t nbytes)
 {
   message m;
 
