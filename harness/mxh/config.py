@@ -48,6 +48,11 @@ class Config:
         return self.state / "bench"
 
     @property
+    def xsrc(self) -> Path:
+        """The X11 source tree (the "xsrc" repository of MINIX)."""
+        return self.state / "xsrc"
+
+    @property
     def containerfile_dir(self) -> Path:
         return self.repo / "harness" / "build"
 

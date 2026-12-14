@@ -38,7 +38,7 @@ def cmd_build(cfg: Config, args) -> int:
     if args.action == "shell":
         build.run_in_container(cfg, ["bash"], {"OBJ": str(cfg.obj)})
         return 0
-    build.build(cfg, image_only=args.image_only)
+    build.build(cfg, image_only=args.image_only, x11=args.x11)
     return 0
 
 
@@ -303,6 +303,8 @@ def parser() -> argparse.ArgumentParser:
     p = add("build", cmd_build, "Build MINIX and the disk image in the build container.")
     p.add_argument("action", nargs="?", choices=["run", "list", "shell"], default="run",
                    help="run: build (default); list: show snapshots; shell: open the container")
+    p.add_argument("--x11", action="store_true",
+                   help="also build X11 (clones the xsrc repository to .mxh/xsrc)")
     p.add_argument("--image-only", action="store_true",
                    help="make only the disk image from the last build")
 

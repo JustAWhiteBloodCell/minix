@@ -64,6 +64,7 @@ Run `mxh COMMAND --help` for all options of a command.
 | Command | Function |
 |---|---|
 | `build` | Build MINIX and the disk image in the build container. |
+| `build --x11` | Also build X11 and put the X sets in the disk image. |
 | `build list` | Show the build snapshots. |
 | `build shell` | Open a shell in the build container. |
 | `up [NODE...] [-n N]` | Create and start nodes. |
@@ -114,6 +115,25 @@ change a node that exists. To use a new build on a node, use
 
 To use a different state directory, set `MXH_STATE`. To set the number of
 build jobs, set `MXH_JOBS`.
+
+### X11
+
+`mxh build --x11` also builds X11. The X11 sources are not in this
+repository. The first X11 build clones the `xsrc` repository of MINIX
+(branch 3.4.0) to `.mxh/xsrc`. The X11 programs install in `/usr/X11R7`.
+The first X11 build takes approximately 7 minutes more than a usual build
+(16 jobs).
+
+To start a virtual X server and some clients on a node:
+
+```
+export PATH=$PATH:/usr/X11R7/bin DISPLAY=:1
+Xvfb :1 -screen 0 1024x768x24 &
+twm & xterm &
+xwd -root -silent > /tmp/root.xwd
+```
+
+Use `mxh pull` to copy the window dump to the host.
 
 ## 5. Nodes
 
@@ -236,7 +256,7 @@ Speed on KVM (`mxh bench`, median of 3 runs, 64 MiB with `dd bs=64k`):
 
 | Suite | Contents | Time |
 |---|---|---|
-| `smoke` | Harness and basic guest tools: agent, exit status, compiler, file transfer, framebuffer. With a shared directory, also virtiofs read, write, names and coherence. | 1 minute |
+| `smoke` | Harness and basic guest tools: agent, exit status, compiler, file transfer, keyboard and mouse input, framebuffer. With a shared directory, also virtiofs read, write, names and coherence. | 1 minute |
 | `posix` | MINIX test programs in `/usr/tests/minix-posix`. Use `--only "1 2 74"` for some tests. | 30 minutes |
 | `kyua` | NetBSD ATF tests in `/usr/tests`. | Hours |
 

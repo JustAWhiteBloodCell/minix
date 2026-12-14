@@ -366,6 +366,12 @@ class Node:
         if not self.machine.running():
             raise HarnessError(f"{self.name} does not run; run 'mxh up {self.name}'")
 
+    def send_input(self, events: list[dict]) -> None:
+        """Send keyboard and mouse events (QMP input-send-event) to the node."""
+        self.require_running()
+        with Qmp(self.machine.qmp_sock) as qmp:
+            qmp.execute("input-send-event", events=events)
+
     def screenshot(self, path: Path, fmt: str = "png") -> None:
         """Write the VGA screen of the node to a file (format "png" or "ppm")."""
         self.require_running()

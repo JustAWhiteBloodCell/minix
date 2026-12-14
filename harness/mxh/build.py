@@ -81,8 +81,24 @@ def run_in_container(cfg: Config, command: list[str], env: dict[str, str],
     _check(subprocess.CompletedProcess(cmd, proc.returncode))
 
 
-def build(cfg: Config, image_only: bool = False) -> Path:
-    """Build MINIX incrementally, make the disk image and keep it as a snapshot."""
+XSRC_URL = "https://github.com/Stichting-MINIX-Research-Foundation/xsrc.git"
+XSRC_BRANCH = "3.4.0"
+
+
+def fetch_xsrc(cfg: Config) -> None:
+    """Clone the X11 source tree, if it is not there."""
+    if cfg.xsrc.is_dir():
+        return
+    print(f"mxh: cloning the X11 sources to {cfg.xsrc}")
+    _check(subprocess.run(["git", "clone", "--depth", "1", "-b", XSRC_BRANCH,
+                           XSRC_URL, str(cfg.xsrc)]))
+
+
+def build(cfg: Config, image_only: bool = False, x11: bool = False) -> Path:
+    """Build MINIX incrementally, make the disk image and keep it as a snapshot.
+
+    With x11, also build X11 from cfg.xsrc and put the X sets in the image.
+    """
     scratch_img = cfg.obj / "minix_x86.img"
     env = {"OBJ": str(cfg.obj), "JOBS": str(cfg.jobs), "IMG": str(scratch_img),
            # The image build copies this file to /usr/etc/rc.local.
@@ -92,7 +108,11 @@ def build(cfg: Config, image_only: bool = False) -> Path:
     log = cfg.state / "build.log"
     log.unlink(missing_ok=True)
     print(f"mxh: building MINIX with {cfg.jobs} jobs (log: {log})")
-    run_in_container(cfg, ["bash", "releasetools/x86_hdimage.sh"], env, log)
+    options = []
+    if x11:
+        fetch_xsrc(cfg)
+        options = ["-x", "-X", str(cfg.xsrc)]
+    run_in_container(cfg, ["bash", "releasetools/x86_hdimage.sh", *options], env, log)
     return snapshot(cfg, scratch_img)
 
 

@@ -10,6 +10,7 @@ import os
 import platform
 import shutil
 import statistics
+import struct
 import subprocess
 import tempfile
 from pathlib import Path
@@ -60,9 +61,41 @@ def _smoke(node: Node, log) -> int:
         log(f"{'PASS' if passed else 'FAIL'}  file transfer, host to guest and back "
             f"({len(data)} bytes)\n")
 
+    failures += _smoke_input(node, log)
     failures += _smoke_framebuffer(node, log)
     if node.share() is not None:
         failures += _smoke_virtiofs(node, node.share(), log)
+    return failures
+
+
+def _smoke_input(node: Node, log) -> int:
+    """Send a key and a mouse movement, and read them from the input devices.
+
+    Each device gives one struct input_event (20 bytes) for each event:
+    page, code, value, flags, device ID and reserved bytes.
+    """
+    key_event = struct.pack("<HHiH", 0x07, 0xE1, 1, 0)       # Left Shift down
+    mouse_event = struct.pack("<HHiH", 0x01, 0x30, 10, 0x04)  # X + 10, relative
+    node.run("rm -f /tmp/mxh_kbd /tmp/mxh_mouse; "
+             "(dd if=/dev/kbdmux of=/tmp/mxh_kbd bs=20 count=1 &) >/dev/null 2>&1; "
+             "(dd if=/dev/mousemux of=/tmp/mxh_mouse bs=20 count=1 &) >/dev/null 2>&1; "
+             "sleep 1")
+    # Shift does not type a character on the consoles.
+    for down in (True, False):
+        node.send_input([{"type": "key", "data": {
+            "down": down, "key": {"type": "qcode", "data": "shift"}}}])
+    node.send_input([{"type": "rel", "data": {"axis": "x", "value": 10}}])
+
+    failures = 0
+    for title, path, expected in [("keyboard", "/tmp/mxh_kbd", key_event),
+                                  ("mouse", "/tmp/mxh_mouse", mouse_event)]:
+        result = node.run(f"sleep 1; od -An -tx1 {path}")
+        got = bytes.fromhex(result.output.replace("\n", " "))
+        passed = got[:len(expected)] == expected
+        failures += not passed
+        log(f"{'PASS' if passed else 'FAIL'}  input: {title} event comes from the "
+            f"mux device\n{result.output}\n")
+    node.run("rm -f /tmp/mxh_kbd /tmp/mxh_mouse")
     return failures
 
 
