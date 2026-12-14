@@ -199,8 +199,14 @@ initvar(void)
 void
 choose_ps1(void)
 {
-	free(vps1.text);
+	/*
+	 * PS1 from the environment points into the environment, and a PS1
+	 * from a command can be on the stack: free only allocated text.
+	 */
+	if ((vps1.flags & (VTEXTFIXED|VSTACK)) == 0)
+		free(vps1.text);
 	vps1.text = strdup(geteuid() ? "PS1=$ " : "PS1=# ");
+	vps1.flags &= ~(VTEXTFIXED|VSTACK);
 }
 
 /*

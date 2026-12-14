@@ -79,7 +79,7 @@ Run `mxh COMMAND --help` for all options of a command.
 | `push NODE SRC... DEST` | Copy host files to a guest directory. |
 | `pull NODE SRC... DEST` | Copy guest files to a host directory. |
 | `ssh NODE` | Connect with SSH. The guest must run `sshd`. |
-| `test [NODE] --suite S` | Run a test suite: `smoke`, `threads`, `posix` or `kyua`. |
+| `test [NODE] --suite S` | Run a test suite: `smoke`, `threads`, `regress`, `posix` or `kyua`. |
 | `bench` | Run the benchmarks. |
 | `bench list`, `bench compare A B` | Show and compare benchmark results. |
 | `fs ls/cat/get TARGET PATH` | Read the MINIX file system of a node disk or an image. |
@@ -271,6 +271,7 @@ Speed on KVM (`mxh bench`, median of 3 runs, 64 MiB with `dd bs=64k`):
 |---|---|---|
 | `smoke` | Harness and basic guest tools: agent, exit status, compiler, file transfer, keyboard and mouse input, framebuffer. With a shared directory, also virtiofs read, write, names and coherence. | 1 minute |
 | `threads` | TLS and thread checks. The guest compiles the C programs in `harness/guest/threads` and runs each one for at most 20 seconds. See `docs/kernel-threads.md`. | 1 minute |
+| `regress` | Regression checks. Each check shows the root cause of an issue that was found and fixed. The guest compiles the C programs in `harness/guest/regress` and runs each one for at most 20 seconds. Add a check for each issue that you fix (see `AGENTS.md`). | 1 minute |
 | `posix` | MINIX test programs in `/usr/tests/minix-posix`. Use `--only "1 2 74"` for some tests. | 30 minutes |
 | `kyua` | NetBSD ATF tests in `/usr/tests`. | Hours |
 

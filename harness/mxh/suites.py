@@ -176,8 +176,10 @@ def _smoke_virtiofs(node: Node, share: Path, log) -> int:
     return failures
 
 
-# Each thread check is (title, build command, run command). The commands run
-# in the guest directory that holds the sources of harness/guest/threads.
+# A guest check is (title, build command, run command). The commands run in
+# the guest directory that holds the sources of a directory of harness/guest.
+
+# The checks of harness/guest/threads.
 THREAD_CHECKS = [
     ("TLS, dynamic program",
      "cc -o tls -DWITH_MODULE tls.c && cc -shared -fPIC -o tlsmod.so tlsmod.c",
@@ -185,9 +187,17 @@ THREAD_CHECKS = [
     ("TLS, static program", "cc -static -o tls-static tls.c", "./tls-static"),
 ]
 
+# The checks of harness/guest/regress. Each check shows the root cause of an
+# issue that was found and fixed. The commands run as root.
+REGRESS_CHECKS = [
+    ("sh(1) drops privileges with PS1 in the environment",
+     "cc -o sh_ps1 sh_ps1.c && chmod 4755 sh_ps1 && chmod 755 .",
+     "su bin -c ./sh_ps1"),
+]
+
 # A check that deadlocks must not stop the guest agent: run the program in the
 # background and kill it after a time.
-THREAD_CHECK_SECONDS = 20
+GUEST_CHECK_SECONDS = 20
 
 
 def _watchdog(command: str, seconds: int) -> str:
@@ -195,18 +205,21 @@ def _watchdog(command: str, seconds: int) -> str:
             f"wait $p; s=$?; kill $w 2>/dev/null; exit $s")
 
 
-def _threads(cfg: Config, node: Node, log) -> int:
-    """Build and run the thread checks in the guest. Return the number of failures."""
-    guest_dir = "/tmp/threads"
+def _guest_checks(cfg: Config, node: Node, log, name: str, checks) -> int:
+    """Build and run the checks of harness/guest/NAME in the guest.
+
+    Return the number of failures.
+    """
+    guest_dir = f"/tmp/{name}"
     node.run_checked(f"rm -rf {guest_dir}")
-    node.push([cfg.guest_dir / "threads"], "/tmp")
+    node.push([cfg.guest_dir / name], "/tmp")
     failures = 0
-    for title, build_command, run_command in THREAD_CHECKS:
+    for title, build_command, run_command in checks:
         result = node.run(f"cd {guest_dir} && {build_command}", timeout=300)
         if result.ok:
             result = node.run(f"cd {guest_dir} && "
-                              + _watchdog(run_command, THREAD_CHECK_SECONDS),
-                              timeout=THREAD_CHECK_SECONDS + 60)
+                              + _watchdog(run_command, GUEST_CHECK_SECONDS),
+                              timeout=GUEST_CHECK_SECONDS + 60)
         failures += not result.ok
         log(f"{'PASS' if result.ok else 'FAIL'}  {title}\n{result.output}\n")
     return failures
@@ -215,6 +228,7 @@ def _threads(cfg: Config, node: Node, log) -> int:
 SUITES = {
     "smoke": "Check the harness and the basic tools of the guest (1 minute).",
     "threads": "Build and run the TLS and thread checks of harness/guest/threads.",
+    "regress": "Build and run the regression checks of harness/guest/regress.",
     "posix": "Run the MINIX test programs in /usr/tests/minix-posix (about 30 minutes).",
     "kyua": "Run the NetBSD ATF tests with kyua in /usr/tests (hours).",
 }
@@ -235,7 +249,9 @@ def run_tests(cfg: Config, node: Node, suite: str, only: str | None) -> int:
         if suite == "smoke":
             status = _smoke(node, log)
         elif suite == "threads":
-            status = _threads(cfg, node, log)
+            status = _guest_checks(cfg, node, log, "threads", THREAD_CHECKS)
+        elif suite == "regress":
+            status = _guest_checks(cfg, node, log, "regress", REGRESS_CHECKS)
         elif suite == "posix":
             tests = f" -t '{only}'" if only else ""
             status = node.run(f"cd /usr/tests/minix-posix && ./run{tests}",
