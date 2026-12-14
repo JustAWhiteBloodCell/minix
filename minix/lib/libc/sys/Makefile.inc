@@ -24,7 +24,11 @@ SRCS+= 	accept.c access.c adjtime.c bind.c brk.c sbrk.c m_closefrom.c getsid.c \
 	utimensat.c utimes.c futimes.c lutimes.c futimens.c \
 	_exit.c _ucontext.c environ.c __getcwd.c vfork.c sizeup.c init.c \
 	getrusage.c setrlimit.c setpgid.c __sysctl.c _lwp_create.c _lwp_private.c \
-	_lwp_park.c _lwp_self.c scheduler.c
+	_lwp_park.c _lwp_self.c scheduler.c \
+	__sigtimedwait50.c fdatasync.c msync.c rasctl.c
+
+# The wrappers of NetBSD for the sigtimedwait system call.
+SRCS+=	sigtimedwait.c sigwait.c sigwaitinfo.c
 
 # Minix specific syscalls / utils.
 SRCS+= kernel_utils.c sprofile.c stack_utils.c _mcontext.c

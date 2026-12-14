@@ -200,6 +200,8 @@ THREAD_CHECKS = [
      "LD_LIBRARY_PATH=. ./tbss"),
     ("park and unpark, dynamic program", "cc -o park park.c", "./park"),
     ("park and unpark, static program", "cc -static -o park-static park.c", "./park-static"),
+    ("sigwait and sigtimedwait",
+     "cc -o sigwait sigwait.c -lpthread", "./sigwait"),
     ("libpthread, dynamic program", "cc -o pthread pthread.c -lpthread", "./pthread"),
     ("libpthread, static program",
      "cc -static -o pthread-static pthread.c -lpthread", "./pthread-static"),
@@ -226,6 +228,8 @@ REGRESS_CHECKS = [
      "cc -o stack_aux stack_aux.c", "./stack_aux"),
     ("arc4random(3) gets a new key in the child of fork(2)",
      "cc -o arc4random_fork arc4random_fork.c", "./arc4random_fork"),
+    ("fdatasync(2), fsync_range(2), msync(2) and rasctl(2) are in libc",
+     "cc -o sync_calls sync_calls.c", "./sync_calls"),
 ]
 
 # A check that deadlocks must not stop the guest agent: run the program in the

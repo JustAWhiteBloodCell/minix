@@ -46,8 +46,9 @@ complete:
    IDs, and `setsid`.
 4. SMP: a change of the page table must apply to all CPUs that run a thread
    of the process.
-5. A signal for the process goes to the leader only. It must go to a
-   thread that does not block the signal.
+5. A signal for the process goes to the leader, or to a thread that waits
+   for it in `sigwait`. It must also go to a thread that does not block the
+   signal, if the leader blocks it.
 6. Cancellation does not interrupt a thread that waits in VFS, for example
    in `read` from a pipe. The thread sees the cancellation when the call
    ends.
@@ -64,8 +65,7 @@ without changes.
 |---|---|
 | Thread stacks have no guard pages (`guardsize` is 0). | `mprotect` in VM and libc. |
 | `sem_user.c` replaces `sem.c`. Process-shared and named semaphores fail. | Kernel semaphores: the `_ksem_*` calls in a server. |
-| No cancellation wrappers for calls that libc does not have. | `sigwait`, `sigtimedwait`, `pselect`, `pollts`, `fdatasync`, `fsync_range`, `msync`, `msgsnd`, `msgrcv`, `mq_*`, `aio_suspend` and `kevent` in libc. |
-| No call to `rasctl`. | A `rasctl` in libc that returns `ENOSYS`. |
+| No cancellation wrappers for calls that libc does not have. | `pselect` and `pollts` (PM sets the signal mask and gives the select to VFS in one call), `msgsnd` and `msgrcv` (System V message queues), `mq_*` (POSIX message queues), `aio_suspend` (POSIX AIO) and `kevent` (kqueue). |
 | `pthread_curcpu_np` returns 0. | The kernel writes the CPU of each thread in its `lwpctl` page at each context switch. SMP needs this too, so that lock waiters spin only while the lock owner runs. |
 
 ## Notes

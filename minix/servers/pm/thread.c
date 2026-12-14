@@ -11,7 +11,8 @@
  *   do_thread_self:	give the thread ID of the caller
  *   do_thread_name:	set or get the name of a thread
  *   do_sched_yield:	let other threads and processes run
- *   park_cancel:	stop the time-out of a park
+ *   wait_cancel:	stop the time-out of a park or a sigtimedwait
+ *   wait_ticks:	change a time-out to clock ticks
  *   thread_call:	tell how to do a PM call from a thread
  *   thread_end:	start to end a thread slot
  *   thread_done:	release a thread slot after its exit
@@ -98,7 +99,7 @@ do_thread_create(void)
 	memset(rmc->mp_interval, 0, sizeof(rmc->mp_interval));
 	rmc->mp_started = getticks();
 	init_timer(&rmc->mp_timer);
-	init_timer(&rmc->mp_park_timer);
+	init_timer(&rmc->mp_wait_timer);
 	leader->mp_threads++;
 
 	/* Set the registers and the TLS base of the thread. sys_exec() also
@@ -325,53 +326,53 @@ group_thread(int lwp)
 }
 
 /*===========================================================================*
- *				park_timeout				     *
+ *				wait_timeout				     *
  *===========================================================================*/
-static void
-park_timeout(int slot)
+void
+wait_timeout(int slot)
 {
-/* The time-out of a park has come. */
+/* The time-out of a park or a sigtimedwait has come. */
 	struct mproc *rmp;
 
 	rmp = &mproc[slot];
-	if (!(rmp->mp_flags & PARKED))
-		return;
-
-	rmp->mp_flags &= ~PARKED;
-	reply(slot, ETIMEDOUT);
+	if (rmp->mp_flags & PARKED) {
+		rmp->mp_flags &= ~PARKED;
+		reply(slot, ETIMEDOUT);
+	} else if (rmp->mp_flags & SIGWAITING) {
+		rmp->mp_flags &= ~SIGWAITING;
+		reply(slot, EAGAIN);
+	}
 }
 
 /*===========================================================================*
- *				park_cancel				     *
+ *				wait_cancel				     *
  *===========================================================================*/
 void
-park_cancel(struct mproc *rmp)
+wait_cancel(struct mproc *rmp)
 {
-/* Stop the time-out of a park. Call this when the park ends for a different
- * cause: an unpark, a signal or an exit.
+/* Stop the time-out of a park or a sigtimedwait. Call this when the wait ends
+ * for a different cause: an unpark, a signal or an exit.
  */
 
-	if (tmr_is_set(&rmp->mp_park_timer))
-		cancel_timer(&rmp->mp_park_timer);
+	if (tmr_is_set(&rmp->mp_wait_timer))
+		cancel_timer(&rmp->mp_wait_timer);
 }
 
 /*===========================================================================*
- *				park_ticks				     *
+ *				wait_ticks				     *
  *===========================================================================*/
-static int
-park_ticks(clock_t *ticksp)
+int
+wait_ticks(int64_t sec, long nsec, int abstime, int clock_id, clock_t *ticksp)
 {
-/* Change the time-out of the PM_THREAD_PARK request in 'm_in' to a number of
- * clock ticks from now. Return ETIMEDOUT if the time-out has already come.
+/* Change a time-out to a number of clock ticks from now. With 'abstime', the
+ * time-out is a time of clock 'clock_id'; else it is an interval. Return
+ * ETIMEDOUT if the time-out has already come.
  */
 	clock_t uptime, realtime, now;
 	time_t boottime;
-	int64_t sec, ticks;
-	long nsec;
+	int64_t ticks;
 	int r;
 
-	sec = m_in.m_lc_pm_park.sec;
-	nsec = m_in.m_lc_pm_park.nsec;
 	if (sec < 0 || nsec < 0 || nsec >= 1000000000L)
 		return EINVAL;
 
@@ -379,12 +380,12 @@ park_ticks(clock_t *ticksp)
 	ticks = sec * system_hz +
 	    ((int64_t) nsec * system_hz + 999999999) / 1000000000;
 
-	if (m_in.m_lc_pm_park.flags & PM_PARK_ABSTIME) {
+	if (abstime) {
 		/* Use the same clocks as clock_gettime(2): see time.c. */
 		if ((r = getuptime(&uptime, &realtime, &boottime)) != OK)
-			panic("park_ticks: getuptime failed: %d", r);
+			panic("wait_ticks: getuptime failed: %d", r);
 
-		switch (m_in.m_lc_pm_park.clock_id) {
+		switch (clock_id) {
 		case CLOCK_REALTIME:	now = realtime; break;
 		case CLOCK_MONOTONIC:	now = uptime;	break;
 		default:		return EINVAL;
@@ -409,13 +410,18 @@ static void
 unpark(struct mproc *rmp, int wakeup)
 {
 /* Let thread 'rmp' continue from a park. If it is not parked, its next park
- * returns at once, but not for a wake-up.
+ * returns at once, but not for a wake-up. A wake-up also interrupts a
+ * sigtimedwait(2), as pthread_cancel(3) needs.
  */
 
 	if (rmp->mp_flags & PARKED) {
-		park_cancel(rmp);
+		wait_cancel(rmp);
 		rmp->mp_flags &= ~PARKED;
 		reply((int) (rmp - mproc), wakeup ? EINTR : OK);
+	} else if (wakeup && (rmp->mp_flags & SIGWAITING)) {
+		wait_cancel(rmp);
+		rmp->mp_flags &= ~SIGWAITING;
+		reply((int) (rmp - mproc), EINTR);
 	} else if (!wakeup) {
 		rmp->mp_flags |= UNPARKED;
 	}
@@ -448,9 +454,12 @@ do_thread_park(void)
 	}
 
 	if (m_in.m_lc_pm_park.flags & PM_PARK_TIMEOUT) {
-		if ((r = park_ticks(&ticks)) != OK)
+		if ((r = wait_ticks(m_in.m_lc_pm_park.sec,
+		    m_in.m_lc_pm_park.nsec,
+		    m_in.m_lc_pm_park.flags & PM_PARK_ABSTIME,
+		    m_in.m_lc_pm_park.clock_id, &ticks)) != OK)
 			return r;
-		set_timer(&mp->mp_park_timer, ticks, park_timeout, who_p);
+		set_timer(&mp->mp_wait_timer, ticks, wait_timeout, who_p);
 	}
 
 	mp->mp_flags |= PARKED;
@@ -480,7 +489,7 @@ do_thread_unpark(void)
 			return UNPARK_MAX;
 		if ((rmp = group_thread(m_in.m_lc_pm_lwp.lwp)) == NULL)
 			return ESRCH;
-		if (wakeup && !(rmp->mp_flags & PARKED))
+		if (wakeup && !(rmp->mp_flags & (PARKED | SIGWAITING)))
 			return ENODEV;
 		unpark(rmp, wakeup);
 		return OK;

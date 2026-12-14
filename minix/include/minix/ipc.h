@@ -586,6 +586,19 @@ _ASSERT_MSG_SIZE(mess_lc_pm_lwp);
 #define PM_UNPARK_WAKEUP 0x1	/* interrupt a park; do not keep an unpark */
 #define PM_NAME_SET	0x1	/* set the name, not get it */
 
+/* PM_SIGTIMEDWAIT */
+typedef struct {
+	int64_t sec;		/* time-out, if 'flags' has PM_SIGWAIT_TIMEOUT */
+	int32_t nsec;
+	int flags;		/* PM_SIGWAIT_TIMEOUT */
+	sigset_t set;		/* signals to wait for */
+
+	uint8_t padding[24];
+} mess_lc_pm_sigwait;
+_ASSERT_MSG_SIZE(mess_lc_pm_sigwait);
+
+#define PM_SIGWAIT_TIMEOUT 0x1	/* the call has a time-out (an interval) */
+
 typedef struct {
 	int how;
 	vir_bytes ctx;
@@ -2524,6 +2537,7 @@ typedef struct noxfer_message {
 		mess_lc_pm_thread	m_lc_pm_thread;
 		mess_lc_pm_park		m_lc_pm_park;
 		mess_lc_pm_lwp		m_lc_pm_lwp;
+		mess_lc_pm_sigwait	m_lc_pm_sigwait;
 		mess_lc_pm_sigset	m_lc_pm_sigset;
 		mess_lc_pm_sprof	m_lc_pm_sprof;
 		mess_lc_pm_sysuname	m_lc_pm_sysuname;

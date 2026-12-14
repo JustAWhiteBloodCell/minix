@@ -205,9 +205,7 @@ int	 ftruncate(int, off_t);
  */
 #if (_POSIX_C_SOURCE - 0) >= 199309L || (_XOPEN_SOURCE - 0) >= 500 || \
     defined(_NETBSD_SOURCE)
-#if !defined(__minix)
 int	 fdatasync(int);
-#endif /* !defined(__minix) */
 int	 fsync(int);
 #endif
 

@@ -10,6 +10,7 @@
  *   do_sigprocmask:	perform the SIGPROCMASK system call
  *   do_sigreturn:	perform the SIGRETURN system call
  *   do_sigsuspend:	perform the SIGSUSPEND system call
+ *   do_sigtimedwait:	perform the SIGTIMEDWAIT system call
  *   do_kill:		perform the KILL system call
  *   process_ksig:	process a signal an behalf of the kernel
  *   sig_proc:		interrupt or terminate a signaled process
@@ -28,9 +29,11 @@
 #include <signal.h>
 #include <sys/resource.h>
 #include <assert.h>
+#include <time.h>
 #include "mproc.h"
 
 static int unpause(struct mproc *rmp);
+static int sigwait_take(struct mproc *rmp, int signo);
 static int sig_send(struct mproc *rmp, int signo);
 static void sig_proc_exit(struct mproc *rmp, int signo);
 
@@ -156,6 +159,100 @@ int do_sigprocmask(void)
 	break;
   }
   return OK;
+}
+
+/*===========================================================================*
+ *				do_sigtimedwait				     *
+ *===========================================================================*/
+int
+do_sigtimedwait(void)
+{
+/* Wait until a signal in the set is pending for the calling thread or for its
+ * process, and accept the signal: it is not delivered. Return the signal
+ * number, or EAGAIN when the time-out comes first.
+ */
+  struct mproc *leader;
+  sigset_t set;
+  clock_t ticks;
+  int signo, r;
+
+  set = m_in.m_lc_pm_sigwait.set;
+  sigdelset(&set, SIGKILL);
+  sigdelset(&set, SIGSTOP);
+
+  /* First accept a pending signal of the thread, then one of the process.
+   * PM keeps the signals of the process in the leader slot.
+   */
+  leader = group_leader(mp);
+  for (signo = 1; signo < _NSIG; signo++) {
+	if (!sigismember(&set, signo))
+		continue;
+	if (sigismember(&mp->mp_sigpending, signo)) {
+		sigdelset(&mp->mp_sigpending, signo);
+		sigdelset(&mp->mp_ksigpending, signo);
+		return signo;
+	}
+	if (sigismember(&leader->mp_sigpending, signo)) {
+		sigdelset(&leader->mp_sigpending, signo);
+		sigdelset(&leader->mp_ksigpending, signo);
+		return signo;
+	}
+  }
+
+  if (m_in.m_lc_pm_sigwait.flags & PM_SIGWAIT_TIMEOUT) {
+	r = wait_ticks(m_in.m_lc_pm_sigwait.sec, m_in.m_lc_pm_sigwait.nsec,
+	    FALSE /*abstime*/, CLOCK_MONOTONIC, &ticks);
+	if (r == ETIMEDOUT)
+		return EAGAIN;
+	if (r != OK)
+		return r;
+	set_timer(&mp->mp_wait_timer, ticks, wait_timeout, who_p);
+  }
+
+  mp->mp_sigwait = set;
+  mp->mp_flags |= SIGWAITING;
+  return SUSPEND;
+}
+
+/*===========================================================================*
+ *				sigwait_take				     *
+ *===========================================================================*/
+static int
+sigwait_take(struct mproc *rmp, int signo)
+{
+/* Give signal 'signo' for 'rmp' to a thread that waits for it in
+ * sigtimedwait(2). A signal for the leader slot is a signal for the process:
+ * any thread of the process can accept it. Return TRUE if a thread accepted
+ * the signal.
+ */
+  struct mproc *leader, *wmp;
+
+  leader = group_leader(rmp);
+  if ((leader->mp_flags & GROUP_EXIT) ||
+      sigismember(&leader->mp_ignore, signo))
+	return FALSE;
+
+  wmp = NULL;
+  if ((rmp->mp_flags & SIGWAITING) && sigismember(&rmp->mp_sigwait, signo)) {
+	wmp = rmp;
+  } else if (rmp == leader) {
+	for (wmp = &mproc[0]; wmp < &mproc[NR_PROCS]; wmp++) {
+		if ((wmp->mp_flags & (IN_USE | THREAD | SIGWAITING)) ==
+		    (IN_USE | THREAD | SIGWAITING) &&
+		    wmp->mp_leader == leader - mproc &&
+		    sigismember(&wmp->mp_sigwait, signo))
+			break;
+	}
+	if (wmp == &mproc[NR_PROCS])
+		wmp = NULL;
+  }
+  if (wmp == NULL)
+	return FALSE;
+
+  wait_cancel(wmp);
+  wmp->mp_flags &= ~SIGWAITING;
+  reply((int) (wmp - mproc), signo);
+  return TRUE;
 }
 
 /*===========================================================================*
@@ -427,6 +524,10 @@ sig_proc(
 
 	return;
   }
+
+  /* A thread that waits in sigtimedwait(2) accepts the signal. */
+  if (!(rmp->mp_flags & PRIV_PROC) && sigwait_take(rmp, signo))
+	return;
 
   if (rmp->mp_flags & (VFS_CALL | EVENT_CALL)) {
 	sigaddset(&rmp->mp_sigpending, signo);
@@ -858,7 +959,7 @@ sig_send(
 
   /* Was the process suspended in PM? Then interrupt the blocking call. */
   if (rmp->mp_flags & PM_SUSPENDED) {
-	park_cancel(rmp);
+	wait_cancel(rmp);
 	rmp->mp_flags &= ~PM_SUSPENDED;
 
 	reply(slot, EINTR);

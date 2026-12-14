@@ -118,6 +118,7 @@ calls:
   | `PM_THREAD_SELF` | Gives the thread ID of the caller. |
   | `PM_THREAD_NAME` | Sets or gets the name of a thread. |
   | `PM_SCHED_YIELD` | Gives the CPU to the next process of the same priority. |
+  | `PM_SIGTIMEDWAIT` | Waits until a signal in a set is pending for the thread or its process, and accepts the signal. A wake-up (`_lwp_wakeup`) interrupts the wait. |
 
 * PM keeps the park state in the flags `PARKED` and `UNPARKED` of the
   slot. The time-out of a park uses the timer `mp_park_timer`. `exit` and
@@ -181,8 +182,8 @@ thread gets the priority and the quantum of the leader.
     mutex and a condition variable in the process;
   * `_lwp_suspend`, `_lwp_continue` and the CPU affinity calls, which return
     `ENOTSUP`;
-  * the cancellation points that MINIX libc does not have, for example
-    `sigwait`, `pselect` and the message queues.
+  * the cancellation points that MINIX libc does not have: `pselect`,
+    `pollts`, the message queues, `aio_suspend` and `kevent`.
 * `libmthread` stays for the system services that use it.
 
 ## SMP

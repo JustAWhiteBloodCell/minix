@@ -233,7 +233,6 @@ fcntl(int fd, int cmd, ...)
 	return retval;
 }
 
-#ifndef __minix
 int
 fdatasync(int d)
 {
@@ -247,7 +246,6 @@ fdatasync(int d)
 	
 	return retval;
 }
-#endif /* !__minix */
 
 int
 fsync(int d)
@@ -263,7 +261,6 @@ fsync(int d)
 	return retval;
 }
 
-#ifndef __minix
 int
 fsync_range(int d, int f, off_t s, off_t e)
 {
@@ -277,7 +274,6 @@ fsync_range(int d, int f, off_t s, off_t e)
 
 	return retval;
 }
-#endif /* !__minix */
 
 #ifndef __minix
 int
@@ -377,7 +373,6 @@ msgsnd(int msgid, const void *msgp, size_t msgsz, int msgflg)
 }
 #endif /* !__minix */
 
-#ifndef __minix
 int
 __msync13(void *addr, size_t len, int flags)
 {
@@ -391,7 +386,6 @@ __msync13(void *addr, size_t len, int flags)
 
 	return retval;
 }
-#endif /* !__minix */
 
 int
 open(const char *path, int flags, ...)
@@ -604,7 +598,6 @@ __sigsuspend14(const sigset_t *sigmask)
 	return retval;
 }
 
-#ifndef __minix
 int
 __sigtimedwait50(const sigset_t * __restrict set, siginfo_t * __restrict info,
     const struct timespec * __restrict timeout)
@@ -626,9 +619,7 @@ __sigtimedwait50(const sigset_t * __restrict set, siginfo_t * __restrict info,
 
 	return retval;
 }
-#endif /* !__minix */
 
-#ifndef __minix
 int
 sigwait(const sigset_t * __restrict set, int * __restrict sig)
 {
@@ -650,60 +641,19 @@ sigwait(const sigset_t * __restrict set, int * __restrict sig)
 	*sig = retval;
 	return 0;
 }
+
+__strong_alias(_close, close)
+__strong_alias(_fcntl, fcntl)
+__strong_alias(_fdatasync, fdatasync)
+__strong_alias(_fsync, fsync)
+__weak_alias(fsync_range, _fsync_range)
+#ifndef __minix
+__strong_alias(_mq_send, mq_send)
+__strong_alias(_mq_receive, mq_receive)
+__strong_alias(_msgrcv, msgrcv)
+__strong_alias(_msgsnd, msgsnd)
 #endif /* !__minix */
-
-
-__strong_alias(_close, close)
-
-__strong_alias(_fcntl, fcntl)
-
-__strong_alias(_fdatasync, fdatasync)
-
-__strong_alias(_fsync, fsync)
-
-__weak_alias(fsync_range, _fsync_range)
-
-__strong_alias(_mq_send, mq_send)
-
-__strong_alias(_mq_receive, mq_receive)
-
-__strong_alias(_msgrcv, msgrcv)
-
-__strong_alias(_msgsnd, msgsnd)
-
 __strong_alias(___msync13, __msync13)
-
-__strong_alias(___nanosleep50, __nanosleep50)
-
-__strong_alias(_open, open)
-
-__strong_alias(_poll, poll)
-
-__strong_alias(_pread, pread)
-
-__strong_alias(_pwrite, pwrite)
-
-__strong_alias(_read, read)
-
-__strong_alias(_readv, readv)
-
-__strong_alias(_sigwait, sigwait)
-
-
-__strong_alias(_close, close)
-__strong_alias(_fcntl, fcntl)
-#ifndef __minix
-__strong_alias(_fdatasync, fdatasync)
-#endif
-__strong_alias(_fsync, fsync)
-#ifndef __minix
-__weak_alias(fsync_range, _fsync_range)
-__strong_alias(_mq_send, mq_send)
-__strong_alias(_mq_receive, mq_receive)
-__strong_alias(_msgrcv, msgrcv)
-__strong_alias(_msgsnd, msgsnd)
-__strong_alias(___msync13, __msync13)
-#endif
 __strong_alias(___nanosleep50, __nanosleep50)
 __strong_alias(_open, open)
 __strong_alias(_poll, poll)
@@ -711,9 +661,7 @@ __strong_alias(_pread, pread)
 __strong_alias(_pwrite, pwrite)
 __strong_alias(_read, read)
 __strong_alias(_readv, readv)
-#ifndef __minix
 __strong_alias(_sigwait, sigwait)
-#endif
 __strong_alias(_write, write)
 __strong_alias(_writev, writev)
 

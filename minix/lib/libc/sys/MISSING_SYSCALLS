@@ -10,7 +10,6 @@ extattr_*
 fhopen
 fhstat
 fhstatvfs
-fsync_range
 getfh
 __setlogin
 getpgid
@@ -38,7 +37,6 @@ msgctl
 msgget
 msgrcv
 msgsnd
-msync
 nfs_svc
 pmc_*
 pollts
@@ -48,7 +46,6 @@ pselect /* Implementable as select wrapper */
 preadv
 pwritev
 quotactl
-rasctl
 sa_*
 _sched_getaffinity /* ENOTSUP */
 _sched_setaffinity /* ENOTSUP */
@@ -61,9 +58,6 @@ sigaltstack
 sigqueue
 sigqueueinfo
 sigstack
-sigtimedwait
-sigwait
-sigwaitinfo
 swapctl
 swapon
 sysarch

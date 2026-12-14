@@ -41,7 +41,10 @@ int do_thread_kill(void);
 int do_thread_self(void);
 int do_thread_name(void);
 int do_sched_yield(void);
-void park_cancel(struct mproc *rmp);
+void wait_cancel(struct mproc *rmp);
+void wait_timeout(int slot);
+int wait_ticks(int64_t sec, long nsec, int abstime, int clock_id,
+	clock_t *ticksp);
 int thread_call(int call_nr);
 void thread_end(struct mproc *rmp);
 void thread_done(struct mproc *rmp);
@@ -89,6 +92,7 @@ int do_sigpending(void);
 int do_sigprocmask(void);
 int do_sigreturn(void);
 int do_sigsuspend(void);
+int do_sigtimedwait(void);
 void check_pending(struct mproc *rmp);
 void restart_sigs(struct mproc *rmp);
 

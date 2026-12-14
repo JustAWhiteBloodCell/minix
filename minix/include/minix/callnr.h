@@ -67,8 +67,9 @@
 #define PM_THREAD_SELF		(PM_BASE + 54)
 #define PM_THREAD_NAME		(PM_BASE + 55)
 #define PM_SCHED_YIELD		(PM_BASE + 56)
+#define PM_SIGTIMEDWAIT		(PM_BASE + 57)
 
-#define NR_PM_CALLS		57	/* highest number from base plus one */
+#define NR_PM_CALLS		58	/* highest number from base plus one */
 
 /*===========================================================================*
  *				Calls to VFS				     *
