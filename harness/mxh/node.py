@@ -366,6 +366,12 @@ class Node:
         if not self.machine.running():
             raise HarnessError(f"{self.name} does not run; run 'mxh up {self.name}'")
 
+    def screenshot(self, path: Path, fmt: str = "png") -> None:
+        """Write the VGA screen of the node to a file (format "png" or "ppm")."""
+        self.require_running()
+        with Qmp(self.machine.qmp_sock) as qmp:
+            qmp.execute("screendump", filename=str(path.resolve()), format=fmt)
+
     def run(self, command: str, timeout: float = 600, on_output=None) -> Result:
         self.require_running()
         return self.machine.agent().run(command, timeout, on_output)

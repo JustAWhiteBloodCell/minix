@@ -73,6 +73,7 @@ Run `mxh COMMAND --help` for all options of a command.
 | `destroy [NODE...] [-a]` | Stop nodes and delete their disks. |
 | `status` | Show the nodes. |
 | `console [NODE]` | Connect to the system console. Type Ctrl-] to disconnect. |
+| `screenshot [NODE] [FILE]` | Write the VGA screen to a PNG file. |
 | `exec NODE -- CMD` | Run a shell command. The exit status of `mxh` is the exit status of the command. |
 | `push NODE SRC... DEST` | Copy host files to a guest directory. |
 | `pull NODE SRC... DEST` | Copy guest files to a host directory. |
@@ -138,7 +139,20 @@ The disks are modern (virtio 1.0) virtio-blk devices in PCI slots 16 and
 
 The memory of each node is 1024 MiB. To change it, set `MXH_MEMORY_MB`.
 To add QEMU arguments, use `mxh up --qemu-arg ARG`. To see the VGA screen,
-use `mxh up --gui`.
+use `mxh up --gui`, or use `mxh screenshot` to get it as an image.
+
+The VGA device is the QEMU standard VGA (Bochs display interface, PCI
+1234:1111). The `fb` driver uses it as the framebuffer `/dev/fb0`. The
+driver does not start at boot. To start it, run this command in the guest:
+
+```
+minix-service up /service/fb -dev /dev/fb0 -args mode=1280x800
+```
+
+The default mode is 1024x768. The pixel format is 32-bit XRGB, and the
+virtual screen is two screens high for `FBIOPAN_DISPLAY`. When the driver
+starts, the VGA screen shows the framebuffer and not the text console. The
+serial console does not change.
 
 The disks of a node are in `.mxh/nodes/<node>`. The sockets, the PID file
 and the logs are in `$XDG_RUNTIME_DIR/mxh-<id>/<node>`, because the path of
@@ -222,7 +236,7 @@ Speed on KVM (`mxh bench`, median of 3 runs, 64 MiB with `dd bs=64k`):
 
 | Suite | Contents | Time |
 |---|---|---|
-| `smoke` | Harness and basic guest tools: agent, exit status, compiler, file transfer. With a shared directory, also virtiofs read, write, names and coherence. | 1 minute |
+| `smoke` | Harness and basic guest tools: agent, exit status, compiler, file transfer, framebuffer. With a shared directory, also virtiofs read, write, names and coherence. | 1 minute |
 | `posix` | MINIX test programs in `/usr/tests/minix-posix`. Use `--only "1 2 74"` for some tests. | 30 minutes |
 | `kyua` | NetBSD ATF tests in `/usr/tests`. | Hours |
 

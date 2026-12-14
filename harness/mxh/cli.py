@@ -102,6 +102,14 @@ def cmd_status(cfg: Config, args) -> int:
 
 # --- Communication ----------------------------------------------------------
 
+def cmd_screenshot(cfg: Config, args) -> int:
+    node = Node(cfg, args.node)
+    path = Path(args.file or f"{node.name}-screen.png")
+    node.screenshot(path)
+    print(f"mxh: wrote {path}")
+    return 0
+
+
 def cmd_console(cfg: Config, args) -> int:
     """Connect the terminal to the system console of a node. Ctrl-] disconnects."""
     node = Node(cfg, args.node)
@@ -328,6 +336,10 @@ def parser() -> argparse.ArgumentParser:
 
     p = add("console", cmd_console, "Connect to the system console (tty00) of a node.")
     p.add_argument("node", nargs="?", default="node1")
+
+    p = add("screenshot", cmd_screenshot, "Write the VGA screen of a node to a PNG file.")
+    p.add_argument("node", nargs="?", default="node1")
+    p.add_argument("file", nargs="?", help="output file (default: NODE-screen.png)")
 
     p = add("exec", cmd_exec, "Run a shell command on a node. Use '-' to read it from stdin.")
     p.add_argument("node")

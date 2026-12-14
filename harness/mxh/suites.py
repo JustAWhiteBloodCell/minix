@@ -60,9 +60,39 @@ def _smoke(node: Node, log) -> int:
         log(f"{'PASS' if passed else 'FAIL'}  file transfer, host to guest and back "
             f"({len(data)} bytes)\n")
 
+    failures += _smoke_framebuffer(node, log)
     if node.share() is not None:
         failures += _smoke_virtiofs(node, node.share(), log)
     return failures
+
+
+def _read_ppm(path: Path) -> tuple[int, int, bytes]:
+    """Return the width, height and RGB pixels of a binary PPM file."""
+    data = path.read_bytes()
+    magic, width, height, maxval, pixels = data.split(maxsplit=4)
+    if magic != b"P6" or maxval != b"255":
+        raise HarnessError(f"{path} is not an 8-bit PPM file")
+    return int(width), int(height), pixels
+
+
+def _smoke_framebuffer(node: Node, log) -> int:
+    """Write a pixel to /dev/fb0 and find it on the VGA screen of QEMU.
+
+    After this check, the VGA screen shows the framebuffer, not the text console.
+    """
+    # Start the service again: a new instance sets the default mode, without pan.
+    node.run("minix-service down fb 2>/dev/null; "
+             "minix-service up /service/fb -dev /dev/fb0")
+    # One red pixel at (0, 0). The pixel format is XRGB8888, little endian.
+    result = node.run("printf '\\000\\000\\377\\000' > /dev/fb0")
+    with tempfile.TemporaryDirectory() as tmp:
+        screen = Path(tmp, "screen.ppm")
+        node.screenshot(screen, fmt="ppm")
+        width, height, pixels = _read_ppm(screen)
+    passed = result.status == 0 and pixels[:3] == b"\xff\x00\x00"
+    log(f"{'PASS' if passed else 'FAIL'}  framebuffer: pixel written to /dev/fb0 is on "
+        f"the screen ({width}x{height})\n{result.output}\n")
+    return not passed
 
 
 def _smoke_virtiofs(node: Node, share: Path, log) -> int:
