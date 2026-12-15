@@ -106,8 +106,9 @@ static void handle_pagefault(endpoint_t ep, vir_bytes addr, u32_t err, int retry
 		return;
 	}
 
-	/* If process was writing, see if it's writable. */
-	if(!(region->flags & VR_WRITABLE) && wr) {
+	/* See if the process may read, and if it was writing, write. */
+	if((region->flags & VR_NOACCESS) ||
+	    (!(region->flags & VR_WRITABLE) && wr)) {
 		printf("VM: pagefault: SIGSEGV %d ro map 0x%lx %s\n",
 				ep, addr, pf_errstr(err));
 		if((s=sys_kill(ep, SIGSEGV)) != OK)
@@ -352,7 +353,8 @@ static int handle_memory_step(struct hm_state *hmstate, int retry)
 			printf("VM: do_memory: memory doesn't exist\n");
 #endif
 			return EFAULT;
-		} else if(!(region->flags & VR_WRITABLE) && hmstate->wrflag) {
+		} else if((region->flags & VR_NOACCESS) ||
+		    (!(region->flags & VR_WRITABLE) && hmstate->wrflag)) {
 #if VERBOSE
 			printf("VM: do_memory: write to unwritable map\n");
 #endif

@@ -183,7 +183,6 @@ thread gets the priority and the quantum of the leader.
   libc. libpthread supplies `X`, which tests for cancellation and then calls
   `_sys_X`.
 * These parts are not available on MINIX:
-  * guard pages of thread stacks, because VM has no `mprotect`;
   * `_lwp_suspend`, `_lwp_continue` and the CPU affinity calls, which return
     `ENOTSUP`;
   * the cancellation points that MINIX libc does not have: `pselect`,

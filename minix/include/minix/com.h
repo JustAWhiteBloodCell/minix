@@ -772,8 +772,11 @@
 /* Calls from PM: make a thread. Same arguments as VM_FORK. */
 #define VM_THREAD		(VM_RQ_BASE+49)
 
+/* Change the protection of pages: mprotect(2). Uses m_mmap. */
+#define VM_MPROTECT		(VM_RQ_BASE+50)
+
 /* Total. */
-#define NR_VM_CALLS				50
+#define NR_VM_CALLS				51
 #define VM_CALL_MASK_SIZE			BITMAP_CHUNKS(NR_VM_CALLS)
 
 /* not handled as a normal VM call, thus at the end of the reserved rage */
@@ -784,7 +787,7 @@
 /* Basic vm calls allowed to every process. */
 #define VM_BASIC_CALLS \
     VM_BRK, VM_MMAP, VM_MUNMAP, VM_MAP_PHYS, VM_UNMAP_PHYS, VM_INFO, \
-    VM_GETRUSAGE /* VM_GETRUSAGE is to be removed from this list ASAP */
+    VM_MPROTECT, VM_GETRUSAGE /* VM_GETRUSAGE is to be removed from this list ASAP */
 
 /*===========================================================================*
  *                Messages for IPC server				     *

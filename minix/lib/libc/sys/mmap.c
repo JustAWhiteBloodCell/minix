@@ -73,6 +73,18 @@ void *mmap(void *addr, size_t len, int prot, int flags,
 	return minix_mmap_for(SELF, addr, len, prot, flags, fd, offset);
 }
 
+int mprotect(void *addr, size_t len, int prot)
+{
+	message m;
+
+	memset(&m, 0, sizeof(m));
+	m.m_mmap.addr = addr;
+	m.m_mmap.len = len;
+	m.m_mmap.prot = prot;
+
+	return _syscall(VM_PROC_NR, VM_MPROTECT, &m);
+}
+
 int munmap(void *addr, size_t len)
 {
 	message m;

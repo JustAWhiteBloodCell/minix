@@ -362,12 +362,7 @@ pthread__getstack(pthread_t newthread, const pthread_attr_t *attr)
 
 	if (stackbase == NULL) {
 		stacksize = ((stacksize - 1) | (pthread__pagesize - 1)) + 1;
-#ifdef __minix
-		/* VM has no mprotect(2): a stack has no guard page. */
-		guardsize = 0;
-#else
 		guardsize = pthread__pagesize;
-#endif
 		stackbase = mmap(NULL, stacksize + guardsize,
 		    PROT_READ|PROT_WRITE, MAP_ANON|MAP_PRIVATE, -1, (off_t)0);
 		if (stackbase == MAP_FAILED)

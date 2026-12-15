@@ -145,6 +145,9 @@ static int map_sanitycheck_pt(struct vmproc *vmp,
 	int rw;
 	int r;
 
+	if(vr->flags & VR_NOACCESS)
+		return OK;
+
 	if(pr_writable(vr, pr))
 		rw = PTF_WRITE;
 	else
@@ -267,6 +270,18 @@ int map_ph_writept(struct vmproc *vmp, struct vir_region *vr,
 	assert(!(vr->vaddr % VM_PAGE_SIZE));
 	assert(!(pr->offset % VM_PAGE_SIZE));
 	assert(pb->refcount > 0);
+
+	/* A page of a region without access has no page table entry. The
+	 * page stays in the region: mprotect(2) can give access again.
+	 */
+	if(vr->flags & VR_NOACCESS) {
+		if(pt_writemap(vmp, &vmp->vm_pt, vr->vaddr + pr->offset,
+		    MAP_NONE, VM_PAGE_SIZE, 0, WMF_OVERWRITE) != OK) {
+			printf("VM: map_writept: pt_writemap failed\n");
+			return ENOMEM;
+		}
+		return OK;
+	}
 
 	if(pr_writable(vr, pr))
 		flags |= PTF_WRITE;
@@ -489,9 +504,12 @@ struct vir_region *map_page_region(struct vmproc *vmp, vir_bytes minv,
 		}
 	}
 
+	/* Allocate the pages now. A read fault also allocates a page, so a
+	 * region that is not writable gets its pages too.
+	 */
 	if(mapflags & MF_PREALLOC) {
-		if(map_handle_memory(vmp, newregion, 0, length, 1,
-			NULL, 0, 0) != OK) {
+		if(map_handle_memory(vmp, newregion, 0, length,
+			!!(newregion->flags & VR_WRITABLE), NULL, 0, 0) != OK) {
 			printf("VM: map_page_region: prealloc failed\n");
 			map_free(newregion);
 			return NULL;
@@ -1147,7 +1165,7 @@ int map_unmap_region(struct vmproc *vmp, struct vir_region *r,
 	return OK;
 }
 
-static int split_region(struct vmproc *vmp, struct vir_region *vr,
+int split_region(struct vmproc *vmp, struct vir_region *vr,
 	struct vir_region **vr1, struct vir_region **vr2, vir_bytes split_len)
 {
 	struct vir_region *r1 = NULL, *r2 = NULL;

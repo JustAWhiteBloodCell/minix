@@ -81,18 +81,36 @@ static struct vir_region *mmap_region(struct vmproc *vmp, vir_bytes addr,
 	return vr;
 }
 
+/*
+ * Give the region flags for the protection 'prot' of mmap(2) or mprotect(2).
+ * The page tables of i386 cannot give write without read, or read without
+ * execute: these protections give more access.
+ */
+static u32_t prot_vrflags(int prot)
+{
+
+	if(!(prot & (PROT_READ | PROT_WRITE | PROT_EXEC)))
+		return VR_NOACCESS;
+	if(prot & PROT_WRITE)
+		return VR_WRITABLE;
+	return 0;
+}
+
 static int mmap_file(struct vmproc *vmp,
 	int vmfd, off_t file_offset, int flags,
 	ino_t ino, dev_t dev, u64_t filesize, vir_bytes addr, vir_bytes len,
-	vir_bytes *retaddr, u16_t clearend, int writable, int mayclosefd)
+	vir_bytes *retaddr, u16_t clearend, u32_t vrflags, int mayclosefd)
 {
 /* VFS has replied to a VMVFSREQ_FDLOOKUP request. */
 	struct vir_region *vr;
 	u64_t page_offset;
 	int result = OK;
-	u32_t vrflags = 0;
 
-	if(writable) vrflags |= VR_WRITABLE;
+	/* A private mapping is a copy: the process may write to it after
+	 * mprotect(2), also if the file is read-only.
+	 */
+	if(!(flags & MAP_SHARED))
+		vrflags |= VR_MAYWRITE;
 
 	/* Do some page alignments. */
 	if((page_offset = (file_offset % VM_PAGE_SIZE))) {
@@ -154,7 +172,7 @@ int do_vfs_mmap(message *m)
 		m->m_vm_vfs_mmap.ino, m->m_vm_vfs_mmap.dev,
 		(u64_t) LONG_MAX * VM_PAGE_SIZE,
 		m->m_vm_vfs_mmap.vaddr, m->m_vm_vfs_mmap.len, &v,
-		clearend, flags, 0);
+		clearend, (flags & MVM_WRITABLE) ? VR_WRITABLE : 0, 0);
 }
 
 static void mmap_file_cont(struct vmproc *vmp, message *replymsg, void *cbarg,
@@ -163,11 +181,7 @@ static void mmap_file_cont(struct vmproc *vmp, message *replymsg, void *cbarg,
 	message *origmsg = (message *) origmsg_v;
 	message mmap_reply;
 	int result;
-	int writable = 0;
 	vir_bytes v = (vir_bytes) MAP_FAILED;
-
-	if(origmsg->m_mmap.prot & PROT_WRITE)
-		writable = 1;
 
 	if(replymsg->VMV_RESULT != OK) {
 #if 0   /* Noisy diagnostic for mmap() by ld.so */
@@ -182,7 +196,8 @@ static void mmap_file_cont(struct vmproc *vmp, message *replymsg, void *cbarg,
 			replymsg->VMV_INO, replymsg->VMV_DEV,
 			(u64_t) replymsg->VMV_SIZE_PAGES*PAGE_SIZE,
 			(vir_bytes) origmsg->m_mmap.addr,
-			origmsg->m_mmap.len, &v, 0, writable, 1);
+			origmsg->m_mmap.len, &v, 0,
+			prot_vrflags(origmsg->m_mmap.prot), 1);
 	}
 
 	/* Unblock requesting process. */
@@ -249,7 +264,8 @@ int do_mmap(message *m)
 		} else	mt = &mem_type_anon;
 
 		if(!(vr = mmap_region(vmp, addr, m->m_mmap.flags, len,
-			VR_WRITABLE | VR_ANON, mt, execpriv))) {
+			VR_ANON | VR_MAYWRITE | prot_vrflags(m->m_mmap.prot),
+			mt, execpriv))) {
 			return ENOMEM;
 		}
 	} else {
@@ -572,3 +588,98 @@ int do_munmap(message *m)
 	return map_unmap_range(vmp, addr, len);
 }
 
+
+/*===========================================================================*
+ *				do_mprotect				     *
+ *===========================================================================*/
+static int mprotect_may_write(struct vir_region *vr)
+{
+
+	return (vr->flags & (VR_WRITABLE | VR_MAYWRITE)) ||
+	    vr->def_memtype == &mem_type_anon ||
+	    vr->def_memtype == &mem_type_anon_contig;
+}
+
+/*
+ * Change the protection of the pages from 'addr' to 'addr' + 'len' of the
+ * caller: mprotect(2). Each region in the range gets the new protection. A
+ * region that is only partly in the range is split first.
+ */
+int do_mprotect(message *m)
+{
+	struct vmproc *vmp;
+	struct vir_region *vr, *vr1, *vr2;
+	struct phys_region *pr;
+	vir_bytes addr, len, limit, next, offset;
+	u32_t vrflags;
+	int n, r;
+
+	if((r=vm_isokendpt(m->m_source, &n)) != OK)
+		panic("do_mprotect: message from strange source: %d",
+			m->m_source);
+	vmp = vm_space(&vmproc[n]);
+
+	addr = (vir_bytes) m->m_mmap.addr;
+	len = roundup(m->m_mmap.len, VM_PAGE_SIZE);
+	if(addr % VM_PAGE_SIZE)
+		return EINVAL;
+	if(len == 0)
+		return OK;
+	limit = addr + len;
+	if(limit < addr)
+		return ENOMEM;
+	if(m->m_mmap.prot & ~(PROT_READ | PROT_WRITE | PROT_EXEC))
+		return EINVAL;
+	vrflags = prot_vrflags(m->m_mmap.prot);
+
+	/* Check the whole range first: each page must be mapped, and each
+	 * region must allow the protection. Then no change is made if the
+	 * call fails.
+	 */
+	for(next = addr; next < limit; next = vr->vaddr + vr->length) {
+		if(!(vr = map_lookup(vmp, next, NULL)))
+			return ENOMEM;
+		if((vrflags & VR_WRITABLE) && !mprotect_may_write(vr))
+			return EACCES;
+		if((vr->vaddr < addr || vr->vaddr + vr->length > limit) &&
+		    !vr->def_memtype->ev_split)
+			return ENOTSUP;
+	}
+
+	for(next = addr; next < limit; next = vr->vaddr + vr->length) {
+		vr = map_lookup(vmp, next, NULL);
+		assert(vr);
+
+		/* Split off the part before and the part after the range. */
+		if(vr->vaddr < addr) {
+			if((r=split_region(vmp, vr, &vr1, &vr2,
+			    addr - vr->vaddr)) != OK)
+				return r;
+			vr = vr2;
+		}
+		if(vr->vaddr + vr->length > limit) {
+			if((r=split_region(vmp, vr, &vr1, &vr2,
+			    limit - vr->vaddr)) != OK)
+				return r;
+			vr = vr1;
+		}
+
+		if(vr->flags & VR_WRITABLE)
+			vr->flags |= VR_MAYWRITE;
+		vr->flags &= ~(VR_WRITABLE | VR_NOACCESS);
+		vr->flags |= vrflags;
+
+		/* Write the page table entries of the pages that are in
+		 * memory. A page that is not in memory gets its entry at its
+		 * first page fault.
+		 */
+		for(offset = 0; offset < vr->length; offset += VM_PAGE_SIZE) {
+			if(!(pr = physblock_get(vr, offset)))
+				continue;
+			if((r=map_ph_writept(vmp, vr, pr)) != OK)
+				return r;
+		}
+	}
+
+	return OK;
+}

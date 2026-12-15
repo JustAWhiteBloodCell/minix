@@ -202,6 +202,8 @@ THREAD_CHECKS = [
     ("park and unpark, static program", "cc -static -o park-static park.c", "./park-static"),
     ("POSIX semaphores", "cc -o semaphore semaphore.c -lpthread",
      "./semaphore"),
+    ("guard pages of thread stacks", "cc -o guard guard.c -lpthread",
+     "./guard"),
     ("sigwait and sigtimedwait",
      "cc -o sigwait sigwait.c -lpthread", "./sigwait"),
     ("libpthread, dynamic program", "cc -o pthread pthread.c -lpthread", "./pthread"),
@@ -232,6 +234,8 @@ REGRESS_CHECKS = [
      "cc -o arc4random_fork arc4random_fork.c", "./arc4random_fork"),
     ("fdatasync(2), fsync_range(2), msync(2) and rasctl(2) are in libc",
      "cc -o sync_calls sync_calls.c", "./sync_calls"),
+    ("mprotect and the protection of mmap",
+     "cc -o mprotect mprotect.c", "./mprotect"),
 ]
 
 # A check that deadlocks must not stop the guest agent: run the program in the

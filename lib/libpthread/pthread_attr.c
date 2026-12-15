@@ -107,11 +107,7 @@ pthread_attr_get_np(pthread_t thread, pthread_attr_t *attr)
 	p->ptap_namearg = thread->pt_name;
 	p->ptap_stackaddr = thread->pt_stack.ss_sp;
 	p->ptap_stacksize = thread->pt_stack.ss_size;
-#ifdef __minix
-	p->ptap_guardsize = 0;		/* see pthread__getstack() */
-#else
 	p->ptap_guardsize = pthread__pagesize;
-#endif
 	return pthread_getschedparam(thread, &p->ptap_policy, &p->ptap_sp);
 }
 
