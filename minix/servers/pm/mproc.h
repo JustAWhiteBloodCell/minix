@@ -22,8 +22,8 @@ typedef struct sigaction ixfer_sigaction;
 EXTERN ixfer_sigaction mpsigact[NR_PROCS][_NSIG];
 
 EXTERN struct mproc {
-  char mp_exitstatus;		/* storage for status when process exits */
-  char mp_sigstatus;		/* storage for signal # for killed procs */
+  unsigned char mp_exitstatus;	/* storage for status when process exits */
+  unsigned char mp_sigstatus;	/* signal # and core flag of killed procs */
   char mp_eventsub;		/* process event subscriber, or NO_EVENTSUB */
   pid_t mp_pid;			/* process id */
   endpoint_t mp_endpoint;	/* kernel endpoint id */

@@ -391,7 +391,7 @@ exit_proc(
   memset(&m, 0, sizeof(m));
   m.m_type = dump_core ? VFS_PM_DUMPCORE : VFS_PM_EXIT;
   m.VFS_PM_ENDPT = rmp->mp_endpoint;
-  m.VFS_PM_WSTATUS = W_EXITCODE(exit_status, rmp->mp_sigstatus & 0377);
+  m.VFS_PM_WSTATUS = W_EXITCODE(exit_status, rmp->mp_sigstatus);
 
   if (dump_core) {
 	m.VFS_PM_TERM_SIG = rmp->mp_sigstatus;
@@ -418,7 +418,7 @@ exit_proc(
 
   /* Keep the process around until VFS is finished with it. */
 
-  rmp->mp_exitstatus = (char) exit_status;
+  rmp->mp_exitstatus = (unsigned char) exit_status;
 
   /* For normal exits, try to notify the parent as soon as possible.
    * For core dumps, notify the parent only once the core dump has been made.
@@ -828,7 +828,7 @@ tell_tracer(
   /* TODO: rusage support */
 
   tracer->mp_reply.m_pm_lc_wait4.status =
-	W_EXITCODE(child->mp_exitstatus, (child->mp_sigstatus & 0377));
+	W_EXITCODE(child->mp_exitstatus, child->mp_sigstatus);
   reply(child->mp_tracer, child->mp_pid);
   tracer->mp_flags &= ~WAITING;		/* tracer no longer waiting */
   child->mp_flags &= ~TRACE_ZOMBIE;	/* child no longer zombie to tracer */

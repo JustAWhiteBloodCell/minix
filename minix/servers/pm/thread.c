@@ -286,7 +286,7 @@ group_exit(struct mproc *rmp, int exit_status, int dump_core)
 	leader->mp_flags |= GROUP_EXIT;
 	if (dump_core)
 		leader->mp_flags |= GROUP_CORE;
-	leader->mp_exitstatus = (char) exit_status;
+	leader->mp_exitstatus = (unsigned char) exit_status;
 	leader->mp_sigstatus = rmp->mp_sigstatus;
 
 	if (!(leader->mp_flags & PROC_STOPPED)) {

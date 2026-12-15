@@ -26,7 +26,11 @@
  *  - machine contexts: setcontext restores the FPU state (the rounding
  *    mode in MXCSR) that getcontext saved;
  *  - ptrace: a parent stops a traced child, reads its program counter and
- *    sets a register of the child (T_GETUSER and T_SETUSER).
+ *    sets a register of the child (T_GETUSER and T_SETUSER);
+ *  - core dumps: the register note of a core file has the format of
+ *    gregset_t, with the registers of the process at the fault;
+ *  - wait status: the status of a child that exits with a value above 127,
+ *    or that dumps core, has no other bits set.
  *
  * The program also prints the cycles of one SENDREC round trip to PM
  * (getpid), for the IPC benchmark of D9 in docs/amd64.md.
@@ -47,6 +51,9 @@
 #include <stddef.h>
 #include <sys/ptrace.h>
 #include <machine/stackframe.h>
+#include <sys/elf_core.h>
+#include <sys/exec_elf.h>
+#include <stdlib.h>
 #include <lib.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -326,6 +333,100 @@ static void check_ptrace(void)
 		kill(pid, SIGKILL);
 }
 
+#define CORE_R13	0x1122334455667788ULL
+
+/* Read the register note of a core file into gregs. Return 0 on success. */
+static int read_core_gregs(const char *path, gregset_t *gregs, size_t *size)
+{
+	static char buf[64 * 1024];
+	Elf64_Ehdr *eh = (Elf64_Ehdr *)buf;
+	Elf64_Phdr *ph;
+	Elf64_Nhdr *nh;
+	size_t off, end, len;
+	ssize_t n;
+	int fd, i;
+
+	if ((fd = open(path, O_RDONLY)) < 0)
+		return -1;
+	n = read(fd, buf, sizeof(buf));
+	close(fd);
+	if (n < (ssize_t)sizeof(*eh) || memcmp(eh->e_ident, ELFMAG, SELFMAG) != 0 ||
+	    eh->e_ident[EI_CLASS] != ELFCLASS64)
+		return -1;
+	for (i = 0; i < eh->e_phnum; i++) {
+		ph = (Elf64_Phdr *)(buf + eh->e_phoff + i * eh->e_phentsize);
+		if ((char *)(ph + 1) > buf + n || ph->p_type != PT_NOTE)
+			continue;
+		end = ph->p_offset + ph->p_filesz;
+		if (end > (size_t)n)
+			return -1;
+		for (off = ph->p_offset; off + sizeof(*nh) <= end; ) {
+			nh = (Elf64_Nhdr *)(buf + off);
+			off += sizeof(*nh) + ((nh->n_namesz + 3) & ~3);
+			len = nh->n_descsz;
+			if (nh->n_type == NT_MINIX_ELFCORE_GREGS) {
+				*size = len;
+				if (len != sizeof(gregset_t) || off + len > end)
+					return -1;
+				memcpy(gregs, buf + off, len);
+				return 0;
+			}
+			off += (len + 3) & ~3;
+		}
+	}
+	return -1;
+}
+
+static void check_core_dump(void)
+{
+	char path[32];
+	gregset_t gregs;	/* struct stackframe_s */
+	size_t size = 0;
+	int status = 0;
+	pid_t pid;
+
+	pid = fork();
+	if (pid == 0) {
+		/* An invalid instruction causes SIGILL, which dumps core. */
+		__asm__ __volatile__("movq %0, %%r13\n\tud2"
+		    : : "i" (CORE_R13) : "r13");
+		_exit(1);
+	}
+	check("fork a child that dumps core", pid > 0);
+	if (pid <= 0)
+		return;
+	check("the child dumps core",
+	    waitpid(pid, &status, 0) == pid && WIFSIGNALED(status) &&
+	    WTERMSIG(status) == SIGILL && WCOREDUMP(status));
+
+	/* Only the low 8 bits have the signal and the core flag. */
+	check("the wait status is exactly the signal and the core flag",
+	    status == (SIGILL | WCOREFLAG));
+	snprintf(path, sizeof(path), "/core.%d", (int)pid);
+	memset(&gregs, 0, sizeof(gregs));
+	check("the core file has a register note of the size of gregset_t",
+	    read_core_gregs(path, &gregs, &size) == 0);
+	printf("core: note size %zu, rip 0x%lx, r13 0x%lx\n", size,
+	    (long)gregs.pc, (long)gregs.r13);
+	check("the register note has the registers at the fault",
+	    (uint64_t)gregs.r13 == CORE_R13 &&
+	    gregs.pc > 0x400000 && gregs.pc < 0x1000000);
+	unlink(path);
+}
+
+static void check_exit_status(void)
+{
+	int status = 0;
+	pid_t pid;
+
+	pid = fork();
+	if (pid == 0)
+		_exit(200);
+	check("the wait status of exit(200) is exactly 200 << 8",
+	    pid > 0 && waitpid(pid, &status, 0) == pid &&
+	    status == (200 << 8));
+}
+
 static void check_fork_exec(void)
 {
 	char *args[] = { "sh", "-c", "exit 7", NULL };
@@ -369,6 +470,8 @@ int main(int argc, char **argv)
 	check_signal_interrupt();
 	check_mcontext();
 	check_ptrace();
+	check_core_dump();
+	check_exit_status();
 	bench_getpid();
 	printf("initcheck: done, %d failures\n", failures);
 	fflush(stdout);

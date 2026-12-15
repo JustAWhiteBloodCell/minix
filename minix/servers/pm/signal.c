@@ -738,7 +738,7 @@ sig_proc_exit(
 	int signo			/* signal that caused termination */
 )
 {
-  rmp->mp_sigstatus = (char) signo;
+  rmp->mp_sigstatus = (unsigned char) signo;
   if (sigismember(&core_sset, signo)) {
 	if(!(rmp->mp_flags & PRIV_PROC)) {
 		printf("PM: coredump signal %d for %d / %s\n", signo,

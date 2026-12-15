@@ -177,10 +177,20 @@ ${prog}: ${PROGROOT}/${dir.${prog}}/${prog}
 #	${MAKE} -C ${NETBSDSRCDIR}/${dir.${prog}} all
 .endfor # prog
 
+# On x86_64 the system runs from the boot RAM disk, because there is no
+# root file system for it yet. The free space lets programs write files,
+# for example core dumps.
+.if ${MACHINE_ARCH} == "x86_64"
+MKFS_EXTRA_PERCENT?=	50
+.else
+MKFS_EXTRA_PERCENT?=	0
+.endif
+
 realall image:	proto.gen ${ETC:C/^/etc\//} ${EXTRA} \
 		etc/master.passwd etc/pwd.db etc/spwd.db etc/passwd etc/group
 	${_MKMSG_CREATE} "Generating ramdisk image"
-	${TOOL_MKFSMFS} image proto.gen || { rm -f image; false; }
+	${TOOL_MKFSMFS} -x ${MKFS_EXTRA_PERCENT} image proto.gen || \
+	    { rm -f image; false; }
 
 etc/pwd.db etc/spwd.db etc/passwd: etc/master.passwd
 
