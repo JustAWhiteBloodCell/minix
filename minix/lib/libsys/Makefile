@@ -103,6 +103,7 @@ SRCS+=  \
 	vm_map_phys.c \
 	vm_memctl.c \
 	vm_prepare.c \
+	vm_memobj.c \
 	vm_procctl.c \
 	vm_set_priv.c \
 	vm_update.c

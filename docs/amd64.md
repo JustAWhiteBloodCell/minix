@@ -161,7 +161,10 @@ Each stage ends with tests that pass on a fresh node. Stages 1 and 2 do not
 need a 64-bit kernel.
 
 0. **Memory objects (i386).** VM memory objects, `CDEV_MMAP`, dma-buf
-   descriptors, `memfd_create` and `shm_open` (D8, `drm.md`).
+   descriptors, `memfd_create` and `shm_open` (D8, `drm.md`). Done: memory
+   objects (`VM_MEMOBJ`, `minix/servers/vm/memobj.c`), shared anonymous
+   memory, SHMFS on `/dev/shm`, `shm_open`, `memfd_create` and `CDEV_MMAP`
+   (`cdr_mmap` of libchardriver). To do: dma-buf descriptors.
 1. **Message payload size (i386).** `MSG_PAYLOAD_SIZE`, remove the padding
    arrays, change `_ASSERT_MSG_SIZE` and the message copies. The i386 ABI
    does not change: all suites must pass.

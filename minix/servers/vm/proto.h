@@ -85,6 +85,22 @@ int do_remap(message *m);
 int do_get_phys(message *m);
 int do_get_refcount(message *m);
 int do_vfs_mmap(message *m);
+struct vir_region *mmap_region(struct vmproc *vmp, vir_bytes addr,
+	u32_t vmm_flags, size_t len, u32_t vrflags, mem_type_t *mt,
+	int execpriv);
+u32_t prot_vrflags(int prot);
+
+/* memobj.c */
+int do_memobj(message *m);
+int memobj_mmap_file(struct vmproc *vmp, dev_t dev, ino_t ino, int fdmode,
+	vir_bytes addr, int mflags, size_t len, u64_t offset, int prot,
+	vir_bytes *retaddr);
+int memobj_mmap_anon(struct vmproc *vmp, vir_bytes addr, int mflags,
+	size_t len, int prot, vir_bytes *retaddr);
+int memobj_mmap_device(struct vmproc *vmp, endpoint_t driver, int id,
+	u64_t offset, int fdmode, vir_bytes addr, int mflags, size_t len,
+	int prot, vir_bytes *retaddr);
+void memobj_exit(endpoint_t ep);
 
 /* pagefaults.c */
 void do_pagefaults(message *m);

@@ -55,6 +55,10 @@ static int running;
 static devminor_t open_devs[MAX_NR_OPEN_DEVICES];
 static int next_open_devs_slot = 0;
 
+/* The result of the last CDEV_MMAP request, for its reply. */
+static int mmap_memobj;
+static u64_t mmap_memobj_offset;
+
 /*===========================================================================*
  *				clear_open_devs				     *
  *===========================================================================*/
@@ -259,6 +263,18 @@ static void chardriver_reply(message *mess, int ipc_status, int r)
 		mess->m_vfs_lchardriver_cancel.id;
 	break;
 
+  case CDEV_MMAP:
+	/* do_mmap() puts the object in the request message. */
+	reply_mess.m_type = CDEV_REPLY;
+	reply_mess.m_lchardriver_vfs_mmap.status = r;
+	reply_mess.m_lchardriver_vfs_mmap.id = mess->m_vfs_lchardriver_mmap.id;
+	if (r == OK) {
+		reply_mess.m_lchardriver_vfs_mmap.memobj = mmap_memobj;
+		reply_mess.m_lchardriver_vfs_mmap.memobj_offset =
+			mmap_memobj_offset;
+	}
+	break;
+
   case CDEV_SELECT:
 	reply_mess.m_type = CDEV_SEL1_REPLY;
 	reply_mess.m_lchardriver_vfs_sel1.status = r;
@@ -271,6 +287,26 @@ static void chardriver_reply(message *mess, int ipc_status, int r)
   }
 
   send_reply(mess->m_source, &reply_mess, ipc_status);
+}
+
+/*===========================================================================*
+ *				do_mmap					     *
+ *===========================================================================*/
+static int do_mmap(const struct chardriver *cdp, message *m_ptr)
+{
+/* Give the memory object for mmap(2) of a minor device. The driver must
+ * hold the object (see vm_memobj_create(3)); VM checks this.
+ */
+  if (cdp->cdr_mmap == NULL)
+	return ENODEV;
+
+  mmap_memobj = 0;
+  mmap_memobj_offset = 0;
+  return cdp->cdr_mmap(m_ptr->m_vfs_lchardriver_mmap.minor,
+	m_ptr->m_vfs_lchardriver_mmap.offset,
+	m_ptr->m_vfs_lchardriver_mmap.len,
+	m_ptr->m_vfs_lchardriver_mmap.access,
+	m_ptr->m_vfs_lchardriver_mmap.user, &mmap_memobj, &mmap_memobj_offset);
 }
 
 /*===========================================================================*
@@ -522,6 +558,7 @@ void chardriver_process(const struct chardriver *cdp, message *m_ptr,
   case CDEV_IOCTL:	r = do_ioctl(cdp, m_ptr);		break;
   case CDEV_CANCEL:	r = do_cancel(cdp, m_ptr);		break;
   case CDEV_SELECT:	r = do_select(cdp, m_ptr);		break;
+  case CDEV_MMAP:	r = do_mmap(cdp, m_ptr);		break;
   default:
 	if (cdp->cdr_other)
 		cdp->cdr_other(m_ptr, ipc_status);
@@ -588,6 +625,9 @@ int chardriver_get_minor(const message *m, devminor_t *minor)
 	    return OK;
 	case CDEV_SELECT:
 	    *minor = m->m_vfs_lchardriver_select.minor;
+	    return OK;
+	case CDEV_MMAP:
+	    *minor = m->m_vfs_lchardriver_mmap.minor;
 	    return OK;
 	case CDEV_READ:
 	case CDEV_WRITE:

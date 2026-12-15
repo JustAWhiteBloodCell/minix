@@ -201,6 +201,11 @@ void *	mremap(void *, size_t, void *, size_t, int);
 int	posix_madvise(void *, size_t, int);
 int	shm_open(const char *, int, mode_t);
 int	shm_unlink(const char *);
+#if defined(_NETBSD_SOURCE)
+#define	MFD_CLOEXEC		0x0001U	/* close the fd at exec(2) */
+#define	MFD_ALLOW_SEALING	0x0002U	/* accepted; seals not supported */
+int	memfd_create(const char *, unsigned int);
+#endif
 
 #if defined(__minix) && defined(_MINIX_SYSTEM)
 #include <minix/endpoint.h>

@@ -723,13 +723,17 @@
 
 /* Calls from VFS. */
 #define VM_VFS_REPLY		(VM_RQ_BASE+30)
-#	define VMV_ENDPOINT		m10_i1
-#	define VMV_RESULT		m10_i2
-#	define VMV_REQID		m10_i3
-#	define VMV_DEV			m10_i4
-#	define VMV_INO			m10_l1
-#	define VMV_FD			m10_l2
-#	define VMV_SIZE_PAGES		m10_l3
+#	define VMV_ENDPOINT		m_vfs_vm_reply.endpt
+#	define VMV_RESULT		m_vfs_vm_reply.result
+#	define VMV_REQID		m_vfs_vm_reply.reqid
+#	define VMV_DEV			m_vfs_vm_reply.dev
+#	define VMV_INO			m_vfs_vm_reply.ino
+#	define VMV_FD			m_vfs_vm_reply.fd
+#	define VMV_SIZE_PAGES		m_vfs_vm_reply.size_pages
+#	define VMV_FDMODE		m_vfs_vm_reply.fdmode	/* R_BIT, W_BIT */
+#	define VMV_MEMOBJ		m_vfs_vm_reply.memobj	/* 0: none */
+#	define VMV_MEMOBJ_OFFSET	m_vfs_vm_reply.memobj_offset
+#	define VMV_DRIVER		m_vfs_vm_reply.driver
 
 #define VM_REMAP		(VM_RQ_BASE+33)
 
@@ -789,8 +793,18 @@
 /* Change the protection of pages: mprotect(2). Uses m_mmap. */
 #define VM_MPROTECT		(VM_RQ_BASE+50)
 
+/* Memory objects: see minix/servers/vm/memobj.c. Uses m_lsys_vm_memobj. */
+#define VM_MEMOBJ		(VM_RQ_BASE+51)
+#	define VM_MEMOBJ_CREATE		1	/* make an object */
+#	define VM_MEMOBJ_RESIZE		2	/* change the size */
+#	define VM_MEMOBJ_MAP		3	/* map into a process */
+#	define VM_MEMOBJ_SHARE		4	/* give a hold to a process */
+#	define VM_MEMOBJ_RELEASE	5	/* release a hold */
+#	define VM_MEMOBJ_BIND		6	/* bind to a file */
+#	define VM_MEMOBJ_UNBIND		7	/* remove the file binding */
+
 /* Total. */
-#define NR_VM_CALLS				51
+#define NR_VM_CALLS				52
 #define VM_CALL_MASK_SIZE			BITMAP_CHUNKS(NR_VM_CALLS)
 
 /* not handled as a normal VM call, thus at the end of the reserved rage */
@@ -970,6 +984,7 @@
 #define CDEV_IOCTL	(CDEV_RQ_BASE + 4)	/* I/O control operation */
 #define CDEV_CANCEL	(CDEV_RQ_BASE + 5)	/* cancel suspended request */
 #define CDEV_SELECT	(CDEV_RQ_BASE + 6)	/* test for ready operations */
+#define CDEV_MMAP	(CDEV_RQ_BASE + 7)	/* get the memory object to map */
 
 /* Message types for character device responses. */
 #define CDEV_REPLY	(CDEV_RS_BASE + 0)	/* general reply code */

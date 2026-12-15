@@ -33,7 +33,7 @@
 #include "region.h"
 
 
-static struct vir_region *mmap_region(struct vmproc *vmp, vir_bytes addr,
+struct vir_region *mmap_region(struct vmproc *vmp, vir_bytes addr,
 	u32_t vmm_flags, size_t len, u32_t vrflags,
 	mem_type_t *mt, int execpriv)
 {
@@ -86,7 +86,7 @@ static struct vir_region *mmap_region(struct vmproc *vmp, vir_bytes addr,
  * The page tables of i386 cannot give write without read, or read without
  * execute: these protections give more access.
  */
-static u32_t prot_vrflags(int prot)
+u32_t prot_vrflags(int prot)
 {
 
 	if(!(prot & (PROT_READ | PROT_WRITE | PROT_EXEC)))
@@ -175,6 +175,16 @@ int do_vfs_mmap(message *m)
 		clearend, (flags & MVM_WRITABLE) ? VR_WRITABLE : 0, 0);
 }
 
+/* Close the file descriptor that VFS gave VM for a mapping that does not
+ * use it.
+ */
+static void close_vfs_fd(struct vmproc *vmp, int fd)
+{
+	if(vfs_request(VMVFSREQ_FDCLOSE, fd, vmp, 0, 0, NULL, NULL, NULL, 0)
+	    != OK)
+		panic("VM: could not close fd %d of VFS", fd);
+}
+
 static void mmap_file_cont(struct vmproc *vmp, message *replymsg, void *cbarg,
 	void *origmsg_v)
 {
@@ -189,6 +199,28 @@ static void mmap_file_cont(struct vmproc *vmp, message *replymsg, void *cbarg,
 		sys_diagctl_stacktrace(vmp->vm_endpoint);
 #endif
 		result = replymsg->VMV_RESULT;
+	} else if(replymsg->VMV_MEMOBJ != 0) {
+		/* A character device gave a memory object. */
+		result = memobj_mmap_device(vmp, replymsg->VMV_DRIVER,
+		    replymsg->VMV_MEMOBJ, replymsg->VMV_MEMOBJ_OFFSET,
+		    replymsg->VMV_FDMODE, (vir_bytes) origmsg->m_mmap.addr,
+		    origmsg->m_mmap.flags, origmsg->m_mmap.len,
+		    origmsg->m_mmap.prot, &v);
+		close_vfs_fd(vmp, replymsg->VMV_FD);
+	} else if((result = memobj_mmap_file(vmp, replymsg->VMV_DEV,
+	    replymsg->VMV_INO, replymsg->VMV_FDMODE,
+	    (vir_bytes) origmsg->m_mmap.addr, origmsg->m_mmap.flags,
+	    origmsg->m_mmap.len, origmsg->m_mmap.offset,
+	    origmsg->m_mmap.prot, &v)) != ENOENT) {
+		/* A memory object is bound to the file. The mapping does
+		 * not use the file descriptor.
+		 */
+		close_vfs_fd(vmp, replymsg->VMV_FD);
+	} else if((origmsg->m_mmap.flags & MAP_SHARED) &&
+	    (origmsg->m_mmap.prot & PROT_WRITE)) {
+		/* The cache of VM does not write file pages back. */
+		close_vfs_fd(vmp, replymsg->VMV_FD);
+		result = ENXIO;
 	} else {
 		/* Finish mmap */
 		result = mmap_file(vmp, replymsg->VMV_FD, origmsg->m_mmap.offset,
@@ -259,6 +291,20 @@ int do_mmap(message *m)
 			return EINVAL;
 		}
 
+		/* Shared anonymous memory: the pages stay shared with the
+		 * children of the process after fork(2).
+		 */
+		if((m->m_mmap.flags & (MAP_SHARED|MAP_CONTIG|MAP_PREALLOC))
+		    == MAP_SHARED) {
+			vir_bytes v;
+
+			if((r = memobj_mmap_anon(vmp, addr, m->m_mmap.flags,
+			    len, m->m_mmap.prot, &v)) != OK)
+				return r;
+			m->m_mmap.retaddr = (void *) v;
+			return OK;
+		}
+
 		if(m->m_mmap.flags & MAP_CONTIG) {
 			mt = &mem_type_anon_contig;
 		} else	mt = &mem_type_anon;
@@ -272,14 +318,9 @@ int do_mmap(message *m)
 		/* File mapping might be disabled */
 		if(!enable_filemap) return ENXIO;
 
-		/* For files, we only can't accept writable MAP_SHARED
-		 * mappings.
-		 */
-		if((m->m_mmap.flags & MAP_SHARED) && (m->m_mmap.prot & PROT_WRITE)) {
-			return ENXIO;
-		}
-
-		if(vfs_request(VMVFSREQ_FDLOOKUP, m->m_mmap.fd, vmp, 0, 0,
+		/* VFS gives a character device the range to map. */
+		if(vfs_request(VMVFSREQ_FDLOOKUP, m->m_mmap.fd, vmp,
+			m->m_mmap.offset, len,
 			mmap_file_cont, NULL, m, sizeof(*m)) != OK) {
 			printf("VM: vfs_request for mmap failed\n");
 			return ENXIO;

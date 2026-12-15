@@ -137,6 +137,7 @@ workdir_add_hdd_files()
 /dev/c0d0p2	/home		mfs	rw			0	2
 none		/sys		devman	rw,rslabel=devman	0	0
 none		/dev/pts	ptyfs	rw,rslabel=ptyfs	0	0
+none		/dev/shm	shmfs	rw,rslabel=shmfs	0	0
 END_FSTAB
 	add_file_spec "etc/fstab" extra.fstab
 
@@ -154,6 +155,7 @@ workdir_add_cd_files()
 	cat >${ROOT_DIR}/etc/fstab <<END_FSTAB
 none		/sys		devman	rw,rslabel=devman	0	0
 none		/dev/pts	ptyfs	rw,rslabel=ptyfs	0	0
+none		/dev/shm	shmfs	rw,rslabel=shmfs	0	0
 END_FSTAB
 	add_file_spec "etc/fstab" extra.fstab
 
@@ -175,6 +177,7 @@ workdir_add_ramdisk_files()
 	cat >${ROOT_DIR}/etc/fstab <<END_FSTAB
 none		/sys		devman	rw,rslabel=devman	0	0
 none		/dev/pts	ptyfs	rw,rslabel=ptyfs	0	0
+none		/dev/shm	shmfs	rw,rslabel=shmfs	0	0
 END_FSTAB
 	add_file_spec "etc/fstab" extra.fstab
 

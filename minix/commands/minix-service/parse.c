@@ -755,6 +755,7 @@ struct
 	{ "VFS_REPLY",		VM_VFS_REPLY },
 	{ "GETRUSAGE",		VM_GETRUSAGE },
 	{ "RS_PREPARE",		VM_RS_PREPARE },
+	{ "MEMOBJ",		VM_MEMOBJ },
 	{ NULL,			0 },
 };
 

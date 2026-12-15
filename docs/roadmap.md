@@ -26,8 +26,11 @@ it are complete, if it does not need them.
 | QEMU harness (`harness/`) | Done | All items |
 | virtiofs | Done | Fast builds and tests |
 | Kernel threads (`kernel-threads.md`) | Open: stages 1 to 4 done | LXQt (Qt, GLib), Debian, all later items |
-| amd64 port (`amd64.md`) | Design done | Speed, Debian, VMs with large memory |
-| Items of `lxqt-port-gaps.md` | Not started | LXQt |
+| amd64 port (`amd64.md`) | Open: stages 0 (most) and 1 done | Speed, Debian, VMs with large memory |
+| Memory objects of VM, SHMFS, `shm_open`, `memfd_create`, `CDEV_MMAP` | Done (dma-buf descriptors open) | Graphics, Wayland, Qt, zero-copy IPC |
+| DRM and graphics (`drm.md`) | Design done | LXQt with acceleration, Wayland |
+| Device model and FreeBSD driver shim (`device-model.md`) | Design done | i915 and HDA on the ThinkPad T480 |
+| Items of `lxqt-port-gaps.md` | Open: items 1 to 4 done | LXQt |
 | `kqueue` | Done (open items below) | LXQt (GLib, libevent), Debian |
 | `epoll`, on top of `kqueue` | Not started | Linux programs, Debian |
 | A C library and toolchain that Debian can use | Not started | Debian |

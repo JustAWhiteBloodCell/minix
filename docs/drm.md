@@ -122,8 +122,9 @@ DRM uses memory objects as follows:
   refers to it.
 * `mmap` of the DRM descriptor at the offset of `DRM_IOCTL_MODE_MAP_DUMB`
   maps the object into the caller. VFS sends `mmap` of a character device to
-  the driver (a new `CDEV_MMAP` request); the driver tells VM to map the
-  object into the caller.
+  the driver (the `CDEV_MMAP` request, `cdr_mmap` of libchardriver). The
+  driver replies with an object that it holds and the offset in it. VM
+  checks that the driver holds the object, and maps it into the caller.
 * PRIME export (`DRM_IOCTL_PRIME_HANDLE_TO_FD`) gives a **dma-buf
   descriptor**: a VFS file that refers to the memory object. It can go to
   other processes through `SCM_RIGHTS`, and `mmap` of it maps the object.

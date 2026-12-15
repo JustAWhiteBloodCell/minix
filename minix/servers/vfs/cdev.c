@@ -375,6 +375,61 @@ cdev_select(dev_t dev, int ops)
 }
 
 /*
+ * Ask the driver of character device 'dev' for the memory object to map,
+ * for mmap(2) by process 'user_e' of bytes 'offset' to 'offset' + 'len'.
+ * Block the thread until the driver replies. On success, fill in the
+ * fields of the reply to VM that give the object.
+ */
+int
+cdev_mmap(dev_t dev, endpoint_t user_e, u64_t offset, size_t len,
+	mode_t filp_mode, message * vm_reply)
+{
+	devminor_t minor_dev;
+	message dev_mess;
+	struct dmap *dp;
+	int r, acc;
+
+	if ((dp = cdev_get(dev, &minor_dev)) == NULL)
+		return ENXIO;
+
+	acc = 0;
+	if (filp_mode & R_BIT) acc |= CDEV_R_BIT;
+	if (filp_mode & W_BIT) acc |= CDEV_W_BIT;
+
+	memset(&dev_mess, 0, sizeof(dev_mess));
+	dev_mess.m_type = CDEV_MMAP;
+	dev_mess.m_vfs_lchardriver_mmap.minor = minor_dev;
+	dev_mess.m_vfs_lchardriver_mmap.id = fp->fp_endpoint;
+	dev_mess.m_vfs_lchardriver_mmap.user = user_e;
+	dev_mess.m_vfs_lchardriver_mmap.access = acc;
+	dev_mess.m_vfs_lchardriver_mmap.offset = offset;
+	dev_mess.m_vfs_lchardriver_mmap.len = len;
+
+	if ((r = asynsend3(dp->dmap_driver, &dev_mess, AMF_NOREPLY)) != OK)
+		panic("VFS: asynsend in cdev_mmap failed: %d", r);
+
+	/* Block the thread until the reply comes. */
+	self->w_task = dp->dmap_driver;
+	self->w_drv_sendrec = &dev_mess;
+
+	worker_wait();
+
+	self->w_task = NONE;
+	assert(self->w_drv_sendrec == NULL);
+
+	if ((r = dev_mess.m_lchardriver_vfs_mmap.status) != OK)
+		return r;
+	if (dev_mess.m_lchardriver_vfs_mmap.memobj == 0)
+		return EIO;
+
+	vm_reply->VMV_MEMOBJ = dev_mess.m_lchardriver_vfs_mmap.memobj;
+	vm_reply->VMV_MEMOBJ_OFFSET =
+	    dev_mess.m_lchardriver_vfs_mmap.memobj_offset;
+	vm_reply->VMV_DRIVER = dp->dmap_driver;
+	return OK;
+}
+
+/*
  * Cancel an I/O request, blocking until it has been cancelled.
  */
 int

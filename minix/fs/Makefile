@@ -8,6 +8,7 @@ SUBDIR+=	ext2
 SUBDIR+=	isofs
 SUBDIR+=	procfs
 SUBDIR+=	ptyfs
+SUBDIR+=	shmfs
 
 .  if ${MACHINE_ARCH} == "i386"
 SUBDIR+=	hgfs

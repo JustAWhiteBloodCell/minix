@@ -58,6 +58,11 @@ typedef struct vir_region {
 			u64_t	offset;
 			u16_t	clearend;
 		} file;
+		struct {
+			struct memobj	*obj;	/* see memobj.c */
+			u64_t	offset;	/* offset of the region in obj */
+			int	private; /* MAP_PRIVATE: copy at write */
+		} memobj;
 	} param;
 
 	/* AVL fields */

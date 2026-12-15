@@ -352,8 +352,9 @@ int dupvm(struct fproc *rfp, int pfd, int *vmfd, struct filp **newfilp)
 	assert(f->filp_vno);
 	assert(f->filp_vno->v_vmnt);
 
-	if (!S_ISREG(f->filp_vno->v_mode) && !S_ISBLK(f->filp_vno->v_mode)) {
-		printf("VFS: mmap regular/blockdev only; dev 0x%llx ino %llu has mode 0%o\n",
+	if (!S_ISREG(f->filp_vno->v_mode) && !S_ISBLK(f->filp_vno->v_mode) &&
+	    !S_ISCHR(f->filp_vno->v_mode)) {
+		printf("VFS: mmap of a file, a block device or a character device only; dev 0x%llx ino %llu has mode 0%o\n",
 			f->filp_vno->v_dev, f->filp_vno->v_inode_nr, f->filp_vno->v_mode);
 		unlock_filp(f);
 		return EINVAL;
@@ -434,7 +435,18 @@ int do_vm_call(void)
 				goto reqdone;
 			}
 
-			if(S_ISBLK(f->filp_vno->v_mode)) {
+			if(S_ISCHR(f->filp_vno->v_mode)) {
+				/* The driver gives a memory object. */
+				if((result = cdev_mmap(f->filp_vno->v_sdev,
+				    rfp->fp_endpoint, offset, length,
+				    f->filp_mode, &job_m_out)) != OK) {
+					/* Remove the descriptor of VM. */
+					fp->fp_fdt->fd_filp[procfd] = NULL;
+					f->filp_count--;
+					assert(f->filp_count > 0);
+					goto reqdone;
+				}
+			} else if(S_ISBLK(f->filp_vno->v_mode)) {
 				assert(f->filp_vno->v_sdev != NO_DEV);
 				job_m_out.VMV_DEV = f->filp_vno->v_sdev;
 				job_m_out.VMV_INO = VMC_NO_INODE;
@@ -448,6 +460,7 @@ int do_vm_call(void)
 			}
 
 			job_m_out.VMV_FD = procfd;
+			job_m_out.VMV_FDMODE = f->filp_mode;
 
 			result = OK;
 

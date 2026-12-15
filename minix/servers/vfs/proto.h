@@ -36,6 +36,8 @@ int cdev_io(int op, dev_t dev, endpoint_t proc_e, vir_bytes buf, off_t pos,
 	unsigned long bytes, int flags);
 int cdev_select(dev_t dev, int ops);
 int cdev_cancel(dev_t dev, endpoint_t endpt, cp_grant_id_t grant);
+int cdev_mmap(dev_t dev, endpoint_t user_e, u64_t offset, size_t len,
+	mode_t filp_mode, message *vm_reply);
 void cdev_reply(void);
 
 /* comm.c */

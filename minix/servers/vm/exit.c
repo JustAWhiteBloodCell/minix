@@ -91,6 +91,9 @@ SANITYCHECK(SCL_FUNCTIONS);
 		panic("VM: VM_EXIT %d with %d threads", msg->VME_ENDPOINT,
 			vmp->vm_threads);
 
+	/* Remove the holds of the process on memory objects. */
+	memobj_exit(vmp->vm_endpoint);
+
 	{
 		/* Free pagetable and pages allocated by pt code. */
 SANITYCHECK(SCL_DETAIL);

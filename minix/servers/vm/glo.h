@@ -39,7 +39,8 @@ EXTERN  mem_type_t mem_type_anon,       /* anonymous memory */
 	mem_type_anon_contig,		/* physically contig anon memory */
 	mem_type_cache,			/* disk cache */
 	mem_type_mappedfile,		/* memory with file contents */
-	mem_type_shared;		/* memory shared by multiple processes */
+	mem_type_shared,		/* memory shared by multiple processes */
+	mem_type_memobj;		/* pages of a memory object */
 
 /* total number of memory pages */
 EXTERN int total_pages;

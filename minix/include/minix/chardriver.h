@@ -17,6 +17,8 @@ struct chardriver {
 	cp_grant_id_t grant, int flags, endpoint_t user_endpt, cdev_id_t id);
   int (*cdr_cancel)(devminor_t minor, endpoint_t endpt, cdev_id_t id);
   int (*cdr_select)(devminor_t minor, unsigned int ops, endpoint_t endpt);
+  int (*cdr_mmap)(devminor_t minor, u64_t offset, size_t len, int access,
+	endpoint_t user_endpt, int *memobj, u64_t *memobj_offset);
   void (*cdr_intr)(unsigned int mask);
   void (*cdr_alarm)(clock_t stamp);
   void (*cdr_other)(message *m_ptr, int ipc_status);

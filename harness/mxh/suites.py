@@ -266,6 +266,10 @@ REGRESS_CHECKS = [
      "true", "sh isofs_times.sh"),
     ("mprotect and the protection of mmap",
      "cc -o mprotect mprotect.c", "./mprotect"),
+    ("shm_open, memfd_create and memory objects of VM",
+     "cc -o shm shm.c", "./shm"),
+    ("mmap of a character device (CDEV_MMAP)",
+     "true", "sh memobj_dev.sh"),
 ]
 
 # A check that deadlocks must not stop the guest agent: run the program in the

@@ -96,6 +96,7 @@ cat >${ROOT_DIR}/etc/fstab <<END_FSTAB
 /dev/c0d0p3	/home		mfs	rw			0	2
 none		/sys		devman	rw,rslabel=devman	0	0
 none		/dev/pts	ptyfs	rw,rslabel=ptyfs	0	0
+none		/dev/shm	shmfs	rw,rslabel=shmfs	0	0
 END_FSTAB
 add_file_spec "etc/fstab" extra.fstab
 

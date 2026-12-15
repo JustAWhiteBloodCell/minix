@@ -29,8 +29,9 @@ There are three large gaps. Each one stops the port by itself.
 1. **Threads.** MINIX has no kernel threads. Qt, GLib and D-Bus need them.
 2. **Compiler.** LXQt 1.4 and KDE Frameworks 5.101 set C++17. Clang 3.6
    cannot compile C++17.
-3. **Memory management.** MINIX has no `shm_open` and no writable shared
-   file mappings.
+3. **Memory management.** MINIX has `shm_open`, `memfd_create` and shared
+   anonymous memory. Writable shared mappings of disk files are not
+   available.
 
 The other gaps are missing libraries. They need porting work, but no
 changes to the MINIX servers.
@@ -56,11 +57,11 @@ The test programs ran on a node with the `17231890d` build.
 | `__thread` | **Fails** | The process gets SIGSEGV. MINIX has no TLS: libc and `ld.elf_so` do not set up a thread control block, and `%gs` has a base of 0. |
 | Thread preemption | **Fails** | A thread runs only when the running thread yields. |
 | Blocking call in a thread | **Fails** | A blocking `read` stops all threads of the process. |
-| `mmap` of a file, `MAP_SHARED`, writable | **Fails** | VM returns `ENXIO`. |
-| `mmap` anonymous `MAP_SHARED` across `fork` | **Fails** | The child does not share the pages with the parent. |
+| `mmap` of a file, `MAP_SHARED`, writable | Partly | Works for the files of SHMFS (`/dev/shm`, `shm_open`, `memfd_create`): each file is a memory object of VM. For the files of other file systems, VM returns `ENXIO`. |
+| `mmap` anonymous `MAP_SHARED` across `fork` | Works | The mapping is a memory object of VM. |
 | `mmap` of a file, `MAP_SHARED`, read-only | Works | |
 | `mprotect` | Works | VM keeps the protection of each region. On i386, `PROT_WRITE` gives read access too, and `PROT_READ` gives execute access. The dynamic linker protects the text segments. |
-| `shm_open`, `shm_unlink` | **Missing** | Not in libc. |
+| `shm_open`, `shm_unlink`, `memfd_create` | Works | Files of SHMFS on `/dev/shm`. File seals (`F_ADD_SEALS`) are not available. |
 | `sigaltstack` | **Missing** | Not in libc. |
 | `pthread.h`, `libpthread` | Works | NetBSD libpthread on kernel threads. Link with `-lpthread`. |
 | C++14 | Works | Clang 3.6, libc++. |
@@ -143,7 +144,7 @@ The work items are in order of dependency. Each estimate is approximate.
 | 1 | Kernel threads: more than one thread in a process, with a per-thread TLS base (`%gs`). See `kernel-threads.md`. **Done.** | Very large | — |
 | 2 | `libpthread` on kernel threads, with `pthread.h`. Include the missing functions: cancel, timed wait, mutex types, condition clocks. **Done.** | Large | 1 |
 | 3 | `mprotect` in VM and libc. Then enable the `mprotect` code in the dynamic linker. **Done.** | Medium | — |
-| 4 | Writable `MAP_SHARED` file mappings and shared anonymous mappings across `fork`. Then `shm_open` on a memory file system. | Large | — |
+| 4 | Writable `MAP_SHARED` file mappings and shared anonymous mappings across `fork`. Then `shm_open` on a memory file system. **Done** for shared anonymous memory and SHMFS (memory objects of VM). Writable shared mappings of disk files are not done. | Large | — |
 | 5 | `sigaltstack` in PM and libc. | Small | — |
 | 6 | Newer LLVM and libc++ (version 11 or later) for MINIX. Build it with the `build.sh` tool chain, then as a native compiler. | Very large | 2 for `std::thread` |
 | 7 | CMake for the host cross build. Add a MINIX platform file. | Small | — |

@@ -1388,6 +1388,20 @@ typedef struct {
 _ASSERT_MSG_SIZE(mess_lsys_vm_vmremap);
 
 typedef struct {
+	uint64_t	offset;		/* MAP: offset in the object */
+	dev_t		dev;		/* BIND: device of the file */
+	ino_t		ino;		/* BIND: inode of the file */
+	int		op;		/* VM_MEMOBJ_* */
+	int		id;		/* object */
+	int		flags;		/* MAP: MAP_* */
+	int		prot;		/* MAP: PROT_* */
+	endpoint_t	ep;		/* MAP, SHARE: process */
+	vir_bytes	addr;		/* MAP: address */
+	size_t		len;		/* CREATE, RESIZE, MAP: bytes */
+} mess_lsys_vm_memobj;
+_ASSERT_MSG_SIZE(mess_lsys_vm_memobj);
+
+typedef struct {
 	size_t		oldlen;
 } mess_mib_lc_sysctl;
 _ASSERT_MSG_SIZE(mess_mib_lc_sysctl);
@@ -2016,6 +2030,44 @@ typedef struct {
 } mess_vfs_lchardriver_select;
 _ASSERT_MSG_SIZE(mess_vfs_lchardriver_select);
 
+/* CDEV_MMAP: mmap(2) of bytes 'offset' to 'offset' + 'len' of a minor
+ * device. The driver replies with a memory object that it holds.
+ */
+typedef struct {
+	uint64_t offset;
+	size_t len;
+	devminor_t minor;
+	uint32_t id;		/* request identifier, as in readwrite */
+	endpoint_t user;	/* the process that maps */
+	int access;		/* CDEV_R_BIT, CDEV_W_BIT of the descriptor */
+} mess_vfs_lchardriver_mmap;
+_ASSERT_MSG_SIZE(mess_vfs_lchardriver_mmap);
+
+/* Reply to CDEV_MMAP. The first fields are as in mess_lchardriver_vfs_reply. */
+typedef struct {
+	int status;
+	uint32_t id;
+	int memobj;		/* memory object of the driver */
+	uint64_t memobj_offset;	/* offset of the mapping in the object */
+} mess_lchardriver_vfs_mmap;
+_ASSERT_MSG_SIZE(mess_lchardriver_vfs_mmap);
+
+/* VM_VFS_REPLY: the reply of VFS to a request of VM. */
+typedef struct {
+	uint64_t dev;
+	uint64_t ino;
+	uint64_t memobj_offset;	/* FDLOOKUP of a device: see memobj */
+	endpoint_t endpt;
+	int result;
+	int reqid;
+	int fd;
+	long size_pages;
+	int fdmode;
+	int memobj;		/* FDLOOKUP of a device: object, or 0 */
+	endpoint_t driver;	/* FDLOOKUP of a device: holder of memobj */
+} mess_vfs_vm_reply;
+_ASSERT_MSG_SIZE(mess_vfs_vm_reply);
+
 typedef struct {
 	int32_t req_id;
 	int32_t sock_id;
@@ -2254,6 +2306,7 @@ typedef struct noxfer_message {
 		mess_lc_vm_getphys	m_lc_vm_getphys;
 		mess_lc_vm_shm_unmap	m_lc_vm_shm_unmap;
 		mess_lchardriver_vfs_reply m_lchardriver_vfs_reply;
+		mess_lchardriver_vfs_mmap m_lchardriver_vfs_mmap;
 		mess_lchardriver_vfs_sel1 m_lchardriver_vfs_sel1;
 		mess_lchardriver_vfs_sel2 m_lchardriver_vfs_sel2;
 		mess_lexec_pm_exec_new	m_lexec_pm_exec_new;
@@ -2324,6 +2377,7 @@ typedef struct noxfer_message {
 		mess_lsys_vm_unmap_phys	m_lsys_vm_unmap_phys;
 		mess_lsys_vm_update	m_lsys_vm_update;
 		mess_lsys_vm_vmremap	m_lsys_vm_vmremap;
+		mess_lsys_vm_memobj	m_lsys_vm_memobj;
 		mess_mib_lc_sysctl	m_mib_lc_sysctl;
 		mess_mib_lsys_call	m_mib_lsys_call;
 		mess_mib_lsys_info	m_mib_lsys_info;
@@ -2399,6 +2453,8 @@ typedef struct noxfer_message {
 		mess_vfs_lchardriver_openclose	m_vfs_lchardriver_openclose;
 		mess_vfs_lchardriver_readwrite	m_vfs_lchardriver_readwrite;
 		mess_vfs_lchardriver_select	m_vfs_lchardriver_select;
+		mess_vfs_lchardriver_mmap	m_vfs_lchardriver_mmap;
+		mess_vfs_vm_reply	m_vfs_vm_reply;
 		mess_vfs_lsockdriver_addr	m_vfs_lsockdriver_addr;
 		mess_vfs_lsockdriver_getset	m_vfs_lsockdriver_getset;
 		mess_vfs_lsockdriver_ioctl	m_vfs_lsockdriver_ioctl;
