@@ -1,0 +1,186 @@
+# Device model and the FreeBSD driver shim
+
+This document gives the design of the device model of MINIX-CS, and of a
+shim that runs FreeBSD drivers (and, through the FreeBSD LinuxKPI, the Linux
+DRM drivers of drm-kmod) in MINIX-CS driver processes. The first users are
+the graphics (i915) and the sound (snd_hda) of a ThinkPad T480.
+
+## The example: FreeBSD newbus
+
+FreeBSD keeps all devices in one tree (newbus):
+
+* A **device** (`device_t`) has a parent bus, a name and unit (`pcm0`), a
+  driver, a softc (the state of the driver), and the instance variables that
+  the parent gives (`ivars`: the PCI location, the HDA codec address).
+* A **driver** has a method table (kobj). `device_probe`, `device_attach`,
+  `device_detach`, `device_suspend` and `device_resume` come from
+  `device_if.m`. A driver that is a bus also has the `bus_if.m` methods:
+  `bus_alloc_resource`, `bus_setup_intr`, `bus_read_ivar`, and the
+  methods that let children use the resources of the bus.
+* A driver of a **multi-function device** adds a child device for each
+  function, and newbus attaches drivers to the children. For example:
+
+  ```
+  pci0
+   +- hdac0          (HDA controller, PCI 00:1f.3)
+   |   +- hdacc0     (codec 0: Realtek ALC257)
+   |   |   +- hdaa0  (audio function group)
+   |   |       +- pcm0 (speakers, headphones)  -> /dev/dsp0
+   |   |       +- pcm1 (microphone)
+   |   +- hdacc2     (codec 2: Intel HDMI/DP)
+   |       +- hdaa1
+   |           +- pcm2 (HDMI audio)            -> /dev/dsp2
+   +- vgapci0        (graphics, PCI 00:02.0)
+       +- drmn0      (i915 through LinuxKPI)   -> /dev/dri/card0
+       +- (backlight, i2c buses of the display connectors)
+  ```
+
+* A device gives its functions to the system through **subsystems**: a
+  character device (`make_dev`), sound (`pcm_register`), network
+  (`ifnet`), input (`evdev`), disk (GEOM), backlight. One device can
+  register with several subsystems.
+* Devices that are not in a parent and child relation can depend on each
+  other. The HDMI codec needs the display power wells of i915; Linux and
+  drm-kmod use the component framework (`i915_audio_component`) for this.
+
+## The MINIX-CS model
+
+MINIX-CS keeps the same concepts. The difference is that drivers are
+processes, and a failure of one process must not stop the others.
+
+### D1. A device tree in a registry server
+
+The registry is the `devman` server, extended. It keeps the system device
+tree:
+
+* a node for each device: the parent, the name and unit, the bus location
+  and the PnP information (`vendor=0x8086 device=0x5917 class=0x030000`),
+  the state (not attached, attached, failed), the driver process that owns
+  the node;
+* the **capabilities** of each node: a type (`drm`, `pcm`, `mixer`,
+  `input`, `net`, `disk`, `backlight`, `i2c`), the device node or socket
+  that gives it, and properties.
+
+Users of the registry:
+
+* RS: it starts the driver process for a device node that has no driver
+  (the `pci_match` lines of the service configuration).
+* `devinfo` and `devctl` (FreeBSD tools) for the tree.
+* The `devd` event channel: an event for each change of the tree or of a
+  capability. libudev-devd (as on FreeBSD) gives libudev to libinput,
+  wlroots, Mesa and the X server. This is the hot plug for Wayland.
+* A file system view in `/sys/devices`-style form through vtreefs (devman
+  already uses vtreefs).
+
+### D2. A driver process hosts a subtree
+
+A **device host** is a driver process that owns one node of the bus (for
+example one PCI function) and all the children that its driver adds.
+
+* The children of a device share its hardware: registers, interrupts,
+  DMA memory. In FreeBSD they call the parent through `bus_*` methods, which
+  are function calls. In MINIX-CS these calls stay function calls in the
+  same process: the newbus code runs in the device host.
+* The device host tells the registry about each node that it adds, and
+  about each capability.
+* If the device host fails, RS restarts it; the registry removes the nodes
+  of the subtree and their capabilities, and sends `devd` events. The rest
+  of the system continues.
+* A device host gets the resources of its node only: the PCI server gives
+  access to the BARs and the configuration space of the function, the
+  kernel gives the interrupt (`sys_irqsetpolicy`), VM maps the registers
+  (`vm_map_phys`) and gives DMA memory (memory objects, see `amd64.md` D8).
+  Later, the IOMMU limits the DMA of the device to its memory objects.
+
+### D3. Capabilities go through the MINIX subsystems
+
+A device host gives each capability through the normal interface of its
+type, so that programs need no change:
+
+| Capability | MINIX-CS interface | Library |
+|---|---|---|
+| Graphics | Character device `/dev/dri/*`, DRM `ioctl` (`drm.md`) | libdrmcore |
+| Sound | Character device `/dev/dsp*`, `/dev/mixer*`, OSS `ioctl` | libaudiodriver (OSS) |
+| Input | Character device `/dev/input/event*`, evdev | libinputdriver (evdev) |
+| Network | Socket driver interface (`libnetdriver`) | libnetdriver |
+| Disk | Block device (`libblockdriver`) | libblockdriver |
+| Backlight | Character device, FreeBSD `backlight(9)` `ioctl` | |
+
+One device host can register several types. VFS sends each request to the
+host by the major and minor number that the host published (as the drivers
+do now through DS and `mapdriver`).
+
+### D4. Dependencies between device hosts
+
+A dependency that is not a parent and child relation uses a small IPC
+protocol between the two hosts. The registry tells each host the endpoint of
+the other when both are attached.
+
+The first case is the audio component of i915: the HDA host calls the i915
+host for `get_power`, `put_power`, `get_eld` and `sync_audio_rate`. The shim
+gives `component_add` and `component_bind_all` of LinuxKPI on top of this
+protocol. If the i915 host fails, the HDA host gets an error from the
+protocol, and the HDMI output stops; the speakers continue.
+
+## The FreeBSD driver shim
+
+The shim is a library (`libfbsdkpi`) that a device host links. It gives the
+FreeBSD kernel programming interface on MINIX-CS:
+
+| FreeBSD KPI | MINIX-CS implementation |
+|---|---|
+| newbus, kobj, devclass (`subr_bus.c`, `subr_kobj.c`) | The FreeBSD code, nearly without changes, in the process. Each node goes to the registry. |
+| `bus_space` (MMIO, I/O ports) | Memory mapped by `vm_map_phys`; `sys_in*` and `sys_out*` for ports. |
+| `bus_dma` | Memory objects of VM: contiguous, below 4 GB, with the physical addresses of the pages. |
+| PCI (`pci_read_config`, MSI) | The PCI server; MSI through the kernel when it supports MSI. |
+| Interrupts (`bus_setup_intr`, ithreads) | A thread that receives the interrupt notifications and runs the handlers. |
+| `malloc(9)`, `uma(9)` | `malloc` of the process; `uma` zones as simple caches. |
+| `mtx`, `sx`, `rwlock`, `condvar`, `sleep`/`wakeup` | POSIX threads (kernel threads of MINIX-CS). |
+| `callout`, `taskqueue`, `kthread` | Threads and timers of the process. |
+| `sysctl` | A tree in the process, published through the MIB server. |
+| `make_dev`, `cdevsw` | libchardriver; `d_ioctl`, `d_read`, `d_write`, `d_poll`, `d_mmap_single` map to the requests of VFS. |
+| Firmware (`firmware(9)`) | Files in `/boot/firmware`, read by the host. |
+
+**LinuxKPI.** The i915 driver of drm-kmod is Linux code. FreeBSD runs it on
+LinuxKPI (`sys/compat/linuxkpi`), which is written on top of the FreeBSD KPI.
+The shim builds LinuxKPI from the FreeBSD sources on top of `libfbsdkpi`.
+Then drm-kmod builds without changes to i915:
+
+```
+ i915 (drm-kmod)  ->  DRM core (drm-kmod)  ->  LinuxKPI  ->  libfbsdkpi  ->  MINIX-CS
+```
+
+The DRM core of drm-kmod replaces `libdrmcore` of `drm.md` for these hosts.
+The `ioctl` interface is the same, so libdrm and Mesa see no difference
+between virtio-gpu and i915.
+
+**Sound.** The sound system of FreeBSD (`sys/dev/sound`: the pcm framework,
+the channel and buffer code, the mixer, and `snd_hda`) runs in the HDA host.
+It gives the OSS interface; MINIX-CS programs and the ports (PulseAudio,
+PipeWire, SDL) use the OSS backend, as on FreeBSD.
+
+## Order of work
+
+1. The registry: extend devman with the device tree, the capabilities and
+   the `devd` events.
+2. `libfbsdkpi`: newbus, kobj, locks, malloc, `bus_space`, `bus_dma` (needs
+   the VM memory objects), interrupts, `cdevsw`.
+3. The HDA host with `snd_hda` and the pcm framework. QEMU has an HDA
+   controller (`-device intel-hda -device hda-duplex`), so the harness can
+   test it: play a file into the QEMU audio back end (a WAV file) and
+   compare.
+4. LinuxKPI and drm-kmod with i915 for the T480 (Kaby Lake, UHD Graphics
+   620, PCI `8086:5917`). QEMU does not emulate i915, so the first tests are
+   build tests and the tests of LinuxKPI parts in a guest program. The tests
+   on the T480 come when the hardware harness (JetKVM and a power switch) is
+   available.
+5. The audio component between the i915 and HDA hosts (HDMI audio).
+
+## Tests
+
+* Registry: a guest program reads the tree, starts and stops a driver, and
+  checks the `devd` events.
+* Shim: guest programs for the locks, the callouts and taskqueues, and
+  `bus_dma` on memory objects.
+* HDA: the QEMU HDA device with a WAV back end.
+* i915: build tests in the harness; hardware tests on the T480 later.

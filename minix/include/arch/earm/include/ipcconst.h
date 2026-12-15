@@ -6,4 +6,7 @@
 
 #define IPC_STATUS_REG		r1
 
+/* The size of the payload of a message, after 'm_source' and 'm_type'. */
+#define MSG_PAYLOAD_SIZE	56
+
 #endif  /* _ARM_IPCCONST_H_ */

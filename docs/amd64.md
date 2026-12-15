@@ -105,11 +105,63 @@ Drivers that give 32-bit DMA addresses to a device must get memory below
 4 GB. VM gets an allocation flag `AC_LOWER4G`, and `libvirtio` and the
 network drivers use it. Until stage 9, VM uses memory below 4 GB only.
 
+### D8. IPC data paths
+
+IPC has three paths. Each size of data uses the path with the smallest
+cost.
+
+| Data | Path | Copies |
+|---|---|---|
+| Short messages (most system calls) | Registers on amd64 (D9); the message copy on i386 | 0 on amd64, 1 on i386 |
+| Long messages (up to `MSG_PAYLOAD_SIZE`) | The kernel copies the message | 1 |
+| Bulk I/O (`read`, `write`, file servers) | Grants and `sys_safecopy`: one copy between the two address spaces | 1 |
+| Buffers that processes use many times (graphics, audio, network, shared memory) | Memory objects of VM: mapped once into each process; messages carry only a handle and an offset | 0 |
+
+A change of the page tables for each message (a move of pages from the
+sender to the receiver) is not a path. It needs a TLB shootdown on each CPU
+that ran a thread of the sender, which costs more than a copy of a page.
+Memory that two processes share is safe only for data that the receiver does
+not check: the sender can change it after the check. A server copies the
+data that it checks (paths, sizes, grant identifiers) out of shared memory.
+
+Memory objects do not need amd64. They come before the amd64 kernel, on
+i386, together with `CDEV_MMAP`, dma-buf descriptors and `memfd_create` (see
+`drm.md`).
+
+### D9. Short messages in registers (amd64)
+
+On amd64, a short message goes in registers, as in L4. The kernel does not
+read or write the message in the memory of the sender or the receiver.
+
+* The `syscall` entry gives the kernel the registers of the caller. The IPC
+  stub puts the endpoint, the call and a length in `rdi`, `rsi` and `rdx`,
+  and the first words of the message in `r10`, `r8`, `r9`, `rbx`, `rbp`,
+  `r12` to `r15` (up to 9 words of 8 bytes: `m_type` and 64 bytes of
+  payload).
+* If the receiver waits in `RECEIVE` or in the reply part of `SENDREC`,
+  the kernel puts the words in the saved registers of the receiver, and the
+  stub of the receiver writes them to its message buffer. If the receiver
+  does not wait, the kernel writes the words to the message of the sender in
+  the kernel (`p_sendmsg`), as for a long message.
+* A message with a larger length, and all asynchronous messages (`SENDA`,
+  `NOTIFY`), use the copy path.
+* Direct process switch: when a `SENDREC` goes to a receiver that waits, the
+  kernel runs the receiver on the CPU of the caller at once, with the rest of
+  the time slice of the caller. The reply comes back the same way. The
+  scheduler does not run in the round trip.
+
+The harness IPC benchmarks (`mxh bench`) measure the round trip time of
+`SENDREC` with the copy path and with the register path. The register path
+stays only if it is faster. The libc stubs select the path from the length,
+so the two paths stay compatible.
+
 ## Stages
 
 Each stage ends with tests that pass on a fresh node. Stages 1 and 2 do not
 need a 64-bit kernel.
 
+0. **Memory objects (i386).** VM memory objects, `CDEV_MMAP`, dma-buf
+   descriptors, `memfd_create` and `shm_open` (D8, `drm.md`).
 1. **Message payload size (i386).** `MSG_PAYLOAD_SIZE`, remove the padding
    arrays, change `_ASSERT_MSG_SIZE` and the message copies. The i386 ABI
    does not change: all suites must pass.
@@ -128,7 +180,9 @@ need a 64-bit kernel.
    banner on QEMU and stops.
 5. **Kernel traps and context switch.** `mpx.S`, `sconst.h`, the stack frame
    with `r8` to `r15`, `iretq`, `syscall` and `sysretq`, `apic_asm.S`, the
-   timer. The kernel runs the boot processes until VM starts.
+   timer. The kernel runs the boot processes until VM starts. The IPC
+   entry has the register path and the direct process switch of D9 from
+   the start; the benchmarks of stage 8 decide if the path stays.
 6. **Kernel memory.** The direct map, `vm_lookup` with four levels, the copy
    functions, `arch_do_vmctl`, `FS_BASE`.
 7. **VM.** The radix page table, the layout constants, `findhole`. The
