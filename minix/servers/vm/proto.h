@@ -30,6 +30,7 @@ void reservedqueue_add(void *, void *, phys_bytes);
 void alloc_cycle(void);
 void mem_sanitycheck(const char *file, int line);
 phys_clicks alloc_mem(phys_clicks clicks, u32_t flags);
+void alloc_set_user(int user);
 void memstats(int *nodes, int *pages, int *largest);
 void printmemstats(void);
 void usedpages_reset(void);

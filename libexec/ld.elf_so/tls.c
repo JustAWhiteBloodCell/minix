@@ -48,6 +48,8 @@ static struct tls_tcb *_rtld_tls_allocate_locked(void);
 
 static size_t _rtld_tls_static_space;	/* Static TLS space allocated */
 static size_t _rtld_tls_static_offset;	/* Next offset for static TLS to use */
+static size_t _rtld_tls_static_align = sizeof(void *); /* Alignment of the
+						   static TLS block */
 size_t _rtld_tls_dtv_generation = 1;
 size_t _rtld_tls_max_index = 1;
 
@@ -98,8 +100,13 @@ _rtld_tls_initial_allocation(void)
 	    RTLD_STATIC_TLS_RESERVATION;
 
 #ifndef __HAVE_TLS_VARIANT_I
+	/*
+	 * The offsets of the objects are from the TCB, which is at the end
+	 * of the block. The end must have the largest alignment of the
+	 * objects.
+	 */
 	_rtld_tls_static_space = roundup2(_rtld_tls_static_space,
-	    sizeof(void *));
+	    _rtld_tls_static_align);
 #endif
 	dbg(("_rtld_tls_static_space %zu", _rtld_tls_static_space));
 
@@ -116,9 +123,17 @@ _rtld_tls_allocate_locked(void)
 {
 	Obj_Entry *obj;
 	struct tls_tcb *tcb;
-	uint8_t *p, *q;
+	uint8_t *p, *q, *alloc;
 
-	p = xcalloc(_rtld_tls_static_space + sizeof(struct tls_tcb));
+	/*
+	 * Align the block to the largest alignment of the TLS segments.
+	 * The word before the block keeps the address that xfree() needs.
+	 */
+	alloc = xcalloc(sizeof(void *) + _rtld_tls_static_align - 1 +
+	    _rtld_tls_static_space + sizeof(struct tls_tcb));
+	p = (uint8_t *)roundup2((uintptr_t)(alloc + sizeof(void *)),
+	    _rtld_tls_static_align);
+	((void **)p)[-1] = alloc;
 #ifdef __HAVE_TLS_VARIANT_I
 	tcb = (struct tls_tcb *)p;
 	p += sizeof(struct tls_tcb);
@@ -187,7 +202,7 @@ _rtld_tls_free(struct tls_tcb *tcb)
 #else
 	p = (uint8_t *)tcb - _rtld_tls_static_space;
 #endif
-	xfree(p);
+	xfree(((void **)p)[-1]);
 
 	_rtld_exclusive_exit(&mask);
 }
@@ -251,6 +266,11 @@ _rtld_tls_offset_allocate(Obj_Entry *obj)
 			    obj->path);
 			return -1;
 		}
+		if (obj->tlsalign > _rtld_tls_static_align) {
+			_rtld_error("%s: Alignment of static Thread Local "
+			    "Storage is too large", obj->path);
+			return -1;
+		}
 		if (next_offset > _rtld_tls_static_space) {
 			_rtld_error("%s: No space available "
 			    "for static Thread Local Storage",
@@ -260,6 +280,8 @@ _rtld_tls_offset_allocate(Obj_Entry *obj)
 	}
 	obj->tlsoffset = offset;
 	_rtld_tls_static_offset = next_offset;
+	if (obj->tlsalign > _rtld_tls_static_align)
+		_rtld_tls_static_align = obj->tlsalign;
 	obj->tls_done = 1;
 
 	return 0;

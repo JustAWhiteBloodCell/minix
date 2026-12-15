@@ -55,6 +55,7 @@ __dso_hidden void	__libc_static_tls_setup(void);
 static const void *tls_initaddr;
 static size_t tls_initsize;
 static size_t tls_size;
+static size_t tls_align = sizeof(void *);
 static size_t tls_allocation;
 static void *initial_thread_tcb;
 
@@ -83,14 +84,24 @@ _rtld_tls_allocate(void)
 
 	if (initial_thread_tcb == NULL) {
 #ifdef __HAVE_TLS_VARIANT_II
-		tls_size = roundup2(tls_size, sizeof(void *));
+		/*
+		 * The linker gives each variable an offset from the end of
+		 * the block, with the block size rounded up to the alignment
+		 * of the TLS segment. The TCB must be at that end.
+		 */
+		tls_size = roundup2(tls_size, tls_align);
 #endif
 		tls_allocation = tls_size + sizeof(*tcb);
 
 		initial_thread_tcb = p = mmap(NULL, tls_allocation,
 		    PROT_READ | PROT_WRITE, MAP_ANON, -1, 0);
+		if (p == MAP_FAILED)
+			p = NULL;
+	} else if (posix_memalign((void **)&p, tls_align,
+	    tls_allocation) == 0) {
+		memset(p, 0, tls_allocation);
 	} else {
-		p = calloc(1, tls_allocation);
+		p = NULL;
 	}
 	if (p == NULL) {
 		static const char msg[] =  "TLS allocation failed, terminating\n";
@@ -145,6 +156,8 @@ __libc_static_tls_setup_cb(struct dl_phdr_info *data, size_t len, void *cookie)
 		tls_initaddr = (void *)(phdr->p_vaddr + data->dlpi_addr);
 		tls_initsize = phdr->p_filesz;
 		tls_size = phdr->p_memsz;
+		if (phdr->p_align > tls_align)
+			tls_align = phdr->p_align;
 	}
 	return 0;
 }

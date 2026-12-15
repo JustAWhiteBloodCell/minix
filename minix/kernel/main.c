@@ -456,6 +456,13 @@ void cstart(void)
 	config_apic_timer_x = 1;
 #endif
 
+  /* With user_exceptions=1, the kernel reports each CPU exception of a
+   * user process (for example a general protection fault) before it sends
+   * the signal. VM reports page faults itself.
+   */
+  value = env_get("user_exceptions");
+  config_user_exceptions = value ? atoi(value) : 0;
+
 #ifdef USE_WATCHDOG
   value = env_get("watchdog");
   if (value)

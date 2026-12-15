@@ -41,6 +41,22 @@ __RCSID("$NetBSD: _lwp.c,v 1.7 2011/02/24 04:28:43 joerg Exp $");
 #include <lwp.h>
 #include <stdlib.h>
 
+/*
+ * The start function returns to this code. Its 'ret' leaves %rsp a multiple
+ * of 16, but a C function must start with %rsp 8 bytes below a multiple of
+ * 16, as after a 'call'. _lwp_exit() is C on MINIX, so call it from here.
+ */
+void __lwp_exit_frame(void) __dso_hidden;
+__asm(
+	".text\n"
+	".p2align 4\n"
+	".type __lwp_exit_frame,@function\n"
+	"__lwp_exit_frame:\n"
+	"	andq	$-16, %rsp\n"
+	"	call	_lwp_exit@PLT\n"
+	"	hlt\n"
+	".size __lwp_exit_frame, . - __lwp_exit_frame\n");
+
 void
 _lwp_makecontext(ucontext_t *u, void (*start)(void *),
     void *arg, void *private, caddr_t stack_base, size_t stack_size)
@@ -61,7 +77,7 @@ _lwp_makecontext(ucontext_t *u, void (*start)(void *),
 
 	/* LINTED __greg_t is safe */
 	gr[_REG_RDI] = (__greg_t)arg;
-	*--sp = (void *) _lwp_exit;
+	*--sp = (void *) __lwp_exit_frame;
 	
 	/* LINTED uintptr_t is safe */
 	gr[_REG_URSP] = (uintptr_t) sp;

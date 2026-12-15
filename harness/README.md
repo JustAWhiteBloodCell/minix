@@ -210,6 +210,13 @@ and the logs are in `$XDG_RUNTIME_DIR/mxh-<id>/<node>`, because the path of
 a UNIX socket must be short. The console log is `console.log` in that
 directory.
 
+The kernel of a node starts with the boot option `user_exceptions=1`. It
+writes each CPU exception of a user process to the console, except traps
+(`SIGTRAP`), with the process name, the instruction pointer, the stack
+pointer and a stack trace. For example, a general protection fault from an SSE instruction with a bad
+stack alignment gives this report. VM reports page faults itself
+(`VM: pagefault`).
+
 ## 6. Communication with a node
 
 The harness has three channels to a node:
@@ -345,13 +352,22 @@ GDB gets the program file of the process from the build snapshot of the
 node: the kernel, the boot modules and the programs in `/service`. These
 files have debug information (see `share/mk/minix.service.mk`), so GDB knows
 the types of all variables. The core file has the saved registers of the
-process, so `bt` shows where the process waits. For other programs, GDB
-has the memory and the registers, but no symbols.
+process, so `bt` shows where the process waits. For other programs (for
+example a test program), GDB uses the program file and the shared
+libraries in the DESTDIR of the build of the same architecture. These are
+the files of the capture only if no build came after the build of the
+capture. Without them, GDB has the memory and the registers, but no
+symbols.
+
+On amd64, a process that waits is in the IPC entry code that the kernel
+maps into each process. This code has no unwind information for GDB, so
+the harness gives GDB the registers of its caller.
 
 How it works: each MINIX process has its own page table. The harness walks
-the page table of the process (32-bit paging, 4 KiB and 4 MiB pages) in
-the physical memory dump. It writes an ELF core file of the virtual address
-space to `CAPTURE/inspect/`.
+the page table of the process in the physical memory dump: 32-bit paging
+(4 KiB and 4 MiB pages) on i386, 4-level paging (4 KiB, 2 MiB and 1 GiB
+pages) on amd64. It writes an ELF core file of the virtual address space
+to `CAPTURE/inspect/`.
 
 ### Start the machine again
 

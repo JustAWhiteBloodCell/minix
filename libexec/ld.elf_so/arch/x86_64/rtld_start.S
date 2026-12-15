@@ -89,7 +89,11 @@ _rtld_bind_start:	# (obj, reloff)
 	movq	80(%rsp),%rdi
 	movq	88(%rsp),%rsi
 
+	# The ten pushes keep %rsp % 16 == 8. _rtld_bind is C: it must
+	# start with %rsp % 16 == 8, so %rsp % 16 must be 0 at the call.
+	subq	$8,%rsp
 	call	_rtld_bind		# call the binder
+	addq	$8,%rsp
 	movq	%rax,88(%rsp)		# store function in obj
 
 	popq	%r11

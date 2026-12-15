@@ -8,7 +8,7 @@
 #include "util.h"
 
 #define NO_ACL		-1
-#define USER_ACL	 0
+#define USER_ACL	 VM_USER_ACL
 #define FIRST_SYS_ACL	 1
 
 static bitchunk_t acl_mask[NR_SYS_PROCS][VM_CALL_MASK_SIZE];

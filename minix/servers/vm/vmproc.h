@@ -39,4 +39,8 @@ struct vmproc {
 #define VMF_VM_INSTANCE 0x010   /* This is a VM process instance */
 #define VMF_THREAD	0x020	/* slot uses the address space of vm_leader */
 
+/* A user process has the call mask of all user processes (see acl.c). */
+#define VM_USER_ACL	0
+#define vm_is_user(vmp)	((vmp)->vm_acl == VM_USER_ACL)
+
 #endif

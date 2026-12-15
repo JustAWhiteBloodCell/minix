@@ -19,14 +19,12 @@
 /* For verbose logging */
 #define ELF_DEBUG 0
 
-/* Support only 32-bit ELF objects */
-#define __ELF_WORD_SIZE 32
-
-#define SECTOR_SIZE 512
-
 static int check_header(Elf_Ehdr *hdr);
 
-static int elf_sane(Elf_Ehdr *hdr)
+/* The program header table must be in the part of the file that the caller
+ * read: hdr_len bytes from the start.
+ */
+static int elf_sane(Elf_Ehdr *hdr, size_t hdr_len)
 {
   if (check_header(hdr) != OK) {
      return 0;
@@ -36,8 +34,8 @@ static int elf_sane(Elf_Ehdr *hdr)
      return 0;
   }
 
-  if ((hdr->e_phoff > SECTOR_SIZE) ||
-      (hdr->e_phoff + hdr->e_phentsize * hdr->e_phnum) > SECTOR_SIZE) {
+  if (hdr->e_phoff > hdr_len ||
+      (size_t) hdr->e_phentsize * hdr->e_phnum > hdr_len - hdr->e_phoff) {
 #if ELF_DEBUG
 	printf("libexec: peculiar phoff\n");
 #endif
@@ -62,16 +60,13 @@ static int elf_unpack(char *exec_hdr,
 	return ENOEXEC;
 
   *hdr = (Elf_Ehdr *) exec_hdr;
-  if(!elf_sane(*hdr)) {
+  if(!elf_sane(*hdr, hdr_len)) {
   	return ENOEXEC;
   }
   *phdr = (Elf_Phdr *)(exec_hdr + (*hdr)->e_phoff);
   if(!elf_ph_sane(*phdr)) {
   	return ENOEXEC;
   }
-#if 0
-  if((int)((*phdr) + (*hdr)->e_phnum) >= hdr_len) return ENOEXEC;
-#endif
   return OK;
 }
 

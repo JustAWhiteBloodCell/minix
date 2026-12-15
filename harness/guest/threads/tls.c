@@ -5,10 +5,17 @@
  * if all checks pass. Build it as a dynamic and as a static program. With
  * -DWITH_MODULE it also checks TLS in a shared object that it loads with
  * dlopen(3).
+ *
+ * A variable with an alignment of 64 bytes makes the alignment of the TLS
+ * segment larger than a pointer. The linker gives each variable an offset
+ * from the TLS pointer, with the block size rounded up to that alignment.
+ * The TLS pointer must be a multiple of the alignment, else each offset
+ * points to the wrong place.
  */
 #include <sys/wait.h>
 #include <dlfcn.h>
 #include <lwp.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -17,6 +24,7 @@
 static __thread int counter = 42;
 static __thread char zeroed[256];
 __thread int shared_counter = 7;	/* not static: general-dynamic model */
+static __thread char aligned_var[8] __attribute__((aligned(64))) = "aligned";
 
 static int failures;
 
@@ -39,10 +47,15 @@ int main(void)
 	setvbuf(stdout, NULL, _IONBF, 0);
 
 	check("TLS pointer is set", _lwp_getprivate() != NULL);
+	check("TLS pointer is a multiple of the TLS segment alignment (64)",
+	    ((uintptr_t)_lwp_getprivate() & 63) == 0);
 	check("TLS pointer points to itself",
 	    *(void **)_lwp_getprivate() == _lwp_getprivate());
 
 	check("initialized TLS variable has its value", counter == 42);
+	check("aligned TLS variable has its value and alignment",
+	    ((uintptr_t)aligned_var & 63) == 0 &&
+	    strcmp(aligned_var, "aligned") == 0);
 	counter++;
 	check("TLS variable changes", counter == 43);
 

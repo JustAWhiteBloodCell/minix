@@ -336,7 +336,7 @@ void *vm_allocpages(phys_bytes *phys, int reason, int pages)
 	phys_bytes newpage;
 	static int level = 0;
 	void *ret;
-	u32_t mem_flags = 0;
+	u32_t mem_flags = PAF_RESERVE;
 
 	assert(reason >= 0 && reason < VMP_CATEGORIES);
 

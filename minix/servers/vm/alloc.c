@@ -46,6 +46,29 @@ static phys_bytes mem_low, mem_high;
 static void free_pages(phys_clicks pageno, int pages);
 static phys_clicks alloc_pages(int pages, int flags);
 
+/* Memory reserve. User processes cannot allocate the last free pages, so
+ * that system processes (servers and drivers) get the memory for their page
+ * faults when a user process has used all other memory. VM checks the reserve
+ * for an allocation for a user process: the target of a page fault or of a
+ * memory request, the caller of a VM call, and the child of a fork. The
+ * pages of VM itself (PAF_RESERVE) can always use the reserve.
+ */
+#define RESERVE_FRACTION	64	/* reserve 1/64 of the memory, */
+#define RESERVE_MIN		256	/* but at least 1 MB */
+#define RESERVE_MAX		4096	/* and at most 16 MB */
+static int free_page_count;		/* free pages in the bitmap */
+static int reserve_pages;		/* pages for system processes only */
+static int alloc_user;			/* the allocation is for a user process */
+
+/*===========================================================================*
+ *				alloc_set_user				     *
+ *===========================================================================*/
+void alloc_set_user(int user)
+{
+/* Set whether the next allocations are for a user process. */
+  alloc_user = user;
+}
+
 #if SANITYCHECKS
 struct {
 	int used;
@@ -261,7 +284,11 @@ phys_clicks alloc_mem(phys_clicks clicks, u32_t memflags)
   }
 
   do {
-	mem = alloc_pages(clicks, memflags);
+	if (alloc_user && !(memflags & PAF_RESERVE) &&
+	    free_page_count - (int) clicks < reserve_pages)
+		mem = NO_MEM;	/* only system processes use the reserve */
+	else
+		mem = alloc_pages(clicks, memflags);
   } while(mem == NO_MEM && cache_freepages(clicks) > 0);
 
   if(mem == NO_MEM)
@@ -335,6 +362,9 @@ void mem_init(struct memory *chunks)
 		first = 0;
 	}
   }
+
+  reserve_pages = MIN(MAX(total_pages / RESERVE_FRACTION, RESERVE_MIN),
+	RESERVE_MAX);
 }
 
 #if SANITYCHECKS
@@ -452,6 +482,7 @@ static phys_clicks alloc_pages(int pages, int memflags)
 	for(i = mem; i < mem + pages; i++) {
 		UNSET_BIT(free_pages_bitmap, i);
 	}
+	free_page_count -= pages;
 
 	if(memflags & PAF_CLEAR) {
 		int s;
@@ -476,6 +507,7 @@ static void free_pages(phys_clicks pageno, int npages)
                        panic("free_pages: sys_memset failed");
 #endif
 
+	free_page_count += npages;
 	for(i = pageno; i <= lim; i++) {
 		SET_BIT(free_pages_bitmap, i);
 		if(free_page_cache_size < PAGE_CACHE_MAX) {

@@ -260,18 +260,16 @@ void exception_handler(int is_nested, struct exception_frame * frame)
    * is_nested non-zero.
    */
   if (is_nested == 0 && ! iskernelp(saved_proc)) {
-#if 0
-	{
-
-  		printf(
-  "vec_nr= %d, trap_errno= 0x%lx, eip= 0x%lx, cs= 0x%x, eflags= 0x%lx\n",
-			frame->vector, (unsigned long)frame->errcode,
-			(unsigned long)frame->eip, frame->cs,
-			(unsigned long)frame->eflags);
+	/* Traps (SIGTRAP) are normal when a debugger steps a process. */
+	if (config_user_exceptions && ep->signum != SIGTRAP) {
+		printf("kernel: %s in %d (%s): errcode 0x%lx, eip 0x%lx, "
+		    "esp 0x%lx\n", ep->msg != NULL ? ep->msg : "exception",
+		    saved_proc->p_endpoint,
+		    saved_proc->p_name, (unsigned long)frame->errcode,
+		    (unsigned long)frame->eip,
+		    (unsigned long)saved_proc->p_reg.sp);
 		proc_stacktrace(saved_proc);
 	}
-
-#endif
 	cause_sig(proc_nr(saved_proc), ep->signum);
 	return;
   }

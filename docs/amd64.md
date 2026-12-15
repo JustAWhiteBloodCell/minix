@@ -425,10 +425,23 @@ need a 64-bit kernel.
    with all registers and the FPU state, the FPU state in machine
    contexts, `T_SETUSER`, and core dumps with the x86_64 register note.
    The boot RAM disk of x86_64 has free space for core files. The init
-   check tests each of these. On an amd64 node, `smoke` passes, and
-   `regress` passes except the checks that use threads. To do: TLS and
-   kernel threads on x86_64 (the `threads` suite, the thread checks of
-   `regress`), then `posix`.
+   check tests each of these. On an amd64 node, `smoke`, `regress` and
+   `threads` pass. Done for threads and TLS: program header tables after
+   byte 512 in exec, the alignment of the static TLS block in libc and in
+   the dynamic linker, the stack pointer and the argument register of a
+   new thread, and the stack alignment of the code that ends a thread and
+   of the lazy binding entry of the dynamic linker. Done for `posix`: the
+   32-bit halves of `ex64lo()` and `ex64hi()`, the local buffer of the
+   peek emulation of libfsdriver (`mmap` of a procfs file), and a memory
+   reserve in VM for system processes (see below).
+
+   **Memory reserve.** VM keeps a reserve of free pages (1/64 of the
+   memory, from 1 MB to 16 MB). An allocation for a user process cannot
+   use it; an allocation for a system process or for VM itself can. When a
+   user process uses all other memory, the servers still get pages for
+   their page faults. Without the reserve, VFS can die when it writes the
+   core file of that process: its stack grows into a page that it did not
+   use before.
 9. **Drivers and large memory.** The drivers with `arch/i386` directories,
    `AC_LOWER4G`, VM above 4 GB, X11 and the `--x11` build.
 10. **Disk image and harness.** `mxh build --arch amd64` builds the

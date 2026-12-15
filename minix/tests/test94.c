@@ -111,8 +111,15 @@ test94_fill_random(int fd, uint8_t * buf, size_t size)
 	ssize_t left;
 	uint32_t seq;
 
-	hdrlen = BPF_WORDALIGN(BPF_WORDALIGN(sizeof(struct bpf_hdr)) +
-	    sizeof(struct ip) + sizeof(struct udphdr));
+	/*
+	 * A captured packet takes BPF_WORDALIGN(BPF_WORDALIGN(sizeof(struct
+	 * bpf_hdr)) + caplen) bytes of the buffer, with no alignment between
+	 * the UDP header and the data.  With an alignment of 8 (LP64), an
+	 * aligned header length makes the sum too large, and the buffer may
+	 * not be full after the last packet.
+	 */
+	hdrlen = BPF_WORDALIGN(sizeof(struct bpf_hdr)) + sizeof(struct ip) +
+	    sizeof(struct udphdr);
 
 	/* Even if we fill the buffer exactly, we send one more packet. */
 	for (left = (ssize_t)size, seq = 1; left >= 0; seq++) {

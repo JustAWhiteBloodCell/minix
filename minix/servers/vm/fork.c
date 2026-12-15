@@ -56,6 +56,7 @@ int do_fork(message *msg)
    */
   vmp = vm_space(&vmproc[proc]);	/* parent */
   vmc = &vmproc[childproc];	/* child */
+  alloc_set_user(vm_is_user(&vmproc[proc]));	/* the child is like the parent */
   assert(vmc->vm_slot == childproc);
 
   /* The child is basically a copy of the parent. */

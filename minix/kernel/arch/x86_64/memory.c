@@ -499,7 +499,11 @@ void arch_proc_init(struct proc *pr, const vir_bytes ip, const vir_bytes sp,
 	/* set custom state we know */
 	pr->p_reg.pc = ip;
 	pr->p_reg.sp = sp;
+	/* crt0 reads ps_strings from %rbx. The start function of a new
+	 * thread reads its argument from %rdi: PM gives it as ps_str.
+	 */
 	pr->p_reg.bx = ps_str;
+	pr->p_reg.di = ps_str;
 }
 
 static int oxpcie_mapping_index = -1,

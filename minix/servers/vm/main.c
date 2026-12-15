@@ -130,6 +130,7 @@ int main(void)
 	who_e = msg.m_source;
 	if(vm_isokendpt(who_e, &caller_slot) != OK)
 		panic("invalid caller %d", who_e);
+	alloc_set_user(vm_is_user(&vmproc[caller_slot]));
 
 	/* We depend on this being false for the initialized value. */
 	assert(!IS_VFS_FS_TRANSID(transid));

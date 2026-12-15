@@ -28,7 +28,17 @@ _lwp_create(const ucontext_t *ucp, unsigned long flags, lwpid_t *new_lwp)
 
 	memset(&m, 0, sizeof(m));
 	m.m_lc_pm_thread.entry = (vir_bytes)_UC_MACHINE_PC(ucp);
+#ifdef __x86_64__
+	/*
+	 * The thread starts with the exact %rsp of the context: its return
+	 * address is there. (_UC_MACHINE_SP is below the red zone.) The start
+	 * function takes its argument in %rdi.
+	 */
+	m.m_lc_pm_thread.stack = (vir_bytes)ucp->uc_mcontext.__gregs[_REG_RSP];
+	m.m_lc_pm_thread.arg = (vir_bytes)ucp->uc_mcontext.__gregs[_REG_RDI];
+#else
 	m.m_lc_pm_thread.stack = (vir_bytes)_UC_MACHINE_SP(ucp);
+#endif
 	if (ucp->uc_flags & _UC_TLSBASE)
 		m.m_lc_pm_thread.tls = (vir_bytes)ucp->uc_mcontext._mc_tlsbase;
 

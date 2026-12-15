@@ -89,6 +89,7 @@ static void handle_pagefault(endpoint_t ep, vir_bytes addr, u32_t err, int retry
 
 	vmp = vm_space(&vmproc[p]);
 	assert(vmp->vm_flags & VMF_INUSE);
+	alloc_set_user(vm_is_user(&vmproc[p]));
 
 	/* See if address is valid at all. */
 	if(!(region = map_lookup(vmp, addr, NULL))) {
@@ -145,7 +146,9 @@ static void handle_pagefault(endpoint_t ep, vir_bytes addr, u32_t err, int retry
 	}
 
 	if(result != OK) {
-		printf("VM: pagefault: SIGSEGV %d pagefault not handled\n", ep);
+		printf("VM: pagefault: SIGSEGV %d pagefault not handled at 0x%lx "
+			"(error %d); %s\n", ep, addr, result, pf_errstr(err));
+		sys_diagctl_stacktrace(ep);
 		if((s=sys_kill(ep, SIGSEGV)) != OK)
 			panic("sys_kill failed: %d", s);
 		if((s=sys_vmctl(ep, VMCTL_CLEAR_PAGEFAULT, 0 /*unused*/)) != OK)
@@ -346,6 +349,7 @@ static int handle_memory_step(struct hm_state *hmstate, int retry)
 	/* Page-align memory and length. */
 	assert(hmstate);
 	assert(hmstate->valid == VALID);
+	alloc_set_user(vm_is_user(hmstate->vmp));
 	assert(!(hmstate->mem % VM_PAGE_SIZE));
 	assert(!(hmstate->len % VM_PAGE_SIZE));
 

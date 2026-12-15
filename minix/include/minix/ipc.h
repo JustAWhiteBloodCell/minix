@@ -519,6 +519,7 @@ typedef struct {
 	vir_bytes entry;	/* first instruction of the thread */
 	vir_bytes stack;	/* initial stack pointer */
 	vir_bytes tls;		/* TLS base */
+	vir_bytes arg;		/* argument in a register (x86_64: %rdi) */
 } mess_lc_pm_thread;
 _ASSERT_MSG_SIZE(mess_lc_pm_thread);
 

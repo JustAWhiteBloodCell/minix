@@ -197,17 +197,19 @@ def cmd_inspect(cfg: Config, args) -> int:
     if args.process is None:
         print(inspect.report(cap))
         return 0
+    sysroot = None
     if args.process == "kernel":
         program, core = cap.kernel_file(), cap.kernel_core()
     else:
+        sysroot = cap.destdir()
         proc = cap.find(args.process)
         program, core = cap.program_file(proc["name"]), cap.process_core(proc)
         if program is None:
             print(f"mxh: no program file with symbols for '{proc['name']}'", file=sys.stderr)
     if args.ex:
-        print(inspect.run_gdb(program, core, commands=args.ex), end="")
+        print(inspect.run_gdb(program, core, commands=args.ex, sysroot=sysroot), end="")
     else:
-        inspect.run_gdb(program, core, interactive=True)
+        inspect.run_gdb(program, core, interactive=True, sysroot=sysroot)
     return 0
 
 

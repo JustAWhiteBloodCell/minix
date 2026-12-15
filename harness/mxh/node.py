@@ -37,7 +37,10 @@ from .config import MAX_NODES, Config, HarnessError
 XFER_SIZE = 512 * 2**20
 XFER_DEVICE = "/dev/c1d0"
 DISK_PCI_SLOT = 0x10  # PCI slot of the system disk; the transfer disk is next
-KERNEL_ARGS = "rootdevname=c0d0p0 console=tty00 consdev=com0"
+# user_exceptions=1: the kernel reports each CPU exception of a user process
+# on the console (see "Captures of stuck nodes" in README.md).
+KERNEL_ARGS = ("rootdevname=c0d0p0 console=tty00 consdev=com0 "
+               "user_exceptions=1")
 VIRTIOFSD_PATHS = ("/usr/libexec/virtiofsd", "/usr/lib/qemu/virtiofsd")
 SHARE_TAG = "host"
 SHARE_MOUNTPOINT = "/mnt/host"

@@ -4,10 +4,15 @@
  * The program prints one line for each check and exits with status 0 only
  * if all checks pass. Each check that can hang runs in a child process, so
  * that the parent can report it.
+ *
+ * On x86_64 the start function takes its argument in %rdi, and it must
+ * start with %rsp 8 bytes below a multiple of 16, as after a 'call'. When
+ * it returns, the code that ends the thread needs the same alignment.
  */
 #include <sys/tls.h>
 #include <sys/wait.h>
 #include <lwp.h>
+#include <stdint.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -25,6 +30,9 @@ static volatile int thread_done;
 static volatile pid_t thread_pid;
 static volatile int thread_tls_value;
 static volatile int thread_tls_unique;
+static volatile long thread_arg;
+static volatile uintptr_t thread_frame;
+static volatile uintptr_t stack_top;	/* end of the last thread stack */
 static int pipe_fds[2];
 
 static int failures;
@@ -47,6 +55,7 @@ static int start_thread(void (*func)(void *), void *arg)
 		return -1;
 	if ((tcb = _rtld_tls_allocate()) == NULL)
 		return -1;
+	stack_top = (uintptr_t)stack + STACK_SIZE;
 	_lwp_makecontext(&uc, func, arg, tcb, stack, STACK_SIZE);
 	return _lwp_create(&uc, 0, &lid);
 }
@@ -81,6 +90,8 @@ static int in_child(int (*func)(void))
 
 static void simple_thread(void *arg)
 {
+	thread_arg = (long)arg;
+	thread_frame = (uintptr_t)__builtin_frame_address(0);
 	shared_value = (int)(long)arg;
 	thread_pid = getpid();
 	thread_tls_value = tls_value;
@@ -88,6 +99,18 @@ static void simple_thread(void *arg)
 	thread_tls_unique = (_lwp_getprivate() != NULL &&
 	    *(void **)_lwp_getprivate() == _lwp_getprivate());
 	thread_done = 1;
+}
+
+/* Start a thread that returns from its start function, then let it end. */
+static int check_return(void)
+{
+	thread_done = 0;
+	if (start_thread(simple_thread, (void *)7L) != 0)
+		return 1;
+	if (!wait_for(&thread_done, 5))
+		return 2;
+	usleep(200000);
+	return 0;
 }
 
 static void reader_thread(void *arg)
@@ -183,12 +206,27 @@ int main(void)
 
 	check("thread starts", start_thread(simple_thread, (void *)7L) == 0);
 	check("thread runs", wait_for(&thread_done, 5));
+	check("the start function gets its argument", thread_arg == 7);
+#ifdef __x86_64__
+	/* The frame pointer is %rsp at entry minus 8 (the push of %rbp). */
+	check("the start function has the stack alignment of the ABI",
+	    thread_frame % 16 == 0);
+	/* The return address is at the aligned top minus 8; %rbp is below
+	 * it. A thread that starts at another %rsp cannot return.
+	 */
+	check("the start function starts at the stack pointer of the context",
+	    thread_frame == (stack_top & ~(uintptr_t)15) - 16);
+#endif
 	check("thread shares memory", shared_value == 7);
 	check("thread has the PID of the process", thread_pid == getpid());
 	check("thread has a TLS block", thread_tls_unique);
 	check("TLS variable of thread has its initial value",
 	    thread_tls_value == 1);
 	check("thread does not change TLS variable of leader", tls_value == 1);
+
+	status = in_child(check_return);
+	check("a thread ends when its start function returns",
+	    status != -1 && WIFEXITED(status) && WEXITSTATUS(status) == 0);
 
 	status = in_child(check_blocking_read);
 	check("read(2) in a thread does not stop the leader",

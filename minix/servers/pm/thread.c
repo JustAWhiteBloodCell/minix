@@ -107,10 +107,11 @@ do_thread_create(void)
 	leader->mp_threads++;
 
 	/* Set the registers and the TLS base of the thread. sys_exec() also
-	 * makes the thread runnable when its scheduling starts.
+	 * makes the thread runnable when its scheduling starts. Its ps_str
+	 * value goes into the argument register of the architecture.
 	 */
 	if ((r = sys_exec(ep, m_in.m_lc_pm_thread.stack, (vir_bytes) rmc->mp_name,
-	    m_in.m_lc_pm_thread.entry, 0 /*ps_str*/)) != OK)
+	    m_in.m_lc_pm_thread.entry, m_in.m_lc_pm_thread.arg)) != OK)
 		panic("do_thread_create: sys_exec failed: %d", r);
 	if ((r = sys_settls(ep, m_in.m_lc_pm_thread.tls)) != OK)
 		panic("do_thread_create: sys_settls failed: %d", r);
