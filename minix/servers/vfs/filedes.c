@@ -142,6 +142,7 @@ int get_fd(struct fproc *rfp, int start, mode_t bits, int *k, struct filp **fpt)
 		f->filp_select_ops = 0;
 		f->filp_pipe_select_ops = 0;
 		f->filp_select_dev = NO_DEV;
+		f->filp_kqueue = NULL;
 		f->filp_flags = 0;
 		f->filp_select_flags = 0;
 		f->filp_softlock = NULL;
@@ -432,7 +433,10 @@ close_filp(struct filp * f, int may_suspend)
 
   r = OK;
 
-  if (f->filp_count - 1 == 0 && f->filp_mode != FILP_CLOSED) {
+  if (f->filp_count - 1 == 0 && f->filp_kqueue != NULL) {
+	/* A kqueue has a vnode with no device. */
+	kqueue_close(f);
+  } else if (f->filp_count - 1 == 0 && f->filp_mode != FILP_CLOSED) {
 	/* Check to see if the file is special. */
 	if (S_ISCHR(vp->v_mode) || S_ISBLK(vp->v_mode) ||
 	    S_ISSOCK(vp->v_mode)) {

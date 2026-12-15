@@ -399,6 +399,18 @@ int do_gcov_flush(void);
 #define do_gcov_flush NULL
 #endif
 
+/* event.c */
+struct kqueue;
+struct fdtable;
+void init_kqueue(void);
+int do_kqueue(void);
+int do_kevent(void);
+void kqueue_ready(struct kqueue *kq);
+int kqueue_select(struct kqueue *kq, int ops);
+void kqueue_close(struct filp *f);
+void kqueue_fd_close(struct fdtable *fdt, int fd);
+void kevent_unpause(void);
+
 /* select.c */
 int do_select(void);
 void init_select(void);
@@ -410,6 +422,13 @@ void select_sdev_reply1(dev_t dev, int status);
 void select_sdev_reply2(dev_t dev, int status);
 void select_unsuspend_by_endpt(endpoint_t proc);
 void select_dump(void);
+int select_kq_open(struct kqueue *kq, struct fproc *rfp);
+void select_kq_close(int s);
+int select_kq_add(int s, int fd, int ops);
+int select_kq_arm(int s, int fd, int ops);
+void select_kq_clear(int s, int fd, int ops);
+void select_kq_del(int s, int fd, int ops);
+int select_kq_ready(int s, int fd);
 
 /* worker.c */
 void worker_init(void);

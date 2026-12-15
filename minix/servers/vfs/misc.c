@@ -620,8 +620,18 @@ void pm_fork(endpoint_t pproc, endpoint_t cproc, pid_t cpid)
   pp = &fproc[parentno];
 #endif /* !defined(NDEBUG) */
 
-  for (i = 0; i < OPEN_MAX; i++)
-	if (cp->fp_fdt->fd_filp[i] != NULL) cp->fp_fdt->fd_filp[i]->filp_count++;
+  for (i = 0; i < OPEN_MAX; i++) {
+	if (cp->fp_fdt->fd_filp[i] == NULL) continue;
+	/* The child does not get the kqueues: their events use the file
+	 * descriptors of the parent.
+	 */
+	if (cp->fp_fdt->fd_filp[i]->filp_kqueue != NULL) {
+		cp->fp_fdt->fd_filp[i] = NULL;
+		FD_CLR(i, &cp->fp_fdt->fd_cloexec_set);
+		continue;
+	}
+	cp->fp_fdt->fd_filp[i]->filp_count++;
+  }
 
   /* Fill in new process and endpoint id. */
   cp->fp_pid = cpid;

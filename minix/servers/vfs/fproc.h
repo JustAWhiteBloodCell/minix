@@ -53,6 +53,13 @@ EXTERN struct fproc {
 		vir_bytes arg;		/* user address of flock structure */
 	} u_flock;
 	/* nothing for FP_BLOCKED_ON_SELECT for now */
+	struct {			/* FP_BLOCKED_ON_KEVENT */
+		int fd;			/* the kqueue */
+		vir_bytes eventlist;	/* user address of the events */
+		size_t nevents;		/* space in 'eventlist' */
+		int has_deadline;	/* 'deadline' applies */
+		clock_t deadline;	/* uptime of the time-out */
+	} u_kevent;
 	struct {			/* FP_BLOCKED_ON_CDEV */
 		dev_t dev;		/* device number for blocking call */
 		endpoint_t endpt;	/* driver endpoint */
@@ -94,6 +101,7 @@ EXTERN struct fproc {
 #define fp_pipe		fp_u.u_pipe
 #define fp_popen	fp_u.u_popen
 #define fp_flock	fp_u.u_flock
+#define fp_kevent	fp_u.u_kevent
 #define fp_cdev		fp_u.u_cdev
 #define fp_sdev		fp_u.u_sdev
 
@@ -106,6 +114,7 @@ EXTERN struct fproc {
 #define FP_EXITING	 0020	/* Set if process is exiting */
 #define FP_PM_WORK	 0040	/* Set if process has a postponed PM request */
 #define FP_THREAD	 0100	/* Set if slot is a thread, not a leader */
+#define FP_KEVENT_RESUME 0200	/* kevent continues after a wake-up */
 
 /* Field values. */
 #define NOT_REVIVING       0xC0FFEEE	/* process is not being revived */

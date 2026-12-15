@@ -206,6 +206,8 @@ THREAD_CHECKS = [
      "cc -o mq_cancel mq_cancel.c -lpthread", "./mq_cancel"),
     ("cancellation point aio_suspend",
      "cc -o aio_cancel aio_cancel.c -lpthread", "./aio_cancel"),
+    ("cancellation point kevent",
+     "cc -o kevent_cancel kevent_cancel.c -lpthread", "./kevent_cancel"),
     ("pread and pwrite do not use the file offset of other threads",
      "cc -o pread pread.c -lpthread", "./pread"),
     ("the kernel writes the CPU of each thread (lwpctl)",
@@ -256,6 +258,8 @@ REGRESS_CHECKS = [
      "cc -o aio aio.c", "./aio"),
     ("POSIX asynchronous I/O, static program",
      "cc -static -o aio-static aio.c", "./aio-static"),
+    ("kqueue and kevent",
+     "cc -o kqueue kqueue.c", "./kqueue"),
     ("mprotect and the protection of mmap",
      "cc -o mprotect mprotect.c", "./mprotect"),
 ]

@@ -197,6 +197,9 @@ int read_write(struct fproc *rfp, int rw_flag, int fd, struct filp *f,
 
   if (size > SSIZE_MAX) return(EINVAL);
 
+  /* A kqueue gives its events through kevent(2) only. */
+  if (f->filp_kqueue != NULL) return(ENXIO);
+
   if (S_ISFIFO(vp->v_mode)) {		/* Pipes */
 	if(rw_flag == PEEKING) {
 	  	printf("read_write: peek on pipe makes no sense\n");

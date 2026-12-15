@@ -31,6 +31,11 @@ do_ioctl(void)
 		return(err_code);
 	vp = f->filp_vno;		/* get vnode pointer */
 
+	if (f->filp_kqueue != NULL) {	/* no device */
+		unlock_filp(f);
+		return(ENOTTY);
+	}
+
 	switch (vp->v_mode & S_IFMT) {
 	case S_IFBLK:
 		f->filp_ioctl_fp = fp;

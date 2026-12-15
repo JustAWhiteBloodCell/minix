@@ -42,6 +42,8 @@ The test programs ran on a node with the `17231890d` build.
 | Feature | Result | Note |
 |---|---|---|
 | `poll` | Works | |
+| `kqueue`, `kevent` | Works | `EVFILT_READ`, `EVFILT_WRITE` and `EVFILT_TIMER`. The other filters give `EINVAL`. |
+| POSIX AIO (`aio_read`, `aio_suspend`, `lio_listio`) | Works | Worker threads in libc. `SIGEV_THREAD` gives `EINVAL`. |
 | `socketpair(AF_UNIX)` | Works | |
 | `SCM_RIGHTS` (file descriptor passing) | Works | |
 | `getpeereid`, `LOCAL_PEEREID` | Works | D-Bus can use `LOCAL_PEEREID`. |
@@ -64,11 +66,6 @@ The test programs ran on a node with the `17231890d` build.
 | C++14 | Works | Clang 3.6, libc++. |
 | C++17 (`-std=c++1z`) | **Fails** | `<optional>` and other C++17 headers are not in libc++. |
 | `std::thread`, `std::mutex` | Works | Compile with `-std=c++11 -pthread` or later. |
-
-### `libpthread` gaps
-
-* The cancellation points that MINIX libc does not have: `aio_suspend`
-  and `kevent`.
 
 ## Requirements of the packages
 

@@ -28,7 +28,7 @@ it are complete, if it does not need them.
 | Kernel threads (`kernel-threads.md`) | Open: stages 1 to 4 done | LXQt (Qt, GLib), Debian, all later items |
 | amd64 port | Not started | Speed, Debian, VMs with large memory |
 | Items of `lxqt-port-gaps.md` | Not started | LXQt |
-| `kqueue` | Not started | LXQt (GLib, libevent), Debian |
+| `kqueue` | Open: `EVFILT_READ`, `EVFILT_WRITE` and `EVFILT_TIMER` done | LXQt (GLib, libevent), Debian |
 | `epoll`, on top of `kqueue` | Not started | Linux programs, Debian |
 | A C library and toolchain that Debian can use | Not started | Debian |
 | Hardware virtualization (VT-x, AMD-V) and IOMMU (VT-d, AMD-Vi) | Not started | Linux driver domains |
@@ -54,19 +54,23 @@ complete:
    destructors is not detected. rtld needs a reference count for each
    object (`__dl_cxa_refcount`).
 
-libpthread has these changes for MINIX. Each change goes away when MINIX-CS
-gets the capability in the right column. Then libpthread is the NetBSD code
-without changes.
+libpthread is the NetBSD code without changes for MINIX.
 
-| Change in libpthread | Capability that removes it |
-|---|---|
-| No cancellation wrappers for calls that libc does not have. | `aio_suspend` (POSIX AIO) and `kevent` (kqueue). |
+## Open items of `kqueue`
+
+1. `EVFILT_VNODE`: VFS must tell the kqueues about changes to a file.
+2. `EVFILT_PROC`: PM must tell VFS about `fork`, `exec` and exit.
+3. `EVFILT_SIGNAL`: PM must tell VFS about signals.
+4. `EV_CLEAR` on a descriptor event is level-triggered.
+5. After `kevent` reports a descriptor event of a device or a socket, the
+   next `kevent` call asks the driver again. Until that call, `select` on
+   the kqueue does not see the descriptor.
 
 ## Notes
 
-* `kqueue` and `epoll` need a VFS event queue for each process, and events
-  from the drivers and the file servers. The `select` code of VFS is a
-  start.
+* VFS keeps the kqueues (`minix/servers/vfs/event.c`). Each kqueue has a
+  slot in the `select` table, so the replies of the drivers and the pipe
+  code reach it. `epoll` can use the same code.
 * A Linux driver domain needs a hypervisor in MINIX-CS. The hypervisor must
   map a PCI device into the virtual machine through the IOMMU, so that the
   device cannot write to memory outside the virtual machine.

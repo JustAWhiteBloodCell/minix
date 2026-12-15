@@ -30,6 +30,8 @@ EXTERN struct filp {
   /* following are for fd-type-specific select() */
   int filp_pipe_select_ops;	/* used for pipes */
   dev_t filp_select_dev;	/* used for character and socket devices */
+
+  struct kqueue *filp_kqueue;	/* if not NULL, the filp is a kqueue */
 } filp[NR_FILPS];
 
 #define FILP_CLOSED	0	/* filp_mode: associated device closed/gone */

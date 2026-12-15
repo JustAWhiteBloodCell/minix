@@ -4,6 +4,7 @@
  *   do_select:	       perform the SELECT system call
  *   select_callback:  notify select system of possible fd operation
  *   select_unsuspend_by_endpt: cancel a blocking select on exiting driver
+ *   select_kq_*:      the file descriptor events of a kqueue (event.c)
  *
  * The select code uses minimal locking, so that the replies from character
  * drivers can be processed without blocking. Filps are locked only for pipes.
@@ -32,8 +33,13 @@
  * select(), so it has at most one pending call: with one slot for each process,
  * select() never fails with ENOSPC. Many processes can wait at the same time,
  * because sleep(1) and nanosleep(2) also use select().
+ *
+ * Each kqueue also has a slot, for the EVFILT_READ and EVFILT_WRITE events of
+ * its file descriptors. The slot of a kqueue stays until the kqueue closes:
+ * it does not return to the caller, and has no time-out. When a descriptor
+ * of the slot becomes ready, event.c gets kqueue_ready().
  */
-#define MAXSELECTS NR_PROCS
+#define MAXSELECTS (NR_PROCS + NR_KQUEUES)
 #define FROM_PROC 0
 #define TO_PROC   1
 
@@ -43,6 +49,7 @@ typedef fd_set *ixfer_fd_set_ptr;
 
 static struct selectentry {
   struct fproc *requestor;	/* slot is free iff this is NULL */
+  struct kqueue *kq;		/* if not NULL, the slot of a kqueue */
   endpoint_t req_endpt;
   fd_set readfds, writefds, errorfds;
   fd_set ready_readfds, ready_writefds, ready_errorfds;
@@ -66,6 +73,7 @@ static int is_regular_file(struct filp *f);
 static int is_pipe(struct filp *f);
 static int is_char_device(struct filp *f);
 static int is_sock_device(struct filp *f);
+static int is_kqueue(struct filp *f);
 static void select_lock_filp(struct filp *f, int ops);
 static int select_request_file(struct filp *f, int *ops, int block,
 	struct fproc *rfp);
@@ -74,6 +82,8 @@ static int select_request_char(struct filp *f, int *ops, int block,
 static int select_request_sock(struct filp *f, int *ops, int block,
 	struct fproc *rfp);
 static int select_request_pipe(struct filp *f, int *ops, int block,
+	struct fproc *rfp);
+static int select_request_kqueue(struct filp *f, int *ops, int block,
 	struct fproc *rfp);
 static void select_cancel_all(struct selectentry *e);
 static void select_cancel_filp(struct filp *f);
@@ -88,6 +98,7 @@ static struct fdtype {
 		struct fproc *rfp);
 	int (*type_match)(struct filp *f);
 } fdtypes[] = {
+	{ select_request_kqueue, is_kqueue },	/* before the char devices */
 	{ select_request_char, is_char_device },
 	{ select_request_sock, is_sock_device },
 	{ select_request_file, is_regular_file },
@@ -400,7 +411,20 @@ static int is_char_device(struct filp *f)
  * block its calling thread. The given filp may or may not be locked.
  */
 
-  return (f && f->filp_vno && S_ISCHR(f->filp_vno->v_mode));
+  return (f && f->filp_vno && S_ISCHR(f->filp_vno->v_mode) &&
+	f->filp_kqueue == NULL);
+}
+
+/*===========================================================================*
+ *				is_kqueue				     *
+ *===========================================================================*/
+static int is_kqueue(struct filp *f)
+{
+/* See if this filp is a kqueue. A kqueue has a character special vnode with
+ * no device. This function MUST NOT block its calling thread.
+ */
+
+  return (f && f->filp_kqueue != NULL);
 }
 
 /*===========================================================================*
@@ -624,6 +648,21 @@ static int select_request_pipe(struct filp *f, int *ops, int block,
   if (!*ops && block)
 	f->filp_pipe_select_ops |= orig_ops;
 
+  return(OK);
+}
+
+/*===========================================================================*
+ *				select_request_kqueue			     *
+ *===========================================================================*/
+static int select_request_kqueue(struct filp *f, int *ops, int UNUSED(block),
+	struct fproc *UNUSED(rfp))
+{
+/* A kqueue is readable when it has events. kqueue_ready() tells the
+ * selectors when it gets events. This function MUST NOT block its calling
+ * thread.
+ */
+
+  *ops = kqueue_select(f->filp_kqueue, *ops);
   return(OK);
 }
 
@@ -854,7 +893,7 @@ void select_forget(void)
 
   for (slot = 0; slot < MAXSELECTS; slot++) {
 	se = &selecttab[slot];
-	if (se->requestor == fp)
+	if (se->requestor == fp && se->kq == NULL)
 		break;
   }
 
@@ -912,7 +951,7 @@ void select_unsuspend_by_endpt(endpoint_t proc_e)
   for (s = 0; s < MAXSELECTS; s++) {
 	se = &selecttab[s];
 	if (se->requestor == NULL) continue;
-	if (se->requestor->fp_endpoint == proc_e) {
+	if (se->kq == NULL && se->requestor->fp_endpoint == proc_e) {
 		assert(se->requestor->fp_flags & FP_EXITING);
 		select_cancel_all(se);
 		continue;
@@ -1158,7 +1197,10 @@ static void select_reply2(int is_char, dev_t dev, int status)
 			ops2tab(status, fd, se);
 		} else {
 			f->filp_select_flags &= ~FSF_BLOCKED;
-			se->error = status;
+			if (se->kq == NULL)
+				se->error = status;
+			else
+				ops2tab(SEL_RD | SEL_WR | SEL_ERR, fd, se);
 		}
 		found = TRUE;
 	}
@@ -1299,8 +1341,10 @@ filp_status(struct filp *f, int status)
 	found = FALSE;
 	for (fd = 0; fd < se->nfds; fd++) {
 		if (se->filps[fd] != f) continue;
-		if (status < 0)
+		if (status < 0 && se->kq == NULL)
 			se->error = status;
+		else if (status < 0)	/* the next I/O call gives the error */
+			ops2tab(SEL_RD | SEL_WR | SEL_ERR, fd, se);
 		else
 			ops2tab(status, fd, se);
 		found = TRUE;
@@ -1320,6 +1364,12 @@ restart_proc(struct selectentry *se)
  * pending. This function MUST NOT block its calling thread.
  */
 
+  if (se->kq != NULL) {
+	if (se->nreadyfds > 0)
+		kqueue_ready(se->kq);
+	return;
+  }
+
   if ((se->nreadyfds > 0 || se->error != OK || !se->block) && !is_deferred(se))
 	select_return(se);
 }
@@ -1329,6 +1379,7 @@ restart_proc(struct selectentry *se)
  *===========================================================================*/
 static void wipe_select(struct selectentry *se)
 {
+  se->kq = NULL;
   se->nfds = 0;
   se->nreadyfds = 0;
   se->error = OK;
@@ -1362,6 +1413,201 @@ static void select_lock_filp(struct filp *f, int ops)
   lock_filp(f, locktype);
 }
 
+/*===========================================================================*
+ *				select_kq_open				     *
+ *===========================================================================*/
+int select_kq_open(struct kqueue *kq, struct fproc *rfp)
+{
+/* Get a select slot for kqueue 'kq'. Its file descriptors are those of
+ * 'rfp'. Return the slot, or a negative error code.
+ */
+  struct selectentry *se;
+  int s;
+
+  for (s = 0; s < MAXSELECTS; s++)
+	if (selecttab[s].requestor == NULL)
+		break;
+  if (s >= MAXSELECTS) return(ENOSPC);
+
+  se = &selecttab[s];
+  wipe_select(se);
+  se->requestor = rfp;
+  se->req_endpt = rfp->fp_endpoint;
+  se->kq = kq;
+  se->block = 1;
+  se->starting = FALSE;
+  se->expiry = 0;
+  /* ops2tab() sets a ready bit only if the set has an address. */
+  se->vir_readfds = &se->readfds;
+  se->vir_writefds = &se->writefds;
+  se->vir_errorfds = &se->errorfds;
+  return(s);
+}
+
+/*===========================================================================*
+ *				select_kq_close				     *
+ *===========================================================================*/
+void select_kq_close(int s)
+{
+/* Free the select slot of a kqueue. This function MUST NOT block its calling
+ * thread.
+ */
+  struct selectentry *se = &selecttab[s];
+
+  assert(se->kq != NULL);
+  select_cancel_all(se);
+  se->kq = NULL;
+}
+
+/*===========================================================================*
+ *				select_kq_arm				     *
+ *===========================================================================*/
+int select_kq_arm(int s, int fd, int ops)
+{
+/* Ask the file type of descriptor 'fd' to tell the kqueue when operations
+ * 'ops' are ready. An operation that is ready now gets its ready bit at once.
+ * This function may block its calling thread.
+ */
+  struct selectentry *se = &selecttab[s];
+  struct filp *f;
+  int r, type, wantops;
+
+  if ((f = se->filps[fd]) == NULL) return(EBADF);
+  ops &= tab2ops(fd, se);
+  if (ops == 0) return(OK);
+
+  /* A descriptor that is not open for the operation is ready for it: the
+   * I/O call gives the error at once.
+   */
+  if ((ops & SEL_RD) && !(f->filp_mode & R_BIT)) {
+	ops2tab(SEL_RD, fd, se);
+	ops &= ~SEL_RD;
+  }
+  if ((ops & SEL_WR) && !(f->filp_mode & W_BIT)) {
+	ops2tab(SEL_WR, fd, se);
+	ops &= ~SEL_WR;
+  }
+  if (ops == 0) return(OK);
+
+  type = se->type[fd];
+  wantops = (f->filp_select_ops |= ops);
+  select_lock_filp(f, wantops);
+  r = fdtypes[type].select_request(f, &wantops, TRUE /*block*/, se->requestor);
+  unlock_filp(f);
+  if (r != OK && r != SUSPEND) {
+	ops2tab(SEL_RD | SEL_WR | SEL_ERR, fd, se);
+	return(OK);
+  }
+  if (wantops & ops) ops2tab(wantops, fd, se);
+  return(OK);
+}
+
+/*===========================================================================*
+ *				select_kq_add				     *
+ *===========================================================================*/
+int select_kq_add(int s, int fd, int ops)
+{
+/* Add operations 'ops' of file descriptor 'fd' to the slot of a kqueue, and
+ * arm them. This function may block its calling thread.
+ */
+  struct selectentry *se = &selecttab[s];
+  struct filp *f;
+  int type;
+
+  if (fd < 0 || fd >= OPEN_MAX) return(EBADF);
+
+  if (se->filps[fd] == NULL) {
+	if ((f = get_filp2(se->requestor, fd, VNODE_READ)) == NULL)
+		return(err_code);
+	if (f->filp_kqueue == se->kq) {
+		unlock_filp(f);
+		return(EINVAL);		/* a kqueue cannot watch itself */
+	}
+	for (type = 0; type < SEL_FDS; type++)
+		if (fdtypes[type].type_match(f))
+			break;
+	unlock_filp(f);
+	if (type == SEL_FDS) return(EINVAL);
+
+	se->filps[fd] = f;
+	se->type[fd] = type;
+	f->filp_selectors++;
+	if (fd >= se->nfds) se->nfds = fd + 1;
+  }
+
+  if (ops & SEL_RD) FD_SET(fd, &se->readfds);
+  if (ops & SEL_WR) FD_SET(fd, &se->writefds);
+  if (ops & SEL_ERR) FD_SET(fd, &se->errorfds);
+
+  return select_kq_arm(s, fd, ops);
+}
+
+/*===========================================================================*
+ *				select_kq_clear				     *
+ *===========================================================================*/
+void select_kq_clear(int s, int fd, int ops)
+{
+/* Clear the ready bits 'ops' of descriptor 'fd' in the slot of a kqueue. This
+ * function MUST NOT block its calling thread.
+ */
+  struct selectentry *se = &selecttab[s];
+
+  if ((ops & SEL_RD) && FD_ISSET(fd, &se->ready_readfds)) {
+	FD_CLR(fd, &se->ready_readfds);
+	se->nreadyfds--;
+  }
+  if ((ops & SEL_WR) && FD_ISSET(fd, &se->ready_writefds)) {
+	FD_CLR(fd, &se->ready_writefds);
+	se->nreadyfds--;
+  }
+  if ((ops & SEL_ERR) && FD_ISSET(fd, &se->ready_errorfds)) {
+	FD_CLR(fd, &se->ready_errorfds);
+	se->nreadyfds--;
+  }
+}
+
+/*===========================================================================*
+ *				select_kq_del				     *
+ *===========================================================================*/
+void select_kq_del(int s, int fd, int ops)
+{
+/* Remove operations 'ops' of descriptor 'fd' from the slot of a kqueue. When
+ * no operation stays, release the filp. This function MUST NOT block its
+ * calling thread.
+ */
+  struct selectentry *se = &selecttab[s];
+  struct filp *f;
+
+  if (fd < 0 || fd >= OPEN_MAX || (f = se->filps[fd]) == NULL) return;
+
+  select_kq_clear(s, fd, ops);
+  if (ops & SEL_RD) FD_CLR(fd, &se->readfds);
+  if (ops & SEL_WR) FD_CLR(fd, &se->writefds);
+  if (ops & SEL_ERR) FD_CLR(fd, &se->errorfds);
+
+  if (tab2ops(fd, se) == 0) {
+	se->filps[fd] = NULL;
+	select_cancel_filp(f);
+  }
+}
+
+/*===========================================================================*
+ *				select_kq_ready				     *
+ *===========================================================================*/
+int select_kq_ready(int s, int fd)
+{
+/* Give the ready operations of descriptor 'fd' in the slot of a kqueue. This
+ * function MUST NOT block its calling thread.
+ */
+  struct selectentry *se = &selecttab[s];
+  int ops = 0;
+
+  if (FD_ISSET(fd, &se->ready_readfds)) ops |= SEL_RD;
+  if (FD_ISSET(fd, &se->ready_writefds)) ops |= SEL_WR;
+  if (FD_ISSET(fd, &se->ready_errorfds)) ops |= SEL_ERR;
+  return(ops);
+}
+
 /*
  * Dump the state of the entire select table, for debugging purposes.
  */
@@ -1382,9 +1628,10 @@ select_dump(void)
 			continue;
 
 		printf("select %d: endpt %d nfds %d nreadyfds %d error %d "
-		    "block %d starting %d expiry %u is_deferred %d\n",
+		    "block %d starting %d expiry %u is_deferred %d%s\n",
 		    s, se->req_endpt, se->nfds, se->nreadyfds, se->error,
-		    se->block, se->starting, se->expiry, is_deferred(se));
+		    se->block, se->starting, se->expiry, is_deferred(se),
+		    se->kq != NULL ? " kqueue" : "");
 
 		for (fd = 0; !se->starting && fd < se->nfds; fd++) {
 			/* Save on output: do not print NULL filps at all. */

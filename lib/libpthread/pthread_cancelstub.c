@@ -85,11 +85,6 @@ __RCSID("$NetBSD: pthread_cancelstub.c,v 1.38 2013/03/21 16:49:12 christos Exp $
 
 int	pthread__cancel_stub_binder;
 
-/*
- * On MINIX, the functions in "#ifndef __minix" blocks are not available in
- * libc, so they are not cancellation points.
- */
-
 int	_sys_accept(int, struct sockaddr *, socklen_t *);
 int	_sys___aio_suspend50(const struct aiocb * const [], int,
 	    const struct timespec *);
@@ -169,7 +164,6 @@ __aio_suspend50(const struct aiocb * const list[], int nent,
 	return retval;
 }
 
-#ifndef __minix
 int
 __kevent50(int fd, const struct kevent *ev, size_t nev, struct kevent *rev,
     size_t nrev, const struct timespec *ts)
@@ -184,7 +178,6 @@ __kevent50(int fd, const struct kevent *ev, size_t nev, struct kevent *rev,
 
 	return retval;
 }
-#endif /* !__minix */
 
 int
 close(int d)

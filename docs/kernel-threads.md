@@ -198,11 +198,8 @@ thread gets the priority and the quantum of the leader.
   another call, PM does the steps of a caught signal, but sends no signal:
   it stops the thread, VFS and the process event subscribers end the call,
   and PM resumes the thread. Then libpthread sees the cancellation.
-* These parts are not available on MINIX:
-  * `_lwp_suspend`, `_lwp_continue` and the CPU affinity calls, which return
-    `ENOTSUP`;
-  * the cancellation points that MINIX libc does not have: `aio_suspend`
-    and `kevent`.
+* `_lwp_suspend`, `_lwp_continue` and the CPU affinity calls are not
+  available on MINIX: they return `ENOTSUP`.
 * `libmthread` stays for the system services that use it.
 
 ## SMP

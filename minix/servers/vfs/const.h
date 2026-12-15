@@ -3,6 +3,8 @@
 
 /* Tables sizes */
 #define NR_FILPS        1024	/* # slots in filp table */
+#define NR_KQUEUES	64	/* # kqueues */
+#define NR_KNOTES	1024	/* # events in all kqueues */
 #define NR_LOCKS           8	/* # slots in the file locking table */
 #define NR_MNTS           16 	/* # slots in mount table */
 #define NR_VNODES       1024	/* # slots in vnode table */
@@ -23,6 +25,7 @@
 #define FP_BLOCKED_ON_SELECT	4 /* susp'd on select */
 #define FP_BLOCKED_ON_CDEV	5 /* blocked on character device I/O */
 #define FP_BLOCKED_ON_SDEV	6 /* blocked on socket I/O */
+#define FP_BLOCKED_ON_KEVENT	7 /* susp'd on kevent */
 
 /* test if the process is blocked on something */
 #define fp_is_blocked(fp)	((fp)->fp_blocked_on != FP_BLOCKED_ON_NONE)

@@ -495,6 +495,7 @@ static int sef_cb_init_fresh(int UNUSED(type), sef_init_info_t *info)
   init_vnodes();		/* init vnodes */
   init_vmnts();			/* init vmnt structures */
   init_select();		/* init select() structures */
+  init_kqueue();		/* init kqueue() structures */
   init_filps();			/* Init filp structures */
 
   /* Mount PFS and initial file system root. */
@@ -967,7 +968,8 @@ static void service_pm(void)
 static int
 unblock(struct fproc *rfp)
 {
-/* Unblock a process that was previously blocked on a pipe or a lock.  This is
+/* Unblock a process that was previously blocked on a pipe, a lock or a
+ * kevent.  This is
  * done by reconstructing the original request and continuing/repeating it.
  * This function returns TRUE when it has restored a request for execution, and
  * FALSE if the caller should continue looking for work to do.
@@ -996,6 +998,16 @@ unblock(struct fproc *rfp)
 	m_in.m_lc_vfs_fcntl.cmd = rfp->fp_flock.cmd;
 	m_in.m_lc_vfs_fcntl.arg_ptr = rfp->fp_flock.arg;
 	break;
+  case FP_BLOCKED_ON_KEVENT:
+	/* The changes are done; do_kevent() takes the time-out from
+	 * fp_kevent.
+	 */
+	m_in.m_type = VFS_KEVENT;
+	m_in.m_lc_vfs_kevent.fd = rfp->fp_kevent.fd;
+	m_in.m_lc_vfs_kevent.eventlist = rfp->fp_kevent.eventlist;
+	m_in.m_lc_vfs_kevent.nevents = rfp->fp_kevent.nevents;
+	rfp->fp_flags |= FP_KEVENT_RESUME;
+	break;
   default:
 	panic("unblocking call blocked on %d ??", blocked_on);
   }
@@ -1013,7 +1025,9 @@ unblock(struct fproc *rfp)
 	return(FALSE);	/* Retrieve more work */
   }
 
-  /* A lock request. Repeat the original request as though it just came in. */
+  /* A lock or kevent request. Repeat the original request as though it just
+   * came in.
+   */
   fp = rfp;
   return(TRUE);	/* We've unblocked a process */
 }

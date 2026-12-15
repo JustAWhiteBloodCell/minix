@@ -705,6 +705,9 @@ close_fd(struct fproc * rfp, int fd_nr, int may_suspend)
    */
   rfp->fp_fdt->fd_filp[fd_nr] = NULL;
 
+  /* The events of the descriptor in the kqueues of the table go. */
+  kqueue_fd_close(rfp->fp_fdt, fd_nr);
+
   r = close_filp(rfilp, may_suspend);
 
   FD_CLR(fd_nr, &rfp->fp_fdt->fd_cloexec_set);

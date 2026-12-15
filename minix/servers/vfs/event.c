@@ -1,0 +1,772 @@
+/* kqueue(2) and kevent(2).
+ *
+ * The entry points into this file are
+ *   do_kqueue:		perform the KQUEUE system call
+ *   do_kevent:		perform the KEVENT system call
+ *   kqueue_ready:	a kqueue has events: wake the callers that wait
+ *   kqueue_select:	give the ready operations of a kqueue for select(2)
+ *   kqueue_close:	the last close of a kqueue
+ *   kqueue_fd_close:	a file descriptor closes: remove its events
+ *   kevent_unpause:	a signal interrupts a kevent call
+ *
+ * A kqueue belongs to the file descriptor table that made it: the events
+ * use the file descriptors of that table. fork(2) does not copy a kqueue to
+ * the child. A kqueue is a filp with a character special vnode of PFS that
+ * has no device; 'filp_kqueue' tells that the filp is a kqueue.
+ *
+ * Each kqueue has a slot in the select table of select.c. EVFILT_READ and
+ * EVFILT_WRITE use the slot: the select code tells the kqueue when a file
+ * descriptor becomes ready, from the replies of the drivers and from the
+ * pipe code. The next kevent call arms a reported descriptor again, so the
+ * events are level-triggered. Until that call, select(2) on the kqueue does
+ * not see the reported descriptors.
+ *
+ * A kevent call that must wait suspends with FP_BLOCKED_ON_KEVENT. When the
+ * kqueue gets an event, or the time-out comes, VFS revives the caller, and
+ * the call runs again without the changes (FP_KEVENT_RESUME).
+ */
+
+#include "fs.h"
+#include <sys/event.h>
+#include <sys/queue.h>
+#include <sys/select.h>
+#include <sys/stat.h>
+#include <minix/callnr.h>
+#include <minix/u64.h>
+#include <string.h>
+#include <assert.h>
+
+#include "file.h"
+#include "vnode.h"
+
+struct knote {
+  int kn_in_use;
+  struct kqueue *kn_kq;
+  uintptr_t kn_ident;
+  uint32_t kn_filter;
+  uint32_t kn_flags;		/* EV_ONESHOT, EV_CLEAR */
+  uint32_t kn_sfflags;		/* filter flags of the caller */
+  int64_t kn_sdata;		/* filter data of the caller */
+  intptr_t kn_udata;
+  int kn_disabled;		/* EV_DISABLE */
+  int kn_rearm;			/* arm the descriptor after the report */
+  int64_t kn_hits;		/* EVFILT_TIMER: expirations not reported */
+  minix_timer_t kn_timer;	/* EVFILT_TIMER */
+  LIST_ENTRY(knote) kn_next;
+};
+
+struct kqueue {
+  int kq_in_use;
+  int kq_slot;			/* slot in the select table */
+  struct filp *kq_filp;
+  struct fdtable *kq_fdt;	/* the descriptors of the events */
+  LIST_HEAD(, knote) kq_knotes;
+};
+
+static struct kqueue kqueues[NR_KQUEUES];
+static struct knote knotes[NR_KNOTES];
+static minix_timer_t wait_timers[NR_PROCS];	/* kevent time-outs */
+
+static int knote_ops(const struct knote *kn);
+static void knote_drop(struct knote *kn);
+static void knote_timer(int index);
+static void kevent_timeout(int slot);
+
+/*===========================================================================*
+ *				init_kqueue				     *
+ *===========================================================================*/
+void init_kqueue(void)
+{
+  int i;
+
+  for (i = 0; i < NR_KNOTES; i++)
+	init_timer(&knotes[i].kn_timer);
+  for (i = 0; i < NR_PROCS; i++)
+	init_timer(&wait_timers[i]);
+}
+
+/*===========================================================================*
+ *				ms_to_ticks				     *
+ *===========================================================================*/
+static clock_t ms_to_ticks(int64_t ms)
+{
+/* Round up: a timer must not expire early. */
+  int64_t ticks;
+
+  ticks = (ms * system_hz + 999) / 1000;
+  if (ticks < 1) ticks = 1;
+  if (ticks > TMRDIFF_MAX) ticks = TMRDIFF_MAX;
+  return (clock_t) ticks;
+}
+
+/*===========================================================================*
+ *				do_kqueue				     *
+ *===========================================================================*/
+int do_kqueue(void)
+{
+/* Perform the kqueue1(flags) system call: make a kqueue and give its file
+ * descriptor.
+ */
+  struct kqueue *kq;
+  struct vmnt *vmp;
+  struct vnode *vp;
+  struct filp *filp;
+  struct node_details res;
+  int r, fd, slot, flags;
+
+  flags = job_m_in.m_lc_vfs_kqueue.flags;
+  if (flags & ~(O_CLOEXEC | O_NONBLOCK | O_NOSIGPIPE))
+	return(EINVAL);
+
+  for (kq = &kqueues[0]; kq < &kqueues[NR_KQUEUES]; kq++)
+	if (!kq->kq_in_use)
+		break;
+  if (kq >= &kqueues[NR_KQUEUES])
+	return(ENFILE);
+
+  /* Make a PFS node for the kqueue, as make_sock_fd() does for a socket. */
+  if ((vmp = find_vmnt(PFS_PROC_NR)) == NULL)
+	panic("PFS gone");
+  if ((r = lock_vmnt(vmp, VMNT_READ)) != OK)
+	return(r);
+
+  if ((vp = get_free_vnode()) == NULL) {
+	unlock_vmnt(vmp);
+	return(err_code);
+  }
+  lock_vnode(vp, VNODE_OPCL);
+
+  if ((r = get_fd(fp, 0, R_BIT | W_BIT, &fd, &filp)) != OK) {
+	unlock_vnode(vp);
+	unlock_vmnt(vmp);
+	return(r);
+  }
+
+  if ((slot = select_kq_open(kq, fp)) < 0) {
+	unlock_filp(filp);
+	unlock_vnode(vp);
+	unlock_vmnt(vmp);
+	return(slot);
+  }
+
+  if ((r = req_newnode(PFS_PROC_NR, fp->fp_effuid, fp->fp_effgid,
+      S_IFCHR | S_IRUSR | S_IWUSR, NO_DEV, &res)) != OK) {
+	select_kq_close(slot);
+	unlock_filp(filp);
+	unlock_vnode(vp);
+	unlock_vmnt(vmp);
+	return(r);
+  }
+
+  vp->v_fs_e = res.fs_e;
+  vp->v_inode_nr = res.inode_nr;
+  vp->v_mode = res.fmode;
+  vp->v_sdev = NO_DEV;
+  vp->v_fs_count = 1;
+  vp->v_ref_count = 1;
+  vp->v_vmnt = NULL;
+  vp->v_dev = NO_DEV;
+  vp->v_size = 0;
+
+  memset(kq, 0, sizeof(*kq));
+  kq->kq_in_use = TRUE;
+  kq->kq_slot = slot;
+  kq->kq_filp = filp;
+  kq->kq_fdt = fp->fp_fdt;
+  LIST_INIT(&kq->kq_knotes);
+
+  filp->filp_vno = vp;
+  filp->filp_flags = O_RDWR | flags;
+  filp->filp_count = 1;
+  filp->filp_kqueue = kq;
+
+  fp->fp_fdt->fd_filp[fd] = filp;
+  if (flags & O_CLOEXEC)
+	FD_SET(fd, &fp->fp_fdt->fd_cloexec_set);
+
+  unlock_filp(filp);	/* this also unlocks the vnode */
+  unlock_vmnt(vmp);
+
+  return(fd);
+}
+
+/*===========================================================================*
+ *				kqueue_close				     *
+ *===========================================================================*/
+void kqueue_close(struct filp *f)
+{
+/* The last file descriptor of kqueue 'f' closes. Remove its events, and let
+ * the callers that wait in it continue: their call gives EBADF. This
+ * function MUST NOT block its calling thread.
+ */
+  struct kqueue *kq = f->filp_kqueue;
+  struct knote *kn;
+
+  assert(kq != NULL && kq->kq_in_use);
+
+  kqueue_ready(kq);	/* before the filp goes */
+
+  while ((kn = LIST_FIRST(&kq->kq_knotes)) != NULL)
+	knote_drop(kn);
+  select_kq_close(kq->kq_slot);
+  kq->kq_in_use = FALSE;
+  f->filp_kqueue = NULL;
+}
+
+/*===========================================================================*
+ *				kqueue_fd_close				     *
+ *===========================================================================*/
+void kqueue_fd_close(struct fdtable *fdt, int fd)
+{
+/* File descriptor 'fd' of table 'fdt' closes: remove its events from the
+ * kqueues of the table. This function MUST NOT block its calling thread.
+ */
+  struct kqueue *kq;
+  struct knote *kn, *next;
+
+  for (kq = &kqueues[0]; kq < &kqueues[NR_KQUEUES]; kq++) {
+	if (!kq->kq_in_use || kq->kq_fdt != fdt) continue;
+	for (kn = LIST_FIRST(&kq->kq_knotes); kn != NULL; kn = next) {
+		next = LIST_NEXT(kn, kn_next);
+		if (knote_ops(kn) != 0 && kn->kn_ident == (uintptr_t) fd)
+			knote_drop(kn);
+	}
+  }
+}
+
+/*===========================================================================*
+ *				knote_ops				     *
+ *===========================================================================*/
+static int knote_ops(const struct knote *kn)
+{
+/* Give the select operation of an event on a file descriptor, or 0. */
+
+  switch (kn->kn_filter) {
+  case EVFILT_READ:	return(SEL_RD);
+  case EVFILT_WRITE:	return(SEL_WR);
+  default:		return(0);
+  }
+}
+
+/*===========================================================================*
+ *				knote_find				     *
+ *===========================================================================*/
+static struct knote *knote_find(struct kqueue *kq, uintptr_t ident,
+	uint32_t filter)
+{
+  struct knote *kn;
+
+  LIST_FOREACH(kn, &kq->kq_knotes, kn_next)
+	if (kn->kn_ident == ident && kn->kn_filter == filter)
+		return(kn);
+  return(NULL);
+}
+
+/*===========================================================================*
+ *				knote_drop				     *
+ *===========================================================================*/
+static void knote_drop(struct knote *kn)
+{
+/* Remove an event. This function MUST NOT block its calling thread. */
+  int ops;
+
+  if ((ops = knote_ops(kn)) != 0)
+	select_kq_del(kn->kn_kq->kq_slot, (int) kn->kn_ident, ops);
+  if (kn->kn_filter == EVFILT_TIMER)
+	cancel_timer(&kn->kn_timer);
+  LIST_REMOVE(kn, kn_next);
+  kn->kn_in_use = FALSE;
+}
+
+/*===========================================================================*
+ *				knote_timer				     *
+ *===========================================================================*/
+static void knote_timer(int index)
+{
+/* An EVFILT_TIMER timer expires. This function MUST NOT block its calling
+ * thread.
+ */
+  struct knote *kn;
+
+  if (index < 0 || index >= NR_KNOTES) return;
+  kn = &knotes[index];
+  if (!kn->kn_in_use || kn->kn_filter != EVFILT_TIMER) return;
+
+  kn->kn_hits++;
+  if (!(kn->kn_flags & EV_ONESHOT))
+	set_timer(&kn->kn_timer, ms_to_ticks(kn->kn_sdata), knote_timer,
+	    index);
+  if (!kn->kn_disabled)
+	kqueue_ready(kn->kn_kq);
+}
+
+/*===========================================================================*
+ *				knote_ready				     *
+ *===========================================================================*/
+static int knote_ready(struct knote *kn)
+{
+/* Check if an event has something to report. This function MUST NOT block
+ * its calling thread.
+ */
+  int ops;
+
+  if (kn->kn_disabled) return(FALSE);
+
+  if ((ops = knote_ops(kn)) != 0)
+	return((select_kq_ready(kn->kn_kq->kq_slot, (int) kn->kn_ident) &
+	    (ops | SEL_ERR)) != 0);
+
+  return(kn->kn_hits > 0);
+}
+
+/*===========================================================================*
+ *				kqueue_select				     *
+ *===========================================================================*/
+int kqueue_select(struct kqueue *kq, int ops)
+{
+/* Give the operations of 'ops' that are ready on kqueue 'kq': it is
+ * readable when it has an event to report. This function MUST NOT block its
+ * calling thread.
+ */
+  struct knote *kn;
+
+  if (!(ops & SEL_RD)) return(0);
+
+  LIST_FOREACH(kn, &kq->kq_knotes, kn_next)
+	if (knote_ready(kn))
+		return(SEL_RD);
+  return(0);
+}
+
+/*===========================================================================*
+ *				kqueue_ready				     *
+ *===========================================================================*/
+void kqueue_ready(struct kqueue *kq)
+{
+/* Kqueue 'kq' can have an event: let the kevent calls that wait in it run
+ * again, and tell select(2) callers. This function MUST NOT block its
+ * calling thread.
+ */
+  struct fproc *rfp;
+  struct filp *f;
+
+  for (rfp = &fproc[0]; rfp < &fproc[NR_PROCS]; rfp++) {
+	if (rfp->fp_pid == PID_FREE ||
+	    rfp->fp_blocked_on != FP_BLOCKED_ON_KEVENT ||
+	    (rfp->fp_flags & FP_REVIVED))
+		continue;
+	f = rfp->fp_fdt->fd_filp[rfp->fp_kevent.fd];
+	if (f != NULL && f->filp_kqueue == kq)
+		revive(rfp->fp_endpoint, 0);
+  }
+
+  select_callback(kq->kq_filp, SEL_RD);
+}
+
+/*===========================================================================*
+ *				kqueue_get				     *
+ *===========================================================================*/
+static struct kqueue *kqueue_get(int fd)
+{
+/* Give the kqueue of file descriptor 'fd' of the caller, or NULL with
+ * 'err_code' set.
+ */
+  struct filp *f;
+  struct kqueue *kq;
+
+  if ((f = get_filp(fd, VNODE_READ)) == NULL)
+	return(NULL);
+  kq = f->filp_kqueue;
+  unlock_filp(f);
+
+  /* A kqueue that came from another process through SCM_RIGHTS does not
+   * have the file descriptors of the caller.
+   */
+  if (kq == NULL || kq->kq_fdt != fp->fp_fdt) {
+	err_code = EBADF;
+	return(NULL);
+  }
+  return(kq);
+}
+
+/*===========================================================================*
+ *				knote_attach				     *
+ *===========================================================================*/
+static int knote_attach(struct kqueue *kq, const struct kevent *kev)
+{
+/* Make the event of 'kev'. */
+  struct knote *kn;
+  int r, ops;
+
+  switch (kev->filter) {
+  case EVFILT_READ:
+  case EVFILT_WRITE:
+	break;
+  case EVFILT_TIMER:
+	if (kev->data <= 0) return(EINVAL);
+	break;
+  default:
+	return(EINVAL);
+  }
+
+  for (kn = &knotes[0]; kn < &knotes[NR_KNOTES]; kn++)
+	if (!kn->kn_in_use)
+		break;
+  if (kn >= &knotes[NR_KNOTES])
+	return(ENOMEM);
+
+  kn->kn_in_use = TRUE;
+  kn->kn_kq = kq;
+  kn->kn_ident = kev->ident;
+  kn->kn_filter = kev->filter;
+  kn->kn_flags = kev->flags & (EV_ONESHOT | EV_CLEAR);
+  kn->kn_sfflags = kev->fflags;
+  kn->kn_sdata = kev->data;
+  kn->kn_udata = kev->udata;
+  kn->kn_disabled = !!(kev->flags & EV_DISABLE);
+  kn->kn_rearm = FALSE;
+  kn->kn_hits = 0;
+  LIST_INSERT_HEAD(&kq->kq_knotes, kn, kn_next);
+
+  if ((ops = knote_ops(kn)) != 0) {
+	if (kev->ident > INT_MAX) {
+		knote_drop(kn);
+		return(EBADF);
+	}
+	/* select_kq_add() can block: 'kn' is in the list already, so that
+	 * a reply of a driver finds it.
+	 */
+	if ((r = select_kq_add(kq->kq_slot, (int) kev->ident, ops)) != OK) {
+		LIST_REMOVE(kn, kn_next);
+		kn->kn_in_use = FALSE;
+		return(r);
+	}
+  } else if (kn->kn_filter == EVFILT_TIMER) {
+	set_timer(&kn->kn_timer, ms_to_ticks(kn->kn_sdata), knote_timer,
+	    (int) (kn - knotes));
+  }
+
+  return(OK);
+}
+
+/*===========================================================================*
+ *				kevent_change				     *
+ *===========================================================================*/
+static int kevent_change(struct kqueue *kq, const struct kevent *kev)
+{
+/* Apply one change of the change list. */
+  struct knote *kn;
+  int ops;
+
+  if (kev->filter >= EVFILT_SYSCOUNT) return(EINVAL);
+
+  /* An event on a file descriptor needs an open descriptor. */
+  if ((kev->filter == EVFILT_READ || kev->filter == EVFILT_WRITE) &&
+      (kev->ident >= OPEN_MAX || kq->kq_fdt->fd_filp[kev->ident] == NULL))
+	return(EBADF);
+
+  kn = knote_find(kq, kev->ident, kev->filter);
+
+  if (kev->flags & EV_ADD) {
+	if (kn == NULL)
+		return(knote_attach(kq, kev));
+
+	/* Change the event. */
+	kn->kn_flags = kev->flags & (EV_ONESHOT | EV_CLEAR);
+	kn->kn_sfflags = kev->fflags;
+	kn->kn_udata = kev->udata;
+	if (kn->kn_filter == EVFILT_TIMER && kev->data > 0 &&
+	    kev->data != kn->kn_sdata) {
+		kn->kn_sdata = kev->data;
+		set_timer(&kn->kn_timer, ms_to_ticks(kn->kn_sdata),
+		    knote_timer, (int) (kn - knotes));
+	}
+	if (!(kev->flags & EV_DISABLE))
+		kn->kn_disabled = FALSE;
+  } else if (kn == NULL) {
+	return(ENOENT);
+  }
+
+  if (kev->flags & EV_DELETE) {
+	knote_drop(kn);
+	return(OK);
+  }
+  if (kev->flags & EV_DISABLE)
+	kn->kn_disabled = TRUE;
+  if ((kev->flags & EV_ENABLE) && kn->kn_disabled) {
+	kn->kn_disabled = FALSE;
+	if ((ops = knote_ops(kn)) != 0)
+		return(select_kq_arm(kq->kq_slot, (int) kn->kn_ident, ops));
+  }
+  return(OK);
+}
+
+/*===========================================================================*
+ *				knote_report				     *
+ *===========================================================================*/
+static int knote_report(struct knote *kn, struct kevent *kev)
+{
+/* If event 'kn' has something to report, fill in 'kev', reset the state of
+ * the event, and return TRUE. This function MUST NOT block its calling
+ * thread.
+ */
+  struct filp *f;
+  struct vnode *vp;
+  int ops, ready;
+
+  if (!knote_ready(kn)) return(FALSE);
+
+  memset(kev, 0, sizeof(*kev));
+  kev->ident = kn->kn_ident;
+  kev->filter = kn->kn_filter;
+  kev->flags = kn->kn_flags | EV_ADD;
+  kev->udata = kn->kn_udata;
+
+  if ((ops = knote_ops(kn)) != 0) {
+	ready = select_kq_ready(kn->kn_kq->kq_slot, (int) kn->kn_ident);
+	select_kq_clear(kn->kn_kq->kq_slot, (int) kn->kn_ident,
+	    ops | SEL_ERR);
+	kn->kn_rearm = TRUE;
+
+	f = kn->kn_kq->kq_fdt->fd_filp[kn->kn_ident];
+	vp = (f != NULL) ? f->filp_vno : NULL;
+	if (vp == NULL || f->filp_mode == FILP_CLOSED) {
+		kev->flags |= EV_EOF;
+	} else if (S_ISREG(vp->v_mode)) {
+		/* Bytes after the file position. */
+		if (ops == SEL_RD && vp->v_size > f->filp_pos)
+			kev->data = vp->v_size - f->filp_pos;
+	} else if (S_ISFIFO(vp->v_mode)) {
+		if (ops == SEL_RD) {
+			kev->data = vp->v_size;
+			if (find_filp(vp, W_BIT) == NULL)
+				kev->flags |= EV_EOF;
+		} else {
+			kev->data = PIPE_BUF - vp->v_size;
+			if (find_filp(vp, R_BIT) == NULL)
+				kev->flags |= EV_EOF;
+		}
+	} else {
+		/* The drivers do not give a count. */
+		kev->data = 1;
+	}
+	if (ready & SEL_ERR)
+		kev->flags |= EV_EOF;
+  } else {
+	kev->data = kn->kn_hits;
+	kn->kn_hits = 0;
+  }
+
+  return(TRUE);
+}
+
+/*===========================================================================*
+ *				kevent_rearm				     *
+ *===========================================================================*/
+static void kevent_rearm(struct kqueue *kq)
+{
+/* Ask the file types again which descriptors are ready. A ready bit can be
+ * old: the program can read the data after the select code set the bit.
+ * This applies to the descriptors that kevent reported, and to all pipes
+ * and files, because their check does not wait for a driver. A driver or
+ * socket answers later; its answer wakes the callers that wait. This
+ * function may block its calling thread.
+ */
+  struct knote *kn;
+  struct filp *f;
+  int ops;
+
+  LIST_FOREACH(kn, &kq->kq_knotes, kn_next) {
+	if (kn->kn_disabled || knote_ops(kn) == 0) continue;
+	f = kq->kq_fdt->fd_filp[kn->kn_ident];
+	if (f != NULL && f->filp_vno != NULL &&
+	    (S_ISFIFO(f->filp_vno->v_mode) || S_ISREG(f->filp_vno->v_mode)))
+		kn->kn_rearm = TRUE;
+  }
+
+  /* select_kq_arm() can block, and the list can change in that time: take
+   * the events one at a time from the start of the list.
+   */
+  for (;;) {
+	LIST_FOREACH(kn, &kq->kq_knotes, kn_next)
+		if (kn->kn_rearm)
+			break;
+	if (kn == NULL)
+		break;
+	kn->kn_rearm = FALSE;
+	ops = knote_ops(kn);
+	select_kq_clear(kq->kq_slot, (int) kn->kn_ident, ops | SEL_ERR);
+	(void) select_kq_arm(kq->kq_slot, (int) kn->kn_ident, ops);
+  }
+}
+
+/*===========================================================================*
+ *				kevent_collect				     *
+ *===========================================================================*/
+static int kevent_collect(struct kqueue *kq, vir_bytes eventlist,
+	size_t nevents)
+{
+/* Copy up to 'nevents' events of 'kq' to the caller. Return the count, or
+ * an error.
+ */
+  struct knote *kn, *next;
+  struct kevent kev;
+  size_t n;
+  int r;
+
+  kevent_rearm(kq);
+
+  n = 0;
+  for (kn = LIST_FIRST(&kq->kq_knotes); kn != NULL && n < nevents;
+      kn = next) {
+	next = LIST_NEXT(kn, kn_next);
+	if (!knote_report(kn, &kev))
+		continue;
+	r = sys_datacopy_wrapper(SELF, (vir_bytes) &kev, who_e,
+	    eventlist + n * sizeof(kev), sizeof(kev));
+	if (r != OK)
+		return(r);
+	n++;
+	if (kn->kn_flags & EV_ONESHOT)
+		knote_drop(kn);
+  }
+
+  return((int) n);
+}
+
+/*===========================================================================*
+ *				kevent_timeout				     *
+ *===========================================================================*/
+static void kevent_timeout(int slot)
+{
+/* The time-out of a kevent call comes. This function MUST NOT block its
+ * calling thread.
+ */
+  struct fproc *rfp;
+
+  if (slot < 0 || slot >= NR_PROCS) return;
+  rfp = &fproc[slot];
+  if (rfp->fp_pid != PID_FREE && rfp->fp_blocked_on == FP_BLOCKED_ON_KEVENT)
+	revive(rfp->fp_endpoint, 0);
+}
+
+/*===========================================================================*
+ *				kevent_unpause				     *
+ *===========================================================================*/
+void kevent_unpause(void)
+{
+/* A signal interrupts the kevent call of the current process. */
+
+  cancel_timer(&wait_timers[fp - fproc]);
+}
+
+/*===========================================================================*
+ *				do_kevent				     *
+ *===========================================================================*/
+int do_kevent(void)
+{
+/* Perform the kevent(kq, changelist, nchanges, eventlist, nevents, timeout)
+ * system call.
+ */
+  struct kqueue *kq;
+  struct kevent kev;
+  struct timespec ts;
+  vir_bytes changelist, eventlist, timeout;
+  size_t i, nchanges, nevents, nout;
+  clock_t now, deadline, ticks;
+  int r, fd, slot, has_deadline, poll;
+
+  fd = job_m_in.m_lc_vfs_kevent.fd;
+  changelist = job_m_in.m_lc_vfs_kevent.changelist;
+  nchanges = job_m_in.m_lc_vfs_kevent.nchanges;
+  eventlist = job_m_in.m_lc_vfs_kevent.eventlist;
+  nevents = job_m_in.m_lc_vfs_kevent.nevents;
+  timeout = job_m_in.m_lc_vfs_kevent.timeout;
+  slot = (int) (fp - fproc);
+  now = getticks();
+  has_deadline = FALSE;
+  deadline = 0;
+  poll = FALSE;
+
+  if (fp->fp_flags & FP_KEVENT_RESUME) {
+	/* The call runs again after a wake-up: the changes are done. */
+	fp->fp_flags &= ~FP_KEVENT_RESUME;
+	cancel_timer(&wait_timers[slot]);
+	has_deadline = fp->fp_kevent.has_deadline;
+	deadline = fp->fp_kevent.deadline;
+	nchanges = 0;
+	timeout = 0;
+  }
+
+  if ((kq = kqueue_get(fd)) == NULL)
+	return(err_code);
+
+  if (timeout != 0) {
+	if ((r = sys_datacopy_wrapper(who_e, timeout, SELF, (vir_bytes) &ts,
+	    sizeof(ts))) != OK)
+		return(r);
+	if (ts.tv_sec < 0 || ts.tv_nsec < 0 || ts.tv_nsec >= 1000000000L)
+		return(EINVAL);
+	if (ts.tv_sec == 0 && ts.tv_nsec == 0)
+		poll = TRUE;
+	else {
+		/* Round up: the call must not return before the time-out. */
+		if (ts.tv_sec >= (TMRDIFF_MAX - 1) / system_hz)
+			ticks = TMRDIFF_MAX;
+		else
+			ticks = ts.tv_sec * system_hz +
+			    ((uint64_t) ts.tv_nsec * system_hz + 999999999) /
+			    1000000000;
+		has_deadline = TRUE;
+		deadline = now + ticks;
+	}
+  }
+
+  /* Apply the changes. An error goes to the event list as an EV_ERROR
+   * event if the list has space; else the call fails.
+   */
+  nout = 0;
+  for (i = 0; i < nchanges; i++) {
+	if ((r = sys_datacopy_wrapper(who_e, changelist + i * sizeof(kev),
+	    SELF, (vir_bytes) &kev, sizeof(kev))) != OK)
+		return(r);
+	if ((r = kevent_change(kq, &kev)) == OK)
+		continue;
+	if (nout >= nevents)
+		return(r);
+	kev.flags = EV_ERROR;
+	kev.data = -r;		/* the error codes of VFS are negative */
+	if ((r = sys_datacopy_wrapper(SELF, (vir_bytes) &kev, who_e,
+	    eventlist + nout * sizeof(kev), sizeof(kev))) != OK)
+		return(r);
+	nout++;
+  }
+
+  /* The changes can block. A kqueue that closed in that time is gone. */
+  if ((kq = kqueue_get(fd)) == NULL)
+	return(err_code);
+
+  if (nout < nevents) {
+	if ((r = kevent_collect(kq, eventlist + nout * sizeof(kev),
+	    nevents - nout)) < 0)
+		return(r);
+	nout += r;
+  }
+
+  if (nout > 0 || nevents == 0 || poll)
+	return((int) nout);
+  if (has_deadline && (int) (deadline - getticks()) <= 0)
+	return(0);
+
+  /* Wait. kqueue_ready() or the time-out revives the caller. */
+  fp->fp_kevent.fd = fd;
+  fp->fp_kevent.eventlist = eventlist;
+  fp->fp_kevent.nevents = nevents;
+  fp->fp_kevent.has_deadline = has_deadline;
+  fp->fp_kevent.deadline = deadline;
+  if (has_deadline)
+	set_timer(&wait_timers[slot], deadline - getticks(), kevent_timeout,
+	    slot);
+  suspend(FP_BLOCKED_ON_KEVENT);
+  return(SUSPEND);
+}

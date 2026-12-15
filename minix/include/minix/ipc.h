@@ -920,6 +920,25 @@ _ASSERT_MSG_SIZE(mess_lc_vfs_select);
 #define VFS_SELECT_SIGCOUNT	0x1
 
 typedef struct {
+	int flags;		/* O_CLOEXEC, O_NONBLOCK, O_NOSIGPIPE */
+
+	uint8_t padding[52];
+} mess_lc_vfs_kqueue;
+_ASSERT_MSG_SIZE(mess_lc_vfs_kqueue);
+
+typedef struct {
+	int fd;
+	vir_bytes changelist;	/* const struct kevent * */
+	size_t nchanges;
+	vir_bytes eventlist;	/* struct kevent * */
+	size_t nevents;
+	vir_bytes timeout;	/* const struct timespec *, or 0 */
+
+	uint8_t padding[32];
+} mess_lc_vfs_kevent;
+_ASSERT_MSG_SIZE(mess_lc_vfs_kevent);
+
+typedef struct {
 	int fd;
 	vir_bytes buf;		/* void * */
 	size_t len;
@@ -2621,6 +2640,8 @@ typedef struct noxfer_message {
 		mess_lc_vfs_readlink	m_lc_vfs_readlink;
 		mess_lc_vfs_readwrite	m_lc_vfs_readwrite;
 		mess_lc_vfs_select	m_lc_vfs_select;
+		mess_lc_vfs_kevent	m_lc_vfs_kevent;
+		mess_lc_vfs_kqueue	m_lc_vfs_kqueue;
 		mess_lc_vfs_sendrecv	m_lc_vfs_sendrecv;
 		mess_lc_vfs_shutdown	m_lc_vfs_shutdown;
 		mess_lc_vfs_sockaddr	m_lc_vfs_sockaddr;
