@@ -919,6 +919,15 @@ _ASSERT_MSG_SIZE(mess_lc_vfs_select);
  */
 #define VFS_SELECT_SIGCOUNT	0x1
 
+/* VFS_PM_KQSIGNALS: the signals that the kqueues of process 'endpt' watch. */
+typedef struct {
+	endpoint_t endpt;
+	sigset_t set;
+
+	uint8_t padding[36];
+} mess_vfs_pm_kqsig;
+_ASSERT_MSG_SIZE(mess_vfs_pm_kqsig);
+
 typedef struct {
 	int flags;		/* O_CLOEXEC, O_NONBLOCK, O_NOSIGPIPE */
 
@@ -2642,6 +2651,7 @@ typedef struct noxfer_message {
 		mess_lc_vfs_select	m_lc_vfs_select;
 		mess_lc_vfs_kevent	m_lc_vfs_kevent;
 		mess_lc_vfs_kqueue	m_lc_vfs_kqueue;
+		mess_vfs_pm_kqsig	m_vfs_pm_kqsig;
 		mess_lc_vfs_sendrecv	m_lc_vfs_sendrecv;
 		mess_lc_vfs_shutdown	m_lc_vfs_shutdown;
 		mess_lc_vfs_sockaddr	m_lc_vfs_sockaddr;

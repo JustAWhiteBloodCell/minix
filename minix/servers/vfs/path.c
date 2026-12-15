@@ -890,6 +890,7 @@ int do_socketpath(void)
 		r = req_mknod(dirp->v_fs_e, dirp->v_inode_nr, path,
 		    rfp->fp_effuid, rfp->fp_effgid, bits, NO_DEV);
 		if (r == OK) {
+			kqueue_vnode(dirp, NOTE_WRITE);
 			/* Now we need to find out the device and inode number
 			 * of the socket file we just created.  The vmnt lock
 			 * should prevent any trouble here.

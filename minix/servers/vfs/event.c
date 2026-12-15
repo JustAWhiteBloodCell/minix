@@ -8,6 +8,9 @@
  *   kqueue_close:	the last close of a kqueue
  *   kqueue_fd_close:	a file descriptor closes: remove its events
  *   kevent_unpause:	a signal interrupts a kevent call
+ *   kqueue_vnode:	a file changes (EVFILT_VNODE)
+ *   kqueue_proc_*:	a process forks, executes or exits (EVFILT_PROC)
+ *   kqueue_signal:	PM sends a signal to a process (EVFILT_SIGNAL)
  *
  * A kqueue belongs to the file descriptor table that made it: the events
  * use the file descriptors of that table. fork(2) does not copy a kqueue to
@@ -21,6 +24,13 @@
  * events are level-triggered. Until that call, select(2) on the kqueue does
  * not see the reported descriptors.
  *
+ * EVFILT_VNODE: the VFS calls that change a file or a directory call
+ * kqueue_vnode(). EVFILT_PROC: PM tells VFS about fork, exec and exit.
+ * EVFILT_SIGNAL: the owner of a kqueue is the process of its descriptor
+ * table. VFS tells PM which signals the kqueues of a process watch, and PM
+ * tells VFS when it sends one of these signals to the process, also when
+ * the process ignores the signal.
+ *
  * A kevent call that must wait suspends with FP_BLOCKED_ON_KEVENT. When the
  * kqueue gets an event, or the time-out comes, VFS revives the caller, and
  * the call runs again without the changes (FP_KEVENT_RESUME).
@@ -32,7 +42,9 @@
 #include <sys/select.h>
 #include <sys/stat.h>
 #include <minix/callnr.h>
+#include <minix/com.h>
 #include <minix/u64.h>
+#include <signal.h>
 #include <string.h>
 #include <assert.h>
 
@@ -50,7 +62,11 @@ struct knote {
   intptr_t kn_udata;
   int kn_disabled;		/* EV_DISABLE */
   int kn_rearm;			/* arm the descriptor after the report */
-  int64_t kn_hits;		/* EVFILT_TIMER: expirations not reported */
+  int64_t kn_hits;		/* EVFILT_TIMER, EVFILT_SIGNAL: the count */
+  uint32_t kn_fflags;		/* EVFILT_VNODE, EVFILT_PROC: the NOTE_* */
+  int64_t kn_data;		/* EVFILT_PROC: the data of the report */
+  int kn_dead;			/* EVFILT_PROC: the process exited */
+  struct vnode *kn_vnode;	/* EVFILT_VNODE */
   minix_timer_t kn_timer;	/* EVFILT_TIMER */
   LIST_ENTRY(knote) kn_next;
 };
@@ -65,9 +81,12 @@ struct kqueue {
 
 static struct kqueue kqueues[NR_KQUEUES];
 static struct knote knotes[NR_KNOTES];
+static int nr_vnode_knotes;	/* EVFILT_VNODE knotes in use */
 static minix_timer_t wait_timers[NR_PROCS];	/* kevent time-outs */
 
 static int knote_ops(const struct knote *kn);
+static int knote_uses_fd(const struct knote *kn);
+static void kqueue_signals_update(struct fproc *owner);
 static void knote_drop(struct knote *kn);
 static void knote_timer(int index);
 static void kevent_timeout(int slot);
@@ -228,7 +247,7 @@ void kqueue_fd_close(struct fdtable *fdt, int fd)
 	if (!kq->kq_in_use || kq->kq_fdt != fdt) continue;
 	for (kn = LIST_FIRST(&kq->kq_knotes); kn != NULL; kn = next) {
 		next = LIST_NEXT(kn, kn_next);
-		if (knote_ops(kn) != 0 && kn->kn_ident == (uintptr_t) fd)
+		if (knote_uses_fd(kn) && kn->kn_ident == (uintptr_t) fd)
 			knote_drop(kn);
 	}
   }
@@ -246,6 +265,29 @@ static int knote_ops(const struct knote *kn)
   case EVFILT_WRITE:	return(SEL_WR);
   default:		return(0);
   }
+}
+
+/*===========================================================================*
+ *				knote_uses_fd				     *
+ *===========================================================================*/
+static int knote_uses_fd(const struct knote *kn)
+{
+/* Check if the identifier of an event is a file descriptor. */
+
+  return(kn->kn_filter == EVFILT_READ || kn->kn_filter == EVFILT_WRITE ||
+	kn->kn_filter == EVFILT_VNODE);
+}
+
+/*===========================================================================*
+ *				kqueue_owner				     *
+ *===========================================================================*/
+static struct fproc *kqueue_owner(const struct kqueue *kq)
+{
+/* Give the process of the descriptor table of 'kq'. The table of a process
+ * has the index of its process slot; its threads share the table.
+ */
+
+  return(&fproc[kq->kq_fdt - fdtable]);
 }
 
 /*===========================================================================*
@@ -274,8 +316,12 @@ static void knote_drop(struct knote *kn)
 	select_kq_del(kn->kn_kq->kq_slot, (int) kn->kn_ident, ops);
   if (kn->kn_filter == EVFILT_TIMER)
 	cancel_timer(&kn->kn_timer);
+  if (kn->kn_filter == EVFILT_VNODE)
+	nr_vnode_knotes--;
   LIST_REMOVE(kn, kn_next);
   kn->kn_in_use = FALSE;
+  if (kn->kn_filter == EVFILT_SIGNAL)
+	kqueue_signals_update(kqueue_owner(kn->kn_kq));
 }
 
 /*===========================================================================*
@@ -315,6 +361,9 @@ static int knote_ready(struct knote *kn)
   if ((ops = knote_ops(kn)) != 0)
 	return((select_kq_ready(kn->kn_kq->kq_slot, (int) kn->kn_ident) &
 	    (ops | SEL_ERR)) != 0);
+
+  if (kn->kn_filter == EVFILT_VNODE || kn->kn_filter == EVFILT_PROC)
+	return(kn->kn_fflags != 0);
 
   return(kn->kn_hits > 0);
 }
@@ -396,11 +445,35 @@ static int knote_attach(struct kqueue *kq, const struct kevent *kev)
 {
 /* Make the event of 'kev'. */
   struct knote *kn;
+  struct vnode *vp = NULL;
+  struct filp *f;
+  struct fproc *rfp;
   int r, ops;
 
   switch (kev->filter) {
   case EVFILT_READ:
   case EVFILT_WRITE:
+	break;
+  case EVFILT_VNODE:
+	/* A file of a file system. Pipes, sockets and kqueues are PFS
+	 * nodes; they have no names, so the filter does not apply.
+	 */
+	f = kq->kq_fdt->fd_filp[kev->ident];
+	vp = f->filp_vno;
+	if (f->filp_kqueue != NULL || vp == NULL ||
+	    vp->v_fs_e == PFS_PROC_NR)
+		return(EINVAL);
+	break;
+  case EVFILT_PROC:
+	if ((rfp = kqueue_find_pid((pid_t) kev->ident)) == NULL)
+		return(ESRCH);
+	/* The caller must be able to send a signal to the process. */
+	if (fp->fp_effuid != SU_UID && fp->fp_realuid != rfp->fp_realuid &&
+	    fp->fp_effuid != rfp->fp_realuid)
+		return(EPERM);
+	break;
+  case EVFILT_SIGNAL:
+	if (kev->ident < 1 || kev->ident >= _NSIG) return(EINVAL);
 	break;
   case EVFILT_TIMER:
 	if (kev->data <= 0) return(EINVAL);
@@ -426,7 +499,15 @@ static int knote_attach(struct kqueue *kq, const struct kevent *kev)
   kn->kn_disabled = !!(kev->flags & EV_DISABLE);
   kn->kn_rearm = FALSE;
   kn->kn_hits = 0;
+  kn->kn_fflags = 0;
+  kn->kn_data = 0;
+  kn->kn_dead = FALSE;
+  kn->kn_vnode = vp;
   LIST_INSERT_HEAD(&kq->kq_knotes, kn, kn_next);
+  if (kn->kn_filter == EVFILT_VNODE)
+	nr_vnode_knotes++;
+  if (kn->kn_filter == EVFILT_SIGNAL)
+	kqueue_signals_update(kqueue_owner(kq));
 
   if ((ops = knote_ops(kn)) != 0) {
 	if (kev->ident > INT_MAX) {
@@ -461,8 +542,8 @@ static int kevent_change(struct kqueue *kq, const struct kevent *kev)
   if (kev->filter >= EVFILT_SYSCOUNT) return(EINVAL);
 
   /* An event on a file descriptor needs an open descriptor. */
-  if ((kev->filter == EVFILT_READ || kev->filter == EVFILT_WRITE) &&
-      (kev->ident >= OPEN_MAX || kq->kq_fdt->fd_filp[kev->ident] == NULL))
+  if ((kev->filter == EVFILT_READ || kev->filter == EVFILT_WRITE ||
+      kev->filter == EVFILT_VNODE) && (kev->ident >= OPEN_MAX || kq->kq_fdt->fd_filp[kev->ident] == NULL))
 	return(EBADF);
 
   kn = knote_find(kq, kev->ident, kev->filter);
@@ -552,7 +633,21 @@ static int knote_report(struct knote *kn, struct kevent *kev)
 	}
 	if (ready & SEL_ERR)
 		kev->flags |= EV_EOF;
+  } else if (kn->kn_filter == EVFILT_VNODE) {
+	kev->fflags = kn->kn_fflags;
+	if (kn->kn_flags & (EV_CLEAR | EV_ONESHOT))
+		kn->kn_fflags = 0;
+  } else if (kn->kn_filter == EVFILT_PROC) {
+	/* The filter clears its state after each report. */
+	kev->fflags = kn->kn_fflags;
+	kev->data = kn->kn_data;
+	kev->flags |= EV_CLEAR;
+	if (kn->kn_dead)
+		kev->flags |= EV_EOF;
+	kn->kn_fflags = 0;
+	kn->kn_data = 0;
   } else {
+	/* EVFILT_TIMER and EVFILT_SIGNAL count, and clear the count. */
 	kev->data = kn->kn_hits;
 	kn->kn_hits = 0;
   }
@@ -632,6 +727,217 @@ static int kevent_collect(struct kqueue *kq, vir_bytes eventlist,
   }
 
   return((int) n);
+}
+
+/*===========================================================================*
+ *				kqueue_vnodes_watched			     *
+ *===========================================================================*/
+int kqueue_vnodes_watched(void)
+{
+/* Check if a kqueue watches a file. The VFS calls use this to skip work. */
+
+  return(nr_vnode_knotes > 0);
+}
+
+/*===========================================================================*
+ *				kqueue_vnode				     *
+ *===========================================================================*/
+void kqueue_vnode(struct vnode *vp, uint32_t hint)
+{
+/* The VFS call changes file 'vp' as 'hint' (NOTE_*) tells. This function
+ * MUST NOT block its calling thread.
+ */
+  struct knote *kn;
+  uint32_t hit;
+
+  if (vp == NULL || nr_vnode_knotes == 0) return;
+
+  for (kn = &knotes[0]; kn < &knotes[NR_KNOTES]; kn++) {
+	if (!kn->kn_in_use || kn->kn_filter != EVFILT_VNODE ||
+	    kn->kn_vnode != vp)
+		continue;
+	if ((hit = hint & kn->kn_sfflags) == 0)
+		continue;
+	kn->kn_fflags |= hit;
+	if (!kn->kn_disabled)
+		kqueue_ready(kn->kn_kq);
+  }
+}
+
+/*===========================================================================*
+ *				kqueue_find_pid				     *
+ *===========================================================================*/
+struct fproc *kqueue_find_pid(pid_t pid)
+{
+/* Give the process with ID 'pid', or NULL. The threads of a process have
+ * the same ID; give the leader.
+ */
+  struct fproc *rfp;
+
+  if (pid <= 0) return(NULL);
+  for (rfp = &fproc[0]; rfp < &fproc[NR_PROCS]; rfp++)
+	if (rfp->fp_pid == pid && !(rfp->fp_flags & FP_THREAD))
+		return(rfp);
+  return(NULL);
+}
+
+/*===========================================================================*
+ *				knote_proc_hit				     *
+ *===========================================================================*/
+static void knote_proc_hit(struct knote *kn, uint32_t note, int64_t data)
+{
+/* Record event 'note' for EVFILT_PROC event 'kn'. This function MUST NOT
+ * block its calling thread.
+ */
+
+  if (!(kn->kn_sfflags & note)) return;
+  kn->kn_fflags |= note;
+  kn->kn_data = data;
+  if (!kn->kn_disabled)
+	kqueue_ready(kn->kn_kq);
+}
+
+/*===========================================================================*
+ *				kqueue_proc_fork			     *
+ *===========================================================================*/
+void kqueue_proc_fork(pid_t ppid, pid_t cpid)
+{
+/* Process 'ppid' makes child 'cpid'. With NOTE_TRACK, the kqueue also gets
+ * an event for the child; it reports NOTE_CHILD with the ID of the parent.
+ * This function MUST NOT block its calling thread.
+ */
+  struct knote *kn, *ckn;
+  int i;
+
+  for (i = 0; i < NR_KNOTES; i++) {
+	kn = &knotes[i];
+	if (!kn->kn_in_use || kn->kn_filter != EVFILT_PROC || kn->kn_dead ||
+	    kn->kn_ident != (uintptr_t) ppid)
+		continue;
+
+	knote_proc_hit(kn, NOTE_FORK, cpid);
+
+	if (!(kn->kn_sfflags & NOTE_TRACK)) continue;
+
+	for (ckn = &knotes[0]; ckn < &knotes[NR_KNOTES]; ckn++)
+		if (!ckn->kn_in_use)
+			break;
+	if (ckn >= &knotes[NR_KNOTES]) {
+		kn->kn_fflags |= NOTE_TRACKERR;
+		continue;
+	}
+	*ckn = *kn;
+	init_timer(&ckn->kn_timer);
+	ckn->kn_ident = (uintptr_t) cpid;
+	ckn->kn_fflags = NOTE_CHILD;
+	ckn->kn_data = ppid;
+	LIST_INSERT_HEAD(&kn->kn_kq->kq_knotes, ckn, kn_next);
+	if (!ckn->kn_disabled)
+		kqueue_ready(ckn->kn_kq);
+  }
+}
+
+/*===========================================================================*
+ *				kqueue_proc_exec			     *
+ *===========================================================================*/
+void kqueue_proc_exec(pid_t pid)
+{
+/* Process 'pid' executes a new program. This function MUST NOT block its
+ * calling thread.
+ */
+  struct knote *kn;
+
+  for (kn = &knotes[0]; kn < &knotes[NR_KNOTES]; kn++)
+	if (kn->kn_in_use && kn->kn_filter == EVFILT_PROC && !kn->kn_dead &&
+	    kn->kn_ident == (uintptr_t) pid)
+		knote_proc_hit(kn, NOTE_EXEC, 0);
+}
+
+/*===========================================================================*
+ *				kqueue_proc_exit			     *
+ *===========================================================================*/
+void kqueue_proc_exit(pid_t pid, int status)
+{
+/* Process 'pid' exits with wait status 'status'. The event reports its last
+ * notes with EV_EOF, and then goes. This function MUST NOT block its calling
+ * thread.
+ */
+  struct knote *kn;
+
+  for (kn = &knotes[0]; kn < &knotes[NR_KNOTES]; kn++) {
+	if (!kn->kn_in_use || kn->kn_filter != EVFILT_PROC || kn->kn_dead ||
+	    kn->kn_ident != (uintptr_t) pid)
+		continue;
+	kn->kn_dead = TRUE;
+	kn->kn_flags |= EV_ONESHOT;
+	if (kn->kn_sfflags & NOTE_EXIT) {
+		kn->kn_fflags |= NOTE_EXIT;
+		kn->kn_data = status;
+	}
+	if (kn->kn_fflags == 0)
+		knote_drop(kn);		/* nothing to report */
+	else if (!kn->kn_disabled)
+		kqueue_ready(kn->kn_kq);
+  }
+}
+
+/*===========================================================================*
+ *				kqueue_signals_update			     *
+ *===========================================================================*/
+static void kqueue_signals_update(struct fproc *owner)
+{
+/* Tell PM which signals the kqueues of process 'owner' watch. This function
+ * MUST NOT block its calling thread.
+ */
+  struct kqueue *kq;
+  struct knote *kn;
+  message m;
+  int r;
+
+  if (owner->fp_pid == PID_FREE) return;
+
+  memset(&m, 0, sizeof(m));
+  m.m_type = VFS_PM_KQSIGNALS;
+  m.m_vfs_pm_kqsig.endpt = owner->fp_endpoint;
+  sigemptyset(&m.m_vfs_pm_kqsig.set);
+  for (kq = &kqueues[0]; kq < &kqueues[NR_KQUEUES]; kq++) {
+	if (!kq->kq_in_use || kqueue_owner(kq) != owner) continue;
+	LIST_FOREACH(kn, &kq->kq_knotes, kn_next)
+		if (kn->kn_filter == EVFILT_SIGNAL)
+			sigaddset(&m.m_vfs_pm_kqsig.set, (int) kn->kn_ident);
+  }
+
+  if ((r = asynsend3(PM_PROC_NR, &m, AMF_NOREPLY)) != OK)
+	panic("VFS: asynsend to PM failed: %d", r);
+}
+
+/*===========================================================================*
+ *				kqueue_signal				     *
+ *===========================================================================*/
+void kqueue_signal(endpoint_t proc_e, int signo)
+{
+/* PM sends signal 'signo' to process 'proc_e'. This function MUST NOT block
+ * its calling thread.
+ */
+  struct kqueue *kq;
+  struct knote *kn;
+  struct fproc *owner;
+  int slot;
+
+  if (isokendpt(proc_e, &slot) != OK) return;
+  owner = &fproc[slot];
+
+  for (kq = &kqueues[0]; kq < &kqueues[NR_KQUEUES]; kq++) {
+	if (!kq->kq_in_use || kqueue_owner(kq) != owner) continue;
+	LIST_FOREACH(kn, &kq->kq_knotes, kn_next) {
+		if (kn->kn_filter != EVFILT_SIGNAL ||
+		    kn->kn_ident != (uintptr_t) signo)
+			continue;
+		kn->kn_hits++;
+		if (!kn->kn_disabled)
+			kqueue_ready(kq);
+	}
+  }
 }
 
 /*===========================================================================*

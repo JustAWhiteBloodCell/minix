@@ -37,6 +37,7 @@ static int unpause(struct mproc *rmp);
 static int sigwait_take(struct mproc *rmp, int signo);
 static int sig_send(struct mproc *rmp, int signo);
 static void sig_proc_exit(struct mproc *rmp, int signo);
+static void sig_deliver(struct mproc *rmp, int signo, int trace, int ksig);
 
 /*===========================================================================*
  *				do_sigaction				     *
@@ -490,7 +491,28 @@ int process_ksig(endpoint_t proc_nr_e, int signo)
  *===========================================================================*/
 void
 sig_proc(
-	register struct mproc *rmp,	/* pointer to the process to be signaled */
+	struct mproc *rmp,		/* pointer to the process to be signaled */
+	int signo,			/* signal to send to process (1 to _NSIG-1) */
+	int trace,			/* pass signal to tracer first? */
+	int ksig			/* non-zero means signal comes from kernel  */
+)
+{
+/* Generate a signal for a process. A kqueue counts the signals of its
+ * process when they are generated, also the signals that the process
+ * ignores, blocks or catches. A blocked or delayed signal goes through
+ * sig_deliver() again later; it does not count again.
+ */
+
+  kqueue_signal(rmp, signo);
+  sig_deliver(rmp, signo, trace, ksig);
+}
+
+/*===========================================================================*
+ *				sig_deliver				     *
+ *===========================================================================*/
+static void
+sig_deliver(
+	struct mproc *rmp,		/* pointer to the process to be signaled */
 	int signo,			/* signal to send to process (1 to _NSIG-1) */
 	int trace,			/* pass signal to tracer first? */
 	int ksig			/* non-zero means signal comes from kernel  */
@@ -788,7 +810,7 @@ check_pending(register struct mproc *rmp)
 		ksig = sigismember(&rmp->mp_ksigpending, i);
 		sigdelset(&rmp->mp_sigpending, i);
 		sigdelset(&rmp->mp_ksigpending, i);
-		sig_proc(rmp, i, FALSE /*trace*/, ksig);
+		sig_deliver(rmp, i, FALSE /*trace*/, ksig);
 
 		if (rmp->mp_flags & (VFS_CALL | EVENT_CALL)) {
 			/* Signals must be rechecked upon return from the new
@@ -1023,4 +1045,47 @@ sig_send(
   }
 
   return(TRUE);
+}
+
+/*===========================================================================*
+ *				do_kqsignals				     *
+ *===========================================================================*/
+void
+do_kqsignals(void)
+{
+/* VFS tells which signals the kqueues of a process watch (EVFILT_SIGNAL). A
+ * message for a process that exited has an old endpoint; ignore it.
+ */
+  endpoint_t proc_e;
+  int slot;
+
+  proc_e = m_in.m_vfs_pm_kqsig.endpt;
+  if (pm_isokendpt(proc_e, &slot) != OK) return;
+  if ((mproc[slot].mp_flags & (IN_USE | EXITING)) != IN_USE) return;
+
+  mproc[slot].mp_kqsigs = m_in.m_vfs_pm_kqsig.set;
+}
+
+/*===========================================================================*
+ *				kqueue_signal				     *
+ *===========================================================================*/
+void
+kqueue_signal(struct mproc *rmp, int signo)
+{
+/* Tell VFS about signal 'signo' for 'rmp' if a kqueue of the process watches
+ * it. VFS keeps the kqueues; the message needs no reply.
+ */
+  struct mproc *lmp;
+  message m;
+  int r;
+
+  lmp = (rmp->mp_flags & THREAD) ? &mproc[rmp->mp_leader] : rmp;
+  if (!sigismember(&lmp->mp_kqsigs, signo)) return;
+
+  memset(&m, 0, sizeof(m));
+  m.m_type = VFS_PM_SIGNAL;
+  m.VFS_PM_ENDPT = lmp->mp_endpoint;
+  m.VFS_PM_SIGNO = signo;
+  if ((r = asynsend3(VFS_PROC_NR, &m, AMF_NOREPLY)) != OK)
+	panic("PM: asynsend to VFS failed: %d", r);
 }

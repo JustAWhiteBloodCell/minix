@@ -302,6 +302,9 @@ int read_write(struct fproc *rfp, int rw_flag, int fd, struct filp *f,
   /* On write, update file size and access time. */
   if (rw_flag == WRITING) {
 	if (S_ISREG(vp->v_mode) || S_ISDIR(vp->v_mode)) {
+		if (cum_io > 0)
+			kqueue_vnode(vp, NOTE_WRITE |
+			    (position > vp->v_size ? NOTE_EXTEND : 0));
 		if (position > vp->v_size) {
 			vp->v_size = position;
 		}

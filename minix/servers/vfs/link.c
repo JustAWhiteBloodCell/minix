@@ -75,6 +75,10 @@ int do_link(void)
   if (r == OK)
 	r = req_link(vp->v_fs_e, dirp->v_inode_nr, fullpath,
 		     vp->v_inode_nr);
+  if (r == OK) {
+	kqueue_vnode(vp, NOTE_LINK);
+	kqueue_vnode(dirp, NOTE_WRITE);
+  }
 
   unlock_vnode(vp);
   unlock_vnode(dirp);
@@ -83,6 +87,34 @@ int do_link(void)
   put_vnode(vp);
   put_vnode(dirp);
   return(r);
+}
+
+/*===========================================================================*
+ *				watched_entry				     *
+ *===========================================================================*/
+static struct vnode *watched_entry(struct vnode *dirp, const char *name)
+{
+/* If a kqueue watches files, give the vnode of entry 'name' of directory
+ * 'dirp' with a reference and without a lock, else NULL. The caller locks
+ * 'dirp'. The caller gives the vnode to kqueue_vnode() after the change,
+ * and then calls put_vnode().
+ */
+  char path[PATH_MAX];
+  struct lookup lookup;
+  struct vnode *vp;
+  struct vmnt *vmp;
+
+  if (!kqueue_vnodes_watched()) return(NULL);
+
+  strlcpy(path, name, sizeof(path));
+  lookup_init(&lookup, path, PATH_RET_SYMLINK, &vmp, &vp);
+  lookup.l_vmnt_lock = VMNT_READ;
+  lookup.l_vnode_lock = VNODE_READ;
+  if ((vp = advance(dirp, &lookup, fp)) == NULL)
+	return(NULL);
+  unlock_vnode(vp);
+  if (vmp != NULL) unlock_vmnt(vmp);
+  return(vp);
 }
 
 /*===========================================================================*
@@ -151,12 +183,20 @@ int do_unlink(void)
 	}
   }
 
+  vp = watched_entry(dirp, fullpath);
+
   upgrade_vmnt_lock(vmp);
 
   if (job_call_nr == VFS_UNLINK)
 	  r = req_unlink(dirp->v_fs_e, dirp->v_inode_nr, fullpath);
   else
 	  r = req_rmdir(dirp->v_fs_e, dirp->v_inode_nr, fullpath);
+  if (r == OK) {
+	kqueue_vnode(vp, NOTE_DELETE);
+	kqueue_vnode(dirp, NOTE_WRITE |
+	    (job_call_nr == VFS_RMDIR ? NOTE_LINK : 0));
+  }
+  if (vp != NULL) put_vnode(vp);
   unlock_vnode(dirp);
   unlock_vmnt(vmp);
   put_vnode(dirp);
@@ -171,6 +211,7 @@ int do_rename(void)
 /* Perform the rename(name1, name2) system call. */
   int r = OK, r1;
   struct vnode *old_dirp = NULL, *new_dirp = NULL, *new_dirp_l = NULL, *vp;
+  struct vnode *old_vp = NULL, *new_vp = NULL;
   struct vmnt *oldvmp, *newvmp, *vmp2;
   char old_name[PATH_MAX];
   char fullpath[PATH_MAX];
@@ -254,9 +295,20 @@ int do_rename(void)
       (r1 = forbidden(fp, new_dirp, W_BIT|X_BIT)) != OK) r = r1;
 
   if (r == OK) {
+	old_vp = watched_entry(old_dirp, old_name);
+	new_vp = watched_entry(new_dirp, fullpath);
 	upgrade_vmnt_lock(oldvmp); /* Upgrade to exclusive access */
 	r = req_rename(old_dirp->v_fs_e, old_dirp->v_inode_nr, old_name,
 		       new_dirp->v_inode_nr, fullpath);
+	if (r == OK && old_vp != new_vp) {
+		kqueue_vnode(old_vp, NOTE_RENAME);
+		kqueue_vnode(new_vp, NOTE_DELETE);
+		kqueue_vnode(old_dirp, NOTE_WRITE);
+		if (new_dirp != old_dirp)
+			kqueue_vnode(new_dirp, NOTE_WRITE);
+	}
+	if (old_vp != NULL) put_vnode(old_vp);
+	if (new_vp != NULL) put_vnode(new_vp);
   }
 
   unlock_vnode(old_dirp);
@@ -375,8 +427,11 @@ truncate_vnode(struct vnode *vp, off_t newsize)
    * called for open(2), which requires an update to the file times if O_TRUNC
    * is given, even if the file size remains the same.
    */
-  if ((r = req_ftrunc(vp->v_fs_e, vp->v_inode_nr, newsize, 0)) == OK)
+  if ((r = req_ftrunc(vp->v_fs_e, vp->v_inode_nr, newsize, 0)) == OK) {
+	kqueue_vnode(vp, NOTE_ATTRIB |
+	    (newsize > vp->v_size ? NOTE_EXTEND : NOTE_WRITE));
 	vp->v_size = newsize;
+  }
   return(r);
 }
 
@@ -414,6 +469,8 @@ int do_slink(void)
 	r = req_slink(vp->v_fs_e, vp->v_inode_nr, fullpath, who_e,
 		      vname1, vname1_length - 1, fp->fp_effuid,
 		      fp->fp_effgid);
+	if (r == OK)
+		kqueue_vnode(vp, NOTE_WRITE);
   }
 
   unlock_vnode(vp);

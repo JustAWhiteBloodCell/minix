@@ -442,6 +442,7 @@ static struct vnode *new_node(struct lookup *resolve, int oflags, mode_t bits)
 
 	/* Store results and mark vnode in use */
 
+	kqueue_vnode(dirp, NOTE_WRITE);
 	vp->v_fs_e = res.fs_e;
 	vp->v_inode_nr = res.inode_nr;
 	vp->v_mode = res.fmode;
@@ -550,6 +551,8 @@ int do_mknod(void)
   } else if ((r = forbidden(fp, vp, W_BIT|X_BIT)) == OK) {
 	r = req_mknod(vp->v_fs_e, vp->v_inode_nr, fullpath, fp->fp_effuid,
 		      fp->fp_effgid, bits, dev);
+	if (r == OK)
+		kqueue_vnode(vp, NOTE_WRITE);
   }
 
   unlock_vnode(vp);
@@ -589,6 +592,8 @@ int do_mkdir(void)
   } else if ((r = forbidden(fp, vp, W_BIT|X_BIT)) == OK) {
 	r = req_mkdir(vp->v_fs_e, vp->v_inode_nr, fullpath, fp->fp_effuid,
 		      fp->fp_effgid, bits);
+	if (r == OK)
+		kqueue_vnode(vp, NOTE_WRITE | NOTE_LINK);
   }
 
   unlock_vnode(vp);

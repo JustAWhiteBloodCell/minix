@@ -42,7 +42,7 @@ The test programs ran on a node with the `17231890d` build.
 | Feature | Result | Note |
 |---|---|---|
 | `poll` | Works | |
-| `kqueue`, `kevent` | Works | `EVFILT_READ`, `EVFILT_WRITE` and `EVFILT_TIMER`. The other filters give `EINVAL`. |
+| `kqueue`, `kevent` | Works | `EVFILT_READ`, `EVFILT_WRITE`, `EVFILT_TIMER`, `EVFILT_VNODE`, `EVFILT_PROC` and `EVFILT_SIGNAL`. |
 | POSIX AIO (`aio_read`, `aio_suspend`, `lio_listio`) | Works | Worker threads in libc. `SIGEV_THREAD` gives `EINVAL`. |
 | `socketpair(AF_UNIX)` | Works | |
 | `SCM_RIGHTS` (file descriptor passing) | Works | |

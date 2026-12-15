@@ -26,9 +26,9 @@ it are complete, if it does not need them.
 | QEMU harness (`harness/`) | Done | All items |
 | virtiofs | Done | Fast builds and tests |
 | Kernel threads (`kernel-threads.md`) | Open: stages 1 to 4 done | LXQt (Qt, GLib), Debian, all later items |
-| amd64 port | Not started | Speed, Debian, VMs with large memory |
+| amd64 port (`amd64.md`) | Design done | Speed, Debian, VMs with large memory |
 | Items of `lxqt-port-gaps.md` | Not started | LXQt |
-| `kqueue` | Open: `EVFILT_READ`, `EVFILT_WRITE` and `EVFILT_TIMER` done | LXQt (GLib, libevent), Debian |
+| `kqueue` | Done (open items below) | LXQt (GLib, libevent), Debian |
 | `epoll`, on top of `kqueue` | Not started | Linux programs, Debian |
 | A C library and toolchain that Debian can use | Not started | Debian |
 | Hardware virtualization (VT-x, AMD-V) and IOMMU (VT-d, AMD-Vi) | Not started | Linux driver domains |
@@ -58,11 +58,9 @@ libpthread is the NetBSD code without changes for MINIX.
 
 ## Open items of `kqueue`
 
-1. `EVFILT_VNODE`: VFS must tell the kqueues about changes to a file.
-2. `EVFILT_PROC`: PM must tell VFS about `fork`, `exec` and exit.
-3. `EVFILT_SIGNAL`: PM must tell VFS about signals.
-4. `EV_CLEAR` on a descriptor event is level-triggered.
-5. After `kevent` reports a descriptor event of a device or a socket, the
+1. `EV_CLEAR` on a descriptor event is level-triggered.
+2. `NOTE_REVOKE` is not available: MINIX has no `revoke(2)`.
+3. After `kevent` reports a descriptor event of a device or a socket, the
    next `kevent` call asks the driver again. Until that call, `select` on
    the kqueue does not see the descriptor.
 

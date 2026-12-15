@@ -134,6 +134,7 @@ do_fork(void)
   rmc->mp_child_stime = 0;		/* reset administration */
   rmc->mp_exitstatus = 0;
   rmc->mp_sigstatus = 0;
+  (void) sigemptyset(&rmc->mp_kqsigs);	/* the child has no kqueues */
   rmc->mp_endpoint = child_ep;		/* passed back by VM */
   for (i = 0; i < NR_ITIMERS; i++)
 	rmc->mp_interval[i] = 0;	/* reset timer intervals */
@@ -229,6 +230,7 @@ do_srv_fork(void)
   rmc->mp_child_stime = 0;		/* reset administration */
   rmc->mp_exitstatus = 0;
   rmc->mp_sigstatus = 0;
+  (void) sigemptyset(&rmc->mp_kqsigs);	/* the child has no kqueues */
   rmc->mp_endpoint = child_ep;		/* passed back by VM */
   rmc->mp_threads = 0;
   rmc->mp_creator = who_p;
@@ -386,6 +388,7 @@ exit_proc(
   memset(&m, 0, sizeof(m));
   m.m_type = dump_core ? VFS_PM_DUMPCORE : VFS_PM_EXIT;
   m.VFS_PM_ENDPT = rmp->mp_endpoint;
+  m.VFS_PM_WSTATUS = W_EXITCODE(exit_status, rmp->mp_sigstatus & 0377);
 
   if (dump_core) {
 	m.VFS_PM_TERM_SIG = rmp->mp_sigstatus;

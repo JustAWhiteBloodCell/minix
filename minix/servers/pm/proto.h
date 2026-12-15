@@ -82,6 +82,8 @@ int sched_nice(struct mproc *rmp, int nice);
 int do_sprofile(void);
 
 /* signal.c */
+void do_kqsignals(void);
+void kqueue_signal(struct mproc *rmp, int signo);
 int do_kill(void);
 int do_srv_kill(void);
 int process_ksig(endpoint_t proc_nr_e, int signo);

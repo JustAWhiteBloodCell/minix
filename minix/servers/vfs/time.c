@@ -141,6 +141,8 @@ int do_utimens(void)
   if (r == OK)
 	/* Issue request */
 	r = req_utime(vp->v_fs_e, vp->v_inode_nr, &newactim, &newmodtim);
+  if (r == OK)
+	kqueue_vnode(vp, NOTE_ATTRIB);
 
   if (kind == UTIMENS_STYLE) {
 	/* Close the temporary */

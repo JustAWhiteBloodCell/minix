@@ -76,8 +76,10 @@ int do_chmod(void)
 		new_mode &= ~I_SET_GID_BIT;
 
 	r = req_chmod(vp->v_fs_e, vp->v_inode_nr, new_mode, &result_mode);
-	if (r == OK)
+	if (r == OK) {
 		vp->v_mode = result_mode;
+		kqueue_vnode(vp, NOTE_ATTRIB);
+	}
   }
 
   if (job_call_nr == VFS_CHMOD) {
@@ -162,6 +164,7 @@ int do_chown(void)
 		vp->v_uid = new_uid;
 		vp->v_gid = new_gid;
 		vp->v_mode = new_mode;
+		kqueue_vnode(vp, NOTE_ATTRIB);
 	}
   }
 

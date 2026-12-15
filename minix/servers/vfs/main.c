@@ -729,6 +729,8 @@ void service_pm_postponed(void)
 
 	r = pm_exec(exec_path, exec_path_len, stack_frame, stack_frame_len,
 		&pc, &newsp, &ps_str);
+	if (r == OK)
+		kqueue_proc_exec(fp->fp_pid);
 
 	/* Reply status to PM */
 	m_out.m_type = VFS_PM_EXEC_REPLY;
@@ -745,6 +747,8 @@ void service_pm_postponed(void)
 
 	assert(proc_e == fp->fp_endpoint);
 
+	if (!(fp->fp_flags & FP_THREAD))
+		kqueue_proc_exit(fp->fp_pid, job_m_in.VFS_PM_WSTATUS);
 	pm_exit();
 
 	/* Reply dummy status to PM for synchronization */
@@ -768,6 +772,8 @@ void service_pm_postponed(void)
 
 	assert(proc_e == fp->fp_endpoint);
 
+	if (!(fp->fp_flags & FP_THREAD))
+		kqueue_proc_exit(fp->fp_pid, job_m_in.VFS_PM_WSTATUS);
 	r = pm_dumpcore(term_signal, core_path);
 
 	/* Reply status to PM */
@@ -936,6 +942,11 @@ static void service_pm(void)
 		m_out.VFS_PM_ENDPT = proc_e;
 	}
 	break;
+
+  case VFS_PM_SIGNAL:
+	/* A kqueue watches the signal. PM wants no reply. */
+	kqueue_signal(m_in.VFS_PM_ENDPT, m_in.VFS_PM_SIGNO);
+	return;
 
   case VFS_PM_REBOOT:
 	/* Reboot requests are not considered postponed PM work and are instead

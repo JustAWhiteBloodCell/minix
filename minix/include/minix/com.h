@@ -532,6 +532,13 @@
 #define VFS_PM_REBOOT	(VFS_PM_RQ_BASE + 10)	/* System reboot */
 #define VFS_PM_SETGROUPS	(VFS_PM_RQ_BASE + 11)	/* Set groups */
 #define VFS_PM_THREAD	(VFS_PM_RQ_BASE + 12)	/* New thread of a process */
+#define VFS_PM_SIGNAL	(VFS_PM_RQ_BASE + 13)	/* PM sends a signal that a
+						 * kqueue watches; no reply
+						 */
+#define VFS_PM_KQSIGNALS (VFS_PM_RQ_BASE + 14)	/* From VFS to PM: the signals
+						 * that the kqueues of a
+						 * process watch; no reply
+						 */
 
 /* Replies from VFS to PM */
 #define VFS_PM_SETUID_REPLY	(VFS_PM_RS_BASE + 1)
@@ -586,6 +593,12 @@
 
 /* Additional parameters for PM_DUMPCORE */
 #  define VFS_PM_TERM_SIG	m7_i2	/* process's termination signal */
+
+/* Additional parameter for PM_EXIT and PM_DUMPCORE */
+#  define VFS_PM_WSTATUS	m7_i4	/* the status that wait(2) gives */
+
+/* Additional parameter for PM_SIGNAL */
+#  define VFS_PM_SIGNO		m7_i2	/* the signal */
 
 /*===========================================================================*
  *                Messages used from VFS to file servers		     *

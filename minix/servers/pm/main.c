@@ -116,6 +116,10 @@ main(void)
 		handle_vfs_reply();
 
 		result = SUSPEND;		/* don't reply */
+	} else if (call_nr == VFS_PM_KQSIGNALS && who_e == VFS_PROC_NR) {
+		do_kqsignals();
+
+		result = SUSPEND;		/* don't reply */
 	} else if (call_nr == PROC_EVENT_REPLY) {
 		result = do_proc_event_reply();
 	} else if (IS_PM_CALL(call_nr)) {

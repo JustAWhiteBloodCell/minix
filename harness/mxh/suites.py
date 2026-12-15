@@ -260,6 +260,8 @@ REGRESS_CHECKS = [
      "cc -static -o aio-static aio.c", "./aio-static"),
     ("kqueue and kevent",
      "cc -o kqueue kqueue.c", "./kqueue"),
+    ("kqueue file, process and signal events",
+     "cc -o kqueue_notes kqueue_notes.c", "./kqueue_notes"),
     ("makefs and isofs keep the Rock Ridge time stamps",
      "true", "sh isofs_times.sh"),
     ("mprotect and the protection of mmap",

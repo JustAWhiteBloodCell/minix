@@ -231,6 +231,8 @@ int do_fcntl(void)
 
 	r = req_ftrunc(f->filp_vno->v_fs_e, f->filp_vno->v_inode_nr,start,end);
 
+	if (r == OK)
+		kqueue_vnode(f->filp_vno, NOTE_WRITE);
 	if (r == OK && flock_arg.l_len == 0)
 		f->filp_vno->v_size = start;
 
@@ -649,6 +651,8 @@ void pm_fork(endpoint_t pproc, endpoint_t cproc, pid_t cpid)
   /* Record the fact that both root and working dir have another user. */
   if (cp->fp_rd) dup_vnode(cp->fp_rd);
   if (cp->fp_wd) dup_vnode(cp->fp_wd);
+
+  kqueue_proc_fork(fproc[parentno].fp_pid, cpid);
 }
 
 /*===========================================================================*

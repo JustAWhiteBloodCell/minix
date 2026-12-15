@@ -1,0 +1,158 @@
+# amd64 port
+
+This document gives the design and the stages of the amd64 (x86_64) port of
+MINIX-CS. The i386 port stays. Both ports build from the same tree.
+
+## Goals
+
+* A 64-bit kernel, servers, drivers and userland on QEMU (`qemu-system-x86_64`)
+  with the harness.
+* More than 4 GB of memory for each process and for the system.
+* The same system call interface as i386, at the source level. Programs that
+  build on i386 build on amd64 without changes.
+* SMP from the start of stage 7, because the kernel threads need it.
+
+These are not goals of the first version:
+
+* 32-bit programs on the 64-bit kernel.
+* UEFI boot. The harness boots with multiboot.
+
+## Decisions
+
+### D1. Message size
+
+The `message` of i386 has 64 bytes: `m_source`, `m_type` and a payload of 56
+bytes. On LP64, 136 of the 267 payload structures become larger, because
+`vir_bytes`, `size_t`, `long` and pointers have 8 bytes. Nine structures are
+larger than 56 bytes even without their padding (for example
+`mess_lc_mib_sysctl` has 80 bytes, `mess_lc_vfs_mount` has 72 bytes).
+
+Decision: the payload size is a constant of each architecture,
+`MSG_PAYLOAD_SIZE`. It is 56 on i386 and earm (no change of the ABI), and 120
+on amd64 (a message of 128 bytes, two cache lines).
+
+* The message union gets a member `uint8_t m_payload[MSG_PAYLOAD_SIZE]`.
+  `_ASSERT_MSG_SIZE(x)` changes to `sizeof(x) <= MSG_PAYLOAD_SIZE`.
+* The `padding` arrays of the structures go away. The union sets the size.
+  This is one mechanical change for all 267 structures. It is done and tested
+  on i386 first (stage 1).
+* The kernel copies `sizeof(message)` bytes. `copy_msg_from_user` and
+  `copy_msg_to_user` use the constant.
+
+The other choice was to keep 64 bytes on amd64 and to make the nine large
+structures smaller. That needs a new design of `sysctl`, `mount`, the path
+lookup and the generic `mess_1` to `mess_10`, and each new call must fit again.
+A larger message costs little: a copy of 128 bytes is fast, and the kernel
+copies the message once.
+
+### D2. Boot
+
+QEMU `-kernel` and GRUB load a multiboot1 kernel only as a 32-bit ELF image.
+
+Decision: the kernel is an ELF64 image with a 32-bit entry stub. The build
+converts the image to `elf32-i386` with `objcopy`, as Linux and Xen do. The
+harness keeps `-kernel kernel -initrd mod01,...`.
+
+* The stub (`head.S`, `.code32`) makes a page table that maps the first 4 GB
+  of physical memory 1:1 and at the high kernel address, sets PAE, `EFER.LME`
+  and `CR0.PG`, and jumps to 64-bit code.
+* `pre_init` is 64-bit C that runs after the stub. The "unpaged" objects of
+  i386 (C that runs before paging) go away on amd64.
+* The multiboot structures use `uint32_t` fields, not `vaddr_t` and
+  `paddr_t`, so that their layout is the same on both architectures.
+
+### D3. Kernel address space
+
+* The kernel links at `0xffffffff80000000` (`-mcmodel=kernel`), with
+  `-mno-red-zone` and without SSE.
+* The kernel maps all physical memory at `0xffff800000000000` (the direct
+  map). `memory.c` uses the direct map for copies between address spaces and
+  for physical copies. The temporary 4 MB windows of i386 (`createpde`) go
+  away.
+* User space is the lower half: `0x0000000000001000` to
+  `0x00007fffffffffff`.
+
+### D4. System call entry
+
+* IPC and kernel calls use `syscall` and `sysretq`, with `swapgs` and a
+  per-CPU area. The `int` entry stays for the debugger and for tests.
+* `sysenter` goes away on amd64: AMD processors do not allow it in 64-bit
+  mode.
+* The arguments go in registers, as in the System V ABI. The user-mapped IPC
+  stubs (`usermapped_glo_ipc.S`) and `_ipc.S` of libc change.
+
+### D5. Thread-local storage
+
+On amd64, TLS uses `%fs` and `MSR_FS_BASE`. The kernel saves and restores
+`FS_BASE` for each process and thread (`p_tls_base` already exists). The
+GDT descriptor for TLS of i386 is not necessary. rtld and libc use the
+variant II TLS of NetBSD amd64.
+
+### D6. Page tables in VM
+
+The VM server has a two-level page table (`pt_dir` and `pt_pt[]`). amd64 has
+four levels.
+
+Decision: VM gets a radix tree with a level count of each architecture
+(`ARCH_VM_LEVELS`: 2 on i386, 2 on earm, 4 on amd64). The functions
+`pt_writemap`, `pt_ptalloc`, `pt_checkrange` and `findhole` walk the tree.
+VM finds the page table pages through the direct map, not through
+`pagedir_mappings`.
+
+### D7. Physical memory above 4 GB
+
+Drivers that give 32-bit DMA addresses to a device must get memory below
+4 GB. VM gets an allocation flag `AC_LOWER4G`, and `libvirtio` and the
+network drivers use it. Until stage 9, VM uses memory below 4 GB only.
+
+## Stages
+
+Each stage ends with tests that pass on a fresh node. Stages 1 and 2 do not
+need a 64-bit kernel.
+
+1. **Message payload size (i386).** `MSG_PAYLOAD_SIZE`, remove the padding
+   arrays, change `_ASSERT_MSG_SIZE` and the message copies. The i386 ABI
+   does not change: all suites must pass.
+2. **Toolchain and headers.** Clang target `x86_64-elf64-minix`
+   (`MinixTargetInfo<X86_64TargetInfo>`), `bsd.own.mk` (`elf64` triple,
+   `MACHINE_GNU_PLATFORM`), `sys/arch/amd64/include` from NetBSD with the
+   MINIX changes of `sys/arch/i386/include`, and
+   `minix/include/arch/x86_64`. `./build.sh -m amd64 tools` must work, and
+   libc must compile.
+3. **Userland libraries.** libc, libminc, libsys, csu and rtld for x86_64:
+   `_ipc.S`, `__sigreturn.S`, `ucontext.S`, the TLS code of rtld, and the
+   Makefile checks of `MACHINE_ARCH` (25 Makefiles). `distrib/sets` lists
+   for `md.amd64`.
+4. **Kernel boot.** The 32-bit stub, the long mode page table, the GDT, the
+   IDT with 16-byte gates, the TSS, the serial console. The kernel prints its
+   banner on QEMU and stops.
+5. **Kernel traps and context switch.** `mpx.S`, `sconst.h`, the stack frame
+   with `r8` to `r15`, `iretq`, `syscall` and `sysretq`, `apic_asm.S`, the
+   timer. The kernel runs the boot processes until VM starts.
+6. **Kernel memory.** The direct map, `vm_lookup` with four levels, the copy
+   functions, `arch_do_vmctl`, `FS_BASE`.
+7. **VM.** The radix page table, the layout constants, `findhole`. The
+   system boots to the shell on one CPU. Then the SMP trampoline with a long
+   mode leg.
+8. **Signals, `fork`, `exec`, ptrace and core dumps.** `do_sigsend`,
+   `do_sigreturn`, `do_mcontext`, `do_trace`, `coredump.c` with `Elf64`.
+   The `smoke`, `regress`, `threads` and `posix` suites pass.
+9. **Drivers and large memory.** The drivers with `arch/i386` directories,
+   `AC_LOWER4G`, VM above 4 GB, X11 and the `--x11` build.
+10. **Harness.** `mxh build --arch amd64`, `qemu-system-x86_64`, a node
+    option for the architecture.
+
+## Tests
+
+* Stage 1 runs all suites on i386. The ABI of programs does not change, but
+  each message structure is checked with the new assertion.
+* From stage 4, the harness boots the amd64 kernel with
+  `qemu-system-x86_64`. A boot test reads the console.
+* From stage 8, all suites run on both architectures. The results must be
+  the same.
+
+## Effort
+
+The survey of the tree gives about 20 to 30 engineer-weeks. The largest parts
+are the kernel (stages 4 to 6), the page tables of VM (stage 7) and the
+userland architecture layer (stages 3 and 8).

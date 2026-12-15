@@ -25,6 +25,7 @@
 #include <unistd.h>
 #include <string.h>
 #include <fcntl.h>
+#include <sys/event.h>	/* NOTE_* of kqueue_vnode() */
 #include <assert.h>
 
 #include <minix/syslib.h>
