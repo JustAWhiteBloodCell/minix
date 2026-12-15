@@ -1,4 +1,5 @@
 include "kernel/kernel.h"
+include "arch_proto.h"
 
 struct proc
 member R15REG p_reg.r15
@@ -24,3 +25,7 @@ member SSREG p_reg.ss
 member P_CR3 p_seg.p_cr3
 member P_KERN_TRAP_STYLE p_seg.p_kern_trap_style
 member P_MAGIC p_magic
+
+struct x86_64_percpu
+member PCPU_KSTACK kstack
+member PCPU_SCRATCH scratch

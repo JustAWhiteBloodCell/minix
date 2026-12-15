@@ -16,6 +16,7 @@ from pathlib import Path
 
 from . import build
 from .config import Config, HarnessError
+from .node import kvm_available
 
 # The libraries that the kernel and the boot check link, and the C run-time
 # start-up files.
@@ -88,7 +89,8 @@ def boot(cfg: Config, log, wait_for: str, timeout: float = 120) -> str:
         if not path.exists():
             raise HarnessError(f"{path} is missing: run 'mxh build --arch amd64'")
     modules = ",".join([str(bootcheck(cfg))] * BOOT_MODULES)
-    cmd = ["qemu-system-x86_64", "-machine", "pc", "-m", "512", "-display", "none",
+    cmd = ["qemu-system-x86_64", "-machine", "pc", "-accel", "kvm" if kvm_available() else "tcg",
+           "-cpu", "host" if kvm_available() else "max", "-m", "512", "-display", "none",
            "-no-reboot", "-serial", "stdio", "-kernel", str(kernel(cfg)),
            "-initrd", modules, "-append", KERNEL_ARGS]
     log(f"# {' '.join(cmd)}\n")

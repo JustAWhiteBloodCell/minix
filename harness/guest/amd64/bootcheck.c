@@ -8,7 +8,10 @@
  *  - a kernel call with SYSCALL, as the IPC routines of
  *    usermapped_glo_ipc.S do it;
  *  - clock interrupts that come while the program runs in user mode;
- *  - the first use of the FPU (the #NM exception).
+ *  - the first use of the FPU (the #NM exception);
+ *  - many kernel calls with each entry: an entry that does not restore its
+ *    state (for example %gs or the kernel stack) fails after some calls.
+ *    The program also prints the cycles of one call on each entry.
  *
  * The program writes "PASS" or "FAIL" lines and "bootcheck: done" with the
  * diagnostics kernel call, then stops the system.
@@ -40,13 +43,15 @@ static void check(const char *title, int ok)
 static void kernel_call_syscall(message *m)
 {
 	void *rax = m;
+	long rdi = KERVEC_UM;
 
+	/* %rdi is an input, and the kernel clears it: it is also an output. */
 	__asm__ volatile(
 		"pushq %%rbp\n\t"
 		"syscall\n\t"
 		"popq %%rbp"
-		: "+a" (rax)
-		: "D" (KERVEC_UM)
+		: "+a" (rax), "+D" (rdi)
+		:
 		: "rbx", "rcx", "rdx", "rsi", "r8", "r9", "r10", "r11",
 		  "r12", "r13", "r14", "r15", "memory", "cc");
 }
@@ -93,6 +98,53 @@ static void check_clock(void)
 	check("clock interrupts come in user mode", now != start);
 }
 
+static inline unsigned long long rdtsc(void)
+{
+	unsigned int lo, hi;
+
+	__asm__ volatile("rdtsc" : "=a" (lo), "=d" (hi));
+	return ((unsigned long long) hi << 32) | lo;
+}
+
+#define REPEAT_CALLS	10000
+
+/* A kernel call that does little work: SYS_TIMES for no process. */
+static void null_call_message(message *m)
+{
+	memset(m, 0, sizeof(*m));
+	m->m_type = SYS_TIMES;
+	m->m_lsys_krn_sys_times.endpt = NONE;
+}
+
+static void check_repeat(void)
+{
+	unsigned long long start, int_cycles, syscall_cycles;
+	message m;
+	int i, bad = 0;
+
+	start = rdtsc();
+	for (i = 0; i < REPEAT_CALLS; i++) {
+		null_call_message(&m);
+		_do_kernel_call_intr(&m);
+		bad += (m.m_type != OK);
+	}
+	int_cycles = (rdtsc() - start) / REPEAT_CALLS;
+	check("10000 kernel calls with int return", bad == 0);
+
+	bad = 0;
+	start = rdtsc();
+	for (i = 0; i < REPEAT_CALLS; i++) {
+		null_call_message(&m);
+		kernel_call_syscall(&m);
+		bad += (m.m_type != OK);
+	}
+	syscall_cycles = (rdtsc() - start) / REPEAT_CALLS;
+	check("10000 kernel calls with SYSCALL return", bad == 0);
+
+	printf("bootcheck: cycles of one kernel call: int %llu, SYSCALL %llu\n",
+		int_cycles, syscall_cycles);
+}
+
 static void check_fpu(void)
 {
 	volatile double a = 1.5, b = 2.25;
@@ -108,6 +160,7 @@ int main(void)
 	check("a kernel call with int returns",
 		sys_times(NONE, NULL, NULL, &ticks, NULL) == OK);
 	check_syscall_entry();
+	check_repeat();
 	check_clock();
 	check_fpu();
 

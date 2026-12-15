@@ -154,6 +154,19 @@ struct tss_s {		/* the 64-bit TSS */
 /* u8_t iomap[0]; */
 } __attribute__((packed));
 
+/*
+ * The per-CPU area. KERNEL_GS_BASE of each CPU points to its area. The
+ * SYSCALL entry reads the area with %gs between two swapgs instructions;
+ * at all other times %gs has the base of user mode.
+ */
+struct x86_64_percpu {
+  reg_t kstack;		/* the top of the kernel stack (as tss.sp0) */
+  reg_t scratch;	/* the user %rsp during the SYSCALL entry */
+  reg_t cpu;		/* the cpu id */
+} __aligned(64);
+
+extern struct x86_64_percpu x86_64_percpu[CONFIG_MAX_CPUS];
+
 void enable_iop(struct proc *pp);
 u32_t read_cs(void);
 u32_t read_ds(void);

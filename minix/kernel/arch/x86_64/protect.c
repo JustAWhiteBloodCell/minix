@@ -25,7 +25,7 @@ struct gatedesc_s idt[IDT_SIZE] __aligned(16);
 struct tss_s tss[CONFIG_MAX_CPUS] __aligned(16);
 
 /* The top of the kernel stack of each CPU, for the SYSCALL entry. */
-reg_t k_percpu_stacks[CONFIG_MAX_CPUS];
+struct x86_64_percpu x86_64_percpu[CONFIG_MAX_CPUS];
 
 int prot_init_done = 0;
 
@@ -163,8 +163,9 @@ int tss_init(unsigned cpu, void * kernel_stack)
 	 * make space for process pointer and cpu id and point to the first
 	 * usable word
 	 */
-	k_percpu_stacks[cpu] = t->sp0 =
-		((vir_bytes) kernel_stack) - X86_STACK_TOP_RESERVED;
+	t->sp0 = ((vir_bytes) kernel_stack) - X86_STACK_TOP_RESERVED;
+	x86_64_percpu[cpu].kstack = t->sp0;
+	x86_64_percpu[cpu].cpu = cpu;
 	/*
 	 * set the cpu id at the top of the stack so we know on which cpu is
 	 * this stack in use when we trap to kernel
@@ -189,6 +190,11 @@ int tss_init(unsigned cpu, void * kernel_stack)
 		  0);
 		ia32_msr_write(AMD_MSR_LSTAR, entry >> 32, (u32_t) entry);
 		ia32_msr_write(AMD_MSR_FMASK, 0, 0x47700);
+
+		/* The per-CPU area of this CPU, for swapgs. */
+		base = (vir_bytes) &x86_64_percpu[cpu];
+		ia32_msr_write(AMD_MSR_KERNEL_GS_BASE, base >> 32, (u32_t) base);
+		ia32_msr_write(AMD_MSR_GS_BASE, 0, 0);
 	}
 
 	return SEG_SELECTOR(index);

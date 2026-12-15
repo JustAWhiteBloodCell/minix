@@ -211,9 +211,18 @@ need a 64-bit kernel.
    power-off without ACPI (the kernel halts).
 5. **Kernel traps and context switch.** `mpx.S`, `sconst.h`, the stack frame
    with `r8` to `r15`, `iretq`, `syscall` and `sysretq`, `apic_asm.S`, the
-   timer. The kernel runs the boot processes until VM starts. The IPC
-   entry has the register path and the direct process switch of D9 from
-   the start; the benchmarks of stage 8 decide if the path stays.
+   timer. The kernel runs the boot processes until VM starts. Done: the
+   per-CPU area (`x86_64_percpu`) and `swapgs` in the `syscall` entry. The
+   entry uses `%gs` only between two `swapgs` instructions, with
+   interrupts off, so the other kernel entries do not need `swapgs`. The
+   entry changes no user register before it saves it: all registers are
+   free for the arguments of D9. The boot check makes 10000 kernel calls
+   with each entry and prints the cycles of one call (KVM: `int` about
+   400, `syscall` about 260, with the message copy). To do: `apic_asm.S`
+   and the APIC timer. The register path and the direct process switch of
+   D9 come after stage 7: a `SENDREC` round trip needs two processes, and
+   only VM runs before VM is ported. The benchmarks then decide if the path
+   stays.
 6. **Kernel memory.** The direct map, `vm_lookup` with four levels, the copy
    functions, `arch_do_vmctl`, `FS_BASE`.
 7. **VM.** The radix page table, the layout constants, `findhole`. The

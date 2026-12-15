@@ -3,10 +3,10 @@
  * exceptions, IPC and kernel calls, and the return to user mode.
  *
  * The kernel is entered because of IPC, kernel calls, interrupts or
- * exceptions. The TSS (interrupts and exceptions) and k_percpu_stacks
- * (SYSCALL) give the kernel stack. The entry code saves the context of the
- * user process to the process table and calls the handler. Then
- * switch_to_user() selects the next process and returns to user mode.
+ * exceptions. The TSS (interrupts and exceptions) and the per-CPU area
+ * x86_64_percpu (SYSCALL) give the kernel stack. The entry code saves the
+ * context of the user process to the process table and calls the handler.
+ * Then switch_to_user() selects the next process and returns to user mode.
  *
  * The top of the kernel stack has the pointer to the current process
  * (see arch_finish_switch_to_user()) and the cpu id.
@@ -130,7 +130,11 @@ ENTRY(hwint15)
 /*
  * SYSCALL saves the user %rip in %rcx and the user RFLAGS in %r11, and
  * clears the RFLAGS bits of FMASK (IF, TF, DF, AC). It does not change
- * %rsp. The user stub (usermapped_glo_ipc.S) gives:
+ * %rsp. The entry gets the kernel stack from the per-CPU area with %gs
+ * between two swapgs instructions: interrupts are off in this window, and
+ * the rest of the kernel does not use %gs. The entry changes no user
+ * register before it saves it, so all registers can carry arguments.
+ * The user stub (usermapped_glo_ipc.S) gives:
  *   %edi	IPCVEC_UM or KERVEC_UM
  *   %rax	IPC: the endpoint (or the SENDA count); kernel call: the message
  *   %rbx	IPC: the message (or the SENDA table)
@@ -139,15 +143,18 @@ ENTRY(hwint15)
  * status); the user stub saves the other registers that it needs.
  */
 ENTRY(ipc_entry_syscall)
-	movq	%rsp, %r10			/* user %rsp */
-	movq	%rbp, %r9			/* user %rbp */
-	movq	_C_LABEL(k_percpu_stacks)(%rip), %rsp
-	movq	(%rsp), %rbp			/* the current process */
+	swapgs
+	movq	%rsp, %gs:PCPU_SCRATCH
+	movq	%gs:PCPU_KSTACK, %rsp
+	pushq	%gs:PCPU_SCRATCH		/* user %rsp */
+	swapgs
+	pushq	%rbp				/* user %rbp */
+	movq	16(%rsp), %rbp			/* the current process */
+	popq	BPREG(%rbp)
+	popq	SPREG(%rbp)
 	movl	$KTS_SYSCALL, P_KERN_TRAP_STYLE(%rbp)
-	movq	%r10, SPREG(%rbp)
 	movq	%rcx, PCREG(%rbp)
 	movq	%r11, PSWREG(%rbp)
-	movq	%r9, BPREG(%rbp)
 	cld
 
 	movq	%rsi, %rcx			/* the call, as for the int entry */
