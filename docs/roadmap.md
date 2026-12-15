@@ -32,6 +32,7 @@ it are complete, if it does not need them.
 | Direct switch and IPC fast path (`amd64.md`, D12) | Design done | Fast IPC for all servers |
 | Concurrent calls to PM (`amd64.md`, D13) | Design done | No short call waits behind fork or exec |
 | Priority donation (`amd64.md`, D14) | Design done | A responsive desktop under load |
+| DTrace (`dtrace.md`) | Design done | Tracing on running nodes, harness checks, flight recorder in captures, performance work |
 | Memory objects of VM, SHMFS, `shm_open`, `memfd_create`, `CDEV_MMAP` | Done (dma-buf descriptors open) | Graphics, Wayland, Qt, zero-copy IPC |
 | DRM and graphics (`drm.md`) | Design done | LXQt with acceleration, Wayland |
 | Device model and FreeBSD driver shim (`device-model.md`) | Design done | i915 and HDA on the ThinkPad T480 |
