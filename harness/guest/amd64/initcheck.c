@@ -19,7 +19,10 @@
  *  - a write from a stack buffer to the console (VFS and TTY copy with grants
  *    of an address above 4 GB);
  *  - fork, exec and wait: a child runs "/bin/sh -c 'exit 7'" (the shell
- *    reads its arguments through ps_strings).
+ *    reads its arguments through ps_strings);
+ *  - signals: a handler gets its arguments in registers, runs with an
+ *    aligned stack below the red zone, and the interrupted code continues
+ *    with its registers and its FPU state after the handler returns.
  *
  * The program also prints the cycles of one SENDREC round trip to PM
  * (getpid), for the IPC benchmark of D9 in docs/amd64.md.
@@ -34,6 +37,8 @@
 #include <minix/type.h>
 #include <minix/param.h>
 #include <fcntl.h>
+#include <signal.h>
+#include <sys/time.h>
 #include <lib.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -133,6 +138,89 @@ static void bench_getpid(void)
 	    (unsigned long long)runs[2]);
 }
 
+static volatile int handler_signo;
+static volatile uintptr_t handler_rsp;
+static volatile int handler_scp_ok;
+static volatile double handler_fpu;
+
+static void handler(int signo, int code, struct sigcontext *scp)
+{
+	handler_signo = signo;
+	/* %rbp + 16 is %rsp + 8 at the start of the handler. */
+	handler_rsp = (uintptr_t)__builtin_frame_address(0) + 16;
+	handler_scp_ok = scp != NULL && scp->sc_magic == SC_MAGIC;
+	(void)code;
+	/* Use the FPU: the interrupted code must keep its FPU state. */
+	handler_fpu = handler_fpu * 3.0 + 1.0;
+}
+
+/* A signal that a kill() call to PM causes, at the return of the call. */
+static void check_signal_call(void)
+{
+	struct sigaction sa;
+	volatile double x = 1.5;
+
+	memset(&sa, 0, sizeof(sa));
+	sa.sa_handler = (void (*)(int))handler;
+	check("sigaction", sigaction(SIGUSR1, &sa, NULL) == 0 &&
+	    sigaction(SIGALRM, &sa, NULL) == 0);
+
+	handler_signo = 0;
+	check("kill", kill(getpid(), SIGUSR1) == 0);
+	check("the handler gets the signal number in %rdi",
+	    handler_signo == SIGUSR1);
+	check("the handler gets the sigcontext in %rdx", handler_scp_ok);
+	check("the stack is aligned in the handler (%rsp + 8 = 0 mod 16)",
+	    (handler_rsp & 15) == 0);
+	check("the FPU state stays after the handler", x == 1.5);
+}
+
+/*
+ * A signal that interrupts a loop at a clock interrupt. The loop has
+ * values in r8 to r15 and in its red zone (the 128 bytes below %rsp). All
+ * must be the same after the handler.
+ */
+static void check_signal_interrupt(void)
+{
+	struct itimerval it;
+	const uint64_t pat = 0x5a5aa5a51234abcdULL;
+	register uint64_t r8 __asm__("r8") = 8, r9 __asm__("r9") = 9;
+	register uint64_t r10 __asm__("r10") = 10, r11 __asm__("r11") = 11;
+	register uint64_t r12 __asm__("r12") = 12, r13 __asm__("r13") = 13;
+	register uint64_t r14 __asm__("r14") = 14, r15 __asm__("r15") = 15;
+	uint64_t top, bottom;
+
+	memset(&it, 0, sizeof(it));
+	it.it_value.tv_usec = 20000;
+	handler_signo = 0;
+	check("setitimer", setitimer(ITIMER_REAL, &it, NULL) == 0);
+
+	/* The loop moves %rsp down by 128 bytes first: the red zone of the
+	 * compiler stays above it.
+	 */
+	__asm__ __volatile__(
+	    "subq $128, %%rsp\n\t"
+	    "movq %[pat], -8(%%rsp)\n\t"
+	    "movq %[pat], -128(%%rsp)\n"
+	    "1:\tcmpl $0, %[flag]\n\t"
+	    "je 1b\n\t"
+	    "movq -8(%%rsp), %[top]\n\t"
+	    "movq -128(%%rsp), %[bottom]\n\t"
+	    "addq $128, %%rsp"
+	    : [top] "=&r" (top), [bottom] "=&r" (bottom),
+	      "+r" (r8), "+r" (r9), "+r" (r10), "+r" (r11),
+	      "+r" (r12), "+r" (r13), "+r" (r14), "+r" (r15)
+	    : [pat] "r" (pat), [flag] "m" (handler_signo)
+	    : "memory", "cc");
+
+	check("the clock signal comes", handler_signo == SIGALRM);
+	check("r8 to r15 keep their values after the handler",
+	    r8 == 8 && r9 == 9 && r10 == 10 && r11 == 11 && r12 == 12 &&
+	    r13 == 13 && r14 == 14 && r15 == 15);
+	check("the red zone keeps its data after the handler",
+	    top == pat && bottom == pat);
+}
+
 static void check_fork_exec(void)
 {
 	char *args[] = { "sh", "-c", "exit 7", NULL };
@@ -172,6 +260,8 @@ int main(int argc, char **argv)
 	check("page faults above 4 GB grow the stack", grow_stack());
 	check_console_write();
 	check_fork_exec();
+	check_signal_call();
+	check_signal_interrupt();
 	bench_getpid();
 	printf("initcheck: done, %d failures\n", failures);
 	fflush(stdout);

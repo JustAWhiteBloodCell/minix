@@ -120,12 +120,16 @@ struct sigframe_siginfo {
 
 #if defined(__minix)
 /*
- * Signal frame of MINIX. The kernel puts it on the user stack and starts
- * the handler with the signal number in %rdi, the code in %rsi and sf_scp
- * in %rdx. When the handler returns, it pops sf_ra_sigreturn and goes to
- * __sigreturn, which finds sf_scpcopy at the top of the stack.
+ * Signal frame of MINIX. The kernel puts it on the user stack, below the
+ * red zone, at an address that is a multiple of 16. The kernel starts the
+ * handler with %rsp at sf_ra_sigreturn, the signal number in %rdi, the
+ * code in %rsi and sf_scp in %rdx. Thus %rsp + 8 is a multiple of 16 at the
+ * start of the handler, as after a call, and sf_sc is aligned. When the
+ * handler returns, it pops sf_ra_sigreturn and goes to __sigreturn, which
+ * finds sf_scpcopy at the top of the stack.
  */
 struct sigframe_sigcontext {
+	uint64_t	sf_pad;			/* aligns the fields below */
 	uint64_t	sf_ra_sigreturn;	/* return address of the handler */
 	struct sigcontext *sf_scpcopy;	/* argument of __sigreturn */
 	struct sigcontext *sf_scp;	/* address of sf_sc */

@@ -67,6 +67,12 @@
 #define X86_64_KERNMAP_BASE	_X86_64_UL(0x00007F4000000000)
 #define X86_64_VM_DMAP_BASE	_X86_64_UL(0x00007F8000000000)
 
+/* The System V ABI lets a function use 128 bytes below the stack pointer
+ * (the red zone). The kernel must not write there, for example when it puts
+ * a signal frame on the stack.
+ */
+#define X86_64_RED_ZONE		128
+
 /* CR0 bits */
 #define I386_CR0_PE		0x00000001	/* Protected mode  */
 #define I386_CR0_MP		0x00000002	/* Monitor Coprocessor  */
