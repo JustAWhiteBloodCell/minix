@@ -550,6 +550,9 @@ void clear_endpoint(struct proc * rc)
 
   /* Make sure that the exiting process is no longer scheduled. */
   RTS_SET(rc, RTS_NO_ENDPOINT);
+
+  /* The slot gets a clean lwpctl structure for its next process. */
+  lwpctl_clear(rc);
   if (priv(rc)->s_flags & SYS_PROC)
   {
 	priv(rc)->s_asynsize= 0;

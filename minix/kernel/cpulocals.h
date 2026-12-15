@@ -54,6 +54,9 @@ extern struct __cpu_local_vars {
  */
 	struct proc * ptproc;
 
+/* The user process that has this CPU in its lwpctl structure, or NULL. */
+	struct proc * lwpctl_proc;
+
 /* CPU private run queues */
 	struct proc * run_q_head[NR_SCHED_QUEUES]; /* ptrs to ready list headers */
 	struct proc * run_q_tail[NR_SCHED_QUEUES]; /* ptrs to ready list tails */

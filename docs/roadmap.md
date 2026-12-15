@@ -64,7 +64,6 @@ without changes.
 | Change in libpthread | Capability that removes it |
 |---|---|
 | No cancellation wrappers for calls that libc does not have. | `pselect` and `pollts` (PM sets the signal mask and gives the select to VFS in one call), `msgsnd` and `msgrcv` (System V message queues), `mq_*` (POSIX message queues), `aio_suspend` (POSIX AIO) and `kevent` (kqueue). |
-| `pthread_curcpu_np` returns 0. | The kernel writes the CPU of each thread in its `lwpctl` page at each context switch. SMP needs this too, so that lock waiters spin only while the lock owner runs. |
 
 ## Notes
 

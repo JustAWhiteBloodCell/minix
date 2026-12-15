@@ -3,7 +3,6 @@
 #include <lib.h>
 
 #include <sys/lwp.h>
-#include <sys/lwpctl.h>
 
 #include <errno.h>
 #include <lwp.h>
@@ -54,22 +53,6 @@ _lwp_getname(lwpid_t lwp, char *name, size_t len)
 	m.m_lc_pm_lwp.addr = (vir_bytes)name;
 	m.m_lc_pm_lwp.count = len;
 	return _syscall(PM_PROC_NR, PM_THREAD_NAME, &m) < 0 ? -1 : 0;
-}
-
-/*
- * The kernel does not tell the CPU of a thread. LWPCTL_CPU_NONE makes
- * libpthread block a thread that waits for a lock at once, and not spin
- * while the owner of the lock runs: on one CPU, the owner cannot run while
- * the waiter spins.
- */
-static lwpctl_t lwpctl_none = { .lc_curcpu = LWPCTL_CPU_NONE };
-
-int
-_lwp_ctl(int features, struct lwpctl **address)
-{
-
-	*address = &lwpctl_none;
-	return 0;
 }
 
 /* The kernel cannot stop one thread on request yet. */

@@ -65,7 +65,8 @@ The test programs ran on a node with the `17231890d` build.
 
 ### `libpthread` gaps
 
-* `pthread_curcpu_np` returns 0.
+* The cancellation points that MINIX libc does not have: `pselect`,
+  `pollts`, the message queues, `aio_suspend` and `kevent`.
 
 ## Requirements of the packages
 

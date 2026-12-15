@@ -202,6 +202,8 @@ THREAD_CHECKS = [
     ("park and unpark, static program", "cc -static -o park-static park.c", "./park-static"),
     ("POSIX semaphores", "cc -o semaphore semaphore.c -lpthread",
      "./semaphore"),
+    ("the kernel writes the CPU of each thread (lwpctl)",
+     "cc -o curcpu curcpu.c -lpthread", "./curcpu"),
     ("guard pages of thread stacks", "cc -o guard guard.c -lpthread",
      "./guard"),
     ("sigwait and sigtimedwait",
@@ -234,6 +236,8 @@ REGRESS_CHECKS = [
      "cc -o arc4random_fork arc4random_fork.c", "./arc4random_fork"),
     ("fdatasync(2), fsync_range(2), msync(2) and rasctl(2) are in libc",
      "cc -o sync_calls sync_calls.c", "./sync_calls"),
+    ("get_minix_kerninfo(3) in an early constructor of a static program",
+     "cc -static -o kerninfo_ctor kerninfo_ctor.c", "./kerninfo_ctor"),
     ("mprotect and the protection of mmap",
      "cc -o mprotect mprotect.c", "./mprotect"),
 ]

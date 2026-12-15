@@ -161,8 +161,12 @@ thread gets the priority and the quantum of the leader.
 * `libpthread` is the NetBSD library. It uses the `_lwp_*` calls of libc,
   which send the PM calls above. Mutexes and condition variables keep a
   wait queue in the library and park in PM until a wake-up.
-* `_lwp_ctl` gives `LWPCTL_CPU_NONE` as the CPU of all threads. Thus a
-  thread that waits for a lock parks at once, and does not spin.
+* The kernel keeps an `lwpctl` structure for each process slot, in the
+  read-only kernel information page (`kuserinfo.kui_lwpctl`). At each
+  context switch, it writes the CPU of the thread that starts to run, and
+  `LWPCTL_CPU_NONE` for the thread that stops. `_lwp_ctl` gives the
+  structure of the calling thread. A thread that waits for a lock spins
+  only while the owner of the lock runs on a CPU; otherwise it parks.
 * libc is built with `_REENTRANT`. `errno` is per thread, and `malloc`,
   stdio, `gdtoa` and `arc4random` use locks when the process has more than
   one thread. `fork` runs the `pthread_atfork` handlers.

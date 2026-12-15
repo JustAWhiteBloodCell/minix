@@ -18,14 +18,19 @@
 #include <assert.h>
 
 extern struct minix_kerninfo *_minix_kerninfo;
+void __minix_init(void);
 
 /*
- * Get a pointer to the kernel information page.
+ * Get a pointer to the kernel information page. A constructor of libc gets
+ * the page at start-up. A constructor that runs before it, for example the
+ * one of libpthread in a static program, makes libc get the page here.
  */
 struct minix_kerninfo *
 get_minix_kerninfo(void)
 {
 
+	if (_minix_kerninfo == NULL)
+		__minix_init();
 	assert(_minix_kerninfo != NULL);
 
 	return _minix_kerninfo;

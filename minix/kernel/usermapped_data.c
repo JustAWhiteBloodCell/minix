@@ -13,3 +13,5 @@ struct kuserinfo kuserinfo __section(".usermapped");
 struct arm_frclock arm_frclock __section(".usermapped");
 	/* ARM free running timer information */
 struct kclockinfo kclockinfo __section(".usermapped");	/* clock information */
+struct lwpctl klwpctl[NR_PROCS] __section(".usermapped");
+	/* CPU of each user process slot: see lwpctl_switch() */

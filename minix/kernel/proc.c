@@ -43,6 +43,7 @@
 
 /* Scheduling and message passing functions */
 static void idle(void);
+static void lwpctl_switch(struct proc *p);
 /**
  * Made public for use in clock.c (for user-space scheduling)
 static int mini_send(struct proc *caller_ptr, endpoint_t dst_e, message
@@ -173,6 +174,50 @@ static void switch_address_space_idle(void)
 /*===========================================================================*
  *				idle					     * 
  *===========================================================================*/
+/*===========================================================================*
+ *				lwpctl_switch				     *
+ *===========================================================================*/
+static void lwpctl_switch(struct proc *p)
+{
+/* Process 'p' (NULL: none) runs next on this CPU. Write the CPU in the
+ * lwpctl structure of a user process that starts to run, and
+ * LWPCTL_CPU_NONE in the structure of the one that stops. libpthread
+ * reads this: a thread that waits for a lock spins only while the owner of
+ * the lock runs. A kernel task or a system process has no structure.
+ */
+	struct proc *old;
+
+	if (p != NULL && (proc_nr(p) < 0 || proc_nr(p) >= NR_PROCS))
+		p = NULL;
+	old = get_cpulocal_var(lwpctl_proc);
+	if (old == p)
+		return;
+	if (old != NULL)
+		klwpctl[proc_nr(old)].lc_curcpu = LWPCTL_CPU_NONE;
+	if (p != NULL) {
+		klwpctl[proc_nr(p)].lc_pctr++;
+		klwpctl[proc_nr(p)].lc_curcpu = cpuid;
+	}
+	get_cpulocal_var(lwpctl_proc) = p;
+}
+
+/*===========================================================================*
+ *				lwpctl_clear				     *
+ *===========================================================================*/
+void lwpctl_clear(struct proc *p)
+{
+/* Process 'p' ends: no CPU has it in the lwpctl structure of its slot. */
+	unsigned int cpu;
+
+	if (proc_nr(p) < 0 || proc_nr(p) >= NR_PROCS)
+		return;
+	for (cpu = 0; cpu < CONFIG_MAX_CPUS; cpu++)
+		if (get_cpu_var(cpu, lwpctl_proc) == p)
+			get_cpu_var(cpu, lwpctl_proc) = NULL;
+	klwpctl[proc_nr(p)].lc_curcpu = LWPCTL_CPU_NONE;
+	klwpctl[proc_nr(p)].lc_pctr = 0;
+}
+
 static void idle(void)
 {
 	struct proc * p;
@@ -336,6 +381,7 @@ not_runnable_pick_new:
 	 * process. If there is still nothing runnable we "schedule" IDLE again
 	 */
 	while (!(p = pick_proc())) {
+		lwpctl_switch(NULL);
 		idle();
 	}
 
@@ -436,6 +482,7 @@ check_misc_flags:
 
 	p = arch_finish_switch_to_user();
 	assert(p->p_cpu_time_left);
+	lwpctl_switch(p);
 
 	context_stop(proc_addr(KERNEL));
 

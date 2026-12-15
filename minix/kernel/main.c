@@ -438,6 +438,10 @@ void cstart(void)
   memset(&kuserinfo, 0, sizeof(kuserinfo));
   kuserinfo.kui_size = sizeof(kuserinfo);
   kuserinfo.kui_user_sp = kinfo.user_sp;
+  for (int slot = 0; slot < NR_PROCS; slot++) {
+	klwpctl[slot].lc_curcpu = LWPCTL_CPU_NONE;
+	klwpctl[slot].lc_pctr = 0;
+  }
 
 #ifdef USE_APIC
   value = env_get("no_apic");

@@ -26,6 +26,7 @@ extern struct loadinfo loadinfo;	  /* status of load average */
 extern struct kuserinfo kuserinfo;	  /* kernel information for users */
 extern struct arm_frclock arm_frclock;	  /* ARM free-running timer info */
 extern struct kclockinfo kclockinfo;	  /* clock information */
+extern struct lwpctl klwpctl[NR_PROCS];	  /* CPU of each process slot */
 extern struct minix_kerninfo minix_kerninfo;
 
 EXTERN struct k_randomness krandom; 	/* gather kernel random information */

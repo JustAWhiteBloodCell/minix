@@ -205,6 +205,11 @@ struct arm_frclock {
 struct kuserinfo {
 	size_t kui_size;	/* size of this structure, for ABI testing */
 	vir_bytes kui_user_sp;	/* initial stack pointer for exec'd process */
+	/* The lwpctl(2) structures of the process slots, indexed by the slot
+	 * number of the endpoint. The kernel writes the CPU of each slot at
+	 * each context switch. Read-only for processes.
+	 */
+	struct lwpctl *kui_lwpctl;
 };
 
 /* If MINIX_KIF_USERINFO is set, use this to check for a particular field. */

@@ -30,6 +30,7 @@
 #include <minix/ipc.h>		/* MINIX run-time system */
 #include <minix/sysutil.h>	/* MINIX utility library functions */
 #include <minix/timers.h>		/* watchdog timer management */
+#include <sys/lwpctl.h>		/* lwpctl structure of each process */
 #include <errno.h>		/* return codes and error numbers */
 #include <sys/param.h>
 #include <minix/param.h>
