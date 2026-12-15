@@ -22,7 +22,7 @@ SUBDIR=	at backup \
 	remsync \
 	rotate setup \
 	slip spell sprofalyze sprofdiff srccrc \
-	svrctl swifi synctree sysenv \
+	svrctl synctree sysenv \
 	term termcap tget \
 	truncate umount \
 	update version vol \
@@ -32,5 +32,11 @@ SUBDIR=	at backup \
 	atnormalize dosread fdisk loadfont \
 	autopart part partition playwave  \
 	recwave repartition screendump
+
+# swifi injects faults into the i386 code of a process: it decodes i386
+# instructions only.
+.if ${MACHINE_ARCH} == "i386"
+SUBDIR+=	swifi
+.endif
 
 .include <bsd.subdir.mk>

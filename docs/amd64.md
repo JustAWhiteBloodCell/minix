@@ -420,7 +420,14 @@ need a 64-bit kernel.
    `sysenv arch` (the kernel gives `i386` for all PC boards).
 8. **Signals, `fork`, `exec`, ptrace and core dumps.** `do_sigsend`,
    `do_sigreturn`, `do_mcontext`, `do_trace`, `coredump.c` with `Elf64`.
-   The `smoke`, `regress`, `threads` and `posix` suites pass.
+   The `smoke`, `regress`, `threads` and `posix` suites pass. Done: signal
+   frames below the red zone with the arguments in registers, `sigreturn`
+   with all registers and the FPU state, the FPU state in machine
+   contexts, `T_SETUSER`, and core dumps with the x86_64 register note.
+   The boot RAM disk of x86_64 has free space for core files. The init
+   check tests each of these. To do: the full suites, which need a root
+   file system for amd64. Stage 10 gives it, so stage 10 comes before
+   stage 9.
 9. **Drivers and large memory.** The drivers with `arch/i386` directories,
    `AC_LOWER4G`, VM above 4 GB, X11 and the `--x11` build.
 10. **Harness.** `mxh build --arch amd64`, `qemu-system-x86_64`, a node
@@ -437,7 +444,9 @@ need a 64-bit kernel.
   init check (`harness/guest/amd64/initcheck.c`) as the init module. The
   init check finds addresses above 4 GB that a 32-bit field truncates: the
   kernel information page, the exec stack and `ps_strings`, page faults,
-  console writes from the stack, and `fork`, `exec` and `wait`.
+  console writes from the stack, and `fork`, `exec` and `wait`. It also
+  tests signals, machine contexts, ptrace, core dumps and wait status
+  (stage 8), and it measures the IPC round trip.
 * From stage 8, all suites run on both architectures. The results must be
   the same.
 

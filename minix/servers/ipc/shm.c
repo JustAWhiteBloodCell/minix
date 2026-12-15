@@ -253,8 +253,8 @@ fill_shminfo(struct shminfo * sinfo)
 	sinfo->shmmax = (unsigned long)-1;
 	sinfo->shmmin = 1;
 	sinfo->shmmni = __arraycount(shm_list);
-	sinfo->shmseg = (unsigned long)-1;
-	sinfo->shmall = (unsigned long)-1;
+	sinfo->shmseg = UINT32_MAX;
+	sinfo->shmall = UINT32_MAX;
 }
 
 int

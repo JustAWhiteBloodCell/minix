@@ -23,6 +23,7 @@
 #include <unistd.h>
 #include <stdio.h>
 #include <limits.h>
+#include <stdint.h>
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/mtio.h>
@@ -273,7 +274,7 @@ int fd;
 		exit(1);
 	}
   } else {
-	if (mtget.mt_blksiz > SSIZE_MAX) {
+	if ((intmax_t) mtget.mt_blksiz > SSIZE_MAX) {
 		fprintf(stderr,
 		"vol: %s: tape block size (%lu) is too large to handle\n",
 			name, (unsigned long) mtget.mt_blksiz);
