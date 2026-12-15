@@ -21,6 +21,9 @@
  *  - fork, exec and wait: a child runs "/bin/sh -c 'exit 7'" (the shell
  *    reads its arguments through ps_strings).
  *
+ * The program also prints the cycles of one SENDREC round trip to PM
+ * (getpid), for the IPC benchmark of D9 in docs/amd64.md.
+ *
  * The program writes "PASS" or "FAIL" lines and "initcheck: done" on the
  * console, then powers off the system.
  */
@@ -101,6 +104,35 @@ static void check_console_write(void)
 	    write(STDOUT_FILENO, buf, n) == n);
 }
 
+static inline uint64_t rdtsc(void)
+{
+	uint32_t lo, hi;
+
+	__asm__ __volatile__("rdtsc" : "=a" (lo), "=d" (hi));
+	return ((uint64_t)hi << 32) | lo;
+}
+
+/* Print the median cycles of one getpid() call, of 5 runs of 10000 calls. */
+static void bench_getpid(void)
+{
+	uint64_t runs[5], t, tmp;
+	int i, j;
+
+	for (i = 0; i < 5; i++) {
+		t = rdtsc();
+		for (j = 0; j < 10000; j++)
+			(void)getpid();
+		runs[i] = (rdtsc() - t) / 10000;
+	}
+	for (i = 0; i < 5; i++)
+		for (j = i + 1; j < 5; j++)
+			if (runs[j] < runs[i]) {
+				tmp = runs[i]; runs[i] = runs[j]; runs[j] = tmp;
+			}
+	printf("bench: getpid round trip %llu cycles\n",
+	    (unsigned long long)runs[2]);
+}
+
 static void check_fork_exec(void)
 {
 	char *args[] = { "sh", "-c", "exit 7", NULL };
@@ -140,6 +172,7 @@ int main(int argc, char **argv)
 	check("page faults above 4 GB grow the stack", grow_stack());
 	check_console_write();
 	check_fork_exec();
+	bench_getpid();
 	printf("initcheck: done, %d failures\n", failures);
 	fflush(stdout);
 

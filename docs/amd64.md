@@ -177,6 +177,31 @@ The harness IPC benchmarks (`mxh bench`) measure the round trip time of
 stays only if it is faster. The libc stubs select the path from the length,
 so the two paths stay compatible.
 
+Measurement (stage 7, KVM, the init check of the `amd64-init` suite): one
+`getpid` round trip to PM takes about 2680 cycles on amd64 (i386 on the same
+host: about 3430). The kernel copies a message with the address space of
+the process loaded, with 8 moves of 8 bytes. The two copies of a round trip
+take about 40 cycles, less than 2 % of the round trip. The kernel also runs
+the receiver at once: `pick_proc` takes the receiver, which has a higher
+priority, and the user-mode scheduler does not run.
+
+Decision: the register path is not made. It removes less than 2 % of the
+round trip, and it adds a second path to each IPC stub and to the kernel.
+The larger costs are the kernel entries and the two address space changes
+of each round trip: each `%cr3` load flushes the TLB. See D10.
+
+### D10. TLB tags (PCID)
+
+With PCID, a `%cr3` load does not flush the TLB entries of other address
+spaces. Then VM must tell the kernel when it removes or reduces a mapping
+of a process that does not run, because the TLB can keep the old entry.
+The same protocol gives the TLB shootdown for SMP (stage 9).
+
+Decision: PCID comes with SMP in stage 9. Each process gets a tag. A
+`VMCTL_FLUSHTLB` request names the process, and the kernel flushes the tag
+of that process before the process runs again (on each CPU). The
+`amd64-init` benchmark measures the change.
+
 ## Stages
 
 Each stage ends with tests that pass on a fresh node. Stages 1 and 2 do not
