@@ -242,6 +242,8 @@ REGRESS_CHECKS = [
      "cc -o pselect pselect.c", "./pselect"),
     ("the DNS resolver of libc gets an answer and times out",
      "cc -o resolver resolver.c", "./resolver"),
+    ("System V message queues",
+     "cc -o msgqueue msgqueue.c", "./msgqueue"),
     ("mprotect and the protection of mmap",
      "cc -o mprotect mprotect.c", "./mprotect"),
 ]

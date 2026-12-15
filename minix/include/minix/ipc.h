@@ -407,6 +407,21 @@ _ASSERT_MSG_SIZE(mess_lc_ipc_ksem);
 #define IPC_KSEM_TIMEOUT 0x1	/* WAIT: the call has a time-out */
 #define IPC_KSEM_TRY	0x2	/* WAIT: do not wait (sem_trywait(3)) */
 
+/* IPC_MSG* */
+typedef struct {
+	int		id;	/* queue ID; MSGGET: reply */
+	key_t		key;	/* MSGGET */
+	int		flag;	/* MSGGET, MSGSND, MSGRCV */
+	int		cmd;	/* MSGCTL */
+	vir_bytes	buf;	/* message, or struct msqid_ds */
+	size_t		size;	/* size of the message text */
+	long		type;	/* MSGRCV: type of the message to get */
+	ssize_t		ret;	/* MSGRCV: size of the message text */
+
+	uint8_t		padding[24];
+} mess_lc_ipc_msg;
+_ASSERT_MSG_SIZE(mess_lc_ipc_msg);
+
 typedef struct {
 	int		id;
 	const void	*addr;
@@ -2549,6 +2564,7 @@ typedef struct noxfer_message {
 		mess_lc_ipc_semget	m_lc_ipc_semget;
 		mess_lc_ipc_semop	m_lc_ipc_semop;
 		mess_lc_ipc_ksem	m_lc_ipc_ksem;
+		mess_lc_ipc_msg		m_lc_ipc_msg;
 		mess_lc_ipc_shmat	m_lc_ipc_shmat;
 		mess_lc_ipc_shmctl	m_lc_ipc_shmctl;
 		mess_lc_ipc_shmdt	m_lc_ipc_shmdt;

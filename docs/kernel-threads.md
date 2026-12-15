@@ -196,8 +196,8 @@ thread gets the priority and the quantum of the leader.
 * These parts are not available on MINIX:
   * `_lwp_suspend`, `_lwp_continue` and the CPU affinity calls, which return
     `ENOTSUP`;
-  * the cancellation points that MINIX libc does not have: the message
-    queues, `aio_suspend` and `kevent`.
+  * the cancellation points that MINIX libc does not have: the POSIX
+    message queues, `aio_suspend` and `kevent`.
 * `libmthread` stays for the system services that use it.
 
 ## SMP

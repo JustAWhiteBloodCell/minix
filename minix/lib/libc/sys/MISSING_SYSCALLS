@@ -32,10 +32,6 @@ modctl
 mq_timedreceive
 mq_timedsend
 mremap
-msgctl
-msgget
-msgrcv
-msgsnd
 nfs_svc
 pmc_*
 posix_fadvise

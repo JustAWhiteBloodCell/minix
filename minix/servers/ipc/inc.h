@@ -45,6 +45,7 @@
 /* main.c */
 void update_sem_sub(int);
 void update_ksem_sub(int);
+void update_msg_sub(int);
 
 /* shm.c */
 int do_shmget(message *);
@@ -74,6 +75,15 @@ int do_ksem_wait(message *);
 int do_ksem_getvalue(message *);
 int is_ksem_nil(void);
 void ksem_process_event(endpoint_t, pid_t, int, int);
+
+/* msg.c */
+int do_msgget(message *);
+int do_msgctl(message *);
+int do_msgsnd(message *);
+int do_msgrcv(message *);
+int is_msg_nil(void);
+void msg_process_event(endpoint_t, int);
+ssize_t get_msg_mib_info(struct rmib_oldp *);
 
 /* utility.c */
 int check_perm(struct ipc_perm *, endpoint_t, int);

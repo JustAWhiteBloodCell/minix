@@ -65,8 +65,8 @@ The test programs ran on a node with the `17231890d` build.
 
 ### `libpthread` gaps
 
-* The cancellation points that MINIX libc does not have: the message
-  queues, `aio_suspend` and `kevent`.
+* The cancellation points that MINIX libc does not have: the POSIX
+  message queues, `aio_suspend` and `kevent`.
 
 ## Requirements of the packages
 

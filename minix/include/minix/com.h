@@ -816,6 +816,12 @@
 #define IPC_KSEM_WAIT		(IPC_BASE+14)
 #define IPC_KSEM_GETVALUE	(IPC_BASE+15)
 
+/* System V message queues */
+#define IPC_MSGGET	(IPC_BASE+16)
+#define IPC_MSGCTL	(IPC_BASE+17)
+#define IPC_MSGSND	(IPC_BASE+18)
+#define IPC_MSGRCV	(IPC_BASE+19)
+
 /*===========================================================================*
  *                Messages for Scheduling				     *
  *===========================================================================*/

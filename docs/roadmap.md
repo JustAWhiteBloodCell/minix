@@ -63,7 +63,7 @@ without changes.
 
 | Change in libpthread | Capability that removes it |
 |---|---|
-| No cancellation wrappers for calls that libc does not have. | `msgsnd` and `msgrcv` (System V message queues), `mq_*` (POSIX message queues), `aio_suspend` (POSIX AIO) and `kevent` (kqueue). |
+| No cancellation wrappers for calls that libc does not have. | `mq_*` (POSIX message queues), `aio_suspend` (POSIX AIO) and `kevent` (kqueue). |
 
 ## Notes
 

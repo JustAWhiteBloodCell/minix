@@ -2,6 +2,7 @@
 
 #define SEM_EVENTS	0x01	/* semaphore code wants process events */
 #define KSEM_EVENTS	0x02	/* POSIX semaphore code wants process events */
+#define MSG_EVENTS	0x04	/* message queue code wants process events */
 static unsigned int event_mask = 0;
 
 static int verbose = 0;
@@ -26,6 +27,10 @@ static int (* const call_vec[])(message *) = {
 	CALL(IPC_KSEM_POST)	= do_ksem_post,
 	CALL(IPC_KSEM_WAIT)	= do_ksem_wait,
 	CALL(IPC_KSEM_GETVALUE)	= do_ksem_getvalue,
+	CALL(IPC_MSGGET)	= do_msgget,
+	CALL(IPC_MSGCTL)	= do_msgctl,
+	CALL(IPC_MSGSND)	= do_msgsnd,
+	CALL(IPC_MSGRCV)	= do_msgrcv,
 };
 
 /*
@@ -48,6 +53,9 @@ kern_ipc_info(struct rmib_call * call, struct rmib_node * node __unused,
 	 * system.  We therefore do not perform any security check here.
 	 */
 	switch (call->call_name[0]) {
+	case KERN_SYSVIPC_MSG_INFO:
+		return get_msg_mib_info(oldp);
+
 	case KERN_SYSVIPC_SEM_INFO:
 		return get_sem_mib_info(oldp);
 
@@ -64,7 +72,7 @@ static struct rmib_node kern_ipc_table[] = {
 /* 1*/	[KERN_SYSVIPC_INFO]	= RMIB_FUNC(RMIB_RO | CTLTYPE_NODE, 0,
 				    kern_ipc_info, "sysvipc_info",
 				    "System V style IPC information"),
-/* 2*/	[KERN_SYSVIPC_MSG]	= RMIB_INT(RMIB_RO, 0, "sysvmsg", "System V "
+/* 2*/	[KERN_SYSVIPC_MSG]	= RMIB_INT(RMIB_RO, 1, "sysvmsg", "System V "
 				    "style message support available"),
 /* 3*/	[KERN_SYSVIPC_SEM]	= RMIB_INT(RMIB_RO, 1, "sysvsem", "System V "
 				    "style semaphore support available"),
@@ -117,7 +125,8 @@ sef_cb_signal_handler(int signo)
 	 * Check if there are still IPC keys around.  If not, we can safely
 	 * exit immediately.  Otherwise, warn the system administrator.
 	 */
-	if (is_sem_nil() && is_shm_nil() && is_ksem_nil()) {
+	if (is_sem_nil() && is_shm_nil() && is_ksem_nil() &&
+	    is_msg_nil()) {
 		rmib_deregister(&kern_ipc_node);
 
 		sef_exit(0);
@@ -209,6 +218,21 @@ update_ksem_sub(int want_events)
 }
 
 /*
+ * Update the process event subscription mask for the message queue code.
+ */
+void
+update_msg_sub(int want_events)
+{
+	unsigned int new_mask;
+
+	new_mask = event_mask & ~MSG_EVENTS;
+	if (want_events)
+		new_mask |= MSG_EVENTS;
+
+	update_sub(new_mask);
+}
+
+/*
  * PM sent us a process event message.  Handle it, and reply.
  */
 static void
@@ -225,6 +249,8 @@ got_proc_event(message * m)
 	 */
 	if (event_mask & SEM_EVENTS)
 		sem_process_event(endpt, has_exited);
+	if (event_mask & MSG_EVENTS)
+		msg_process_event(endpt, has_exited);
 	if (event_mask & KSEM_EVENTS)
 		ksem_process_event(endpt, m->m_pm_lsys_proc_event.pid,
 		    m->m_pm_lsys_proc_event.thread, has_exited);
