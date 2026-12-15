@@ -24,7 +24,9 @@
  *    aligned stack below the red zone, and the interrupted code continues
  *    with its registers and its FPU state after the handler returns;
  *  - machine contexts: setcontext restores the FPU state (the rounding
- *    mode in MXCSR) that getcontext saved.
+ *    mode in MXCSR) that getcontext saved;
+ *  - ptrace: a parent stops a traced child, reads its program counter and
+ *    sets a register of the child (T_GETUSER and T_SETUSER).
  *
  * The program also prints the cycles of one SENDREC round trip to PM
  * (getpid), for the IPC benchmark of D9 in docs/amd64.md.
@@ -42,6 +44,9 @@
 #include <signal.h>
 #include <sys/time.h>
 #include <ucontext.h>
+#include <stddef.h>
+#include <sys/ptrace.h>
+#include <machine/stackframe.h>
 #include <lib.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -266,6 +271,61 @@ static void check_mcontext(void)
 	    rc == MXCSR_RC_UP);
 }
 
+/*
+ * The child waits in a loop until %r12 is not zero, and exits with the value
+ * of %r12. Only the parent can change %r12, with T_SETUSER.
+ */
+static void __dead ptrace_child(int fd)
+{
+	register uint64_t r12 __asm__("r12") = 0;
+
+	ptrace(T_OK, 0, NULL, 0);
+	(void)write(fd, "x", 1);
+	__asm__ __volatile__("1:\ttestq %0, %0\n\tjz 1b" : "+r" (r12));
+	_exit((int)(r12 & 0xff));
+}
+
+static void check_ptrace(void)
+{
+	int fds[2], status = 0;
+	pid_t pid;
+	long pc;
+	char c;
+
+	if (pipe(fds) != 0) {
+		check("pipe", 0);
+		return;
+	}
+	pid = fork();
+	if (pid == 0)
+		ptrace_child(fds[1]);
+	check("fork a child to trace", pid > 0);
+	if (pid <= 0)
+		return;
+	check("the child is traced", read(fds[0], &c, 1) == 1);
+	close(fds[0]);
+	close(fds[1]);
+
+	kill(pid, SIGSTOP);
+	check("the traced child stops",
+	    waitpid(pid, &status, 0) == pid && WIFSTOPPED(status));
+
+	pc = ptrace(T_GETUSER, pid,
+	    (void *)offsetof(struct stackframe_s, pc), 0);
+	printf("child pc 0x%lx\n", pc);
+	check("T_GETUSER gives the program counter of the child",
+	    pc > 0x400000 && pc < 0x1000000);
+	check("T_SETUSER sets %r12 of the child",
+	    ptrace(T_SETUSER, pid,
+	    (void *)offsetof(struct stackframe_s, r12), 42) == 0);
+	check("T_RESUME", ptrace(T_RESUME, pid, NULL, 0) == 0);
+	check("the child exits with the value of %r12",
+	    waitpid(pid, &status, 0) == pid && WIFEXITED(status) &&
+	    WEXITSTATUS(status) == 42);
+	if (!WIFEXITED(status))
+		kill(pid, SIGKILL);
+}
+
 static void check_fork_exec(void)
 {
 	char *args[] = { "sh", "-c", "exit 7", NULL };
@@ -308,6 +368,7 @@ int main(int argc, char **argv)
 	check_signal_call();
 	check_signal_interrupt();
 	check_mcontext();
+	check_ptrace();
 	bench_getpid();
 	printf("initcheck: done, %d failures\n", failures);
 	fflush(stdout);

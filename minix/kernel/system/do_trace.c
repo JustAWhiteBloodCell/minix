@@ -10,6 +10,7 @@
  */
 
 #include "kernel/system.h"
+#include <stddef.h>
 #include <sys/ptrace.h>
 
 #if USE_TRACE
@@ -156,6 +157,20 @@ int do_trace(struct proc * caller, message * m_ptr)
 		SETPSW(rp, tr_data);
 	else
 		*(reg_t *) ((char *) &rp->p_reg + i) = (reg_t) tr_data;
+#elif defined(__x86_64__)
+	/* The segment registers must keep the selectors of the kernel. */
+	if (i == offsetof(struct stackframe_s, cs) ||
+	    i == offsetof(struct stackframe_s, ss))
+		return(EFAULT);
+
+	if (i == offsetof(struct stackframe_s, psw))
+		/* only selected bits are changeable */
+		SETPSW(rp, tr_data);
+	else
+		*(reg_t *) ((char *) &rp->p_reg + i) = (reg_t) tr_data;
+
+	/* A return with SYSRETQ restores only some registers: restore all. */
+	rp->p_seg.p_kern_trap_style = KTS_FULLCONTEXT;
 #elif defined(__arm__)
 	if (i == (int) &((struct proc *) 0)->p_reg.psr) {
 		/* only selected bits are changeable */
