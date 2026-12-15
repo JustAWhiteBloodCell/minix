@@ -103,8 +103,14 @@ calls:
 * The reply to `fork` and `PM_THREAD_CREATE` goes to the slot in
   `mp_creator`. A child of `fork` from a thread has the leader as parent.
 * `sigaction` and `setitimer` from a thread change the state of the leader.
-  `wait4`, `exec`, `ptrace`, the calls that set IDs, and `setsid` from a
-  thread fail with `ENOTSUP`.
+  `exec`, `ptrace`, the calls that set IDs, and `setsid` from a thread fail
+  with `ENOTSUP`.
+* Any thread can call `wait4`. The children belong to the leader. The
+  thread waits in its own slot; an exiting child wakes the first slot of
+  the process that waits for it.
+* Each thread slot has its own alternate signal stack (`sigaltstack`). A
+  new thread has none; a child of `fork` gets the stack of the thread that
+  calls `fork`.
 * New calls:
 
   | Call | Effect |
@@ -129,7 +135,7 @@ calls:
 * `exit` and a fatal signal end the group in this order: stop the leader
   and all threads, end each thread slot, then end the leader as usual. A
   slot that waits for VFS ends after the VFS reply.
-* `kill`, `waitpid` and the process list use the leader slot only.
+* `kill` and the process list use the leader slot only.
 
 ## VFS
 

@@ -95,6 +95,56 @@ int do_sigaction(void)
 }
 
 /*===========================================================================*
+ *				altstack_enabled			     *
+ *===========================================================================*/
+static int altstack_enabled(const stack_t *ss)
+{
+/* A process slot starts with a stack of size 0: that is no stack. */
+  return !(ss->ss_flags & SS_DISABLE) && ss->ss_size != 0;
+}
+
+/*===========================================================================*
+ *				do_sigaltstack				     *
+ *===========================================================================*/
+int do_sigaltstack(void)
+{
+/* Get and set the alternate signal stack of the calling thread:
+ * sigaltstack(2). The caller gives its stack pointer, so that PM can tell
+ * if it runs on the alternate stack.
+ */
+  stack_t *ss = &mp->mp_sigaltstack;
+  vir_bytes lo, cursp;
+  int onstack, flags;
+
+  lo = (vir_bytes) ss->ss_sp;
+  cursp = m_in.m_lc_pm_sigaltstack.cursp;
+  onstack = altstack_enabled(ss) && cursp > lo && cursp <= lo + ss->ss_size;
+
+  if (m_in.m_lc_pm_sigaltstack.set) {
+	flags = m_in.m_lc_pm_sigaltstack.flags;
+	if (onstack)
+		return(EPERM);
+	if (flags & ~SS_DISABLE)
+		return(EINVAL);
+	if (!(flags & SS_DISABLE) &&
+	    m_in.m_lc_pm_sigaltstack.size < MINSIGSTKSZ)
+		return(ENOMEM);
+  }
+
+  mp->mp_reply.m_lc_pm_sigaltstack.sp = lo;
+  mp->mp_reply.m_lc_pm_sigaltstack.size = ss->ss_size;
+  mp->mp_reply.m_lc_pm_sigaltstack.flags =
+	altstack_enabled(ss) ? (onstack ? SS_ONSTACK : 0) : SS_DISABLE;
+
+  if (m_in.m_lc_pm_sigaltstack.set) {
+	ss->ss_sp = (void *) m_in.m_lc_pm_sigaltstack.sp;
+	ss->ss_size = m_in.m_lc_pm_sigaltstack.size;
+	ss->ss_flags = m_in.m_lc_pm_sigaltstack.flags;
+  }
+  return(OK);
+}
+
+/*===========================================================================*
  *				do_sigpending                                *
  *===========================================================================*/
 int do_sigpending(void)
@@ -989,6 +1039,12 @@ sig_send(
   sigmsg.sm_sighandler =
 	(vir_bytes) rmp->mp_sigact[signo].sa_handler;
   sigmsg.sm_sigreturn = group_leader(rmp)->mp_sigreturn;
+  sigmsg.sm_altstack_lo = sigmsg.sm_altstack_hi = 0;
+  if ((sigflags & SA_ONSTACK) && altstack_enabled(&rmp->mp_sigaltstack)) {
+	sigmsg.sm_altstack_lo = (vir_bytes) rmp->mp_sigaltstack.ss_sp;
+	sigmsg.sm_altstack_hi = sigmsg.sm_altstack_lo +
+	    rmp->mp_sigaltstack.ss_size;
+  }
   for (i = 1; i < _NSIG; i++) {
 	if (sigismember(&rmp->mp_sigact[signo].sa_mask, i))
 		sigaddset(&rmp->mp_sigmask, i);

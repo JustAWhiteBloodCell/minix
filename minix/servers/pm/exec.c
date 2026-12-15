@@ -179,6 +179,9 @@ void exec_restart(struct mproc *rmp, int result, vir_bytes pc, vir_bytes sp,
 	/* Fix 'mproc' fields, tell kernel that exec is done, reset caught
 	 * sigs.
 	 */
+	rmp->mp_sigaltstack.ss_sp = NULL;
+	rmp->mp_sigaltstack.ss_size = 0;
+	rmp->mp_sigaltstack.ss_flags = SS_DISABLE;
 	for (sn = 1; sn < _NSIG; sn++) {
 		if (sigismember(&rmp->mp_catch, sn)) {
 			sigdelset(&rmp->mp_catch, sn);

@@ -62,7 +62,7 @@ The test programs ran on a node with the `17231890d` build.
 | `mmap` of a file, `MAP_SHARED`, read-only | Works | |
 | `mprotect` | Works | VM keeps the protection of each region. On i386, `PROT_WRITE` gives read access too, and `PROT_READ` gives execute access. The dynamic linker protects the text segments. |
 | `shm_open`, `shm_unlink`, `memfd_create` | Works | Files of SHMFS on `/dev/shm`. File seals (`F_ADD_SEALS`) are not available. |
-| `sigaltstack` | **Missing** | Not in libc. |
+| `sigaltstack` | Works | PM keeps the stack of each thread; the kernel puts the signal frame on it for `SA_ONSTACK` handlers. |
 | `pthread.h`, `libpthread` | Works | NetBSD libpthread on kernel threads. Link with `-lpthread`. |
 | C++14 | Works | Clang 3.6, libc++. |
 | C++17 (`-std=c++1z`) | **Fails** | `<optional>` and other C++17 headers are not in libc++. |
@@ -145,7 +145,7 @@ The work items are in order of dependency. Each estimate is approximate.
 | 2 | `libpthread` on kernel threads, with `pthread.h`. Include the missing functions: cancel, timed wait, mutex types, condition clocks. **Done.** | Large | 1 |
 | 3 | `mprotect` in VM and libc. Then enable the `mprotect` code in the dynamic linker. **Done.** | Medium | — |
 | 4 | Writable `MAP_SHARED` file mappings and shared anonymous mappings across `fork`. Then `shm_open` on a memory file system. **Done** for shared anonymous memory and SHMFS (memory objects of VM). Writable shared mappings of disk files are not done. | Large | — |
-| 5 | `sigaltstack` in PM and libc. | Small | — |
+| 5 | `sigaltstack` in PM and libc. **Done.** | Small | — |
 | 6 | Newer LLVM and libc++ (version 11 or later) for MINIX. Build it with the `build.sh` tool chain, then as a native compiler. | Very large | 2 for `std::thread` |
 | 7 | CMake for the host cross build. Add a MINIX platform file. | Small | — |
 | 8 | Libraries: libffi, libxkbcommon, xcb-util 0.3.9 or later (with xcb-renderutil). | Medium | 6 |

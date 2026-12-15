@@ -34,6 +34,7 @@ int (* const call_vec[NR_PM_CALLS])(void) = {
 	CALL(PM_SIGACTION)	= do_sigaction,		/* sigaction(2) */
 	CALL(PM_SIGSUSPEND)	= do_sigsuspend,	/* sigsuspend(2) */
 	CALL(PM_SIGTIMEDWAIT)	= do_sigtimedwait,	/* sigtimedwait(2) */
+	CALL(PM_SIGALTSTACK)	= do_sigaltstack,	/* sigaltstack(2) */
 	CALL(PM_SIGPENDING)	= do_sigpending,	/* sigpending(2) */
 	CALL(PM_SIGPROCMASK)	= do_sigprocmask,	/* sigprocmask(2) */
 	CALL(PM_SIGRETURN)	= do_sigreturn,		/* sigreturn(2) */

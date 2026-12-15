@@ -493,6 +493,16 @@ typedef struct {
 } mess_lc_pm_sig;
 _ASSERT_MSG_SIZE(mess_lc_pm_sig);
 
+/* PM_SIGALTSTACK: the request, and the reply with the old stack. */
+typedef struct {
+	vir_bytes sp;		/* ss_sp */
+	size_t size;		/* ss_size */
+	int flags;		/* ss_flags */
+	int set;		/* request: set the new stack */
+	vir_bytes cursp;	/* request: the stack pointer of the caller */
+} mess_lc_pm_sigaltstack;
+_ASSERT_MSG_SIZE(mess_lc_pm_sigaltstack);
+
 typedef struct {
 	vir_bytes base;
 } mess_lc_pm_settls;
@@ -2255,6 +2265,7 @@ typedef struct noxfer_message {
 		mess_lc_pm_setgid	m_lc_pm_setgid;
 		mess_lc_pm_setuid	m_lc_pm_setuid;
 		mess_lc_pm_sig		m_lc_pm_sig;
+		mess_lc_pm_sigaltstack	m_lc_pm_sigaltstack;
 		mess_lc_pm_settls	m_lc_pm_settls;
 		mess_lc_pm_thread	m_lc_pm_thread;
 		mess_lc_pm_park		m_lc_pm_park;

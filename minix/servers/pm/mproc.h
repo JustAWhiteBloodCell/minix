@@ -61,6 +61,7 @@ EXTERN struct mproc {
   sigset_t mp_sigtrace;		/* signals to hand to tracer first */
   ixfer_sigaction *mp_sigact;	/* as in sigaction(2), pointer into mpsigact */
   vir_bytes mp_sigreturn; 	/* address of C library __sigreturn function */
+  stack_t mp_sigaltstack;	/* alternate signal stack of this thread */
   minix_timer_t mp_timer;	/* watchdog timer for alarm(2), setitimer(2) */
   minix_timer_t mp_wait_timer;	/* time-out of a park or a sigtimedwait */
   sigset_t mp_sigwait;		/* signals that SIGWAITING waits for */

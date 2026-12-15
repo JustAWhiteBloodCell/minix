@@ -74,6 +74,8 @@ struct sigmsg {
   vir_bytes sm_sighandler;	/* address of handler */
   vir_bytes sm_sigreturn;	/* address of _sigreturn in C library */
   vir_bytes sm_stkptr;		/* user stack pointer */
+  vir_bytes sm_altstack_lo;	/* alternate signal stack (sigaltstack(2)): */
+  vir_bytes sm_altstack_hi;	/* from lo to hi, or hi is 0 for none */
 };
 
 /* Structure used for computing per-process average CPU utilization. */

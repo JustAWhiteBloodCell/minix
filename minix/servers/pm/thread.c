@@ -87,6 +87,9 @@ do_thread_create(void)
 	rmc->mp_threads = 0;
 	rmc->mp_eventsub = NO_EVENTSUB;
 	rmc->mp_tracer = NO_TRACER;
+	rmc->mp_sigaltstack.ss_sp = NULL;	/* a new thread has no */
+	rmc->mp_sigaltstack.ss_size = 0;	/* alternate signal stack */
+	rmc->mp_sigaltstack.ss_flags = SS_DISABLE;
 	rmc->mp_trace_flags = 0;
 	rmc->mp_sigmask = mp->mp_sigmask;
 	rmc->mp_sigcount = 0;	/* VFS starts at 0 for the slot too */
@@ -163,7 +166,6 @@ thread_call(int call_nr)
 	switch (call_nr) {
 	case PM_ITIMER:
 		return THREAD_CALL_LEADER;
-	case PM_WAIT4:
 	case PM_EXEC:
 	case PM_PTRACE:
 	case PM_SETUID:

@@ -210,6 +210,8 @@ THREAD_CHECKS = [
      "cc -o kevent_cancel kevent_cancel.c -lpthread", "./kevent_cancel"),
     ("pread and pwrite do not use the file offset of other threads",
      "cc -o pread pread.c -lpthread", "./pread"),
+    ("wait4 in a thread that is not the main thread",
+     "cc -o waitpid waitpid.c -lpthread", "./waitpid"),
     ("the kernel writes the CPU of each thread (lwpctl)",
      "cc -o curcpu curcpu.c -lpthread", "./curcpu"),
     ("guard pages of thread stacks", "cc -o guard guard.c -lpthread",
@@ -270,6 +272,8 @@ REGRESS_CHECKS = [
      "cc -o shm shm.c", "./shm"),
     ("mmap of a character device (CDEV_MMAP)",
      "true", "sh memobj_dev.sh"),
+    ("sigaltstack(2) and SA_ONSTACK",
+     "cc -o sigaltstack sigaltstack.c -lpthread", "./sigaltstack"),
 ]
 
 # A check that deadlocks must not stop the guest agent: run the program in the

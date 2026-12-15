@@ -42,8 +42,14 @@ int do_sigsend(struct proc * caller, message * m_ptr)
    * signal delivery. Do not change registers here. See the comment below.
    */
 
-  /* Compute the user stack pointer where sigframe will start. */
+  /* Compute the user stack pointer where sigframe will start. Use the
+   * alternate signal stack if PM gives one and the process does not run on
+   * it already.
+   */
   smsg.sm_stkptr = arch_get_sp(rp);
+  if (smsg.sm_altstack_hi != 0 && (smsg.sm_stkptr <= smsg.sm_altstack_lo ||
+      smsg.sm_stkptr > smsg.sm_altstack_hi))
+	smsg.sm_stkptr = smsg.sm_altstack_hi & ~(vir_bytes) 15;
   frp = (struct sigframe_sigcontext *) smsg.sm_stkptr - 1;
 
   /* Copy the registers to the sigcontext structure. */

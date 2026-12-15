@@ -33,7 +33,9 @@
 
 static void zombify(struct mproc *rmp);
 static void check_parent(struct mproc *child, int try_cleanup);
-static int tell_parent(struct mproc *child, vir_bytes addr);
+static int tell_parent(struct mproc *child, struct mproc *waiter,
+	vir_bytes addr);
+static struct mproc *find_waiter(struct mproc *parent, struct mproc *child);
 static void tell_tracer(struct mproc *child);
 static void tracer_died(struct mproc *child);
 static void cleanup(register struct mproc *rmp);
@@ -108,6 +110,7 @@ do_fork(void)
   rmc->mp_sigact = mpsigact[next_child];	/* restore mp_sigact ptr */
   memcpy(rmc->mp_sigact, rmp->mp_sigact, sizeof(mpsigact[next_child]));
   rmc->mp_sigmask = mp->mp_sigmask;
+  rmc->mp_sigaltstack = mp->mp_sigaltstack;	/* of the calling thread */
   rmc->mp_sigcount = 0;		/* VFS starts at 0 for the slot too */
   rmc->mp_parent = (int) (rmp - mproc);		/* record child's parent */
   rmc->mp_creator = who_p;			/* the caller gets the reply */
@@ -530,13 +533,19 @@ do_wait4(void)
  */
   register struct mproc *rp;
   vir_bytes addr;
-  int i, pidarg, options, children, waited_for;
+  int i, pidarg, options, children, waited_for, parent_p;
+
+  /* Any thread can wait. The children belong to the leader of the process;
+   * the calling thread waits in its own slot.
+   */
+  parent_p = (int) (group_leader(mp) - mproc);
 
   /* Set internal variables. */
   pidarg  = m_in.m_lc_pm_wait4.pid;		/* 1st param */
   options = m_in.m_lc_pm_wait4.options;		/* 3rd param */
   addr    = m_in.m_lc_pm_wait4.addr;		/* 4th param */
-  if (pidarg == 0) pidarg = -mp->mp_procgrp;	/* pidarg < 0 ==> proc grp */
+  if (pidarg == 0)				/* pidarg < 0 ==> proc grp */
+	pidarg = -mproc[parent_p].mp_procgrp;
 
   /* Is there a child waiting to be collected? At this point, pidarg != 0:
    *	pidarg  >  0 means pidarg is pid of a specific process to wait for
@@ -547,8 +556,8 @@ do_wait4(void)
   for (rp = &mproc[0]; rp < &mproc[NR_PROCS]; rp++) {
 	if ((rp->mp_flags & (IN_USE | TOLD_PARENT | THREAD)) != IN_USE)
 		continue;
-	if (rp->mp_parent != who_p && rp->mp_tracer != who_p) continue;
-	if (rp->mp_parent != who_p && (rp->mp_flags & ZOMBIE)) continue;
+	if (rp->mp_parent != parent_p && rp->mp_tracer != parent_p) continue;
+	if (rp->mp_parent != parent_p && (rp->mp_flags & ZOMBIE)) continue;
 
 	/* The value of pidarg determines which children qualify. */
 	if (pidarg  > 0 && pidarg != rp->mp_pid) continue;
@@ -556,7 +565,7 @@ do_wait4(void)
 
 	children++;			/* this child is acceptable */
 
-	if (rp->mp_tracer == who_p) {
+	if (rp->mp_tracer == parent_p) {
 		if (rp->mp_flags & TRACE_ZOMBIE) {
 			/* Traced child meets the pid test and has exited. */
 			tell_tracer(rp);
@@ -581,10 +590,10 @@ do_wait4(void)
 		}
 	}
 
-	if (rp->mp_parent == who_p) {
+	if (rp->mp_parent == parent_p) {
 		if (rp->mp_flags & ZOMBIE) {
 			/* This child meets the pid test and has exited. */
-			waited_for = tell_parent(rp, addr);
+			waited_for = tell_parent(rp, mp, addr);
 
 			if (waited_for &&
 			    !(rp->mp_flags & (VFS_CALL | EVENT_CALL)))
@@ -686,7 +695,7 @@ check_parent(
  * Note that we may call this function twice on a single child; first with
  * its original parent, later (if the parent died) with INIT as its parent.
  */
-  struct mproc *p_mp;
+  struct mproc *p_mp, *waiter;
 
   p_mp = &mproc[child->mp_parent];
 
@@ -695,8 +704,8 @@ check_parent(
 	 * be assigned to INIT and rechecked shortly after. Do nothing.
 	 */
   }
-  else if (wait_test(p_mp, child)) {
-	if (!tell_parent(child, p_mp->mp_waddr))
+  else if ((waiter = find_waiter(p_mp, child)) != NULL) {
+	if (!tell_parent(child, waiter, waiter->mp_waddr))
 		try_cleanup = FALSE; /* child is still there */
 
 	/* The 'try_cleanup' flag merely saves us from having to be really
@@ -712,16 +721,41 @@ check_parent(
 }
 
 /*===========================================================================*
+ *				find_waiter				     *
+ *===========================================================================*/
+static struct mproc *
+find_waiter(struct mproc *parent, struct mproc *child)
+{
+/* Find a slot of process 'parent' (the leader or one of its threads) that
+ * waits for 'child', or return NULL.
+ */
+  struct mproc *rmp;
+  int parent_p;
+
+  if (wait_test(parent, child))
+	return parent;
+
+  parent_p = (int) (parent - mproc);
+  for (rmp = &mproc[0]; rmp < &mproc[NR_PROCS]; rmp++) {
+	if ((rmp->mp_flags & (IN_USE | THREAD)) == (IN_USE | THREAD) &&
+	    rmp->mp_leader == parent_p && wait_test(rmp, child))
+		return rmp;
+  }
+  return NULL;
+}
+
+/*===========================================================================*
  *				tell_parent				     *
  *===========================================================================*/
-static int tell_parent(struct mproc *child, vir_bytes addr)
+static int tell_parent(struct mproc *child, struct mproc *waiter,
+	vir_bytes addr)
 {
 /* Tell the parent of the given process that it has terminated, by satisfying
- * the parent's ongoing wait4() call.  If the parent has requested the child
- * tree's resource usage, copy that information out first.  The copy may fail;
- * in that case, the parent's wait4() call will return with an error, but the
- * child will remain a zombie.  Return TRUE if the child is cleaned up, or
- * FALSE if the child is still a zombie.
+ * the ongoing wait4() call of 'waiter', a slot of the parent.  If the waiter
+ * has requested the child tree's resource usage, copy that information out
+ * first.  The copy may fail; in that case, the wait4() call will return with
+ * an error, but the child will remain a zombie.  Return TRUE if the child is
+ * cleaned up, or FALSE if the child is still a zombie.
  */
   struct rusage r_usage;
   int mp_parent;
@@ -747,19 +781,20 @@ static int tell_parent(struct mproc *child, vir_bytes addr)
 	set_rusage_times(&r_usage, child->mp_child_utime,
 	    child->mp_child_stime);
 
-	if ((r = sys_datacopy(SELF, (vir_bytes)&r_usage, parent->mp_endpoint,
+	if ((r = sys_datacopy(SELF, (vir_bytes)&r_usage, waiter->mp_endpoint,
 	    addr, sizeof(r_usage))) != OK) {
-		reply(child->mp_parent, r);
+		waiter->mp_flags &= ~WAITING;
+		reply((int) (waiter - mproc), r);
 
 		return FALSE; /* copy error - the child is still there */
 	}
   }
 
-  /* Wake up the parent by sending the reply message. */
-  parent->mp_reply.m_pm_lc_wait4.status =
+  /* Wake up the waiter by sending the reply message. */
+  waiter->mp_reply.m_pm_lc_wait4.status =
 	W_EXITCODE(child->mp_exitstatus, child->mp_sigstatus);
-  reply(child->mp_parent, child->mp_pid);
-  parent->mp_flags &= ~WAITING;		/* parent no longer waiting */
+  reply((int) (waiter - mproc), child->mp_pid);
+  waiter->mp_flags &= ~WAITING;		/* waiter no longer waiting */
   child->mp_flags &= ~ZOMBIE;		/* child no longer a zombie */
   child->mp_flags |= TOLD_PARENT;	/* avoid informing parent twice */
 
