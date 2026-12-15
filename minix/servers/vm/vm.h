@@ -24,6 +24,7 @@
 #define PAF_ALIGN64K	0x04	/* Aligned to 64k boundary. */
 #define PAF_LOWER16MB	0x08
 #define PAF_LOWER1MB	0x10
+#define PAF_LOWER4GB	0x20	/* Below 4 GB, for 32-bit DMA addresses. */
 #define PAF_ALIGN16K	0x40	/* Aligned to 16k boundary. */
 #define PAF_RESERVE	0x80	/* For VM itself: may use the reserve. */
 

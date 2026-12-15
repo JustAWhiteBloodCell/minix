@@ -123,9 +123,27 @@ architectures.
 
 ### D7. Physical memory above 4 GB
 
-Drivers that give 32-bit DMA addresses to a device must get memory below
-4 GB. VM gets an allocation flag `AC_LOWER4G`, and `libvirtio` and the
-network drivers use it. Until stage 9, VM uses memory below 4 GB only.
+MINIX uses physical memory up to `X86_64_PHYS_MEM_MAX` (64 GB). The
+kernel maps all of it at the direct map, and VM at its own direct map,
+with pages of 2 MB. The page directories for the first 4 GB are in the
+kernel image; the kernel takes the others from free memory below 4 GB,
+because the boot page table maps only the first 4 GB. The VM page bitmap
+has a bit for each page below the limit; the loops of VM stop at the end
+of RAM.
+
+Many devices have 32-bit DMA addresses. `alloc_contig()` gives memory
+below 4 GB (`MAP_LOWER4G`, VM `PAF_LOWER4GB`), so the buffers and the
+descriptor rings of all drivers are below 4 GB. A driver that gives the
+memory of a client (`sys_vumap`) to the device must give the full 64-bit
+address, or refuse memory above 4 GB: `virtio` and `ahci` with 64-bit
+addressing (`S64A`) give the full address; `at_wini` uses PIO for such a
+buffer; `ahci` without `S64A` refuses it.
+
+64-bit PCI BARs can be above 4 GB (QEMU puts them there when the guest
+has more than about 3.5 GB). The PCI server keeps 64-bit BARs, and
+`pci_get_bar()` gives `phys_bytes`. On i386 it refuses a BAR above 4 GB.
+
+The `himem` suite checks memory above 4 GB on a node with 6 GB.
 
 ### D8. IPC data paths
 
@@ -443,7 +461,9 @@ need a 64-bit kernel.
    core file of that process: its stack grows into a page that it did not
    use before.
 9. **Drivers and large memory.** The drivers with `arch/i386` directories,
-   `AC_LOWER4G`, VM above 4 GB, X11 and the `--x11` build.
+   memory above 4 GB (D7), SMP with PCID (D10), X11 and the `--x11`
+   build. Done: memory above 4 GB. The `himem`, `smoke`, `regress`,
+   `threads` and `posix` suites pass on a node with 6 GB.
 10. **Disk image and harness.** `mxh build --arch amd64` builds the
     release and a disk image, and keeps them as a snapshot
     (`latest-amd64`). `mxh up --build latest-amd64 NODE` starts an amd64

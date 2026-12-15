@@ -9,7 +9,7 @@
 void *alloc_contig(size_t len, int flags, phys_bytes *phys)
 {
 	void* buf;
-	int mmapflags = MAP_PREALLOC|MAP_CONTIG|MAP_ANON;
+	int mmapflags = MAP_PREALLOC|MAP_CONTIG|MAP_ANON|MAP_LOWER4G;
 
 	if(flags & AC_LOWER16M)
 		mmapflags |= MAP_LOWER16M;

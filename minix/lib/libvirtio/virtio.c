@@ -318,7 +318,7 @@ init_device(int devind, struct virtio_device *dev)
 static int
 init_legacy_device(int devind, struct virtio_device *dev)
 {
-	u32_t base, size;
+	phys_bytes base, size;
 	int iof, r;
 
 	if ((r = pci_get_bar(devind, PCI_BAR, &base, &size, &iof)) != OK) {
@@ -332,7 +332,8 @@ init_legacy_device(int devind, struct virtio_device *dev)
 	}
 
 	if (base & 0xFFFF0000) {
-		printf("%s: IO port weird (%08x)\n", dev->name, base);
+		printf("%s: IO port weird (%08lx)\n", dev->name,
+		    (unsigned long)base);
 		return EINVAL;
 	}
 
@@ -350,7 +351,7 @@ static volatile u8_t *
 map_cap(int devind, struct virtio_device *dev, int bar, u32_t offset,
 	u32_t length)
 {
-	u32_t base, size;
+	phys_bytes base, size;
 	int iof, r;
 
 	if (bar < 0 || bar >= PCI_NUM_BARS)

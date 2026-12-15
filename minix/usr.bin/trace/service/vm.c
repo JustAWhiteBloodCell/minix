@@ -37,6 +37,7 @@ static const struct flags mmap_flags[] = {
 	FLAG(MAP_PREALLOC),
 	FLAG(MAP_CONTIG),
 	FLAG(MAP_LOWER16M),
+	FLAG(MAP_LOWER4G),
 	FLAG(MAP_LOWER1M),
 	FLAG(MAP_THIRDPARTY),
 	/* TODO: interpret alignments for which there is no constant */

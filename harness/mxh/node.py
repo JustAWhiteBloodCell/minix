@@ -170,7 +170,8 @@ class Machine:
 
     def launch(self, cfg: Config, snapshot: Path, disks: list[Path], index: int,
                network: bool, gui: bool, extra: list[str],
-               share: Path | None = None) -> None:
+               share: Path | None = None, memory_mb: int | None = None) -> None:
+        memory_mb = memory_mb or cfg.memory_mb
         if self.running():
             raise HarnessError(f"{self.name} runs already")
         self.run_dir.mkdir(parents=True, exist_ok=True)
@@ -184,7 +185,7 @@ class Machine:
             "qemu-system-i386" if arch == "i386" else "qemu-system-x86_64",
             "-name", f"mxh-{self.name}",
             "-machine", "pc", "-accel", "kvm" if kvm_available() else "tcg",
-            "-m", str(cfg.memory_mb),
+            "-m", str(memory_mb),
             "-kernel", str(snapshot / manifest.get("boot_kernel", "kernel")),
             "-initrd", modules, "-append", KERNEL_ARGS,
             "-chardev", (f"socket,id=con,path={self.console_sock},server=on,wait=off,"
@@ -218,7 +219,7 @@ class Machine:
         else:
             cmd += ["-nic", "none"]  # QEMU adds a network card by default.
         if share is not None:
-            cmd += self._start_virtiofsd(share, cfg.memory_mb)
+            cmd += self._start_virtiofsd(share, memory_mb)
             runtime["share"] = str(share)
         cmd += extra
         runtime["command"] = cmd
@@ -347,6 +348,16 @@ class Node:
         share = self.info().get("share")
         return Path(share) if share else None
 
+    def memory_mb(self) -> int | None:
+        """The memory size of the node in MB (None: the default of the harness)."""
+        return self.info().get("memory_mb")
+
+    def set_memory_mb(self, memory_mb: int | None) -> None:
+        """Set the memory size of the node for its next start (None: the default)."""
+        info = self.info()
+        info["memory_mb"] = memory_mb
+        self.info_file.write_text(json.dumps(info, indent=2) + "\n")
+
     def set_share(self, share: Path | None) -> None:
         """Set the host directory that the node mounts on /mnt/host (None: no share)."""
         info = self.info()
@@ -358,7 +369,7 @@ class Node:
         share = self.share()
         self.machine.launch(self.cfg, self.snapshot(), [self.disk, self.xfer],
                             index=self.index, network=True, gui=gui, extra=extra or [],
-                            share=share)
+                            share=share, memory_mb=self.memory_mb())
         if not wait:
             return None
         try:

@@ -670,6 +670,8 @@ u32_t vrallocflags(u32_t flags)
 		allocflags |= PAF_LOWER16MB;
 	if(flags & VR_LOWER1MB)
 		allocflags |= PAF_LOWER1MB;
+	if(flags & VR_LOWER4GB)
+		allocflags |= PAF_LOWER4GB;
 	if(!(flags & VR_UNINITIALIZED))
 		allocflags |= PAF_CLEAR;
 

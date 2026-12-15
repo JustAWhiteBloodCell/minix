@@ -60,6 +60,8 @@ def cmd_up(cfg: Config, args) -> int:
             node.create(args.build)
         if args.share is not None:
             node.set_share(Path(args.share) if args.share else None)
+        if args.memory is not None:
+            node.set_memory_mb(args.memory or None)
         if node.machine.running():
             print(f"{node.name}: runs already")
             continue
@@ -388,6 +390,9 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--share", metavar="DIR",
                    help="mount this host directory on /mnt/host with virtiofs "
                         "(kept for the node; use --share '' to remove it)")
+    p.add_argument("--memory", type=int, metavar="MB",
+                   help="memory of the node in MB (kept for the node; 0: the default, "
+                        "MXH_MEMORY_MB or 1024)")
     p.add_argument("--no-wait", action="store_true", help="do not wait for the agent")
     p.add_argument("--qemu-arg", action="append", default=[], metavar="ARG",
                    help="add an argument to the QEMU command (repeat as needed)")

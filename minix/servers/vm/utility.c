@@ -47,31 +47,25 @@ struct memory *mem_chunks)                      /* store mem chunks here */
 /* Initialize the free memory list from the kernel-provided memory map.  Translate
  * the byte offsets and sizes in this list to clicks, properly truncated.
  */
-  phys_bytes base, size, limit;
+  phys_bytes base, limit;
   int i;
   struct memory *memp;
 
   /* Initialize everything to zero. */
   memset(mem_chunks, 0, NR_MEMS*sizeof(*mem_chunks));
 
-  /* Obtain and parse memory from kernel environment. */
-  /* XXX Any memory chunk in excess of NR_MEMS is silently ignored. */
+  /* Round each chunk of the kernel memory map to clicks: round the start
+   * up and the end down. The click fields cannot hold byte addresses above
+   * 4 GB, so the conversion uses phys_bytes.
+   * XXX Any memory chunk in excess of NR_MEMS is silently ignored.
+   */
   for(i = 0; i < MIN(MAXMEMMAP, NR_MEMS); i++) {
-  	mem_chunks[i].base = kernel_boot_info.memmap[i].mm_base_addr;
-  	mem_chunks[i].size = kernel_boot_info.memmap[i].mm_length;
-  }
-
-  /* Round physical memory to clicks. Round start up, round end down. */
-  for (i = 0; i < NR_MEMS; i++) {
-        memp = &mem_chunks[i];          /* next mem chunk is stored here */
-        base = mem_chunks[i].base;
-        size = mem_chunks[i].size;
-        limit = base + size;
+        memp = &mem_chunks[i];
+        base = kernel_boot_info.memmap[i].mm_base_addr;
+        limit = base + kernel_boot_info.memmap[i].mm_length;
         base = (phys_bytes) (CLICK_CEIL(base));
         limit = (phys_bytes) (CLICK_FLOOR(limit));
-        if (limit <= base) {
-                memp->base = memp->size = 0;
-        } else { 
+        if (limit > base) {
                 memp->base = base >> CLICK_SHIFT;
                 memp->size = (limit - base) >> CLICK_SHIFT;
         }

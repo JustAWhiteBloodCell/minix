@@ -4,7 +4,8 @@
  *
  * The page table has four levels. It maps:
  *  - physical memory at the direct map (X86_64_DIRECT_MAP_BASE), with pages
- *    of 2 MB;
+ *    of 2 MB: the first 4 GB (with the device memory below 4 GB), and the
+ *    memory above 4 GB up to the end of RAM;
  *  - the kernel image at the kernel base (X86_64_KERNEL_BASE);
  *  - in the lower half, the pages of VM (pg_map()).
  * VM gets this page table as its own (pg_info()).
@@ -21,8 +22,13 @@
 /* These are set/computed in kernel.lds. */
 extern char _kern_vir_base, _kern_phys_base, _kern_size, _kern_offset;
 
-/* The size of the direct map: the first 4 GB of physical memory. */
-#define DIRECT_MAP_GB	4
+/* The first 4 GB of the direct map have static page directories. The
+ * boot page table of head.S maps only these 4 GB, so the page directories
+ * for memory above 4 GB come from free memory below 4 GB.
+ */
+#define DIRECT_MAP_LOW_GB	4
+#define DIRECT_MAP_MAX_GB	(X86_64_PHYS_MEM_MAX >> X86_64_VM_PDPT_SHIFT)
+#define LOW_4G			(_X86_64_UL(1) << 32)
 
 #define PTE_TABLE	(I386_VM_PRESENT | I386_VM_WRITE)
 #define PTE_KERN_BIG	(I386_VM_PRESENT | I386_VM_WRITE | I386_VM_PS | \
@@ -33,9 +39,14 @@ typedef u64_t pt_t[X86_64_VM_PT_ENTRIES];
 
 static pt_t pml4 __aligned(I386_PAGE_SIZE);
 static pt_t pdpt_direct __aligned(I386_PAGE_SIZE);
-static pt_t pd_direct[DIRECT_MAP_GB] __aligned(I386_PAGE_SIZE);
+static pt_t pd_direct[DIRECT_MAP_LOW_GB] __aligned(I386_PAGE_SIZE);
 static pt_t pdpt_vmdirect __aligned(I386_PAGE_SIZE);
-static pt_t pd_vmdirect[DIRECT_MAP_GB] __aligned(I386_PAGE_SIZE);
+static pt_t pd_vmdirect[DIRECT_MAP_LOW_GB] __aligned(I386_PAGE_SIZE);
+
+/* The end of RAM below 4 GB. The memory between it and 4 GB is for
+ * devices.
+ */
+static phys_bytes mem_high_low;
 static pt_t pdpt_kern __aligned(I386_PAGE_SIZE);
 static pt_t pd_kern __aligned(I386_PAGE_SIZE);
 
@@ -113,14 +124,11 @@ phys_bytes alloc_lowest(kinfo_t *cbi, phys_bytes len)
 void add_memmap(kinfo_t *cbi, u64_t addr, u64_t len)
 {
         int m;
-#define LIMIT 0xFFFFF000
-        /* Truncate available memory at 4GB as the rest of minix
-         * currently can't deal with any bigger.
-         */
-        if(addr > LIMIT) return;
-        if(addr + len > LIMIT) {
-                len -= (addr + len - LIMIT);
-        }
+
+        /* MINIX does not use memory above X86_64_PHYS_MEM_MAX. */
+        if(addr >= X86_64_PHYS_MEM_MAX) return;
+        if(addr + len > X86_64_PHYS_MEM_MAX)
+                len = X86_64_PHYS_MEM_MAX - addr;
         assert(cbi->mmap_size < MAXMEMMAP);
         if(len == 0) return;
 	addr = roundup(addr, I386_PAGE_SIZE);
@@ -140,6 +148,8 @@ void add_memmap(kinfo_t *cbi, u64_t addr, u64_t len)
 		if(highmark > cbi->mem_high_phys) {
 			cbi->mem_high_phys = highmark;
 		}
+		if(highmark <= LOW_4G && highmark > mem_high_low)
+			mem_high_low = highmark;
 
                 return;
         }
@@ -189,34 +199,74 @@ void pg_clear(void)
 }
 
 /*
- * Map the first DIRECT_MAP_GB of physical memory at the direct map. Memory
- * above the end of RAM is for devices: the CPU does not cache it.
+ * Take a page for a page table from the top of the highest free memory below
+ * 4 GB. The boot page table maps this memory, and the page is not in the
+ * low 1 MB, which the kernel needs for the SMP trampoline.
  */
+static phys_bytes alloc_page_low(kinfo_t *cbi)
+{
+	multiboot_memory_map_t *mmap, *best = NULL;
+	int m;
+
+	assert(kernel_may_alloc);
+
+	for(m = 0; m < cbi->mmap_size; m++) {
+		mmap = &cbi->memmap[m];
+		if(mmap->mm_length < I386_PAGE_SIZE) continue;
+		if(mmap->mm_base_addr + mmap->mm_length > LOW_4G) continue;
+		if(best == NULL || mmap->mm_base_addr > best->mm_base_addr)
+			best = mmap;
+	}
+	if(best == NULL)
+		panic("no free memory below 4 GB for the direct map");
+
+	best->mm_length -= I386_PAGE_SIZE;
+	cbi->kernel_allocated_bytes_dynamic += I386_PAGE_SIZE;
+	return best->mm_base_addr + best->mm_length;
+}
+
 /*
- * Fill a direct map of DIRECT_MAP_GB with pages of 2 MB, and put it in
- * the PML4 entry of 'base'. 'user' adds the USER bit at each level.
+ * Fill a direct map with pages of 2 MB, and put it in the PML4 entry of
+ * 'base'. 'user' adds the USER bit at each level. 'pd' has the page
+ * directories of the first 4 GB. The CPU does not cache the memory for
+ * devices: the memory between the end of RAM below 4 GB and 4 GB, and the
+ * memory above the end of RAM.
  */
 static void fill_directmap(kinfo_t *cbi, pt_t *pd, pt_t pdpt, vir_bytes base,
 	u64_t user)
 {
-	phys_bytes phys;
-	u64_t flags;
-	int gb, i;
+	phys_bytes phys, pd_phys;
+	u64_t flags, *dir;
+	int gb, gb_end, i;
 
 	assert(cbi->mem_high_phys);
 
-	for(gb = 0; gb < DIRECT_MAP_GB; gb++) {
+	gb_end = howmany(cbi->mem_high_phys, (phys_bytes)1 << X86_64_VM_PDPT_SHIFT);
+	if(gb_end < DIRECT_MAP_LOW_GB)
+		gb_end = DIRECT_MAP_LOW_GB;
+	assert(gb_end <= DIRECT_MAP_MAX_GB);
+
+	memset(pdpt, 0, sizeof(pt_t));
+	for(gb = 0; gb < gb_end; gb++) {
+		if(gb < DIRECT_MAP_LOW_GB) {
+			dir = pd[gb];
+			pd_phys = vir2phys(dir);
+		} else {
+			pd_phys = alloc_page_low(cbi);
+			dir = PHYS_TO_VIR(pd_phys);
+		}
 		for(i = 0; i < X86_64_VM_PT_ENTRIES; i++) {
 			phys = ((phys_bytes)gb << X86_64_VM_PDPT_SHIFT) |
 				((phys_bytes)i << X86_64_VM_PD_SHIFT);
 			flags = PTE_KERN_BIG | user;
-			if(phys >= cbi->mem_high_phys)
+			if((phys >= mem_high_low && phys < LOW_4G) ||
+			    phys >= cbi->mem_high_phys)
 				flags |= I386_VM_PWT | I386_VM_PCD;
 			if(user)
 				flags &= ~I386_VM_GLOBAL;
-			pd[gb][i] = phys | flags;
+			dir[i] = phys | flags;
 		}
-		pdpt[gb] = vir2phys(pd[gb]) | PTE_TABLE | user;
+		pdpt[gb] = pd_phys | PTE_TABLE | user;
 	}
 	pml4[X86_64_VM_INDEX(base, X86_64_VM_PML4_SHIFT)] =
 		vir2phys(pdpt) | PTE_TABLE | user;

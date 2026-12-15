@@ -232,7 +232,8 @@ static void dev_intr_enable(u32_t *base, int flag) {
 /* Probe the device */
 static int dev_probe(void) {
 	int devind, i, ioflag;
-	u32_t device, bar, size, base;
+	u32_t device, bar;
+	phys_bytes size, base;
 	u16_t vid, did, temp;
 	u8_t *reg;
 

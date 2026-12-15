@@ -236,6 +236,12 @@ THREAD_CHECKS = [
 
 # The checks of harness/guest/regress. Each check shows the root cause of an
 # issue that was found and fixed. The commands run as root.
+# The checks of the himem suite. Each needs more than 4 GB of memory.
+HIMEM_CHECKS = [
+    ("processes use physical memory above 4 GB",
+     "cc -o himem himem.c", "./himem"),
+]
+
 REGRESS_CHECKS = [
     ("sh(1) drops privileges with PS1 in the environment",
      "cc -o sh_ps1 sh_ps1.c && chmod 4755 sh_ps1 && chmod 755 .",
@@ -332,6 +338,7 @@ SUITES = {
     "regress": "Build and run the regression checks of harness/guest/regress.",
     "posix": "Run the MINIX test programs in /usr/tests/minix-posix (about 30 minutes).",
     "kyua": "Run the NetBSD ATF tests with kyua in /usr/tests (hours).",
+    "himem": "Check memory above 4 GB; needs a node with more than 4.5 GB (mxh up --memory 6144).",
     "amd64-boot": "Boot the amd64 kernel with the boot check as the first process (no node).",
     "amd64-init": "Boot amd64 with the system servers and the init check as init (no node).",
     "amd64-disk": "Boot the latest amd64 snapshot from an IDE disk to the login prompt (no node).",
@@ -465,6 +472,8 @@ def run_tests(cfg: Config, node: Node, suite: str, only: str | None) -> int:
             status = _guest_checks(cfg, node, log, "threads", THREAD_CHECKS)
         elif suite == "regress":
             status = _guest_checks(cfg, node, log, "regress", REGRESS_CHECKS)
+        elif suite == "himem":
+            status = _guest_checks(cfg, node, log, "himem", HIMEM_CHECKS)
         elif suite == "posix":
             # Some tests need a controlling terminal (tests 3 and 36), as
             # when a user runs them from a terminal.

@@ -97,7 +97,10 @@
 */
 #define NR_MEMS            16
 
-#define CLICK2ABS(v) ((v) << CLICK_SHIFT)
+/* A click number (phys_clicks) has 32 bits. Convert it to phys_bytes before
+ * the shift, so that addresses above 4 GB are correct on 64-bit systems.
+ */
+#define CLICK2ABS(v) ((phys_bytes)(v) << CLICK_SHIFT)
 #define ABS2CLICK(a) ((a) >> CLICK_SHIFT)
 
 /* Flag bits for i_mode in the inode. */

@@ -94,6 +94,9 @@ int sys_vmctl_set_addrspace(endpoint_t who, phys_bytes ptroot, void
   sys_sdevio(DIO_SAFE_OUTPUT_WORD, port, ept, (void *)(intptr_t)(grant), count, offset)
 int sys_sdevio(int req, long port, endpoint_t proc_ep, void *buffer, int
 	count, vir_bytes offset);
+/* alloc_contig() gives memory for DMA: physically contiguous, and below
+ * 4 GB, so that devices with 32-bit DMA addresses can use it.
+ */
 void *alloc_contig(size_t len, int flags, phys_bytes *phys);
 int free_contig(void *addr, size_t len);
 
@@ -248,7 +251,7 @@ char *pci_dev_name(u16_t vid, u16_t did);
 char *pci_slot_name(int devind);
 int pci_set_acl(struct rs_pci *rs_pci);
 int pci_del_acl(endpoint_t proc_ep);
-int pci_get_bar(int devind, int port, u32_t *base, u32_t *size, int
+int pci_get_bar(int devind, int port, phys_bytes *base, phys_bytes *size, int
 	*ioflag);
 
 /* Profiling. */

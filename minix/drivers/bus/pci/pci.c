@@ -80,8 +80,8 @@ static struct pcidev
 	{
 		int pb_flags;
 		int pb_nr;
-		u32_t pb_base;
-		u32_t pb_size;
+		u64_t pb_base;		/* 64-bit BARs can be above 4 GB */
+		u64_t pb_size;
 	} pd_bar[BAM_NR];
 	int pd_bar_nr;
 } pcidev[NR_PCIDEV];
@@ -1009,7 +1009,8 @@ static int
 record_bar(int devind, int bar_nr, int last)
 {
 	int reg, prefetch, type, dev_bar_nr, width;
-	u32_t bar, bar2;
+	u32_t bar, bar2, bar_hi, mask_hi;
+	u64_t base, size;
 	u16_t cmd;
 
 	/* Start by assuming that this is a 32-bit bar, taking up one DWORD. */
@@ -1074,23 +1075,6 @@ record_bar(int devind, int bar_nr, int last)
 				return width;
 			}
 			width++;
-
-			bar2= __pci_attr_r32(devind, reg+4);
-
-			/* If the upper 32 bits of the BAR are not zero, the
-			 * memory is inaccessible to us; ignore the BAR.
-			 */
-			if (bar2 != 0)
-			{
-				if (debug)
-				{
-					printf("\tbar_%d: (64-bit BAR with"
-						" high bits set)\n", bar_nr);
-				}
-
-				return width;
-			}
-
 			break;
 
 		default:
@@ -1104,6 +1088,13 @@ record_bar(int devind, int bar_nr, int last)
 			return width;
 		}
 
+		/* A 64-bit BAR has the high 32 bits of the address in the
+		 * next DWORD.
+		 */
+		bar_hi= mask_hi= 0;
+		if (type == PCI_TYPE_64)
+			bar_hi= __pci_attr_r32(devind, reg+4);
+
 		/* Disable mem access before probing for BAR's size */
 		cmd = __pci_attr_r16(devind, PCI_CR);
 		__pci_attr_w16(devind, PCI_CR, cmd & ~PCI_CR_MEM_EN);
@@ -1111,32 +1102,44 @@ record_bar(int devind, int bar_nr, int last)
 		/* Probe BAR's size */
 		__pci_attr_w32(devind, reg, 0xffffffff);
 		bar2= __pci_attr_r32(devind, reg);
+		if (type == PCI_TYPE_64)
+		{
+			__pci_attr_w32(devind, reg+4, 0xffffffff);
+			mask_hi= __pci_attr_r32(devind, reg+4);
+		}
 
 		/* Restore original values */
 		__pci_attr_w32(devind, reg, bar);
+		if (type == PCI_TYPE_64)
+			__pci_attr_w32(devind, reg+4, bar_hi);
 		__pci_attr_w16(devind, PCI_CR, cmd);
 
-		if (bar2 == 0)
+		if (bar2 == 0 && mask_hi == 0)
 			return width;	/* Reg. is not implemented */
 
 		prefetch= !!(bar & PCI_BAR_PREFETCH);
 		bar &= PCI_BAR_MEM_MASK;	/* Clear non-address bits */
 		bar2 &= PCI_BAR_MEM_MASK;
-		bar2= (~bar2)+1;
+		base= ((u64_t)bar_hi << 32) | bar;
+		if (type == PCI_TYPE_64)
+			size= ~(((u64_t)mask_hi << 32) | bar2) + 1;
+		else
+			size= (u32_t)(~bar2 + 1);
 		if (debug)
 		{
-			printf("\tbar_%d: 0x%x bytes at 0x%x%s memory%s\n",
-				bar_nr, bar2, bar,
+			printf("\tbar_%d: 0x%llx bytes at 0x%llx%s memory%s\n",
+				bar_nr, (unsigned long long)size,
+				(unsigned long long)base,
 				prefetch ? " prefetchable" : "",
 				type == PCI_TYPE_64 ? ", 64-bit" : "");
 		}
 
 		dev_bar_nr= pcidev[devind].pd_bar_nr++;
 		pcidev[devind].pd_bar[dev_bar_nr].pb_flags= 0;
-		pcidev[devind].pd_bar[dev_bar_nr].pb_base= bar;
-		pcidev[devind].pd_bar[dev_bar_nr].pb_size= bar2;
+		pcidev[devind].pd_bar[dev_bar_nr].pb_base= base;
+		pcidev[devind].pd_bar[dev_bar_nr].pb_size= size;
 		pcidev[devind].pd_bar[dev_bar_nr].pb_nr= bar_nr;
-		if (bar == 0)
+		if (base == 0)
 		{
 			pcidev[devind].pd_bar[dev_bar_nr].pb_flags |=
 				PBF_INCOMPLETE;
@@ -1316,20 +1319,43 @@ record_bars_cardbus(int devind)
 	}
 }
 
+/*
+ * Return the end of the RAM below 4 GB: the highest end of a memory range
+ * of the kernel below 4 GB. RAM above 4 GB does not limit the BARs below
+ * 4 GB.
+ */
+static u32_t
+ram_end_below_4g(kinfo_t *kinfo)
+{
+	u64_t end, high = 0;
+	int m;
+
+	for (m = 0; m < kinfo->mmap_size; m++) {
+		end = (u64_t)kinfo->memmap[m].mm_base_addr +
+			kinfo->memmap[m].mm_length;
+		if (end <= ((u64_t)1 << 32) && end > high)
+			high = end;
+	}
+	return (u32_t)high;
+}
+
 static void
 complete_bars(void)
 {
 	int i, j, bar_nr, reg;
 	u32_t memgap_low, memgap_high, iogap_low, iogap_high, io_high,
-		base, size, v32, diff1, diff2;
+		base, size, v32;
+	u64_t bar_base, bar_size, diff1, diff2;
 	kinfo_t kinfo;
 
 	if(OK != sys_getkinfo(&kinfo))
 		panic("can't get kinfo");
 
-	/* Set memgap_low to just above physical memory */
-	memgap_low= kinfo.mem_high_phys;
-	memgap_high= 0xfe000000;	/* Leave space for the CPU (APIC) */
+	/* The gap for memory BARs is between the end of RAM below 4 GB and
+	 * the space of the CPU (APIC).
+	 */
+	memgap_low= ram_end_below_4g(&kinfo);
+	memgap_high= 0xfe000000;
 
 	if (debug)
 	{
@@ -1346,22 +1372,22 @@ complete_bars(void)
 				continue;
 			if (pcidev[i].pd_bar[j].pb_flags & PBF_INCOMPLETE)
 				continue;
-			base= pcidev[i].pd_bar[j].pb_base;
-			size= pcidev[i].pd_bar[j].pb_size;
+			bar_base= pcidev[i].pd_bar[j].pb_base;
+			bar_size= pcidev[i].pd_bar[j].pb_size;
 
-			if (base >= memgap_high)
+			if (bar_base >= memgap_high)
 				continue;	/* Not in the gap */
-			if (base+size <= memgap_low)
+			if (bar_base+bar_size <= memgap_low)
 				continue;	/* Not in the gap */
 
 			/* Reduce the gap by the smallest amount */
-			diff1= base+size-memgap_low;
-			diff2= memgap_high-base;
+			diff1= bar_base+bar_size-memgap_low;
+			diff2= memgap_high-bar_base;
 
 			if (diff1 < diff2)
-				memgap_low= base+size;
+				memgap_low= bar_base+bar_size;
 			else
-				memgap_high= base;
+				memgap_high= bar_base;
 		}
 	}
 
@@ -1391,8 +1417,8 @@ complete_bars(void)
 				continue;
 			if (pcidev[i].pd_bar[j].pb_flags & PBF_INCOMPLETE)
 				continue;
-			base= pcidev[i].pd_bar[j].pb_base;
-			size= pcidev[i].pd_bar[j].pb_size;
+			base= (u32_t)pcidev[i].pd_bar[j].pb_base;
+			size= (u32_t)pcidev[i].pd_bar[j].pb_size;
 			if (base >= iogap_high)
 				continue;
 			if (base+size <= iogap_low)
@@ -2289,9 +2315,14 @@ _pci_grant_access(int devind, endpoint_t proc)
 		}
 		else
 		{
-			mr.mr_base= pcidev[devind].pd_bar[i].pb_base;
-			mr.mr_limit= mr.mr_base +
+			u64_t limit= pcidev[devind].pd_bar[i].pb_base +
 				pcidev[devind].pd_bar[i].pb_size-1;
+
+			/* A 32-bit system cannot use a BAR above 4 GB. */
+			if ((phys_bytes)limit != limit)
+				continue;
+			mr.mr_base= pcidev[devind].pd_bar[i].pb_base;
+			mr.mr_limit= limit;
 
 			r= sys_privctl(proc, SYS_PRIV_ADD_MEM, &mr);
 			if (r != OK)
@@ -2441,7 +2472,7 @@ _pci_dev_name(u16_t vid, u16_t did)
  *				_pci_get_bar				     *
  *===========================================================================*/
 int
-_pci_get_bar(int devind, int port, u32_t *base, u32_t *size,
+_pci_get_bar(int devind, int port, u64_t *base, u64_t *size,
 	int *ioflag)
 {
 	int i, reg;

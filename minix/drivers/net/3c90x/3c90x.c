@@ -664,13 +664,14 @@ xlbc_link_event(void)
 static void
 xlbc_init_hw(int devind, netdriver_addr_t * addr)
 {
-	uint32_t bar;
+	phys_bytes bar, size;
 	uint16_t cr;
 	int r, io, irq;
 
 	/* Map in the device's memory-mapped registers. */
-	if ((r = pci_get_bar(devind, PCI_BAR_2, &bar, &state.size, &io)) != OK)
+	if ((r = pci_get_bar(devind, PCI_BAR_2, &bar, &size, &io)) != OK)
 		panic("unable to retrieve bar: %d", r);
+	state.size = size;
 
 	if (state.size < XLBC_MIN_REG_SIZE || io)
 		panic("invalid register bar");

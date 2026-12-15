@@ -29,9 +29,17 @@
 #include "sanitycheck.h"
 #include "memlist.h"
 
-/* Number of physical pages in a 32-bit address space */
+/* The most physical pages that VM can manage. The bitmap has a bit for each
+ * page, and page_limit is the number of pages up to the end of memory.
+ */
+#if defined(__x86_64__)
+#define NUMBER_PHYSICAL_PAGES (int)(X86_64_PHYS_MEM_MAX/VM_PAGE_SIZE)
+#else
 #define NUMBER_PHYSICAL_PAGES (int)(0x100000000ULL/VM_PAGE_SIZE)
+#endif
 #define PAGE_BITMAP_CHUNKS BITMAP_CHUNKS(NUMBER_PHYSICAL_PAGES)
+#define LOWER4G_PAGES (int)(0x100000000ULL/VM_PAGE_SIZE)
+static int page_limit;
 static bitchunk_t free_pages_bitmap[PAGE_BITMAP_CHUNKS];
 #define PAGE_CACHE_MAX 10000
 static int free_page_cache[PAGE_CACHE_MAX];
@@ -357,6 +365,9 @@ void mem_init(struct memory *chunks)
 			to = CLICK2ABS(chunks[i].base+chunks[i].size)-1;
 		if(first || from < mem_low) mem_low = from;
 		if(first || to > mem_high) mem_high = to;
+		assert(chunks[i].base + chunks[i].size <= NUMBER_PHYSICAL_PAGES);
+		if(chunks[i].base + chunks[i].size > page_limit)
+			page_limit = chunks[i].base + chunks[i].size;
 		free_mem(chunks[i].base, chunks[i].size);
 		total_pages += chunks[i].size;
 		first = 0;
@@ -371,9 +382,9 @@ void mem_init(struct memory *chunks)
 void mem_sanitycheck(const char *file, int line)
 {
 	int i;
-	for(i = 0; i < NUMBER_PHYSICAL_PAGES; i++) {
+	for(i = 0; i < page_limit; i++) {
 		if(!page_isfree(i)) continue;
-		MYASSERT(usedpages_add(i * VM_PAGE_SIZE, VM_PAGE_SIZE) == OK);
+		MYASSERT(usedpages_add((phys_bytes)i * VM_PAGE_SIZE, VM_PAGE_SIZE) == OK);
 	}
 }
 #endif
@@ -385,9 +396,9 @@ void memstats(int *nodes, int *pages, int *largest)
 	*pages = 0;
 	*largest = 0;
 
-	for(i = 0; i < NUMBER_PHYSICAL_PAGES; i++) {
+	for(i = 0; i < page_limit; i++) {
 		int size = 0;
-		while(i < NUMBER_PHYSICAL_PAGES && page_isfree(i)) {
+		while(i < page_limit && page_isfree(i)) {
 			size++;
 			i++;
 		}
@@ -440,7 +451,7 @@ static phys_clicks alloc_pages(int pages, int memflags)
 	phys_clicks boundary16 = 16 * 1024 * 1024 / VM_PAGE_SIZE;
 	phys_clicks boundary1  =  1 * 1024 * 1024 / VM_PAGE_SIZE;
 	phys_clicks mem = NO_MEM, i;	/* page number */
-	int maxpage = NUMBER_PHYSICAL_PAGES - 1;
+	int maxpage = page_limit - 1;
 	static int lastscan = -1;
 	int startscan, run_length;
 
@@ -448,6 +459,8 @@ static phys_clicks alloc_pages(int pages, int memflags)
 		maxpage = boundary16 - 1;
 	else if(memflags & PAF_LOWER1MB)
 		maxpage = boundary1 - 1;
+	else if(memflags & PAF_LOWER4GB)
+		maxpage = MIN(LOWER4G_PAGES, page_limit) - 1;
 	else {
 		/* no position restrictions: check page cache */
 		if(pages == 1) {
@@ -560,7 +573,7 @@ int usedpages_add_f(phys_bytes addr, phys_bytes len, const char *file, int line)
 		phys_bytes thisaddr;
 		assert(pagestart > 0);
 		assert(pagestart < NUMBER_PHYSICAL_PAGES);
-		thisaddr = pagestart * VM_PAGE_SIZE;
+		thisaddr = (phys_bytes)pagestart * VM_PAGE_SIZE;
 		assert(pagestart < NUMBER_PHYSICAL_PAGES);
 		if(pagemap[pagestart].used) {
 			static int warnings = 0;

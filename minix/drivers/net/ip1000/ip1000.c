@@ -654,7 +654,8 @@ static void NDR_intr(unsigned int mask) {
 static int dev_probe(NDR_driver *pdev, int instance) {
 	int devind, ioflag, i;
 	u16_t cr, vid, did;
-	u32_t bar, size, base;
+	u32_t bar;
+	phys_bytes size, base;
 	u8_t irq, rev;
 	u8_t *reg;
 

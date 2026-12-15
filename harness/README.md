@@ -69,6 +69,7 @@ Run `mxh COMMAND --help` for all options of a command.
 | `build shell` | Open a shell in the build container. |
 | `up [NODE...] [-n N]` | Create and start nodes. |
 | `up NODE --share DIR` | Start a node with a host directory on `/mnt/host` (virtiofs). |
+| `up NODE --memory MB` | Start a node with MB of memory. The node keeps this size. |
 | `down [NODE...] [-a]` | Stop nodes. |
 | `restart [NODE...]` | Stop and start nodes. |
 | `destroy [NODE...] [-a]` | Stop nodes and delete their disks. |
@@ -180,7 +181,16 @@ The disks are modern (virtio 1.0) virtio-blk devices in PCI slots 16 and
 17. The ramdisk starts `virtio_blk` instance 0 for the system disk.
 `guest/rc.local` starts instance 1 for the transfer disk.
 
-The memory of each node is 1024 MiB. To change it, set `MXH_MEMORY_MB`.
+The memory of each node is 1024 MiB. To change it for all nodes, set
+`MXH_MEMORY_MB`. To change it for one node, use `mxh up --memory MB NODE`.
+The node keeps this size until you give `--memory 0`. The `himem` suite
+needs a node with more than 4.5 GB, for example:
+
+```
+mxh destroy node3
+mxh up --build latest-amd64 --memory 6144 node3
+mxh test --suite himem node3
+```
 To add QEMU arguments, use `mxh up --qemu-arg ARG`. To see the VGA screen,
 use `mxh up --gui`, or use `mxh screenshot` to get it as an image.
 

@@ -130,7 +130,7 @@ find_device(phys_bytes *base, size_t *size)
 {
 	int devind, ioflag;
 	u16_t vid, did;
-	u32_t bar_base, bar_size, mmio_base, mmio_size;
+	phys_bytes bar_base, bar_size, mmio_base, mmio_size;
 	vir_bytes mmio;
 
 	pci_init();

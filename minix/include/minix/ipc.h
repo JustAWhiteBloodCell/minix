@@ -1620,8 +1620,8 @@ typedef struct {
 _ASSERT_MSG_SIZE(mess_notify);
 
 typedef struct {
-	int base;
-	size_t size;
+	uint64_t base;		/* 64-bit BARs can be above 4 GB */
+	uint64_t size;
 	uint32_t flags;
 } mess_pci_lsys_busc_get_bar;
 _ASSERT_MSG_SIZE(mess_pci_lsys_busc_get_bar);

@@ -112,6 +112,7 @@
 #include <minix/drivers.h>
 #include <minix/blockdriver_mt.h>
 #include <minix/drvlib.h>
+#include <minix/u64.h>
 #include <machine/pci.h>
 #include <sys/ioc_disk.h>
 #include <sys/mman.h>
@@ -127,6 +128,7 @@ static struct {
 	int nr_ports;		/* addressable number of ports (1..NR_PORTS) */
 	int nr_cmds;		/* maximum number of commands per port */
 	int has_ncq;		/* NCQ support flag */
+	int has_64bit;		/* 64-bit DMA addresses support flag */
 	int has_clo;		/* CLO support flag */
 
 	int irq;		/* IRQ number */
@@ -832,8 +834,8 @@ static void ct_set_prdt(u8_t *ct, prd_t *prdt, int nr_prds)
 	p = (u32_t *) &ct[AHCI_CT_PRDT_OFF];
 
 	for (i = 0; i < nr_prds; i++, prdt++) {
-		*p++ = prdt->vp_addr;
-		*p++ = 0;
+		*p++ = ex64lo(prdt->vp_addr);
+		*p++ = ex64hi(prdt->vp_addr);
 		*p++ = 0;
 		*p++ = prdt->vp_size - 1;
 	}
@@ -1116,6 +1118,16 @@ static int setup_prdt(struct port_state *ps, endpoint_t endpt,
 
 		if (prdt[nr_prds].vp_addr & 1) {
 			dprintf(V_ERR, ("%s: bad physical address from %d\n",
+				ahci_portname(ps), endpt));
+			return EINVAL;
+		}
+
+		/* Without 64-bit addressing, the HBA uses only the low 32
+		 * bits of an address.
+		 */
+		if (!hba_state.has_64bit && (u64_t)prdt[nr_prds].vp_addr +
+		    prdt[nr_prds].vp_size > ((u64_t)1 << 32)) {
+			dprintf(V_ERR, ("%s: memory above 4 GB from %d\n",
 				ahci_portname(ps), endpt));
 			return EINVAL;
 		}
@@ -2064,7 +2076,8 @@ static void ahci_init(int devind)
 {
 	/* Initialize the device.
 	 */
-	u32_t base, size, cap, ghc, mask;
+	phys_bytes base, size;
+	u32_t cap, ghc, mask;
 	int r, port, ioflag;
 
 	if ((r = pci_get_bar(devind, PCI_BAR_6, &base, &size, &ioflag)) != OK)
@@ -2077,7 +2090,7 @@ static void ahci_init(int devind)
 	 * the actual total number of ports to the size of the exposed area.
 	 */
 	if (size < AHCI_MEM_BASE_SIZE + AHCI_MEM_PORT_SIZE)
-		panic("HBA memory size too small: %u", size);
+		panic("HBA memory size too small: %lu", (unsigned long)size);
 
 	size = MIN(size, AHCI_MEM_BASE_SIZE + AHCI_MEM_PORT_SIZE * NR_PORTS);
 
@@ -2111,6 +2124,7 @@ static void ahci_init(int devind)
 	/* Note that we currently use only one command anyway. */
 	cap = hba_read(AHCI_HBA_CAP);
 	hba_state.has_ncq = !!(cap & AHCI_HBA_CAP_SNCQ);
+	hba_state.has_64bit = !!(cap & AHCI_HBA_CAP_S64A);
 	hba_state.has_clo = !!(cap & AHCI_HBA_CAP_SCLO);
 	hba_state.nr_cmds = MIN(NR_CMDS,
 		((cap >> AHCI_HBA_CAP_NCS_SHIFT) & AHCI_HBA_CAP_NCS_MASK) + 1);

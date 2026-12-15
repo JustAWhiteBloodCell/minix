@@ -84,6 +84,7 @@ typedef struct vir_region {
 #define VR_ANON		0x100	/* Memory to be cleared and allocated */
 #define VR_DIRECT	0x200	/* Mapped, but not managed by VM */
 #define VR_PREALLOC_MAP	0x400   /* Preallocated map. */
+#define VR_LOWER4GB	0x800	/* Physical memory below 4 GB. */
 
 /* map_page_region_flags */
 #define MF_PREALLOC    0x01

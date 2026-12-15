@@ -494,14 +494,15 @@ atl2_probe(int skip)
 static void
 atl2_init_hw(int devind, netdriver_addr_t * addr)
 {
-	uint32_t bar;
+	phys_bytes bar, size;
 	int r, flag;
 
 	/* Initialize global state. */
 	state.devind = devind;
 
-	if ((r = pci_get_bar(devind, PCI_BAR, &bar, &state.size, &flag)) != OK)
+	if ((r = pci_get_bar(devind, PCI_BAR, &bar, &size, &flag)) != OK)
 		panic("unable to retrieve bar: %d", r);
+	state.size = size;
 
 	if (state.size < ATL2_MIN_MMAP_SIZE || flag)
 		panic("invalid register bar");

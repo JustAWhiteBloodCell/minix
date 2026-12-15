@@ -116,11 +116,12 @@ typedef	__off_t		off_t;		/* file offset */
 /*
  * Minix-specific flags
  */
+#define MAP_LOWER4G		0x020000        /* physically below 4GB */
 #define MAP_UNINITIALIZED	0x040000       /* do not clear memory */
 #define MAP_PREALLOC		0x080000        /* not on-demand */
 #define MAP_CONTIG		0x100000        /* contiguous in physical memory */
 #define MAP_LOWER16M		0x200000        /* physically below 16MB */
-#define MAP_LOWER1M		0x400000        /* physically below 16MB */
+#define MAP_LOWER1M		0x400000        /* physically below 1MB */
 #define MAP_THIRDPARTY		0x800000        /* perform on behalf of any process */
 #endif /* defined(__minix) */
 

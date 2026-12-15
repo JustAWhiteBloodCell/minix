@@ -48,6 +48,13 @@
 #define X86_64_VM_INDEX(v, shift)	(((v) >> (shift)) & 0x1FF)
 
 /*
+ * The highest physical address of memory that MINIX uses. The kernel
+ * ignores memory above it. The VM page bitmap has a bit for each page
+ * below it, and each direct map maps all memory below it.
+ */
+#define X86_64_PHYS_MEM_MAX	(_X86_64_UL(64) << 30)	/* 64 GB */
+
+/*
  * The kernel address space. All physical memory is mapped at the direct
  * map. The kernel image is linked in the top 2 GB (-mcmodel=kernel).
  * User space is the lower half.
