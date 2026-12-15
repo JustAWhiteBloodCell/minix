@@ -22,7 +22,9 @@
  *    reads its arguments through ps_strings);
  *  - signals: a handler gets its arguments in registers, runs with an
  *    aligned stack below the red zone, and the interrupted code continues
- *    with its registers and its FPU state after the handler returns.
+ *    with its registers and its FPU state after the handler returns;
+ *  - machine contexts: setcontext restores the FPU state (the rounding
+ *    mode in MXCSR) that getcontext saved.
  *
  * The program also prints the cycles of one SENDREC round trip to PM
  * (getpid), for the IPC benchmark of D9 in docs/amd64.md.
@@ -39,6 +41,7 @@
 #include <fcntl.h>
 #include <signal.h>
 #include <sys/time.h>
+#include <ucontext.h>
 #include <lib.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -221,6 +224,48 @@ static void check_signal_interrupt(void)
 	    top == pat && bottom == pat);
 }
 
+#define MXCSR_RC_MASK	0x6000	/* the rounding control of MXCSR */
+#define MXCSR_RC_UP	0x4000	/* round up */
+
+static uint32_t get_mxcsr(void)
+{
+	uint32_t v;
+
+	__asm__ __volatile__("stmxcsr %0" : "=m" (v));
+	return v;
+}
+
+static void set_mxcsr_rc(uint32_t rc)
+{
+	uint32_t v = (get_mxcsr() & ~MXCSR_RC_MASK) | rc;
+
+	__asm__ __volatile__("ldmxcsr %0" : : "m" (v));
+}
+
+static void check_mcontext(void)
+{
+	ucontext_t uc;
+	volatile int resumed = 0;
+	uint32_t rc;
+	int r;
+
+	/* uc_flags selects the state that getcontext saves: all of it. */
+	memset(&uc, 0, sizeof(uc));
+	set_mxcsr_rc(MXCSR_RC_UP);
+	r = getcontext(&uc);
+	if (!resumed) {
+		check("getcontext", r == 0);
+		resumed = 1;
+		set_mxcsr_rc(0);
+		setcontext(&uc);
+		check("setcontext returns only on an error", 0);
+	}
+	rc = get_mxcsr() & MXCSR_RC_MASK;
+	set_mxcsr_rc(0);
+	check("setcontext restores the FPU state of getcontext",
+	    rc == MXCSR_RC_UP);
+}
+
 static void check_fork_exec(void)
 {
 	char *args[] = { "sh", "-c", "exit 7", NULL };
@@ -262,6 +307,7 @@ int main(int argc, char **argv)
 	check_fork_exec();
 	check_signal_call();
 	check_signal_interrupt();
+	check_mcontext();
 	bench_getpid();
 	printf("initcheck: done, %d failures\n", failures);
 	fflush(stdout);

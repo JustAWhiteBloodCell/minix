@@ -17,6 +17,13 @@
 #include <machine/mcontext.h>
 
 #if USE_MCONTEXT 
+/* The FXSAVE area of the FPU state in an mcontext_t. */
+#if defined(__i386__)
+#define MC_FPU_AREA(mc)	((mc).__fpregs.__fp_reg_set)
+#elif defined(__x86_64__)
+#define MC_FPU_AREA(mc)	((mc).__fpregs)
+#endif
+
 /*===========================================================================*
  *			      do_getmcontext				     *
  *===========================================================================*/
@@ -33,7 +40,7 @@ int do_getmcontext(struct proc * caller, message * m_ptr)
   if (iskerneln(proc_nr)) return(EPERM);
   rp = proc_addr(proc_nr);
 
-#if defined(__i386__)
+#if defined(__i386__) || defined(__x86_64__)
   if (!proc_used_fpu(rp))
 	return(OK);	/* No state to copy */
 #endif
@@ -45,15 +52,15 @@ int do_getmcontext(struct proc * caller, message * m_ptr)
 	return(r);
 
   mc.mc_flags = 0;
-#if defined(__i386__)
+#if defined(__i386__) || defined(__x86_64__)
   /* Copy FPU state */
   if (proc_used_fpu(rp)) {
 	/* make sure that the FPU context is saved into proc structure first */
 	save_fpu(rp);
 	mc.mc_flags = (rp->p_misc_flags & MF_FPU_INITIALIZED) ? _MC_FPU_SAVED : 0;
-	assert(sizeof(mc.__fpregs.__fp_reg_set) == FPU_XFP_SIZE);
-	memcpy(&(mc.__fpregs.__fp_reg_set), rp->p_seg.fpu_state, FPU_XFP_SIZE);
-  } 
+	assert(sizeof(MC_FPU_AREA(mc)) == FPU_XFP_SIZE);
+	memcpy(&MC_FPU_AREA(mc), rp->p_seg.fpu_state, FPU_XFP_SIZE);
+  }
 #endif
 
 
@@ -88,12 +95,12 @@ int do_setmcontext(struct proc * caller, message * m_ptr)
 		(vir_bytes) &mc, (phys_bytes) sizeof(mcontext_t))) != OK)
 	return(r);
 
-#if defined(__i386__)
+#if defined(__i386__) || defined(__x86_64__)
   /* Copy FPU state */
   if (mc.mc_flags & _MC_FPU_SAVED) {
 	rp->p_misc_flags |= MF_FPU_INITIALIZED;
-	assert(sizeof(mc.__fpregs.__fp_reg_set) == FPU_XFP_SIZE);
-	memcpy(rp->p_seg.fpu_state, &(mc.__fpregs.__fp_reg_set), FPU_XFP_SIZE);
+	assert(sizeof(MC_FPU_AREA(mc)) == FPU_XFP_SIZE);
+	memcpy(rp->p_seg.fpu_state, &MC_FPU_AREA(mc), FPU_XFP_SIZE);
   } else
 	rp->p_misc_flags &= ~MF_FPU_INITIALIZED;
   /* force reloading FPU in either case */
