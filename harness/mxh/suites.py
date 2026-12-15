@@ -15,7 +15,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from . import build
+from . import amd64, build
 from .config import Config, HarnessError
 from .node import FB_DISPLAY_ID, SHARE_MOUNTPOINT, Node, kvm_available
 
@@ -320,7 +320,56 @@ SUITES = {
     "regress": "Build and run the regression checks of harness/guest/regress.",
     "posix": "Run the MINIX test programs in /usr/tests/minix-posix (about 30 minutes).",
     "kyua": "Run the NetBSD ATF tests with kyua in /usr/tests (hours).",
+    "amd64-boot": "Boot the amd64 kernel with the boot check as the first process (no node).",
 }
+
+# Suites that start their own QEMU and do not use a node.
+HOST_SUITES = {"amd64-boot"}
+
+
+def _amd64_boot(cfg: Config, log) -> int:
+    """Boot the amd64 kernel and read the results of the boot check."""
+    # The serial console shows this text before the power-off attempt.
+    done = "MINIX will now be shut down"
+    console = amd64.boot(cfg, log, done)
+    failures = console.count("\nFAIL ")
+    # (title, text that must be on the console, text that must not be there)
+    checks = [
+        ("the kernel prints its banner", "MINIX 3", None),
+        ("the boot check runs to its end", "bootcheck: done, 0 failures", None),
+        ("the kernel shuts down after sys_abort(RB_POWERDOWN)", done, None),
+        # The power-off code must not return into the next function: the
+        # declaration of poweroff_vmware_clihlt must not be __dead.
+        ("the kernel halts without a fault after the power-off attempt", None,
+         "pagefault in kernel"),
+        ("the kernel does not panic", None, "kernel panic"),
+    ]
+    log("\n")
+    for title, present, absent in checks:
+        ok = (present is None or present in console) and (absent is None or absent not in console)
+        log(f"{'PASS' if ok else 'FAIL'}  {title}\n")
+        failures += not ok
+    return failures
+
+
+def run_host_suite(cfg: Config, suite: str) -> int:
+    """Run a suite that does not use a node and return its number of failures."""
+    results = cfg.state / "results"
+    results.mkdir(parents=True, exist_ok=True)
+    log_path = results / f"{_stamp()}-host-{suite}.log"
+    with open(log_path, "w") as log_file:
+        def log(text: str) -> None:
+            log_file.write(text)
+            log_file.flush()
+            print(text, end="", flush=True)
+
+        log(f"# suite {suite}, revision {build.git(cfg, 'describe', '--always', '--dirty')}\n")
+        if suite == "amd64-boot":
+            status = _amd64_boot(cfg, log)
+        else:
+            raise HarnessError(f"unknown host suite '{suite}'")
+        log(f"# {status} failures, log: {log_path}\n")
+    return status
 
 
 def run_tests(cfg: Config, node: Node, suite: str, only: str | None) -> int:

@@ -194,7 +194,21 @@ need a 64-bit kernel.
    servers (stages 4 to 9).
 4. **Kernel boot.** The 32-bit stub, the long mode page table, the GDT, the
    IDT with 16-byte gates, the TSS, the serial console. The kernel prints its
-   banner on QEMU and stops.
+   banner on QEMU and stops. Done: `minix/kernel/arch/x86_64`. The stub in
+   `head.S` maps 0 to 4 GB with 2 MB pages and goes to long mode.
+   `pg_utils.c` makes the direct map and the kernel map. `mpx.S` has the
+   interrupt, exception, `int` and `syscall` entries, and the return with
+   `iretq` and `sysretq`. `memory.c` copies between address spaces through
+   the direct map, with a four-level `vm_lookup`. The FPU uses `fxsave` in
+   the 64-bit format. The libraries that the kernel links (libminc, libsys,
+   libexec, libtimers) compile with `-fPIC` on x86_64, because the kernel
+   is in the top 2 GB. The `amd64-boot` suite boots the kernel with a boot
+   check (`harness/guest/amd64/bootcheck.c`) as the VM module: kernel calls
+   with `int` and `syscall`, clock interrupts in user mode, the first FPU
+   use, and the shutdown pass. To do: `swapgs` and the per-CPU area of D4
+   (the `syscall` entry uses the stack of CPU 0), the APIC, ACPI, the
+   watchdog, the debug registers, SMP, physical memory above 4 GB, and the
+   power-off without ACPI (the kernel halts).
 5. **Kernel traps and context switch.** `mpx.S`, `sconst.h`, the stack frame
    with `r8` to `r15`, `iretq`, `syscall` and `sysretq`, `apic_asm.S`, the
    timer. The kernel runs the boot processes until VM starts. The IPC
@@ -218,7 +232,8 @@ need a 64-bit kernel.
 * Stage 1 runs all suites on i386. The ABI of programs does not change, but
   each message structure is checked with the new assertion.
 * From stage 4, the harness boots the amd64 kernel with
-  `qemu-system-x86_64`. A boot test reads the console.
+  `qemu-system-x86_64`. A boot test reads the console:
+  `mxh build --arch amd64`, then `mxh test --suite amd64-boot`.
 * From stage 8, all suites run on both architectures. The results must be
   the same.
 

@@ -43,6 +43,10 @@ CPPFLAGS+= -I${NETBSDSRCDIR}/minix/include/arch/${MACHINE_ARCH}/include
 .if ${MACHINE_ARCH} == "i386" || ${MACHINE_ARCH} == "x86_64"
 CPPFLAGS+= -I${NETBSDSRCDIR}/minix/include/arch/x86/include
 .endif
+.if ${MACHINE_ARCH} == "x86_64"
+# The headers of arch/i386 that are the same in long mode.
+CPPFLAGS+= -I${.CURDIR}/arch/i386/include -I${.CURDIR}/arch/i386
+.endif
 
 .include "system/Makefile.inc"
 

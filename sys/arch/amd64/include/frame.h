@@ -130,6 +130,7 @@ struct sigframe_sigcontext {
 	struct sigcontext *sf_scpcopy;	/* argument of __sigreturn */
 	struct sigcontext *sf_scp;	/* address of sf_sc */
 	int64_t		sf_signum;	/* signal number */
+	int64_t		sf_code;	/* "code" argument of the handler */
 	struct sigcontext sf_sc;	/* registers to restore */
 };
 #endif /* defined(__minix) */

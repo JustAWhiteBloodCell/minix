@@ -46,7 +46,10 @@ void fpu_sigcontext(struct proc *, struct sigframe_sigcontext *fr, struct
 	sigcontext *sc);
 
 /* main.c */
-#ifndef UNPAGED
+/* On i386 and earm, the boot code before paging (the "unpaged" objects,
+ * with the prefix __k_unpaged_) calls kmain. x86_64 has no such objects.
+ */
+#if !defined(UNPAGED) && !defined(__x86_64__)
 #define kmain __k_unpaged_kmain
 #endif
 void kmain(kinfo_t *cbi);
@@ -215,7 +218,7 @@ void do_ser_debug(void);
 int arch_get_params(char *parm, int max);
 void memory_init(void);
 void mem_clear_mapcache(void);
-void arch_proc_init(struct proc *pr, u32_t, u32_t, u32_t, char *);
+void arch_proc_init(struct proc *pr, vir_bytes, vir_bytes, vir_bytes, char *);
 int arch_do_vmctl(message *m_ptr, struct proc *p);
 int vm_contiguous(const struct proc *targetproc, vir_bytes vir_buf,
 	size_t count);

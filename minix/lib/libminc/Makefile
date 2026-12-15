@@ -35,6 +35,13 @@ CPPFLAGS+=	-D_LIBMINC
 
 CFLAGS+=	-fno-builtin
 
+# The x86_64 kernel links this library. The kernel runs in the top 2 GB of
+# the address space, where only position-independent code of the small code
+# model can run.
+.if ${MACHINE_ARCH} == "x86_64"
+CFLAGS+=	-fPIC
+.endif
+
 #
 # Customized versions of libc functions.
 #
@@ -169,7 +176,7 @@ CPPFLAGS.strtoul.c+=	-D_STANDALONE
 CPPFLAGS.strtoul.c+=	-I${NETBSDSRCDIR}/sys
 
 .for f in \
-	strcasecmp.o strcspn.o strncasecmp.o strnlen.o strlcat.o
+	strcasecmp.o strcspn.o strncasecmp.o strnlen.o strlcat.o strspn.o
 ${f} ${f:C/\.o/.bc/}:	${LIBCOMMONCDIR}/string/${f:C/\.o/.c/}
 ${f} ${f:C/\.o/.go/}:	${LIBCOMMONCDIR}/string/${f:C/\.o/.c/}
 OBJS+=	${f}

@@ -79,7 +79,7 @@ Run `mxh COMMAND --help` for all options of a command.
 | `push NODE SRC... DEST` | Copy host files to a guest directory. |
 | `pull NODE SRC... DEST` | Copy guest files to a host directory. |
 | `ssh NODE` | Connect with SSH. The guest must run `sshd`. |
-| `test [NODE] --suite S` | Run a test suite: `smoke`, `threads`, `regress`, `posix` or `kyua`. |
+| `test [NODE] --suite S` | Run a test suite: `smoke`, `threads`, `regress`, `posix`, `kyua` or `amd64-boot`. |
 | `capture [NODE]` | Stop a node and save its memory, registers, machine state and disks. See section 9. |
 | `inspect [CAPTURE] [PROCESS]` | Show the processes of a capture, or examine a process with GDB. |
 | `revive [CAPTURE]` | Start a stopped machine from a capture, with a GDB server. |
@@ -277,6 +277,7 @@ Speed on KVM (`mxh bench`, median of 3 runs, 64 MiB with `dd bs=64k`):
 | `regress` | Regression checks. Each check shows the root cause of an issue that was found and fixed. The guest compiles the C programs in `harness/guest/regress` and runs each one for at most 20 seconds. Add a check for each issue that you fix (see `AGENTS.md`). | 1 minute |
 | `posix` | MINIX test programs in `/usr/tests/minix-posix`. Use `--only "1 2 74"` for some tests. | 30 minutes |
 | `kyua` | NetBSD ATF tests in `/usr/tests`. | Hours |
+| `amd64-boot` | Boot test of the amd64 port. It does not use a node. Build first with `mxh build --arch amd64`: this builds the amd64 toolchain, the libraries of the kernel, the kernel and `harness/guest/amd64/bootcheck.c`. The kernel starts the boot check as its first process. The boot check makes kernel calls with `int` and with `syscall`, waits for clock interrupts and uses the FPU. The suite reads the serial console. See `docs/amd64.md`. | 10 seconds |
 
 The host unit tests of the harness are in `harness/tests`. To run them:
 

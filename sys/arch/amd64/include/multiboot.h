@@ -217,10 +217,10 @@ struct multiboot_drive {
  */
 struct multiboot_mmap {
 	uint32_t	mm_size;
-	uint64_t	mm_base_addr;
+	uint64_t	mm_base_addr;	/* at offset 4: the structure is packed */
 	uint64_t	mm_length;
 	uint32_t	mm_type;
-};
+} __packed;
 
 /*
  * Modules. This describes an entry in the modules table as pointed

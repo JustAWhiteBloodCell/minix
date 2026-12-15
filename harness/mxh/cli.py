@@ -13,7 +13,7 @@ import time
 import tty
 from pathlib import Path
 
-from . import build, capture, config, fuse, inspect, mfs, suites
+from . import amd64, build, capture, config, fuse, inspect, mfs, suites
 from .channel import SerialChannel
 from .config import MAX_NODES, Config, HarnessError
 from .node import FB_DISPLAY_ID, Node, run_root
@@ -39,6 +39,9 @@ def cmd_build(cfg: Config, args) -> int:
         return 0
     if args.action == "shell":
         build.run_in_container(cfg, ["bash"], {"OBJ": str(cfg.obj)})
+        return 0
+    if args.arch == "amd64":
+        amd64.build_amd64(cfg)
         return 0
     build.build(cfg, image_only=args.image_only, x11=args.x11)
     return 0
@@ -226,6 +229,8 @@ def cmd_revive(cfg: Config, args) -> int:
 
 
 def cmd_test(cfg: Config, args) -> int:
+    if args.suite in suites.HOST_SUITES:
+        return 0 if suites.run_host_suite(cfg, args.suite) == 0 else 1
     node = Node(cfg, args.node)
     node.require_running()
     try:
@@ -363,6 +368,8 @@ def parser() -> argparse.ArgumentParser:
                    help="also build X11 (clones the xsrc repository to .mxh/xsrc)")
     p.add_argument("--image-only", action="store_true",
                    help="make only the disk image from the last build")
+    p.add_argument("--arch", choices=["i386", "amd64"], default="i386",
+                   help="amd64: build only the kernel and the boot check of the amd64 port")
 
     p = add("up", cmd_up, "Create and start nodes. Wait until each node is ready.")
     p.add_argument("nodes", nargs="*", help=f"{node_names}; default: node1")
