@@ -1,7 +1,7 @@
 # Makefile for arch-dependent libsys code
 .include <bsd.own.mk>
 
-HERE=${.CURDIR}/arch/${MACHINE_ARCH}
+HERE:=${.PARSEDIR}
 .PATH:  ${HERE}
 
 SRCS+=  \

@@ -118,6 +118,7 @@
 ./usr/include/i386/cmos.h                               minix-comp
 ./usr/include/i386/compat_jmp_buf.h                     minix-comp      obsolete
 ./usr/include/i386/cpu.h                                minix-comp
+./usr/include/i386/cpuidflags.h                         minix-comp
 ./usr/include/i386/cputypes.h                           minix-comp
 ./usr/include/i386/disklabel.h                          minix-comp
 ./usr/include/i386/diskparm.h                           minix-comp

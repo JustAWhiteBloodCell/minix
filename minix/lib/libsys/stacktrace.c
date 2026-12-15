@@ -9,8 +9,7 @@ Copyright 1995 Philip Homburg
 #include <stdio.h>
 #include <string.h>
 #include <minix/sysutil.h>
-
-typedef unsigned int reg_t;
+#include <machine/stackframe.h>
 
 extern reg_t get_bp(void);
 

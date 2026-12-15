@@ -29,12 +29,16 @@ SUBDIR+=	libvtreefs
 SUBDIR+=	libgcc_s_empty
 .endif
 
-.if (${MACHINE_ARCH} == "i386")
+.if (${MACHINE_ARCH} == "i386" || ${MACHINE_ARCH} == "x86_64")
 SUBDIR+=	libacpi
-SUBDIR+=	libhgfs
-SUBDIR+=	libvassert
 SUBDIR+=	libvboxfs
 SUBDIR+=	libvirtio
+.endif
+
+# The VMware backdoor code of these libraries is 32-bit assembly.
+.if (${MACHINE_ARCH} == "i386")
+SUBDIR+=	libhgfs
+SUBDIR+=	libvassert
 .endif
 
 .if (${MACHINE_ARCH} == "earm")

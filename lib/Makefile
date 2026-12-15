@@ -47,12 +47,16 @@ SUBDIR+=	../minix/lib/libasyn \
 SUBDIR+=	../minix/lib/libgcc_s_empty
 .endif
 
-.if (${MACHINE_ARCH} == "i386")
+.if (${MACHINE_ARCH} == "i386" || ${MACHINE_ARCH} == "x86_64")
 SUBDIR+=	../minix/lib/libacpi \
-		../minix/lib/libhgfs \
-		../minix/lib/libvassert \
 		../minix/lib/libvboxfs \
 		../minix/lib/libvirtio
+.endif
+
+# The VMware backdoor code of these libraries is 32-bit assembly.
+.if (${MACHINE_ARCH} == "i386")
+SUBDIR+=	../minix/lib/libhgfs \
+		../minix/lib/libvassert
 .endif
 
 .if (${MACHINE_ARCH} == "earm")

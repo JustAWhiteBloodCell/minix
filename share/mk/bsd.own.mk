@@ -1234,7 +1234,8 @@ MKBINUTILS?=	${MKBFD}
 #
 # We want to build zfs only for amd64 by default for now.
 #
-.if ${MACHINE} == "amd64"
+# MINIX does not have the ZFS sources.
+.if ${MACHINE} == "amd64" && !defined(__MINIX)
 MKZFS?=		yes
 .endif
 

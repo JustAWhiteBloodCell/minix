@@ -73,7 +73,6 @@ int getuctx(ucontext_t *ucp)
 void makecontext(ucontext_t *ucp, void (*func)(void), int argc, ...)
 {
   va_list ap;
-  unsigned int *stack_top;
 
   /* There are a number of situations that are erroneous, but we can't actually
      tell the caller something is wrong, because this is a void function.
@@ -90,6 +89,8 @@ void makecontext(ucontext_t *ucp, void (*func)(void), int argc, ...)
 
   if (ucp->uc_mcontext.mc_magic == MCF_MAGIC) {
 #if defined(__i386__)
+	unsigned int *stack_top;
+
 	/* The caller provides a pointer to a stack that we can use to run our
 	   context on. When the context starts, control is given to a wrapped 
 	   start routine, which calls a function and cleans up the stack
@@ -148,7 +149,54 @@ void makecontext(ucontext_t *ucp, void (*func)(void), int argc, ...)
 	if (stack_top == ucp->uc_stack.ss_sp) {
 		_UC_MACHINE_SET_STACK(ucp, 0);
 	}
+#elif defined(__x86_64__)
+	static const int argreg[] = { _REG_RDI, _REG_RSI, _REG_RDX, _REG_RCX,
+	    _REG_R8, _REG_R9 };
+	const int nargreg = __arraycount(argreg);
+	uintptr_t *stack_top;
+	int i;
+
+	/* The caller provides a pointer to a stack that we can use to run our
+	   context on. When the context starts, control goes to ctx_start, with
+	   `func' in %rbx and ucp in %r12. The first six arguments of `func'
+	   go in registers, as the System V ABI says, and the other arguments
+	   go on the stack. ctx_start calls `func' and then
+	   resumecontext(ucp). %rbx and %r12 are callee-saved, so they keep
+	   their values while `func' runs. */
+
+	/* Make room for the stack arguments, and align the stack to 16 bytes:
+	   the call in ctx_start then gives `func' the aligned stack that the
+	   ABI requires. */
+	stack_top = (uintptr_t *) ((uintptr_t) ucp->uc_stack.ss_sp +
+						   ucp->uc_stack.ss_size);
+	if (argc > nargreg)
+		stack_top -= argc - nargreg;
+	stack_top = (uintptr_t *) ((uintptr_t) stack_top & ~0xf);
+
+	_UC_MACHINE_SET_RBP(ucp, 0); /* Clear frame pointer */
+	_UC_MACHINE_SET_STACK(ucp, (reg_t) stack_top);
+	_UC_MACHINE_SET_PC(ucp, (reg_t) ctx_start);
+	_UC_MACHINE_SET_RBX(ucp, (reg_t) func);
+	ucp->uc_mcontext.__gregs[_REG_R12] = (reg_t) ucp;
+
+	va_start(ap, argc);
+	for (i = 0; i < argc; i++) {
+		if (i < nargreg)
+			ucp->uc_mcontext.__gregs[argreg[i]] =
+			    va_arg(ap, uintptr_t);
+		else
+			stack_top[i - nargreg] = va_arg(ap, uintptr_t);
+	}
+	va_end(ap);
+
+	/* If we ran out of stack space, invalidate stack pointer. Eventually,
+	   swapcontext will choke on this and return ENOMEM. */
+	if ((uintptr_t) stack_top <= (uintptr_t) ucp->uc_stack.ss_sp) {
+		_UC_MACHINE_SET_STACK(ucp, 0);
+	}
 #elif defined(__arm__)
+	unsigned int *stack_top;
+
 	/* The caller provides a pointer to a stack that we can use to run our
 	   context on. When the context starts, control is given to the
 	   requested function. When the function finishes, it returns to the

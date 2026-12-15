@@ -364,7 +364,7 @@ map_cap(int devind, struct virtio_device *dev, int bar, u32_t offset,
 			return NULL;
 		}
 
-		dev->bar_vaddr[bar] = vm_map_phys(SELF, (void *)base, size);
+		dev->bar_vaddr[bar] = vm_map_phys(SELF, (void *)(uintptr_t)base, size);
 		if (dev->bar_vaddr[bar] == MAP_FAILED) {
 			printf("%s: Could not map BAR %d\n", dev->name, bar);
 			dev->bar_vaddr[bar] = NULL;

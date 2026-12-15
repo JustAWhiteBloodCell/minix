@@ -240,7 +240,7 @@ REGRESS_CHECKS = [
     ("sh(1) drops privileges with PS1 in the environment",
      "cc -o sh_ps1 sh_ps1.c && chmod 4755 sh_ps1 && chmod 755 .",
      "su bin -c ./sh_ps1"),
-    ("minix_stack_fill(3) makes an empty aux vector",
+    ("minix_stack_fill(3) makes a correct exec stack frame",
      "cc -o stack_aux stack_aux.c", "./stack_aux"),
     ("arc4random(3) gets a new key in the child of fork(2)",
      "cc -o arc4random_fork arc4random_fork.c", "./arc4random_fork"),

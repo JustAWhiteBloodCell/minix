@@ -276,7 +276,7 @@ int libexec_load_elf(struct exec_info *execi)
 				vaddr, vaddr+fbytes, clearend);
 #endif
 
-			if(seg_membytes > fbytes) {
+			if((off_t)seg_membytes > fbytes) {
 				int rem_mem = seg_membytes - fbytes;;
 				vir_bytes remstart = vaddr + fbytes;
 				if(execi->allocmem_ondemand(execi,

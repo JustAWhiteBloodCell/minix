@@ -184,7 +184,14 @@ need a 64-bit kernel.
 3. **Userland libraries.** libc, libminc, libsys, csu and rtld for x86_64:
    `_ipc.S`, `__sigreturn.S`, `ucontext.S`, the TLS code of rtld, and the
    Makefile checks of `MACHINE_ARCH` (25 Makefiles). `distrib/sets` lists
-   for `md.amd64`.
+   for `md.amd64`. Done: the MINIX libc layer for x86_64 (`_ipc.S` with
+   the `int` entry and the register roles of i386, `ucontext.S`,
+   `makecontext`, `__sigreturn.S`), TLS in libc, libminc, libsys and the
+   other MINIX libraries, and LP64 fixes (exec stack frame, `ioctl`,
+   `getdents`, format strings). The `lib` tree compiles with
+   `nbmake-amd64`. To do: rtld TLS for x86_64, the set lists, the
+   VMware backdoor code of libhgfs and libvassert, and the drivers and
+   servers (stages 4 to 9).
 4. **Kernel boot.** The 32-bit stub, the long mode page table, the GDT, the
    IDT with 16-byte gates, the TSS, the serial console. The kernel prints its
    banner on QEMU and stops.

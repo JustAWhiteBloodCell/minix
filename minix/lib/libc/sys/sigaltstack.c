@@ -7,9 +7,10 @@
 
 /* sigaltstack(2): get and set the alternate signal stack of the calling
  * thread. PM keeps the stack. PM must know the stack pointer of the caller
- * to tell if the caller runs on the alternate stack.
+ * to tell if the caller runs on the alternate stack. <signal.h> gives the
+ * function the symbol name __sigaltstack14.
  */
-int __sigaltstack14(const stack_t *ss, stack_t *oss)
+int sigaltstack(const stack_t * __restrict ss, stack_t * __restrict oss)
 {
 	message m;
 	volatile char here;

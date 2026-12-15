@@ -2,7 +2,7 @@
 #include <stdint.h>
 #include <minix/minlib.h>
 #include <minix/cpufeature.h>
-#include <machine/vm.h>
+#include <machine/cpuidflags.h>
 #include <string.h>
 
 int _cpufeature(int cpufeature)
