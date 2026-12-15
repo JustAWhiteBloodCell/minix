@@ -42,7 +42,7 @@ STD_DEVICES="
 	eepromb3s54 eepromb3s55 eepromb3s56 eepromb3s57
 	fb0 fbd filter hello
 	i2c-1 i2c-2 i2c-3
-	klog ptmx random
+	klog mqueue ptmx random
 	sht21b1s40 sht21b2s40 sht21b3s40
 	tsl2550b1s39 tsl2550b2s39 tsl2550b3s39
 	ttyp0 ttyp1 ttyp2 ttyp3 ttyp4 ttyp5 ttyp6 ttyp7 ttyp8 ttyp9
@@ -131,6 +131,7 @@ Where key is one of the following:
   audio mixer		  # Make audio devices
   bpf                     # Make /dev/bpf
   klog                    # Make /dev/klog
+  mqueue                  # Make /dev/mqueue
   ptmx                    # Make /dev/ptmx
   random                  # Make /dev/random, /dev/urandom
   filter                  # Make /dev/filter
@@ -344,6 +345,10 @@ do
 	klog)
 		# Logging device.
 		makedev ${dev} c 15 0 ${uname} ${gname} ${permissions}
+		;;
+	mqueue)
+		# POSIX message queues. Each open gives a new descriptor.
+		makedev ${dev} c 135 0 ${uname} ${gname} 666
 		;;
 	pc[0-3]|at[0-3]|qd[0-3]|ps[0-3]|pat[0-3]|qh[0-3]|PS[0-3])
 		# Obsolete density locked floppy disk drive n.

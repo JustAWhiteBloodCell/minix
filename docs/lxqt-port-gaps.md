@@ -49,6 +49,8 @@ The test programs ran on a node with the `17231890d` build.
 | `clock_gettime(CLOCK_MONOTONIC)` | Works | |
 | 64-bit compare-and-swap | Works | |
 | SysV shared memory (`shmget`, `shmat`) | Works | The `ipc` service supplies it. |
+| SysV message queues (`msgget`, `msgsnd`) | Works | The `ipc` service supplies them. |
+| POSIX message queues (`mq_open`, `mq_send`) | Works | The `mqueue` driver supplies them (`/dev/mqueue`). |
 | `__thread` | **Fails** | The process gets SIGSEGV. MINIX has no TLS: libc and `ld.elf_so` do not set up a thread control block, and `%gs` has a base of 0. |
 | Thread preemption | **Fails** | A thread runs only when the running thread yields. |
 | Blocking call in a thread | **Fails** | A blocking `read` stops all threads of the process. |
@@ -65,8 +67,8 @@ The test programs ran on a node with the `17231890d` build.
 
 ### `libpthread` gaps
 
-* The cancellation points that MINIX libc does not have: the POSIX
-  message queues, `aio_suspend` and `kevent`.
+* The cancellation points that MINIX libc does not have: `aio_suspend`
+  and `kevent`.
 
 ## Requirements of the packages
 

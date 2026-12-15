@@ -49,11 +49,8 @@ complete:
 5. A signal for the process goes to the leader, or to a thread that waits
    for it in `sigwait`. It must also go to a thread that does not block the
    signal, if the leader blocks it.
-6. Cancellation does not interrupt a thread that waits in VFS or in
-   another server, for example in `read` from a pipe or in `sem_wait`. The
-   thread sees the cancellation when the call ends.
-7. `_lwp_suspend` and `_lwp_continue`.
-8. `dlclose` of a shared object that has registered `thread_local`
+6. `_lwp_suspend` and `_lwp_continue`.
+7. `dlclose` of a shared object that has registered `thread_local`
    destructors is not detected. rtld needs a reference count for each
    object (`__dl_cxa_refcount`).
 
@@ -63,7 +60,7 @@ without changes.
 
 | Change in libpthread | Capability that removes it |
 |---|---|
-| No cancellation wrappers for calls that libc does not have. | `mq_*` (POSIX message queues), `aio_suspend` (POSIX AIO) and `kevent` (kqueue). |
+| No cancellation wrappers for calls that libc does not have. | `aio_suspend` (POSIX AIO) and `kevent` (kqueue). |
 
 ## Notes
 

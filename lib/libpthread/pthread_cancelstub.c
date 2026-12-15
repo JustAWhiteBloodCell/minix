@@ -275,7 +275,6 @@ fsync_range(int d, int f, off_t s, off_t e)
 	return retval;
 }
 
-#ifndef __minix
 int
 mq_send(mqd_t mqdes, const char *msg_ptr, size_t msg_len, unsigned msg_prio)
 {
@@ -289,9 +288,7 @@ mq_send(mqd_t mqdes, const char *msg_ptr, size_t msg_len, unsigned msg_prio)
 
 	return retval;
 }
-#endif /* !__minix */
 
-#ifndef __minix
 ssize_t
 mq_receive(mqd_t mqdes, char *msg_ptr, size_t msg_len, unsigned *msg_prio)
 {
@@ -305,9 +302,7 @@ mq_receive(mqd_t mqdes, char *msg_ptr, size_t msg_len, unsigned *msg_prio)
 
 	return retval;
 }
-#endif /* !__minix */
 
-#ifndef __minix
 int
 __mq_timedsend50(mqd_t mqdes, const char *msg_ptr, size_t msg_len,
     unsigned msg_prio, const struct timespec *abst)
@@ -322,9 +317,7 @@ __mq_timedsend50(mqd_t mqdes, const char *msg_ptr, size_t msg_len,
 
 	return retval;
 }
-#endif /* !__minix */
 
-#ifndef __minix
 ssize_t
 __mq_timedreceive50(mqd_t mqdes, char *msg_ptr, size_t msg_len, unsigned *msg_prio,
     const struct timespec *abst)
@@ -339,7 +332,6 @@ __mq_timedreceive50(mqd_t mqdes, char *msg_ptr, size_t msg_len, unsigned *msg_pr
 
 	return retval;
 }
-#endif /* !__minix */
 
 ssize_t
 msgrcv(int msgid, void *msgp, size_t msgsz, long msgtyp, int msgflg)
@@ -639,10 +631,8 @@ __strong_alias(_fcntl, fcntl)
 __strong_alias(_fdatasync, fdatasync)
 __strong_alias(_fsync, fsync)
 __weak_alias(fsync_range, _fsync_range)
-#ifndef __minix
 __strong_alias(_mq_send, mq_send)
 __strong_alias(_mq_receive, mq_receive)
-#endif /* !__minix */
 __strong_alias(_msgrcv, msgrcv)
 __strong_alias(_msgsnd, msgsnd)
 __strong_alias(___msync13, __msync13)

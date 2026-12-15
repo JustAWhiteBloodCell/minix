@@ -287,6 +287,8 @@ start)
 
     up -n ipc
 
+    up mqueue -dev /dev/mqueue
+
     up log -dev /dev/klog
 
     if [ $ARCH = i386 ]

@@ -202,6 +202,8 @@ THREAD_CHECKS = [
     ("park and unpark, static program", "cc -static -o park-static park.c", "./park-static"),
     ("POSIX semaphores", "cc -o semaphore semaphore.c -lpthread",
      "./semaphore"),
+    ("cancellation points mq_receive and mq_timedsend",
+     "cc -o mq_cancel mq_cancel.c -lpthread", "./mq_cancel"),
     ("the kernel writes the CPU of each thread (lwpctl)",
      "cc -o curcpu curcpu.c -lpthread", "./curcpu"),
     ("guard pages of thread stacks", "cc -o guard guard.c -lpthread",
@@ -244,6 +246,8 @@ REGRESS_CHECKS = [
      "cc -o resolver resolver.c", "./resolver"),
     ("System V message queues",
      "cc -o msgqueue msgqueue.c", "./msgqueue"),
+    ("POSIX message queues",
+     "cc -o mqueue mqueue.c", "./mqueue"),
     ("mprotect and the protection of mmap",
      "cc -o mprotect mprotect.c", "./mprotect"),
 ]

@@ -114,7 +114,7 @@ calls:
   | `PM_SETTLS` | Sets the TLS base of the calling thread. |
   | `PM_THREAD_KILL` | Sends a signal to one thread of the group of the caller. |
   | `PM_THREAD_PARK` | Stops the calling thread until an unpark, a signal or a time-out. It can first unpark one other thread. If an unpark came before the park, the call returns `EALREADY` at once. |
-  | `PM_THREAD_UNPARK` | Unparks one thread or an array of threads. With a flag, it interrupts the park with `EINTR` (`_lwp_wakeup`). |
+  | `PM_THREAD_UNPARK` | Unparks one thread or an array of threads. With a flag, it interrupts the call of the thread with `EINTR` (`_lwp_wakeup`). |
   | `PM_THREAD_SELF` | Gives the thread ID of the caller. |
   | `PM_THREAD_NAME` | Sets or gets the name of a thread. |
   | `PM_SCHED_YIELD` | Gives the CPU to the next process of the same priority. |
@@ -193,11 +193,16 @@ thread gets the priority and the quantum of the leader.
 * Each system call that is a cancellation point has the name `_sys_X` in
   libc. libpthread supplies `X`, which tests for cancellation and then calls
   `_sys_X`.
+* `pthread_cancel` calls `_lwp_wakeup`, which interrupts the call of the
+  thread with `EINTR`. For a call that waits in PM, PM ends the wait. For
+  another call, PM does the steps of a caught signal, but sends no signal:
+  it stops the thread, VFS and the process event subscribers end the call,
+  and PM resumes the thread. Then libpthread sees the cancellation.
 * These parts are not available on MINIX:
   * `_lwp_suspend`, `_lwp_continue` and the CPU affinity calls, which return
     `ENOTSUP`;
-  * the cancellation points that MINIX libc does not have: the POSIX
-    message queues, `aio_suspend` and `kevent`.
+  * the cancellation points that MINIX libc does not have: `aio_suspend`
+    and `kevent`.
 * `libmthread` stays for the system services that use it.
 
 ## SMP
