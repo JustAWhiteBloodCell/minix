@@ -26,7 +26,12 @@ it are complete, if it does not need them.
 | QEMU harness (`harness/`) | Done | All items |
 | virtiofs | Done | Fast builds and tests |
 | Kernel threads (`kernel-threads.md`) | Open: stages 1 to 4 done | LXQt (Qt, GLib), Debian, all later items |
-| amd64 port (`amd64.md`) | Open: stages 0 (most) and 1 done | Speed, Debian, VMs with large memory |
+| amd64 port (`amd64.md`) | Open: stages 0 to 7 done, stage 8 most | Speed, Debian, VMs with large memory |
+| Time without IPC: a shared time page (`amd64.md`, D11) | Design done | Fast `clock_gettime()` for Qt and GLib event loops |
+| PCID (`amd64.md`, D10) | Design done, with SMP | Fewer TLB flushes on each IPC |
+| Direct switch and IPC fast path (`amd64.md`, D12) | Design done | Fast IPC for all servers |
+| Concurrent calls to PM (`amd64.md`, D13) | Design done | No short call waits behind fork or exec |
+| Priority donation (`amd64.md`, D14) | Design done | A responsive desktop under load |
 | Memory objects of VM, SHMFS, `shm_open`, `memfd_create`, `CDEV_MMAP` | Done (dma-buf descriptors open) | Graphics, Wayland, Qt, zero-copy IPC |
 | DRM and graphics (`drm.md`) | Design done | LXQt with acceleration, Wayland |
 | Device model and FreeBSD driver shim (`device-model.md`) | Design done | i915 and HDA on the ThinkPad T480 |

@@ -202,6 +202,137 @@ Decision: PCID comes with SMP in stage 9. Each process gets a tag. A
 of that process before the process runs again (on each CPU). The
 `amd64-init` benchmark measures the change.
 
+### D11. Time without IPC (shared time page)
+
+Status: open.
+
+`clock_gettime()`, `gettimeofday()` and `time()` send a message to PM. A
+round trip costs approximately 2700 cycles (D9). Graphical programs read
+the time very frequently: for example, the Qt event loop reads
+`CLOCK_MONOTONIC` for each event and each timer. FreeBSD (the shared page)
+and Linux (the vDSO) let a process read the time from a page that the
+kernel maps into each process.
+
+MINIX already maps kernel pages into each process: the kernel information
+page (`struct minix_kerninfo`) and the IPC routines, at
+`X86_64_KERNMAP_BASE`. `kclockinfo` gives the time in clock ticks only,
+and it is not part of the user ABI.
+
+Decision: add a time page to the pages that the kernel maps into each
+process.
+
+* The page is read-only for processes. It contains a sequence number, the
+  TSC value and the time in nanoseconds at the last update, the scale from
+  TSC cycles to nanoseconds, the boot time, and a flag that tells if the
+  page is valid.
+* `minix_kerninfo` gets a pointer to the page and the flag
+  `MINIX_KIF_TIMEKEEP`. The format of the page is part of the user ABI and
+  has a version number.
+* The kernel updates the page at each clock tick and when the time
+  changes (PM `settime` and `adjtime`). The kernel sets the sequence number
+  to an odd value before an update and to an even value after it.
+* libc reads the page with `rdtsc` and repeats the read if the sequence
+  number changes. `CLOCK_REALTIME`, `CLOCK_MONOTONIC`, `gettimeofday()`
+  and `time()` use it. If the page is not valid, libc sends the message
+  to PM. The page is not valid if the CPU has no invariant TSC (CPUID
+  0x80000007, EDX bit 8).
+* Uniprocessor first. With SMP (stage 9), the kernel makes sure that the
+  TSCs of all CPUs agree, or the page gets an offset for each CPU (`rdtscp`
+  gives the CPU number).
+
+Expected cost: 25 to 40 cycles for each call. A test must show that the
+time from the page and the time from PM agree, and that the time from the
+page does not go back. The `amd64-init` benchmark measures the cost.
+
+### D12. Direct switch and an IPC fast path
+
+Status: open.
+
+A `SENDREC` to a server that waits in `RECEIVE` goes through the general
+IPC code: the kernel puts the server in a run queue, and `pick_proc()`
+selects the next process. The reply does the same. L4 kernels switch
+directly from the caller to the server and back, without the scheduler,
+on a short path for the frequent case. The round trip is then a few
+hundred cycles. The MINIX round trip is approximately 2700 cycles (D9).
+
+Decision: add a fast path to the kernel entry for `SENDREC` and for the
+reply `SEND`.
+
+* The fast path applies only if all these conditions are true: the
+  message has no grants to check, the destination waits in `RECEIVE` from
+  `ANY` or from the caller, the destination has no pending notifications
+  or asynchronous messages, the destination is on the same CPU, and the
+  destination has a priority that is equal to or higher than the priority
+  of the processes in the run queue. In all other cases, the kernel uses
+  the general path.
+* The kernel copies the message, changes the states of the two processes,
+  and switches to the destination. It does not call `enqueue()` and
+  `pick_proc()`. The caller stays blocked in `SENDREC`, as in the general
+  path.
+* The time accounting of the two processes stays correct: the server
+  uses its own quantum (D14 changes this).
+* The `amd64-init` benchmark measures each step: first the direct switch
+  in the general code, then the short path in assembly, if it gives more.
+  The `ipc` and `smoke` suites and the kernel thread suites must pass,
+  because these paths have the most interactions with the fast path.
+
+### D13. Concurrent calls to PM
+
+Status: open.
+
+PM is one thread. It receives one message at a time from one queue (the
+caller queue of its endpoint in the kernel), and it waits for VM in calls
+such as `vm_fork()`. Thus a short call, for example `getpid()` or a
+signal mask change, waits behind each fork, exec and exit in progress.
+L4 servers have a set of threads that wait on the same endpoint.
+
+Decision: two steps.
+
+1. Remove the frequent calls that need no PM state from the PM queue.
+   D11 does this for the time calls. libc can keep the values that do not
+   change in the process, for example the process ID after `fork()` and
+   `exec()` (libc updates them in the child).
+2. Give PM worker threads (the kernel threads of `kernel-threads.md`). A
+   main thread receives the messages. A call that waits for VM or for
+   VFS goes to a worker thread, and the main thread continues with the
+   next message. PM gets a lock for each process slot and a lock for the
+   process table. VFS already uses worker threads in this way; PM uses
+   the same design.
+
+A test must show that a short PM call is not blocked while a large
+process forks: the time of the short call must not change.
+
+### D14. Priority donation
+
+Status: open.
+
+A server runs with its own priority and its own quantum. When a client of
+high priority calls a server, the server can wait behind processes of
+lower priority, and the time that the server uses for the client counts
+against the server, not against the client. With the scheduling contexts
+of seL4 (MCS), a passive server runs on the scheduling context of its
+caller: the priority and the time budget of the caller.
+
+Decision: while a server handles a `SENDREC`, it runs with the priority
+of its caller if that priority is higher. The time that the server uses
+counts against the quantum of the caller.
+
+* The kernel keeps the donated priority in the server process. It
+  removes the donation when the server replies to the caller, or when the
+  caller stops (for example when it gets a kill signal).
+* A server that handles more than one call (D13) runs with the highest
+  priority of its callers.
+* The user-space scheduler (SCHED) continues to set the base priority
+  and the quantum of each process. Donation changes the priority that
+  `pick_proc()` uses only.
+* D12 gives a simple form of donation: the direct switch runs the
+  server at once. D14 extends it to the general path and to the time
+  accounting.
+
+A test must show the inversion and its fix: a client of high priority
+calls a server while processes of low priority use all of the CPU. The
+time of the call must not depend on the processes of low priority.
+
 ## Stages
 
 Each stage ends with tests that pass on a fresh node. Stages 1 and 2 do not
