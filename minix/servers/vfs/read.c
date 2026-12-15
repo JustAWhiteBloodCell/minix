@@ -38,8 +38,54 @@ int do_read(void)
   if (job_m_in.m_lc_vfs_readwrite.cum_io != 0)
 	return(EINVAL);
 
+  if (job_m_in.m_lc_vfs_readwrite.flags & VFS_RW_POS)
+	return(do_pread_pwrite(READING));
+
   return(do_read_write_peek(READING, job_m_in.m_lc_vfs_readwrite.fd,
 	job_m_in.m_lc_vfs_readwrite.buf, job_m_in.m_lc_vfs_readwrite.len));
+}
+
+/*===========================================================================*
+ *				do_pread_pwrite				     *
+ *===========================================================================*/
+int do_pread_pwrite(int rw_flag)
+{
+/* Perform pread(2) or pwrite(2): a read or write at the position of the
+ * call. The file offset does not change. With the filp lock for the whole
+ * call, other calls on the filp do not see the position of this call.
+ */
+  struct filp *f;
+  struct vnode *vp;
+  off_t pos, saved;
+  size_t nbytes;
+  int r;
+
+  pos = job_m_in.m_lc_vfs_readwrite.pos;
+  nbytes = job_m_in.m_lc_vfs_readwrite.len;
+
+  if ((f = get_filp(job_m_in.m_lc_vfs_readwrite.fd,
+      rw_flag == WRITING ? VNODE_WRITE : VNODE_READ)) == NULL)
+	return(err_code);
+
+  vp = f->filp_vno;
+  if (S_ISFIFO(vp->v_mode) || S_ISSOCK(vp->v_mode))
+	r = ESPIPE;
+  else if (!(f->filp_mode & (rw_flag == WRITING ? W_BIT : R_BIT)))
+	r = EBADF;
+  else if (pos < 0)
+	r = EINVAL;
+  else if (nbytes == 0)
+	r = 0;
+  else {
+	saved = f->filp_pos;
+	f->filp_pos = pos;
+	r = read_write(fp, rw_flag, job_m_in.m_lc_vfs_readwrite.fd, f,
+	    job_m_in.m_lc_vfs_readwrite.buf, nbytes, who_e);
+	f->filp_pos = saved;
+  }
+
+  unlock_filp(f);
+  return(r);
 }
 
 

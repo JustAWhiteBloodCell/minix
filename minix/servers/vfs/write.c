@@ -20,6 +20,9 @@ int do_write(void)
   if (job_m_in.m_lc_vfs_readwrite.cum_io != 0)
 	return(EINVAL);
 
+  if (job_m_in.m_lc_vfs_readwrite.flags & VFS_RW_POS)
+	return(do_pread_pwrite(WRITING));
+
   return(do_read_write_peek(WRITING, job_m_in.m_lc_vfs_readwrite.fd,
 	job_m_in.m_lc_vfs_readwrite.buf, job_m_in.m_lc_vfs_readwrite.len));
 }

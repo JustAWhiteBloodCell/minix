@@ -890,10 +890,15 @@ typedef struct {
 	vir_bytes buf;
 	size_t len;
 	size_t cum_io;		/* reserved/internal, set to 0 */
+	off_t pos;		/* with VFS_RW_POS: the file position */
+	int flags;		/* VFS_RW_* */
 
-	uint8_t padding[40];
+	uint8_t padding[28];
 } mess_lc_vfs_readwrite;
 _ASSERT_MSG_SIZE(mess_lc_vfs_readwrite);
+
+/* pread(2), pwrite(2): use 'pos', and do not change the file offset. */
+#define VFS_RW_POS	0x1
 
 typedef struct {
 	uint32_t nfds;

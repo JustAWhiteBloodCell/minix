@@ -154,7 +154,6 @@ accept(int s, struct sockaddr *addr, socklen_t *addrlen)
 	return retval;
 }
 
-#ifndef __minix
 int
 __aio_suspend50(const struct aiocb * const list[], int nent,
     const struct timespec *timeout)
@@ -169,7 +168,6 @@ __aio_suspend50(const struct aiocb * const list[], int nent,
 
 	return retval;
 }
-#endif /* !__minix */
 
 #ifndef __minix
 int
