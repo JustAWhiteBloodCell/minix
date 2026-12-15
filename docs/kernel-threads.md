@@ -146,6 +146,13 @@ calls:
   the umask of the leader. In the first version, `chdir`, `chroot` and
   `umask` change only the calling thread.
 * `VFS_PM_EXIT` for a thread slot does not close the file descriptors.
+* `pselect` and `pollts`: PM counts the caught signals that interrupt
+  the calls of each slot (`mp_sigcount`), and sends the count with each
+  `VFS_PM_UNPAUSE`. `sigprocmask` gives the count from before it delivers
+  the signals that the new mask lets through. libc sets the mask of the
+  call, and gives the count to `select`. VFS returns `EINTR` at once if
+  the count changed, so no signal can come in the gap before the call
+  waits. Then libc sets the old mask again.
 
 ## SCHED
 
@@ -189,8 +196,8 @@ thread gets the priority and the quantum of the leader.
 * These parts are not available on MINIX:
   * `_lwp_suspend`, `_lwp_continue` and the CPU affinity calls, which return
     `ENOTSUP`;
-  * the cancellation points that MINIX libc does not have: `pselect`,
-    `pollts`, the message queues, `aio_suspend` and `kevent`.
+  * the cancellation points that MINIX libc does not have: the message
+    queues, `aio_suspend` and `kevent`.
 * `libmthread` stays for the system services that use it.
 
 ## SMP

@@ -65,8 +65,8 @@ The test programs ran on a node with the `17231890d` build.
 
 ### `libpthread` gaps
 
-* The cancellation points that MINIX libc does not have: `pselect`,
-  `pollts`, the message queues, `aio_suspend` and `kevent`.
+* The cancellation points that MINIX libc does not have: the message
+  queues, `aio_suspend` and `kevent`.
 
 ## Requirements of the packages
 
@@ -78,7 +78,7 @@ The test programs ran on a node with the `17231890d` build.
 | Threads (`features.thread`), with `thread_local` | Gap: threads. The `xcb` and `dbus` features need threads. |
 | `std::atomic` for function pointers | Not tested. |
 | 64-bit `std::atomic` | Optional. The CAS test works. |
-| `ppoll`, `pollts`, `poll` or `select` | `poll` works. |
+| `ppoll`, `pollts`, `poll` or `select` | `poll`, `select`, `pollts` and `pselect` work. `poll` uses `select` in libc. |
 | `dlopen` (plugins) | Works. |
 | xcb 1.11 or later | xsrc has 1.11. |
 | xcb-util, -image, -keysyms, -icccm, -renderutil 0.3.9 or later | Gap: xsrc has image, keysyms and icccm 0.3.6. xcb-util and xcb-renderutil are not there. |

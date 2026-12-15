@@ -35,6 +35,7 @@ EXTERN struct fproc {
   dev_t fp_tty;			/* major/minor of controlling tty */
 
   int fp_blocked_on;		/* what is it blocked on */
+  unsigned int fp_sigcount;	/* count of the last VFS_PM_UNPAUSE from PM */
   union ixfer_fp_u {		/* state per blocking type */
 	struct {			/* FP_BLOCKED_ON_PIPE */
 		int callnr;		/* user call: VFS_READ or VFS_WRITE */

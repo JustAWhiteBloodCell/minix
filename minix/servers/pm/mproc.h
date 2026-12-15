@@ -53,6 +53,7 @@ EXTERN struct mproc {
   sigset_t mp_ignore;		/* 1 means ignore the signal, 0 means don't */
   sigset_t mp_catch;		/* 1 means catch the signal, 0 means don't */
   sigset_t mp_sigmask;		/* signals to be blocked */
+  unsigned int mp_sigcount;	/* VFS_PM_UNPAUSE messages for this slot */
   sigset_t mp_sigmask2;		/* saved copy of mp_sigmask */
   sigset_t mp_sigpending;	/* pending signals to be handled */
   sigset_t mp_ksigpending;	/* bitmap for pending signals from the kernel */

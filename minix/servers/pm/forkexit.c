@@ -108,6 +108,7 @@ do_fork(void)
   rmc->mp_sigact = mpsigact[next_child];	/* restore mp_sigact ptr */
   memcpy(rmc->mp_sigact, rmp->mp_sigact, sizeof(mpsigact[next_child]));
   rmc->mp_sigmask = mp->mp_sigmask;
+  rmc->mp_sigcount = 0;		/* VFS starts at 0 for the slot too */
   rmc->mp_parent = (int) (rmp - mproc);		/* record child's parent */
   rmc->mp_creator = who_p;			/* the caller gets the reply */
   rmc->mp_threads = 0;

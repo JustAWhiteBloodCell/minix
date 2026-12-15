@@ -886,10 +886,18 @@ typedef struct {
 	fd_set *writefds;
 	fd_set *errorfds;
 	vir_bytes timeout;	/* user-provided 'struct timeval *' */
+	int flags;		/* VFS_SELECT_SIGCOUNT */
+	unsigned int sigcount;	/* see VFS_SELECT_SIGCOUNT */
 
-	uint8_t padding[36];
+	uint8_t padding[28];
 } mess_lc_vfs_select;
 _ASSERT_MSG_SIZE(mess_lc_vfs_select);
+
+/* pselect(2) and pollts(2): 'sigcount' is the count that PM_SIGPROCMASK gave
+ * when it set the signal mask of the call. If a caught signal has
+ * interrupted the slot since then, select returns EINTR at once.
+ */
+#define VFS_SELECT_SIGCOUNT	0x1
 
 typedef struct {
 	int fd;
@@ -1844,8 +1852,12 @@ _ASSERT_MSG_SIZE(mess_pm_lc_ptrace);
 
 typedef struct {
 	sigset_t set;
+	/* The number of caught signals that interrupted a call of the slot,
+	 * before the call: see VFS_SELECT_SIGCOUNT.
+	 */
+	unsigned int sigcount;
 
-	uint8_t padding[40];
+	uint8_t padding[36];
 } mess_pm_lc_sigset;
 _ASSERT_MSG_SIZE(mess_pm_lc_sigset);
 

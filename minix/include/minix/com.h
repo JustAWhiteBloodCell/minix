@@ -549,6 +549,7 @@
 
 /* Standard parameters for all requests and replies, except PM_REBOOT */
 #  define VFS_PM_ENDPT		m7_i1	/* process endpoint */
+#  define VFS_PM_SIGCOUNT	m7_i2	/* UNPAUSE: count of caught signals */
 
 /* Additional parameters for PM_INIT */
 #  define VFS_PM_SLOT		m7_i2	/* process slot number */

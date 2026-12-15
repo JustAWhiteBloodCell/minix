@@ -125,6 +125,10 @@ int do_sigprocmask(void)
 
   set = m_in.m_lc_pm_sigset.set;
   mp->mp_reply.m_pm_lc_sigset.set = mp->mp_sigmask;
+  /* The count from before check_pending(): a signal that the new mask lets
+   * through interrupts a pselect(2) that uses this count.
+   */
+  mp->mp_reply.m_pm_lc_sigset.sigcount = mp->mp_sigcount;
 
   switch (m_in.m_lc_pm_sigset.how) {
       case SIG_BLOCK:
@@ -892,6 +896,7 @@ unpause(
   memset(&m, 0, sizeof(m));
   m.m_type = VFS_PM_UNPAUSE;
   m.VFS_PM_ENDPT = rmp->mp_endpoint;
+  m.VFS_PM_SIGCOUNT = ++rmp->mp_sigcount;
 
   tell_vfs(rmp, &m);
 

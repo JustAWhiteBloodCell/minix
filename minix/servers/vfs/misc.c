@@ -634,6 +634,7 @@ void pm_fork(endpoint_t pproc, endpoint_t cproc, pid_t cpid)
 
   /* A child is not a process leader, not being revived, etc. */
   cp->fp_flags = FP_NOFLAGS;
+  cp->fp_sigcount = 0;		/* PM starts at 0 for the slot too */
 
   /* Record the fact that both root and working dir have another user. */
   if (cp->fp_rd) dup_vnode(cp->fp_rd);
@@ -670,6 +671,7 @@ void pm_thread(endpoint_t leader_e, endpoint_t thread_e, pid_t pid)
   tp->fp_pid = pid;
   tp->fp_endpoint = thread_e;
   tp->fp_flags = FP_THREAD;
+  tp->fp_sigcount = 0;		/* PM starts at 0 for the slot too */
   tp->fp_blocked_on = FP_BLOCKED_ON_NONE;
   tp->fp_worker = NULL;
 

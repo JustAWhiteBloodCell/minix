@@ -238,6 +238,10 @@ REGRESS_CHECKS = [
      "cc -o sync_calls sync_calls.c", "./sync_calls"),
     ("get_minix_kerninfo(3) in an early constructor of a static program",
      "cc -static -o kerninfo_ctor kerninfo_ctor.c", "./kerninfo_ctor"),
+    ("pselect(2) and pollts(2) set the signal mask without a race",
+     "cc -o pselect pselect.c", "./pselect"),
+    ("the DNS resolver of libc gets an answer and times out",
+     "cc -o resolver resolver.c", "./resolver"),
     ("mprotect and the protection of mmap",
      "cc -o mprotect mprotect.c", "./mprotect"),
 ]

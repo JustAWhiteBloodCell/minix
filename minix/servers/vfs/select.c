@@ -119,6 +119,13 @@ int do_select(void)
   nfds = job_m_in.m_lc_vfs_select.nfds;
   vtimeout = job_m_in.m_lc_vfs_select.timeout;
 
+  /* pselect(2): a caught signal after the call set its signal mask, and
+   * before the call came here, interrupts it.
+   */
+  if ((job_m_in.m_lc_vfs_select.flags & VFS_SELECT_SIGCOUNT) &&
+      job_m_in.m_lc_vfs_select.sigcount != fp->fp_sigcount)
+	return(EINTR);
+
   /* Sane amount of file descriptors? */
   if (nfds < 0 || nfds > OPEN_MAX) return(EINVAL);
 

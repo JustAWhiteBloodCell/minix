@@ -436,7 +436,6 @@ poll(struct pollfd *fds, nfds_t nfds, int timeout)
 	return retval;
 }
 
-#ifndef __minix
 int
 __pollts50(struct pollfd *fds, nfds_t nfds, const struct timespec *ts,
     const sigset_t *sigmask)
@@ -451,7 +450,6 @@ __pollts50(struct pollfd *fds, nfds_t nfds, const struct timespec *ts,
 
 	return retval;
 }
-#endif /* !__minix */
 
 ssize_t
 pread(int d, void *buf, size_t nbytes, off_t offset)
@@ -467,7 +465,6 @@ pread(int d, void *buf, size_t nbytes, off_t offset)
 	return retval;
 }
 
-#ifndef __minix
 int
 __pselect50(int nfds, fd_set *readfds, fd_set *writefds, fd_set *exceptfds, 
     const struct timespec *timeout, const sigset_t *sigmask)
@@ -483,7 +480,6 @@ __pselect50(int nfds, fd_set *readfds, fd_set *writefds, fd_set *exceptfds,
 
 	return retval;
 }
-#endif /* !__minix */
 
 ssize_t
 pwrite(int d, const void *buf, size_t nbytes, off_t offset)

@@ -89,6 +89,7 @@ do_thread_create(void)
 	rmc->mp_tracer = NO_TRACER;
 	rmc->mp_trace_flags = 0;
 	rmc->mp_sigmask = mp->mp_sigmask;
+	rmc->mp_sigcount = 0;	/* VFS starts at 0 for the slot too */
 	sigemptyset(&rmc->mp_sigpending);
 	sigemptyset(&rmc->mp_ksigpending);
 	sigemptyset(&rmc->mp_sigtrace);
