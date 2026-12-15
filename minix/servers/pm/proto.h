@@ -94,6 +94,7 @@ int do_sigreturn(void);
 int do_sigsuspend(void);
 int do_sigtimedwait(void);
 void check_pending(struct mproc *rmp);
+void thread_wakeup(struct mproc *rmp);
 void restart_sigs(struct mproc *rmp);
 
 /* time.c */

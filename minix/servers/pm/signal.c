@@ -16,6 +16,7 @@
  *   sig_proc:		interrupt or terminate a signaled process
  *   check_sig:		check which processes to signal with sig_proc()
  *   check_pending:	check if a pending signal can now be delivered
+ *   thread_wakeup:	interrupt the call of a thread without a signal
  *   restart_sigs: 	restart signal work after finishing a VFS call
  */
 
@@ -795,10 +796,45 @@ check_pending(register struct mproc *rmp)
 			 * cases, the process is stopped.
 			 */
 			assert(rmp->mp_flags & PROC_STOPPED);
-			break;
+			return;
 		}
 	}
   }
+
+  /* A wake-up of thread_wakeup() that had to wait. */
+  if ((rmp->mp_flags & (IN_USE | EXITING | WAKEUP)) == (IN_USE | WAKEUP) &&
+      !(rmp->mp_flags & (VFS_CALL | EVENT_CALL | DELAY_CALL | PM_SUSPENDED))) {
+	if (unpause(rmp))
+		rmp->mp_flags &= ~WAKEUP;
+  }
+}
+
+/*===========================================================================*
+ *				thread_wakeup				     *
+ *===========================================================================*/
+void
+thread_wakeup(struct mproc *rmp)
+{
+/* Interrupt the call of thread 'rmp' as a caught signal does, but without a
+ * signal: pthread_cancel(3) uses _lwp_wakeup(2) for a thread that waits in a
+ * cancellation point. VFS and the process event subscribers end the call
+ * with EINTR. Then restart_sigs() resumes the thread. A call that waits in
+ * PM is not for this function: see unpark() in thread.c.
+ */
+
+  if ((rmp->mp_flags & (IN_USE | EXITING)) != IN_USE ||
+      (rmp->mp_flags & (PRIV_PROC | PM_SUSPENDED)))
+	return;
+
+  rmp->mp_flags |= WAKEUP;
+
+  /* During a VFS call, a process event, a delay call or a stop, the
+   * check_pending() call at the end of that work does the wake-up.
+   */
+  if (rmp->mp_flags & (VFS_CALL | EVENT_CALL | DELAY_CALL | PROC_STOPPED))
+	return;
+
+  check_pending(rmp);
 }
 
 /*===========================================================================*

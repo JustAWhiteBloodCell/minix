@@ -266,6 +266,47 @@ static int wakeup(void)
 	return 0;
 }
 
+static int read_fd;
+
+static void read_thread(void *arg)
+{
+	char c;
+
+	thread_lid = _lwp_self();
+	thread_ready = 1;
+	thread_result = read(read_fd, &c, 1);
+	thread_errno = errno;
+	thread_done = 1;
+	_lwp_exit();
+}
+
+/* _lwp_wakeup() interrupts a call that waits in VFS, as pthread_cancel(3)
+ * needs for its cancellation points: read(2) from an empty pipe gives EINTR.
+ * The thread gets no signal and continues.
+ */
+static int wakeup_read(void)
+{
+	int fds[2];
+
+	if (pipe(fds) != 0)
+		return 1;
+	read_fd = fds[0];
+	if (start_thread(read_thread, NULL) == 0)
+		return 2;
+	if (!wait_for(&thread_ready, 5))
+		return 3;
+	usleep(200000);
+	if (thread_done)
+		return 4;
+	if (_lwp_wakeup(thread_lid) != 0)
+		return 5;
+	if (!wait_for(&thread_done, 5))
+		return 6;
+	if (thread_result != -1 || thread_errno != EINTR)
+		return 7;
+	return 0;
+}
+
 /* _lwp_kill() and _lwp_unpark() accept only threads of the caller. */
 static int other_process(void)
 {
@@ -416,6 +457,7 @@ int main(void)
 	run("_lwp_unpark_all ends the parks", unpark_array);
 	run("a signal to one thread interrupts its park", signal_interrupts_park);
 	run("_lwp_wakeup interrupts a park", wakeup);
+	run("_lwp_wakeup interrupts a read from a pipe", wakeup_read);
 	run("threads of other processes are not visible", other_process);
 	run("each thread has its own name", names);
 	run("a park time-out ends with its thread", timeout_ends_with_thread);

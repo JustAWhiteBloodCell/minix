@@ -411,8 +411,10 @@ static void
 unpark(struct mproc *rmp, int wakeup)
 {
 /* Let thread 'rmp' continue from a park. If it is not parked, its next park
- * returns at once, but not for a wake-up. A wake-up also interrupts a
- * sigtimedwait(2), as pthread_cancel(3) needs.
+ * returns at once, but not for a wake-up. A wake-up interrupts the call of
+ * the thread with EINTR, as pthread_cancel(3) needs: a park, a
+ * sigtimedwait(2), or a call that waits in VFS or in a process event
+ * subscriber, for example read(2) or semop(2).
  */
 
 	if (rmp->mp_flags & PARKED) {
@@ -425,6 +427,8 @@ unpark(struct mproc *rmp, int wakeup)
 		reply((int) (rmp - mproc), EINTR);
 	} else if (!wakeup) {
 		rmp->mp_flags |= UNPARKED;
+	} else if (rmp != mp) {
+		thread_wakeup(rmp);
 	}
 }
 
@@ -490,7 +494,8 @@ do_thread_unpark(void)
 			return UNPARK_MAX;
 		if ((rmp = group_thread(m_in.m_lc_pm_lwp.lwp)) == NULL)
 			return ESRCH;
-		if (wakeup && !(rmp->mp_flags & (PARKED | SIGWAITING)))
+		/* The caller runs: it does not wait in a call. */
+		if (wakeup && rmp == mp)
 			return ENODEV;
 		unpark(rmp, wakeup);
 		return OK;

@@ -86,8 +86,8 @@ _lwp_unpark_all(const lwpid_t *lwps, size_t count, const void *hint)
 }
 
 /*
- * Interrupt a park of thread 'lwp' with EINTR. Fail with ENODEV if the
- * thread is not parked.
+ * Interrupt the call of thread 'lwp' with EINTR: a park, or a call that
+ * waits, for example read(2). Fail with ENODEV if 'lwp' is the caller.
  */
 int
 _lwp_wakeup(lwpid_t lwp)

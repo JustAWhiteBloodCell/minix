@@ -118,6 +118,7 @@ EXTERN struct mproc {
 #define PARKED		0x2000000 /* waits in PM_THREAD_PARK */
 #define UNPARKED	0x4000000 /* next PM_THREAD_PARK returns at once */
 #define SIGWAITING	0x8000000 /* waits in PM_SIGTIMEDWAIT */
+#define WAKEUP		0x10000000 /* interrupt the call; see thread_wakeup */
 
 /* The calls that wait in PM. A signal interrupts them with EINTR. */
 #define PM_SUSPENDED	(WAITING | SIGSUSPENDED | THREAD_WAIT | PARKED | SIGWAITING)
