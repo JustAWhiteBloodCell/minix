@@ -18,6 +18,9 @@
 
 #define US 1000000UL	/* shortcut for microseconds per second */
 
+/* The largest number of ticks of an alarm (a positive int). */
+#define TICKS_MAX	((clock_t) INT_MAX)
+
 static clock_t ticks_from_timeval(struct timeval *tv);
 static void timeval_from_ticks(struct timeval *tv, clock_t ticks);
 static int is_sane_timeval(struct timeval *tv);
@@ -50,16 +53,19 @@ struct timeval *tv;
    * types?
    */
 
-  /* In any case, the following conversion must always round up. */
+  /* In any case, the following conversion must always round up. The
+   * result stays below TICKS_MAX: the library takes larger values as
+   * errors.
+   */
 
   ticks = system_hz * (unsigned long) tv->tv_sec;
   if ( (ticks / system_hz) != (unsigned long)tv->tv_sec) {
-	ticks = LONG_MAX;
+	ticks = TICKS_MAX;
   } else {
 	ticks += ((system_hz * (unsigned long)tv->tv_usec + (US-1)) / US);
   }
 
-  if (ticks > LONG_MAX) ticks = LONG_MAX;
+  if (ticks > TICKS_MAX) ticks = TICKS_MAX;
 
   return(ticks);
 }

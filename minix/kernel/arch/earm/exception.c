@@ -98,8 +98,8 @@ static void pagefault( struct proc *pr,
 	/* tell Vm about the pagefault */
 	m_pagefault.m_source = pr->p_endpoint;
 	m_pagefault.m_type   = VM_PAGEFAULT;
-	m_pagefault.VPF_ADDR = pagefault_addr;
-	m_pagefault.VPF_FLAGS = pagefault_status;
+	m_pagefault.m_krn_vm_pagefault.addr = pagefault_addr;
+	m_pagefault.m_krn_vm_pagefault.flags = pagefault_status;
 
 	if ((err = mini_send(pr, VM_PROC_NR,
 					&m_pagefault, FROM_KERNEL))) {

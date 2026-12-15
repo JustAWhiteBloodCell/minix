@@ -386,6 +386,8 @@ void arch_boot_proc(struct boot_image *ip, struct proc *rp)
 		/* parse VM ELF binary and alloc/map it into bootstrap pagetable */
 		if(libexec_load_elf(&execi) != OK)
 			panic("VM loading failed");
+		pg_vmdirectmap(&kinfo);
+		pg_load();
 
 		/* Setup a ps_strings struct on the stack, pointing to the
 		 * following argv, envp. */

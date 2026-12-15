@@ -321,17 +321,19 @@ SUITES = {
     "posix": "Run the MINIX test programs in /usr/tests/minix-posix (about 30 minutes).",
     "kyua": "Run the NetBSD ATF tests with kyua in /usr/tests (hours).",
     "amd64-boot": "Boot the amd64 kernel with the boot check as the first process (no node).",
+    "amd64-init": "Boot amd64 with the system servers and the init check as init (no node).",
 }
 
 # Suites that start their own QEMU and do not use a node.
-HOST_SUITES = {"amd64-boot"}
+HOST_SUITES = {"amd64-boot", "amd64-init"}
 
 
 def _amd64_boot(cfg: Config, log) -> int:
     """Boot the amd64 kernel and read the results of the boot check."""
     # The serial console shows this text before the power-off attempt.
     done = "MINIX will now be shut down"
-    console = amd64.boot(cfg, log, done)
+    console = amd64.boot(cfg, log, [amd64.bootcheck(cfg)] * len(amd64.MODULES),
+                         amd64.BOOTCHECK_ARGS, done)
     failures = console.count("\nFAIL ")
     # (title, text that must be on the console, text that must not be there)
     checks = [
@@ -343,6 +345,27 @@ def _amd64_boot(cfg: Config, log) -> int:
         ("the kernel halts without a fault after the power-off attempt", None,
          "pagefault in kernel"),
         ("the kernel does not panic", None, "kernel panic"),
+    ]
+    log("\n")
+    for title, present, absent in checks:
+        ok = (present is None or present in console) and (absent is None or absent not in console)
+        log(f"{'PASS' if ok else 'FAIL'}  {title}\n")
+        failures += not ok
+    return failures
+
+
+def _amd64_init(cfg: Config, log) -> int:
+    """Boot amd64 with the real boot modules and the init check as init."""
+    done = "initcheck: done"
+    console = amd64.boot(cfg, log, amd64.modules(cfg), amd64.CONSOLE_ARGS, done)
+    failures = console.count("\nFAIL ")
+    # (title, text that must be on the console, text that must not be there)
+    checks = [
+        ("the kernel prints its banner", "MINIX 3", None),
+        ("VFS starts", "Started VFS", None),
+        ("the init check runs to its end", "initcheck: done, 0 failures", None),
+        ("the kernel does not panic", None, "kernel panic"),
+        ("no process gets a page fault that VM cannot handle", None, "VM: pagefault"),
     ]
     log("\n")
     for title, present, absent in checks:
@@ -366,6 +389,8 @@ def run_host_suite(cfg: Config, suite: str) -> int:
         log(f"# suite {suite}, revision {build.git(cfg, 'describe', '--always', '--dirty')}\n")
         if suite == "amd64-boot":
             status = _amd64_boot(cfg, log)
+        elif suite == "amd64-init":
+            status = _amd64_init(cfg, log)
         else:
             raise HarnessError(f"unknown host suite '{suite}'")
         log(f"# {status} failures, log: {log_path}\n")

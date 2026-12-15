@@ -383,9 +383,9 @@ handle_vfs_reply(void)
 	break;
 
   case VFS_PM_EXEC_REPLY:
-	exec_restart(rmp, m_in.VFS_PM_STATUS, (vir_bytes)m_in.VFS_PM_PC,
-		(vir_bytes)m_in.VFS_PM_NEWSP,
-		(vir_bytes)m_in.VFS_PM_NEWPS_STR);
+	exec_restart(rmp, m_in.m_vfs_pm_exec_reply.status,
+		m_in.m_vfs_pm_exec_reply.pc, m_in.m_vfs_pm_exec_reply.newsp,
+		m_in.m_vfs_pm_exec_reply.ps_str);
 
 	break;
 

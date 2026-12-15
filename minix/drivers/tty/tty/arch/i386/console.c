@@ -64,7 +64,11 @@ static int disabled_sm;	/* Scroll mode to be restored when re-enabling
 				 * console
 				 */
 
-static char *console_memory = NULL;
+/* Video memory is device memory: access it only with volatile 16-bit
+ * accesses. The compiler must not merge them into wider (SIMD) accesses,
+ * which a hypervisor cannot always emulate.
+ */
+static volatile u16_t *console_memory = NULL;
 static char *font_memory = NULL;
 
 /* Per console data. */
@@ -185,7 +189,7 @@ int try;
 	if (count > sizeof(buf)) count = sizeof(buf);
 	if (tp->tty_outcaller == KERNEL) {
 		/* We're trying to print on kernel's behalf */
-		memcpy(buf, (char *) tp->tty_outgrant + tp->tty_outcum, count);
+		memcpy(buf, tp->tty_outbuf + tp->tty_outcum, count);
 	} else {
 		if ((result = sys_safecopyfrom(tp->tty_outcaller,
 				tp->tty_outgrant, tp->tty_outcum,
@@ -1188,9 +1192,9 @@ static void mem_vid_copy(vir_bytes src, int dst_index, int count)
 	u16_t *src_mem = (u16_t *) src;
 	while(count > 0) {
 		int i, subcount = count;
-		u16_t *dst_mem;
+		volatile u16_t *dst_mem;
 		LIMITINDEX(vid_mask, dst_index, vid_size, subcount);
-		dst_mem = (u16_t *) console_memory + dst_index;
+		dst_mem = console_memory + dst_index;
 		if(!src)
 			for(i = 0; i < subcount; i++)
 				*dst_mem++ = blank_color;
@@ -1212,11 +1216,11 @@ static void vid_vid_copy(int src_index, int dst_index, int count)
 		backwards = 1;
 	while(count > 0) {
 		int i, subcount = count;
-		u16_t *dst_mem, *src_mem;
+		volatile u16_t *dst_mem, *src_mem;
 		LIMITINDEX(vid_mask, src_index, vid_size, subcount);
 		LIMITINDEX(vid_mask, dst_index, vid_size, subcount);
-		src_mem = (u16_t *) console_memory + src_index;
-		dst_mem = (u16_t *) console_memory + dst_index;
+		src_mem = console_memory + src_index;
+		dst_mem = console_memory + dst_index;
 		if(backwards) {
 			src_mem += subcount - 1;
 			dst_mem += subcount - 1;

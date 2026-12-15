@@ -133,11 +133,16 @@
 
 #define ACPI_FLUSH_CPU_CACHE()
 
+#ifdef _LP64
+#define ACPI_MACHINE_WIDTH          64
+#else
 #define ACPI_MACHINE_WIDTH          32
+#endif
 #define COMPILER_DEPENDENT_INT64    long long
 #define COMPILER_DEPENDENT_UINT64   unsigned long long
 
-#ifdef ACPI_LIBRARY
+/* On 64-bit machines, ACPICA does the 64-bit arithmetic in C. */
+#if defined(ACPI_LIBRARY) && !defined(_LP64)
 
 static inline void minix_div_64_by_32(unsigned int h,
 			unsigned int l,

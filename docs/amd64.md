@@ -93,11 +93,33 @@ variant II TLS of NetBSD amd64.
 The VM server has a two-level page table (`pt_dir` and `pt_pt[]`). amd64 has
 four levels.
 
-Decision: VM gets a radix tree with a level count of each architecture
-(`ARCH_VM_LEVELS`: 2 on i386, 2 on earm, 4 on amd64). The functions
-`pt_writemap`, `pt_ptalloc`, `pt_checkrange` and `findhole` walk the tree.
-VM finds the page table pages through the direct map, not through
-`pagedir_mappings`.
+Decision: amd64 has its own page table code in VM
+(`minix/servers/vm/arch/x86_64/pagetable_x86_64.c`). i386 and earm keep
+`pagetable.c`. A page table of a process is only its root (`pt_dir` and
+`pt_dir_phys`). The code walks the four levels for each operation, and it
+makes a table when the walk finds no table.
+
+VM reaches the page table pages through a direct map of all physical memory
+(the VM direct map). The kernel makes the VM direct map in PML4 slot 255
+(`X86_64_VM_DMAP_BASE`) with the user bit, in the page table of VM only. VM
+uses the page table that the kernel made for it as its own page table. Thus
+VM needs no `pt_pt` arrays, no spare pages, no `findhole` and no
+`pagedir_mappings`. Each new page table copies the kernel half of the PML4
+(slots 256 to 511) and the kernel mappings.
+
+The user address space of a process has these parts:
+
+* below `X86_64_USER_DATATOP` (`0x00007F0000000000`): the program, the heap,
+  the mappings and the stack (the stack is at the top);
+* from `X86_64_KERNMAP_BASE` (`0x00007F4000000000`): the kernel mappings
+  for users, for example the kernel information page and the IPC routines;
+* from `X86_64_VM_DMAP_BASE` (`0x00007F8000000000`): the VM direct map, in
+  VM only.
+
+Thus the stack, the kernel information page and the IPC routines are above
+4 GB. Message fields and variables that hold these addresses must have 64
+bits. `SYS_VMCTL` uses `m_lsys_krn_sys_vmctl` with 64-bit fields on all
+architectures.
 
 ### D7. Physical memory above 4 GB
 
@@ -224,10 +246,22 @@ need a 64-bit kernel.
    only VM runs before VM is ported. The benchmarks then decide if the path
    stays.
 6. **Kernel memory.** The direct map, `vm_lookup` with four levels, the copy
-   functions, `arch_do_vmctl`, `FS_BASE`.
-7. **VM.** The radix page table, the layout constants, `findhole`. The
-   system boots to the shell on one CPU. Then the SMP trampoline with a long
-   mode leg.
+   functions, `arch_do_vmctl`, `FS_BASE`. Done: the VM direct map
+   (`pg_vmdirectmap`), `SYS_VMCTL` with 64-bit fields, `SYS_SETTLS`,
+   `SYS_DEVIO`, `SYS_VDEVIO`, `SYS_SDEVIO` and `SYS_IOPENABLE` on x86_64.
+7. **VM.** The page table code of D6 and the layout constants. The system
+   boots to the shell on one CPU. Then the SMP trampoline with a long mode
+   leg. Done: the page table code of D6, the boot modules and the boot RAM
+   disk for x86_64. The system boots to the shell of the boot RAM disk on
+   one CPU (there is no root file system for amd64 yet). LP64 fixes:
+   messages with 64-bit addresses for `VM_PAGEFAULT`
+   (`m_krn_vm_pagefault`), `VFS_PM_EXEC` (`m_pm_vfs_exec`) and its reply
+   (`m_vfs_pm_exec_reply`), the secondary IPC result (`MINIX_KERNINFO`),
+   `SYS_EXEC`, the grant address limit of the kernel, the kernel output
+   of TTY, and ACPICA with `ACPI_MACHINE_WIDTH` 64. TTY writes the VGA
+   memory with volatile 16-bit accesses: KVM cannot emulate SIMD
+   instructions on device memory. To do: the SMP trampoline, and
+   `sysenv arch` (the kernel gives `i386` for all PC boards).
 8. **Signals, `fork`, `exec`, ptrace and core dumps.** `do_sigsend`,
    `do_sigreturn`, `do_mcontext`, `do_trace`, `coredump.c` with `Elf64`.
    The `smoke`, `regress`, `threads` and `posix` suites pass.
@@ -243,6 +277,11 @@ need a 64-bit kernel.
 * From stage 4, the harness boots the amd64 kernel with
   `qemu-system-x86_64`. A boot test reads the console:
   `mxh build --arch amd64`, then `mxh test --suite amd64-boot`.
+* From stage 7, the `amd64-init` suite boots the real boot modules, with an
+  init check (`harness/guest/amd64/initcheck.c`) as the init module. The
+  init check finds addresses above 4 GB that a 32-bit field truncates: the
+  kernel information page, the exec stack and `ps_strings`, page faults,
+  console writes from the stack, and `fork`, `exec` and `wait`.
 * From stage 8, all suites run on both architectures. The results must be
   the same.
 

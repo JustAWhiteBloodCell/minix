@@ -21,9 +21,18 @@ touch-genfiles:
 
 .SUFFIXES:      .mfs .c .o
 
+# The BFD architecture and target of the object that holds the image.
+.if ${MACHINE_ARCH} == "x86_64"
+IMGRD_BFD_ARCH=		i386:x86-64
+IMGRD_BFD_TARGET=	elf64-x86-64
+.else
+IMGRD_BFD_ARCH=		${MACHINE_CPU}
+IMGRD_BFD_TARGET=	${MACHINE_GNU_PLATFORM}
+.endif
+
 .mfs.o:
 	${_MKTARGET_CREATE}
-	${OBJCOPY} -Ibinary -B${MACHINE_CPU} -O${MACHINE_GNU_PLATFORM} $< $@
+	${OBJCOPY} -Ibinary -B${IMGRD_BFD_ARCH} -O${IMGRD_BFD_TARGET} $< $@
 
 CLEANFILES+=	../ramdisk/image
 # BJG - don't invoke parallel Makes

@@ -30,6 +30,10 @@
 #define END_OF_KMESS	0
 
 /* User limits. */
+#if defined(__x86_64__) && !defined(USR_DATATOP)
+#include <machine/vm.h>
+#define USR_DATATOP X86_64_USER_DATATOP
+#endif
 #ifndef USR_DATATOP
 #ifndef _MINIX_MAGIC
 #define USR_DATATOP 0xF0000000

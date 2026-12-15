@@ -1,10 +1,7 @@
 /* The kernel call implemented in this file:
  *   m_type:	SYS_VMCTL
  *
- * The parameters for this kernel call are:
- *   	SVMCTL_WHO	which process
- *    	SVMCTL_PARAM	set this setting (VMCTL_*)
- *    	SVMCTL_VALUE	to this value
+ * The message is m_lsys_krn_sys_vmctl (see kernel/system/do_vmctl.c).
  */
 
 #include "kernel/system.h"
@@ -40,13 +37,14 @@ int arch_do_vmctl(
   struct proc *p
 )
 {
-  switch(m_ptr->SVMCTL_PARAM) {
+  switch(m_ptr->m_lsys_krn_sys_vmctl.param) {
 	case VMCTL_GET_PDBR:
 		/* Get process page directory base reg (CR3). */
-		m_ptr->SVMCTL_VALUE = p->p_seg.p_cr3;
+		m_ptr->m_lsys_krn_sys_vmctl.value = p->p_seg.p_cr3;
 		return OK;
 	case VMCTL_SETADDRSPACE:
-		setcr3(p, m_ptr->SVMCTL_PTROOT, (u32_t *) m_ptr->SVMCTL_PTROOT_V);
+		setcr3(p, m_ptr->m_lsys_krn_sys_vmctl.value,
+		    (u32_t *)(uintptr_t) m_ptr->m_lsys_krn_sys_vmctl.addr);
 		return OK;
 	case VMCTL_FLUSHTLB:
 	{
@@ -55,13 +53,13 @@ int arch_do_vmctl(
 	}
 	case VMCTL_I386_INVLPG:
 	{
-		i386_invlpg(m_ptr->SVMCTL_VALUE);
+		i386_invlpg(m_ptr->m_lsys_krn_sys_vmctl.value);
 		return OK;
 	}
   }
 
 
 
-  printf("arch_do_vmctl: strange param %d\n", m_ptr->SVMCTL_PARAM);
+  printf("arch_do_vmctl: strange param %d\n", m_ptr->m_lsys_krn_sys_vmctl.param);
   return EINVAL;
 }

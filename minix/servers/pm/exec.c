@@ -46,12 +46,12 @@ do_exec(void)
 	/* Forward call to VFS */
 	memset(&m, 0, sizeof(m));
 	m.m_type = VFS_PM_EXEC;
-	m.VFS_PM_ENDPT = mp->mp_endpoint;
-	m.VFS_PM_PATH = (void *)m_in.m_lc_pm_exec.name;
-	m.VFS_PM_PATH_LEN = m_in.m_lc_pm_exec.namelen;
-	m.VFS_PM_FRAME = (void *)m_in.m_lc_pm_exec.frame;
-	m.VFS_PM_FRAME_LEN = m_in.m_lc_pm_exec.framelen;
-	m.VFS_PM_PS_STR = m_in.m_lc_pm_exec.ps_str;
+	m.m_pm_vfs_exec.endpt = mp->mp_endpoint;
+	m.m_pm_vfs_exec.path = m_in.m_lc_pm_exec.name;
+	m.m_pm_vfs_exec.path_len = m_in.m_lc_pm_exec.namelen;
+	m.m_pm_vfs_exec.frame = m_in.m_lc_pm_exec.frame;
+	m.m_pm_vfs_exec.frame_len = m_in.m_lc_pm_exec.framelen;
+	m.m_pm_vfs_exec.ps_str = m_in.m_lc_pm_exec.ps_str;
 
 	tell_vfs(mp, &m);
 

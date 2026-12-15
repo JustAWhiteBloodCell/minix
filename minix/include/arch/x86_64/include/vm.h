@@ -56,6 +56,17 @@
 #define X86_64_KERNEL_BASE	_X86_64_UL(0xFFFFFFFF80000000)
 #define X86_64_USER_TOP		_X86_64_UL(0x0000800000000000)
 
+/*
+ * The user address space. Programs use the addresses below
+ * X86_64_USER_DATATOP (data, mmap and the stack). VM puts the pages that
+ * the kernel maps into each process (the kernel information page, the
+ * IPC routines) above it. VM has a direct map of all physical memory at
+ * X86_64_VM_DMAP_BASE (entry 255 of the PML4) in its own page table only.
+ */
+#define X86_64_USER_DATATOP	_X86_64_UL(0x00007F0000000000)
+#define X86_64_KERNMAP_BASE	_X86_64_UL(0x00007F4000000000)
+#define X86_64_VM_DMAP_BASE	_X86_64_UL(0x00007F8000000000)
+
 /* CR0 bits */
 #define I386_CR0_PE		0x00000001	/* Protected mode  */
 #define I386_CR0_MP		0x00000002	/* Monitor Coprocessor  */

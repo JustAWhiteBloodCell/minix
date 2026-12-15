@@ -7,6 +7,16 @@
 #include "vm.h"
 #include "pagetable.h"
 
+#if defined(__x86_64__)
+/*
+ * A page table of four levels. VM reads and writes the tables through its
+ * direct map (DMAP()), so pt_t has only the root.
+ */
+typedef struct {
+	uint64_t *pt_dir;	/* the PML4, in the direct map */
+	phys_bytes pt_dir_phys;	/* physical address of the PML4 */
+} pt_t;
+#else
 /* A pagetable. */
 typedef struct {
 	/* Directory entries in VM addr space - root of page table.  */
@@ -23,6 +33,7 @@ typedef struct {
 	 */
 	u32_t pt_virtop;
 } pt_t;
+#endif
 
 #define CLICKSPERPAGE (VM_PAGE_SIZE/CLICK_SIZE)
 

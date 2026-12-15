@@ -34,6 +34,8 @@ typedef u64_t pt_t[X86_64_VM_PT_ENTRIES];
 static pt_t pml4 __aligned(I386_PAGE_SIZE);
 static pt_t pdpt_direct __aligned(I386_PAGE_SIZE);
 static pt_t pd_direct[DIRECT_MAP_GB] __aligned(I386_PAGE_SIZE);
+static pt_t pdpt_vmdirect __aligned(I386_PAGE_SIZE);
+static pt_t pd_vmdirect[DIRECT_MAP_GB] __aligned(I386_PAGE_SIZE);
 static pt_t pdpt_kern __aligned(I386_PAGE_SIZE);
 static pt_t pd_kern __aligned(I386_PAGE_SIZE);
 
@@ -190,7 +192,12 @@ void pg_clear(void)
  * Map the first DIRECT_MAP_GB of physical memory at the direct map. Memory
  * above the end of RAM is for devices: the CPU does not cache it.
  */
-void pg_directmap(kinfo_t *cbi)
+/*
+ * Fill a direct map of DIRECT_MAP_GB with pages of 2 MB, and put it in
+ * the PML4 entry of 'base'. 'user' adds the USER bit at each level.
+ */
+static void fill_directmap(kinfo_t *cbi, pt_t *pd, pt_t pdpt, vir_bytes base,
+	u64_t user)
 {
 	phys_bytes phys;
 	u64_t flags;
@@ -202,15 +209,33 @@ void pg_directmap(kinfo_t *cbi)
 		for(i = 0; i < X86_64_VM_PT_ENTRIES; i++) {
 			phys = ((phys_bytes)gb << X86_64_VM_PDPT_SHIFT) |
 				((phys_bytes)i << X86_64_VM_PD_SHIFT);
-			flags = PTE_KERN_BIG;
+			flags = PTE_KERN_BIG | user;
 			if(phys >= cbi->mem_high_phys)
 				flags |= I386_VM_PWT | I386_VM_PCD;
-			pd_direct[gb][i] = phys | flags;
+			if(user)
+				flags &= ~I386_VM_GLOBAL;
+			pd[gb][i] = phys | flags;
 		}
-		pdpt_direct[gb] = vir2phys(pd_direct[gb]) | PTE_TABLE;
+		pdpt[gb] = vir2phys(pd[gb]) | PTE_TABLE | user;
 	}
-	pml4[X86_64_VM_INDEX(X86_64_DIRECT_MAP_BASE, X86_64_VM_PML4_SHIFT)] =
-		vir2phys(pdpt_direct) | PTE_TABLE;
+	pml4[X86_64_VM_INDEX(base, X86_64_VM_PML4_SHIFT)] =
+		vir2phys(pdpt) | PTE_TABLE | user;
+}
+
+void pg_directmap(kinfo_t *cbi)
+{
+	fill_directmap(cbi, pd_direct, pdpt_direct, X86_64_DIRECT_MAP_BASE, 0);
+}
+
+/*
+ * Give VM a direct map of physical memory in user space. The boot page
+ * table becomes the page table of VM (pg_info()), so only VM has it.
+ * VM reads and writes all page tables through this map.
+ */
+void pg_vmdirectmap(kinfo_t *cbi)
+{
+	fill_directmap(cbi, pd_vmdirect, pdpt_vmdirect, X86_64_VM_DMAP_BASE,
+		I386_VM_USER);
 }
 
 /* Map the kernel image at the kernel base, with pages of 2 MB. */

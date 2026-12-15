@@ -295,6 +295,13 @@ typedef struct {
 } mess_krn_lsys_sys_vumap;
 _ASSERT_MSG_SIZE(mess_krn_lsys_sys_vumap);
 
+/* VM_PAGEFAULT: the kernel tells VM about a page fault of a process. */
+typedef struct {
+	uint64_t addr;		/* the address that caused the fault */
+	uint32_t flags;		/* the error code of the CPU */
+} mess_krn_vm_pagefault;
+_ASSERT_MSG_SIZE(mess_krn_vm_pagefault);
+
 typedef struct {
 	off_t pos;
 
@@ -791,6 +798,32 @@ typedef struct {
 } mess_vfs_pm_kqsig;
 _ASSERT_MSG_SIZE(mess_vfs_pm_kqsig);
 
+/* VFS_PM_EXEC: PM forwards an exec call of process 'endpt' to VFS. The
+ * addresses are in the address space of the process. 'endpt' is the first
+ * field, at the same position as VFS_PM_ENDPT.
+ */
+typedef struct {
+	endpoint_t endpt;
+	int path_len;		/* the length of the path, with the null */
+	int frame_len;		/* the size of the stack frame */
+	vir_bytes path;		/* the path of the executable */
+	vir_bytes frame;	/* the arguments and the environment */
+	vir_bytes ps_str;	/* the ps_strings structure in the frame */
+} mess_pm_vfs_exec;
+_ASSERT_MSG_SIZE(mess_pm_vfs_exec);
+
+/* VFS_PM_EXEC_REPLY: the result of an exec call. 'endpt' and 'status' are
+ * at the same positions as VFS_PM_ENDPT and VFS_PM_STATUS.
+ */
+typedef struct {
+	endpoint_t endpt;
+	int status;		/* OK or an error */
+	vir_bytes pc;		/* the entry point of the program */
+	vir_bytes newsp;	/* the new stack pointer */
+	vir_bytes ps_str;	/* the new ps_strings pointer */
+} mess_vfs_pm_exec_reply;
+_ASSERT_MSG_SIZE(mess_vfs_pm_exec_reply);
+
 typedef struct {
 	int flags;		/* O_CLOEXEC, O_NONBLOCK, O_NOSIGPIPE */
 } mess_lc_vfs_kqueue;
@@ -1077,6 +1110,35 @@ typedef struct {
 	endpoint_t endpt;
 } mess_lsys_krn_sys_diagctl;
 _ASSERT_MSG_SIZE(mess_lsys_krn_sys_diagctl);
+
+/*
+ * SYS_VMCTL. The addresses have 64 bits on all architectures: physical
+ * addresses and user addresses of amd64 do not fit in 32 bits.
+ */
+typedef struct {
+	endpoint_t who;		/* the process */
+	int param;		/* VMCTL_* */
+	/* The value of a request (VMCTL_MEMREQ_REPLY, VMCTL_I386_INVLPG);
+	 * the root of the page table (VMCTL_SETADDRSPACE, VMCTL_GET_PDBR);
+	 * the index of the mapping (VMCTL_KERN_PHYSMAP and _MAP_REPLY).
+	 */
+	uint64_t value;
+	/* VMCTL_SETADDRSPACE: the virtual address of the root.
+	 * VMCTL_KERN_PHYSMAP: the physical address of the mapping.
+	 * VMCTL_KERN_MAP_REPLY: the virtual address of the mapping.
+	 * VMCTL_MEMREQ_GET: the address of the request in the target.
+	 */
+	uint64_t addr;
+	/* VMCTL_KERN_PHYSMAP, VMCTL_MEMREQ_GET: the length in bytes. */
+	uint64_t length;
+	/* VMCTL_MEMREQ_GET: the address in the source process. */
+	uint64_t addr2;
+	endpoint_t target;	/* VMCTL_MEMREQ_GET: the target process */
+	endpoint_t ep2;		/* VMCTL_MEMREQ_GET: the source process */
+	endpoint_t requestor;	/* VMCTL_MEMREQ_GET: the requestor */
+	int flags;		/* VMCTL_MEMREQ_GET: write; _KERN_PHYSMAP: VMMF_* */
+} mess_lsys_krn_sys_vmctl;
+_ASSERT_MSG_SIZE(mess_lsys_krn_sys_vmctl);
 
 typedef struct {
 	endpoint_t endpt;
@@ -2240,6 +2302,7 @@ typedef struct noxfer_message {
 		mess_krn_lsys_sys_trace	m_krn_lsys_sys_trace;
 		mess_krn_lsys_sys_umap	m_krn_lsys_sys_umap;
 		mess_krn_lsys_sys_vumap	m_krn_lsys_sys_vumap;
+		mess_krn_vm_pagefault	m_krn_vm_pagefault;
 		mess_lbdev_lblockdriver_msg m_lbdev_lblockdriver_msg;
 		mess_lblockdriver_lbdev_reply m_lblockdriver_lbdev_reply;
 		mess_lc_ipc_semctl	m_lc_ipc_semctl;
@@ -2302,6 +2365,8 @@ typedef struct noxfer_message {
 		mess_lc_vfs_kevent	m_lc_vfs_kevent;
 		mess_lc_vfs_kqueue	m_lc_vfs_kqueue;
 		mess_vfs_pm_kqsig	m_vfs_pm_kqsig;
+		mess_pm_vfs_exec	m_pm_vfs_exec;
+		mess_vfs_pm_exec_reply	m_vfs_pm_exec_reply;
 		mess_lc_vfs_sendrecv	m_lc_vfs_sendrecv;
 		mess_lc_vfs_shutdown	m_lc_vfs_shutdown;
 		mess_lc_vfs_sockaddr	m_lc_vfs_sockaddr;
@@ -2345,6 +2410,7 @@ typedef struct noxfer_message {
 		mess_lsys_krn_sys_copy	m_lsys_krn_sys_copy;
 		mess_lsys_krn_sys_devio m_lsys_krn_sys_devio;
 		mess_lsys_krn_sys_diagctl m_lsys_krn_sys_diagctl;
+		mess_lsys_krn_sys_vmctl m_lsys_krn_sys_vmctl;
 		mess_lsys_krn_sys_exec	m_lsys_krn_sys_exec;
 		mess_lsys_krn_sys_settls m_lsys_krn_sys_settls;
 		mess_lsys_krn_sys_fork	m_lsys_krn_sys_fork;

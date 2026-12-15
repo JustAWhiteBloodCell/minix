@@ -1,10 +1,8 @@
 /* The kernel call implemented in this file:
  *   m_type:	SYS_VMCTL
  *
- * The parameters for this kernel call are:
- *   	SVMCTL_WHO	which process
- *    	SVMCTL_PARAM	set this setting (VMCTL_*)
- *    	SVMCTL_VALUE	to this value
+ * The message is m_lsys_krn_sys_vmctl: the process (who), the request
+ * (param, VMCTL_*) and the fields of each request.
  */
 
 #include "kernel/system.h"
@@ -17,7 +15,8 @@
 int do_vmctl(struct proc * caller, message * m_ptr)
 {
   int proc_nr;
-  endpoint_t ep = m_ptr->SVMCTL_WHO;
+  mess_lsys_krn_sys_vmctl *m = &m_ptr->m_lsys_krn_sys_vmctl;
+  endpoint_t ep = m->who;
   struct proc *p, *rp, **rpp, *target;
 
   if(ep == SELF) { ep = caller->p_endpoint; }
@@ -29,7 +28,7 @@ int do_vmctl(struct proc * caller, message * m_ptr)
 
   p = proc_addr(proc_nr);
 
-  switch(m_ptr->SVMCTL_PARAM) {
+  switch(m->param) {
 	case VMCTL_CLEAR_PAGEFAULT:
 		assert(RTS_ISSET(p,RTS_PAGEFAULT));
 		RTS_UNSET(p, RTS_PAGEFAULT);
@@ -57,16 +56,11 @@ int do_vmctl(struct proc * caller, message * m_ptr)
 			if (rp->p_vmrequest.req_type != VMPTYPE_CHECK)
 				panic("VMREQUEST wrong type");
 
-			m_ptr->SVMCTL_MRG_TARGET	=
-				rp->p_vmrequest.target;
-			m_ptr->SVMCTL_MRG_ADDR		=
-				rp->p_vmrequest.params.check.start;
-			m_ptr->SVMCTL_MRG_LENGTH	=
-				rp->p_vmrequest.params.check.length;
-			m_ptr->SVMCTL_MRG_FLAG		=
-				rp->p_vmrequest.params.check.writeflag;
-			m_ptr->SVMCTL_MRG_REQUESTOR	=
-				(void *)(intptr_t) rp->p_endpoint;
+			m->target = rp->p_vmrequest.target;
+			m->addr = rp->p_vmrequest.params.check.start;
+			m->length = rp->p_vmrequest.params.check.length;
+			m->flags = rp->p_vmrequest.params.check.writeflag;
+			m->requestor = rp->p_endpoint;
 
 			rp->p_vmrequest.vmresult = VMSUSPEND;
 
@@ -83,7 +77,7 @@ int do_vmctl(struct proc * caller, message * m_ptr)
 		assert(p->p_vmrequest.vmresult == VMSUSPEND);
   		okendpt(p->p_vmrequest.target, &proc_nr);
 		target = proc_addr(proc_nr);
-		p->p_vmrequest.vmresult = m_ptr->SVMCTL_VALUE;
+		p->p_vmrequest.vmresult = m->value;
 		assert(p->p_vmrequest.vmresult != VMSUSPEND);
 
 		switch(p->p_vmrequest.type) {
@@ -111,16 +105,19 @@ int do_vmctl(struct proc * caller, message * m_ptr)
 
 	case VMCTL_KERN_PHYSMAP:
 	{
-		int i = m_ptr->SVMCTL_VALUE;
-		return arch_phys_map(i,
-			(phys_bytes *) &m_ptr->SVMCTL_MAP_PHYS_ADDR,
-			(phys_bytes *) &m_ptr->SVMCTL_MAP_PHYS_LEN,
-			&m_ptr->SVMCTL_MAP_FLAGS);
+		phys_bytes addr, len;
+		int r;
+
+		if ((r = arch_phys_map(m->value, &addr, &len,
+		    &m->flags)) == OK) {
+			m->addr = addr;
+			m->length = len;
+		}
+		return r;
 	}
 	case VMCTL_KERN_MAP_REPLY:
 	{
-		return arch_phys_map_reply(m_ptr->SVMCTL_VALUE,
-			(vir_bytes) m_ptr->SVMCTL_MAP_VIR_ADDR);
+		return arch_phys_map_reply(m->value, (vir_bytes) m->addr);
 	}
 	case VMCTL_VMINHIBIT_SET:
 		/* check if we must stop a process on a different CPU */

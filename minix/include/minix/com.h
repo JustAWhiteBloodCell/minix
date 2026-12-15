@@ -368,32 +368,15 @@
 #define SMS_BYTES	m2_l2	/* bytes from offset */
 #define SMS_PATTERN	m2_i2	/* memset() pattern */
 
-/* Field names for SYS_VMCTL. */
-#define SVMCTL_WHO	m1_i1
-#define SVMCTL_PARAM	m1_i2	/* All SYS_VMCTL requests. */
-#define SVMCTL_VALUE	m1_i3
-#define	SVMCTL_MRG_TARGET	m2_i1	/* MEMREQ_GET reply: target process */
-#define	SVMCTL_MRG_ADDR		m2_i2	/* MEMREQ_GET reply: address */
-#define	SVMCTL_MRG_LENGTH	m2_i3	/* MEMREQ_GET reply: length */
-#define	SVMCTL_MRG_FLAG		m2_s1	/* MEMREQ_GET reply: flag */
-#define	SVMCTL_MRG_EP2		m2_l1	/* MEMREQ_GET reply: source process */
-#define	SVMCTL_MRG_ADDR2	m2_l2	/* MEMREQ_GET reply: source address */
-#define SVMCTL_MRG_REQUESTOR	m2_p1	/* MEMREQ_GET reply: requestor */
-#define SVMCTL_MAP_VIR_ADDR	m1_p1
-#define SVMCTL_PTROOT		m1_i3
-#define SVMCTL_PTROOT_V		m1_p1
+/* SYS_VMCTL uses the message m_lsys_krn_sys_vmctl. */
 
-/* Reply message for VMCTL_KERN_PHYSMAP */
-#define SVMCTL_MAP_FLAGS	m2_i1	/* VMMF_* */
-#define SVMCTL_MAP_PHYS_ADDR	m2_l1
-#define SVMCTL_MAP_PHYS_LEN	m2_l2
-
+/* Flags of VMCTL_KERN_PHYSMAP. */
 #define VMMF_UNCACHED		(1L << 0)
 #define VMMF_USER		(1L << 1)
 #define VMMF_WRITE		(1L << 2)
 #define VMMF_GLO		(1L << 3)
 
-/* Values for SVMCTL_PARAM. */
+/* Values of the param field of SYS_VMCTL. */
 #define VMCTL_CLEAR_PAGEFAULT	12
 #define VMCTL_GET_PDBR		13
 #define VMCTL_MEMREQ_GET 	14
@@ -570,20 +553,15 @@
 #  define VFS_PM_GROUP_NO	m7_i2	/* number of groups */
 #  define VFS_PM_GROUP_ADDR	m7_p1	/* struct holding group data */
 
-/* Additional parameters for PM_EXEC */
-#  define VFS_PM_PATH		m7_p1	/* executable */
-#  define VFS_PM_PATH_LEN	m7_i2	/* length of path including
-					 * terminating null character
-					 */
-#  define VFS_PM_FRAME		m7_p2	/* arguments and environment */
-#  define VFS_PM_FRAME_LEN	m7_i3	/* size of frame */
-#  define VFS_PM_PS_STR		m7_i5	/* ps_strings pointer */
+/* PM_EXEC uses the message m_pm_vfs_exec, and PM_EXEC_REPLY uses the
+ * message m_vfs_pm_exec_reply.
+ */
 
-/* Additional parameters for PM_EXEC_REPLY and PM_CORE_REPLY */
+/* Additional parameter for PM_DUMPCORE */
+#  define VFS_PM_PATH		m7_p1	/* executable */
+
+/* Additional parameter for PM_EXEC_REPLY and PM_CORE_REPLY */
 #  define VFS_PM_STATUS		m7_i2	/* OK or failure */
-#  define VFS_PM_PC		m7_p1	/* program counter */
-#  define VFS_PM_NEWSP		m7_p2	/* possibly-changed stack ptr */
-#  define VFS_PM_NEWPS_STR	m7_i5	/* possibly-changed ps_strings ptr */
 
 /* Additional parameters for PM_FORK and PM_SRV_FORK */
 #  define VFS_PM_PENDPT		m7_i2	/* parent process endpoint */
@@ -808,9 +786,7 @@
 #define VM_CALL_MASK_SIZE			BITMAP_CHUNKS(NR_VM_CALLS)
 
 /* not handled as a normal VM call, thus at the end of the reserved rage */
-#define VM_PAGEFAULT		(VM_RQ_BASE+0xff)
-#	define VPF_ADDR		m1_i1
-#	define VPF_FLAGS	m1_i2
+#define VM_PAGEFAULT		(VM_RQ_BASE+0xff)	/* m_krn_vm_pagefault */
 
 /* Basic vm calls allowed to every process. */
 #define VM_BASIC_CALLS \

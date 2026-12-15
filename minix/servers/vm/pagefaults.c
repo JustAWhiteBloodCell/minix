@@ -240,7 +240,8 @@ static void handle_memory_final(struct hm_state *state, int result)
  *===========================================================================*/
 void do_pagefaults(message *m)
 {
-	handle_pagefault(m->m_source, m->VPF_ADDR, m->VPF_FLAGS, 0);
+	handle_pagefault(m->m_source, m->m_krn_vm_pagefault.addr,
+		m->m_krn_vm_pagefault.flags, 0);
 }
 
 int handle_memory_once(struct vmproc *vmp, vir_bytes mem, vir_bytes len,

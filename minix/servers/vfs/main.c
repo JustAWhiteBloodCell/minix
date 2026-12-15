@@ -718,12 +718,12 @@ void service_pm_postponed(void)
 
   switch(job_call_nr) {
   case VFS_PM_EXEC:
-	proc_e = job_m_in.VFS_PM_ENDPT;
-	exec_path = (vir_bytes) job_m_in.VFS_PM_PATH;
-	exec_path_len = (size_t) job_m_in.VFS_PM_PATH_LEN;
-	stack_frame = (vir_bytes) job_m_in.VFS_PM_FRAME;
-	stack_frame_len = (size_t) job_m_in.VFS_PM_FRAME_LEN;
-	ps_str = (vir_bytes) job_m_in.VFS_PM_PS_STR;
+	proc_e = job_m_in.m_pm_vfs_exec.endpt;
+	exec_path = job_m_in.m_pm_vfs_exec.path;
+	exec_path_len = (size_t) job_m_in.m_pm_vfs_exec.path_len;
+	stack_frame = job_m_in.m_pm_vfs_exec.frame;
+	stack_frame_len = (size_t) job_m_in.m_pm_vfs_exec.frame_len;
+	ps_str = job_m_in.m_pm_vfs_exec.ps_str;
 
 	assert(proc_e == fp->fp_endpoint);
 
@@ -734,11 +734,11 @@ void service_pm_postponed(void)
 
 	/* Reply status to PM */
 	m_out.m_type = VFS_PM_EXEC_REPLY;
-	m_out.VFS_PM_ENDPT = proc_e;
-	m_out.VFS_PM_PC = (void *) pc;
-	m_out.VFS_PM_STATUS = r;
-	m_out.VFS_PM_NEWSP = (void *) newsp;
-	m_out.VFS_PM_NEWPS_STR = ps_str;
+	m_out.m_vfs_pm_exec_reply.endpt = proc_e;
+	m_out.m_vfs_pm_exec_reply.status = r;
+	m_out.m_vfs_pm_exec_reply.pc = pc;
+	m_out.m_vfs_pm_exec_reply.newsp = newsp;
+	m_out.m_vfs_pm_exec_reply.ps_str = ps_str;
 
 	break;
 
