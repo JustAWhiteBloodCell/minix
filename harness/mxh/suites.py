@@ -260,6 +260,8 @@ REGRESS_CHECKS = [
      "cc -static -o aio-static aio.c", "./aio-static"),
     ("kqueue and kevent",
      "cc -o kqueue kqueue.c", "./kqueue"),
+    ("makefs and isofs keep the Rock Ridge time stamps",
+     "true", "sh isofs_times.sh"),
     ("mprotect and the protection of mmap",
      "cc -o mprotect mprotect.c", "./mprotect"),
 ]
@@ -294,6 +296,14 @@ def _guest_checks(cfg: Config, node: Node, log, name: str, checks) -> int:
     return failures
 
 
+def _guest_tool(cfg: Config, node: Node, name: str, libs: str = "") -> str:
+    """Build the tool harness/guest/tools/NAME.c in the guest. Return its path."""
+    node.run_checked("rm -rf /tmp/tools")
+    node.push([cfg.guest_dir / "tools"], "/tmp")
+    node.run_checked(f"cd /tmp/tools && cc -o {name} {name}.c {libs}")
+    return f"/tmp/tools/{name}"
+
+
 SUITES = {
     "smoke": "Check the harness and the basic tools of the guest (1 minute).",
     "threads": "Build and run the TLS and thread checks of harness/guest/threads.",
@@ -322,9 +332,12 @@ def run_tests(cfg: Config, node: Node, suite: str, only: str | None) -> int:
         elif suite == "regress":
             status = _guest_checks(cfg, node, log, "regress", REGRESS_CHECKS)
         elif suite == "posix":
-            tests = f" -t '{only}'" if only else ""
-            status = node.run(f"cd /usr/tests/minix-posix && ./run{tests}",
-                              timeout=0, on_output=log).status
+            # Some tests need a controlling terminal (tests 3 and 36), as
+            # when a user runs them from a terminal.
+            ptyrun = _guest_tool(cfg, node, "ptyrun", "-lutil")
+            tests = f" -t \"{only}\"" if only else ""
+            status = node.run(f"{ptyrun} sh -c 'cd /usr/tests/minix-posix && "
+                              f"./run{tests}'", timeout=0, on_output=log).status
         elif suite == "kyua":
             status = node.run("cd /usr/tests && kyua test; kyua report",
                               timeout=0, on_output=log).status
