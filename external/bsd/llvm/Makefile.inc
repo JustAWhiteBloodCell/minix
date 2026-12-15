@@ -63,7 +63,7 @@ CPPFLAGS+=	-I${LLVM_INCLUDE_OBJDIR} -I${LLVM_INCLUDE_CONFIG} \
 .if !defined(__MINIX)
 LLVM_PLATFORM=${MACHINE_GNU_ARCH}--netbsd
 .else
-LLVM_PLATFORM=${MACHINE_GNU_ARCH}-elf32-minix
+LLVM_PLATFORM=${MACHINE_GNU_PLATFORM}
 
 LLVM_CONFIGURE_ARGS+=	\
 	--with-binutils-include=${NETBSDSRCDIR}/external/gpl3/binutils/dist/include \

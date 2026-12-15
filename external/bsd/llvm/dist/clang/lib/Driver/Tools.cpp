@@ -7640,6 +7640,9 @@ void minix::Assemble::ConstructJob(Compilation &C, const JobAction &JA,
   case llvm::Triple::x86:
     CmdArgs.push_back("--32");
     break;
+  case llvm::Triple::x86_64:
+    CmdArgs.push_back("--64");
+    break;
   case llvm::Triple::arm:
   case llvm::Triple::armeb:
   case llvm::Triple::thumb:
@@ -7736,6 +7739,10 @@ void minix::Link::ConstructJob(Compilation &C, const JobAction &JA,
   case llvm::Triple::x86:
     CmdArgs.push_back("-m");
     CmdArgs.push_back("elf_i386_minix");
+    break;
+  case llvm::Triple::x86_64:
+    CmdArgs.push_back("-m");
+    CmdArgs.push_back("elf_x86_64_minix");
 #if 0 /* LSC: Not needed for MINIX but kept to ease comparison with NetBSD. */
     CmdArgs.push_back("elf_i386");
     break;

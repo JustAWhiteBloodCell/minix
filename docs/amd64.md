@@ -173,7 +173,14 @@ need a 64-bit kernel.
    `MACHINE_GNU_PLATFORM`), `sys/arch/amd64/include` from NetBSD with the
    MINIX changes of `sys/arch/i386/include`, and
    `minix/include/arch/x86_64`. `./build.sh -m amd64 tools` must work, and
-   libc must compile.
+   libc must compile. Done: binutils (`elf_x86_64_minix`, patch
+   `0011-x86_64-minix.patch`), clang (`x86_64-elf64-minix`),
+   `sys/arch/amd64/include` from NetBSD 7.99.21 with the MINIX changes,
+   `multiboot.h` with 32-bit fields (D2), `minix/include/arch/x86_64`, and
+   `minix/include/arch/x86` for the PC headers of both architectures.
+   `./build.sh -m amd64 tools` works, and the headers install. libc needs
+   the MINIX architecture code of stage 3. `vm.h` (the page table
+   constants) comes with stage 6.
 3. **Userland libraries.** libc, libminc, libsys, csu and rtld for x86_64:
    `_ipc.S`, `__sigreturn.S`, `ucontext.S`, the TLS code of rtld, and the
    Makefile checks of `MACHINE_ARCH` (25 Makefiles). `distrib/sets` lists
