@@ -22,9 +22,13 @@ volatile int remaining_invocations = 2, handler_level = 0;
 
 void check_context_loop(void);
 
+#if defined(__x86_64__)
+#define REGS 16	/* how many registers PUSHALL saves (test57loop.S) */
+#define ESP 11	/* where is rsp saved? */
+#else
 #define REGS 8	/* how many registers pusha and popa save. */
-
 #define ESP 3	/* where is esp saved? */
+#endif
 
 unsigned long newstate[REGS], origstate[REGS];
 
@@ -77,7 +81,7 @@ int main(int argc, char *argv[])
 		check_context_loop();
 
 		/* correct 2nd esp for 'pusha' difference. */
-		newstate[ESP] += REGS*4;
+		newstate[ESP] += REGS * sizeof(newstate[0]);
 
 		for(i = 0; i < REGS; i++) {
 #if 0

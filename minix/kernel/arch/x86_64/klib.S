@@ -19,37 +19,32 @@ ENTRY(__main)
 	ret
 
 /*
- * void phys_insw(u16_t port, phys_bytes buf, size_t count);
- * void phys_insb(u16_t port, phys_bytes buf, size_t count);
- * void phys_outsw(u16_t port, phys_bytes buf, size_t count);
- * void phys_outsb(u16_t port, phys_bytes buf, size_t count);
- * Transfer an array between an I/O port and physical memory. The count is
- * in bytes. The kernel reaches the memory through the direct map.
+ * void phys_insw(u16_t port, vir_bytes buf, size_t count);
+ * void phys_insb(u16_t port, vir_bytes buf, size_t count);
+ * void phys_outsw(u16_t port, vir_bytes buf, size_t count);
+ * void phys_outsb(u16_t port, vir_bytes buf, size_t count);
+ * Transfer an array between an I/O port and memory. The count is in bytes.
+ * buf is a virtual address in the current address space: do_sdevio
+ * switches to the address space of the process that owns the buffer.
  */
 ENTRY(phys_insw)
-	movabsq	$X86_64_DIRECT_MAP_BASE, %rax
-	addq	%rsi, %rax
 	movq	%rdx, %rcx
 	shrq	$1, %rcx
 	movl	%edi, %edx
-	movq	%rax, %rdi
+	movq	%rsi, %rdi
 	cld
 	rep	insw
 	ret
 
 ENTRY(phys_insb)
-	movabsq	$X86_64_DIRECT_MAP_BASE, %rax
-	addq	%rsi, %rax
 	movq	%rdx, %rcx
 	movl	%edi, %edx
-	movq	%rax, %rdi
+	movq	%rsi, %rdi
 	cld
 	rep	insb
 	ret
 
 ENTRY(phys_outsw)
-	movabsq	$X86_64_DIRECT_MAP_BASE, %rax
-	addq	%rax, %rsi
 	movq	%rdx, %rcx
 	shrq	$1, %rcx
 	movl	%edi, %edx
@@ -58,8 +53,6 @@ ENTRY(phys_outsw)
 	ret
 
 ENTRY(phys_outsb)
-	movabsq	$X86_64_DIRECT_MAP_BASE, %rax
-	addq	%rax, %rsi
 	movq	%rdx, %rcx
 	movl	%edi, %edx
 	cld

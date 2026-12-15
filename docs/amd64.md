@@ -425,13 +425,24 @@ need a 64-bit kernel.
    with all registers and the FPU state, the FPU state in machine
    contexts, `T_SETUSER`, and core dumps with the x86_64 register note.
    The boot RAM disk of x86_64 has free space for core files. The init
-   check tests each of these. To do: the full suites, which need a root
-   file system for amd64. Stage 10 gives it, so stage 10 comes before
-   stage 9.
+   check tests each of these. On an amd64 node, `smoke` passes, and
+   `regress` passes except the checks that use threads. To do: TLS and
+   kernel threads on x86_64 (the `threads` suite, the thread checks of
+   `regress`), then `posix`.
 9. **Drivers and large memory.** The drivers with `arch/i386` directories,
    `AC_LOWER4G`, VM above 4 GB, X11 and the `--x11` build.
-10. **Harness.** `mxh build --arch amd64`, `qemu-system-x86_64`, a node
-    option for the architecture.
+10. **Disk image and harness.** `mxh build --arch amd64` builds the
+    release and a disk image, and keeps them as a snapshot
+    (`latest-amd64`). `mxh up --build latest-amd64 NODE` starts an amd64
+    node with `qemu-system-x86_64`. The image has no boot blocks and no
+    boot monitor: QEMU loads the kernel and the modules with the multiboot
+    loader. The `amd64-disk` suite boots the image from an IDE disk to the
+    login prompt. Done: the set lists of amd64, string I/O kernel calls
+    (`SYS_SDEVIO`) into a buffer above 4 GB, the PRD table of at_wini,
+    the VM slab sizes and the state of `vfs_request`, the "no memory"
+    value of the VM page allocator, the stack alignment of `setjmp`,
+    `sigsetjmp` and `swapcontext`, and the 64-bit address of
+    `VM_VFS_MMAP` for the dynamic linker.
 
 ## Tests
 

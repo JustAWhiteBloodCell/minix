@@ -40,8 +40,11 @@ static int free_page_cache_size = 0;
 /* Used for sanity check. */
 static phys_bytes mem_low, mem_high;
 
-static void free_pages(phys_bytes addr, int pages);
-static phys_bytes alloc_pages(int pages, int flags);
+/* The page functions use page numbers of type phys_clicks, and NO_MEM for
+ * no page. NO_MEM must keep its value through each assignment.
+ */
+static void free_pages(phys_clicks pageno, int pages);
+static phys_clicks alloc_pages(int pages, int flags);
 
 #if SANITYCHECKS
 struct {
@@ -366,7 +369,8 @@ void memstats(int *nodes, int *pages, int *largest)
 	}
 }
 
-static int findbit(int low, int startscan, int pages, int memflags, int *len)
+static phys_clicks findbit(int low, int startscan, int pages, int memflags,
+	int *len)
 {
 	int run_length = 0, i;
 	int freerange_start = startscan;
@@ -401,11 +405,11 @@ static int findbit(int low, int startscan, int pages, int memflags, int *len)
 /*===========================================================================*
  *				alloc_pages				     *
  *===========================================================================*/
-static phys_bytes alloc_pages(int pages, int memflags)
+static phys_clicks alloc_pages(int pages, int memflags)
 {
-	phys_bytes boundary16 = 16 * 1024 * 1024 / VM_PAGE_SIZE;
-	phys_bytes boundary1  =  1 * 1024 * 1024 / VM_PAGE_SIZE;
-	phys_bytes mem = NO_MEM, i;	/* page number */
+	phys_clicks boundary16 = 16 * 1024 * 1024 / VM_PAGE_SIZE;
+	phys_clicks boundary1  =  1 * 1024 * 1024 / VM_PAGE_SIZE;
+	phys_clicks mem = NO_MEM, i;	/* page number */
 	int maxpage = NUMBER_PHYSICAL_PAGES - 1;
 	static int lastscan = -1;
 	int startscan, run_length;
@@ -451,7 +455,7 @@ static phys_bytes alloc_pages(int pages, int memflags)
 
 	if(memflags & PAF_CLEAR) {
 		int s;
-		if ((s= sys_memset(NONE, 0, CLICK_SIZE*mem,
+		if ((s= sys_memset(NONE, 0, (phys_bytes) CLICK_SIZE*mem,
 			VM_PAGE_SIZE*pages)) != OK) 
 			panic("alloc_mem: sys_memset failed: %d", s);
 	}
@@ -462,12 +466,12 @@ static phys_bytes alloc_pages(int pages, int memflags)
 /*===========================================================================*
  *				free_pages				     *
  *===========================================================================*/
-static void free_pages(phys_bytes pageno, int npages)
+static void free_pages(phys_clicks pageno, int npages)
 {
 	int i, lim = pageno + npages - 1;
 
 #if JUNKFREE
-       if(sys_memset(NONE, 0xa5a5a5a5, VM_PAGE_SIZE * pageno,
+       if(sys_memset(NONE, 0xa5a5a5a5, (phys_bytes) VM_PAGE_SIZE * pageno,
                VM_PAGE_SIZE * npages) != OK)
                        panic("free_pages: sys_memset failed");
 #endif

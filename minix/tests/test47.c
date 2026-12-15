@@ -16,21 +16,27 @@ int max_error = 4;
 
 #define ERR(x, y) e(__LINE__, (x), (y))
 
-static void signal_handler(int signum)
+/* The kernel gives a handler the signal number, a code and the signal
+ * context (struct sigframe_sigcontext in <machine/frame.h>).
+ */
+static void signal_handler(int signum, int code, struct sigcontext *scp)
 {
-	struct sigframe_sigcontext *sigframe;
-	
+#if defined(__x86_64__)
+	unsigned long pc = scp->sc_rip;
+#else
+	unsigned long pc = scp->sc_eip;
+#endif
+
 	/* report signal */
-	sigframe = (struct sigframe_sigcontext *) ((char *) &signum - 
-		(char *) &((struct sigframe_sigcontext *) NULL)->sf_signum);
-	printf("Signal %d at 0x%x\n", signum, sigframe->sf_scp->sc_eip);
+	(void) code;
+	printf("Signal %d at 0x%lx\n", signum, pc);
 	
 	/* count as error */
 	e(0);
 	fflush(stdout);
 	
 	/* handle signa again next time */
-	signal(signum, signal_handler);
+	signal(signum, (void (*)(int)) signal_handler);
 }
 
 static void test_fpclassify(double value, int class, int test_sign)
@@ -242,7 +248,7 @@ int main(int argc, char **argv)
 	/* some signals count as errors */
 	for (i = 0; i < _NSIG; i++)
 		if (i != SIGINT && i != SIGTERM && i != SIGKILL)
-			signal(i, signal_handler);
+			signal(i, (void (*)(int)) signal_handler);
 		
 	/* test various floating point support functions */
 	test_fpclassify_values();

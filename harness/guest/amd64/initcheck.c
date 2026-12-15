@@ -30,7 +30,15 @@
  *  - core dumps: the register note of a core file has the format of
  *    gregset_t, with the registers of the process at the fault;
  *  - wait status: the status of a child that exits with a value above 127,
- *    or that dumps core, has no other bits set.
+ *    or that dumps core, has no other bits set;
+ *  - setjmp, sigsetjmp and swapcontext: these assembly functions call C
+ *    functions of libc (sigprocmask, getcontext). The stack must be aligned
+ *    to 16 bytes at each call, because the compiler uses aligned SSE
+ *    stores in the C functions;
+ *  - memory exhaustion: a child maps physically contiguous memory until no
+ *    free range is left. VM must refuse the mapping and continue to work
+ *    (the page allocator must keep its "no memory" value through each
+ *    assignment).
  *
  * The program also prints the cycles of one SENDREC round trip to PM
  * (getpid), for the IPC benchmark of D9 in docs/amd64.md.
@@ -42,6 +50,8 @@
 #include <sys/exec.h>
 #include <sys/reboot.h>
 #include <sys/wait.h>
+#include <sys/mman.h>
+#include <setjmp.h>
 #include <minix/type.h>
 #include <minix/param.h>
 #include <fcntl.h>
@@ -427,6 +437,84 @@ static void check_exit_status(void)
 	    status == (200 << 8));
 }
 
+static ucontext_t swap_main, swap_func;
+static char swap_stack[16384] __attribute__((aligned(16)));
+
+static void swap_target(void)
+{
+	swapcontext(&swap_func, &swap_main);
+}
+
+/* Run each function in a child: a misaligned call gives SIGSEGV. */
+static void check_jmp_alignment(void)
+{
+	static jmp_buf jb;
+	static sigjmp_buf sjb;
+	volatile int stage = 0;
+	sigset_t set, mask;
+	int status = 0;
+	pid_t pid;
+
+	pid = fork();
+	if (pid == 0) {
+		if (setjmp(jb) == 0)
+			longjmp(jb, 1);
+		stage = 1;
+		sigemptyset(&set);
+		sigaddset(&set, SIGUSR1);
+		if (sigsetjmp(sjb, 1) == 0) {
+			sigprocmask(SIG_BLOCK, &set, NULL);
+			siglongjmp(sjb, 1);
+		}
+		/* siglongjmp restores the mask that sigsetjmp saved. */
+		sigprocmask(SIG_BLOCK, NULL, &mask);
+		if (sigismember(&mask, SIGUSR1))
+			_exit(2);
+		stage = 2;
+		if (getcontext(&swap_func) != 0)
+			_exit(3);
+		swap_func.uc_stack.ss_sp = swap_stack;
+		swap_func.uc_stack.ss_size = sizeof(swap_stack);
+		swap_func.uc_link = NULL;
+		makecontext(&swap_func, swap_target, 0);
+		if (swapcontext(&swap_main, &swap_func) != 0)
+			_exit(4);
+		_exit(stage == 2 ? 0 : 5);
+	}
+	check("setjmp, sigsetjmp and swapcontext call C with an aligned stack",
+	    pid > 0 && waitpid(pid, &status, 0) == pid && status == 0);
+	if (status != 0)
+		printf("jmp child status 0x%x\n", status);
+}
+
+#define EXHAUST_CHUNK	(1024 * 1024)
+#define EXHAUST_LIMIT	(64 * 1024)	/* chunks: more than any test memory */
+
+static void check_memory_exhaustion(void)
+{
+	int status = 0, n;
+	pid_t pid;
+
+	pid = fork();
+	if (pid == 0) {
+		for (n = 0; n < EXHAUST_LIMIT; n++) {
+			if (mmap(NULL, EXHAUST_CHUNK, PROT_READ | PROT_WRITE,
+			    MAP_ANON | MAP_PRIVATE | MAP_PREALLOC | MAP_CONTIG,
+			    -1, 0) == MAP_FAILED)
+				_exit(0);
+		}
+		_exit(1);
+	}
+	check("VM refuses a contiguous mapping when no free range is left",
+	    pid > 0 && waitpid(pid, &status, 0) == pid && status == 0);
+	/* VM must still work after the refusals. */
+	pid = fork();
+	if (pid == 0)
+		_exit(3);
+	check("fork works after memory exhaustion",
+	    pid > 0 && waitpid(pid, &status, 0) == pid && status == (3 << 8));
+}
+
 static void check_fork_exec(void)
 {
 	char *args[] = { "sh", "-c", "exit 7", NULL };
@@ -472,6 +560,8 @@ int main(int argc, char **argv)
 	check_ptrace();
 	check_core_dump();
 	check_exit_status();
+	check_jmp_alignment();
+	check_memory_exhaustion();
 	bench_getpid();
 	printf("initcheck: done, %d failures\n", failures);
 	fflush(stdout);

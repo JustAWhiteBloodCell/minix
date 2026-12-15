@@ -28,11 +28,9 @@
 #include "region.h"
 #include "sanitycheck.h"
 
-#define STATELEN 70
-
 static struct vfs_request_node {
 	message			reqmsg;
-	char			reqstate[STATELEN];
+	char			reqstate[VFS_REQ_STATELEN];
 	void			*opaque;
 	endpoint_t		who;
 	int			req_id;
@@ -71,7 +69,7 @@ int vfs_request(int reqno, int fd, struct vmproc *vmp, u64_t offset, u32_t len,
 
 	reqid++;
 
-	assert(statelen <= STATELEN);
+	assert(statelen <= VFS_REQ_STATELEN);
 
 	if(!SLABALLOC(reqnode)) {
 		printf("vfs_request: no memory for request node\n");

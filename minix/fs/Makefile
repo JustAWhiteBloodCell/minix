@@ -10,10 +10,13 @@ SUBDIR+=	procfs
 SUBDIR+=	ptyfs
 SUBDIR+=	shmfs
 
-.  if ${MACHINE_ARCH} == "i386"
-SUBDIR+=	hgfs
+.  if ${MACHINE_ARCH} == "i386" || ${MACHINE_ARCH} == "x86_64"
 SUBDIR+=	vbfs
 SUBDIR+=	virtiofs
+.  endif # ${MACHINE_ARCH} == "i386" || ${MACHINE_ARCH} == "x86_64"
+# libhgfs uses the VMware backdoor with 32-bit assembly.
+.  if ${MACHINE_ARCH} == "i386"
+SUBDIR+=	hgfs
 .  endif # ${MACHINE_ARCH} == "i386"
 .endif # ${MKIMAGEONLY} == "no"
 

@@ -72,11 +72,18 @@ ENTRY(__sigsetjmp14)
 	xorl	%edi,%edi
 	xorq	%rsi,%rsi
 
+	/*
+	 * __sigprocmask14 is a C function: %rsp must be a multiple of 16
+	 * before the call. At the entry of this function %rsp is 8 below
+	 * a multiple of 16.
+	 */
+	subq	$8,%rsp
 #ifdef __PIC__
 	call	PIC_PLT(_C_LABEL(__sigprocmask14))
 #else
 	call	_C_LABEL(__sigprocmask14)
 #endif
+	addq	$8,%rsp
 2:	xorl	%eax,%eax
 	ret
 END(__sigsetjmp14)

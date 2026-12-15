@@ -240,6 +240,8 @@ REGRESS_CHECKS = [
     ("sh(1) drops privileges with PS1 in the environment",
      "cc -o sh_ps1 sh_ps1.c && chmod 4755 sh_ps1 && chmod 755 .",
      "su bin -c ./sh_ps1"),
+    ("exec maps the dynamic linker at its load address (AT_BASE)",
+     "cc -o dynamic dynamic.c", "./dynamic"),
     ("minix_stack_fill(3) makes a correct exec stack frame",
      "cc -o stack_aux stack_aux.c", "./stack_aux"),
     ("arc4random(3) gets a new key in the child of fork(2)",
@@ -322,10 +324,11 @@ SUITES = {
     "kyua": "Run the NetBSD ATF tests with kyua in /usr/tests (hours).",
     "amd64-boot": "Boot the amd64 kernel with the boot check as the first process (no node).",
     "amd64-init": "Boot amd64 with the system servers and the init check as init (no node).",
+    "amd64-disk": "Boot the latest amd64 snapshot from an IDE disk to the login prompt (no node).",
 }
 
 # Suites that start their own QEMU and do not use a node.
-HOST_SUITES = {"amd64-boot", "amd64-init"}
+HOST_SUITES = {"amd64-boot", "amd64-init", "amd64-disk"}
 
 
 def _amd64_boot(cfg: Config, log) -> int:
@@ -375,6 +378,41 @@ def _amd64_init(cfg: Config, log) -> int:
     return failures
 
 
+def _amd64_disk(cfg: Config, log) -> int:
+    """Boot the latest amd64 snapshot from an IDE disk (at_wini) to the login
+    prompt. A copy-on-write overlay keeps the snapshot unchanged."""
+    snapshot = build.resolve(cfg, build.latest_name("amd64"))
+    manifest = build.manifest(snapshot)
+    done = "login:"
+    with tempfile.TemporaryDirectory(dir=cfg.state) as tmp:
+        overlay = Path(tmp) / "disk.qcow2"
+        subprocess.run(["qemu-img", "create", "-q", "-f", "qcow2", "-F", "raw", "-b",
+                        str(snapshot / build.DISK_IMAGE), str(overlay)], check=True)
+        console = amd64.boot(cfg, log, [snapshot / m for m in manifest["modules"]],
+                             amd64.CONSOLE_ARGS, done, timeout=300,
+                             boot_kernel=snapshot / manifest["boot_kernel"],
+                             extra=["-drive", f"file={overlay},if=ide,format=qcow2"])
+    # (title, text that must be on the console, text that must not be there)
+    checks = [
+        ("the root file system is mounted", "/dev/c0d0p0 is mounted on /", None),
+        # The bus master reads PRD table entries of 8 bytes.
+        ("at_wini uses DMA", None, "bad DMA"),
+        ("the system comes to the login prompt", done, None),
+        ("no service panics", None, "panic"),
+        ("no process gets a page fault that VM cannot handle", None, "VM: pagefault"),
+        ("no program of the startup dumps core", None, "coredump signal"),
+        ("minix-service accepts each kernel call of the service files", None,
+         "ignoring unknown call"),
+    ]
+    log("\n")
+    failures = 0
+    for title, present, absent in checks:
+        ok = (present is None or present in console) and (absent is None or absent not in console)
+        log(f"{'PASS' if ok else 'FAIL'}  {title}\n")
+        failures += not ok
+    return failures
+
+
 def run_host_suite(cfg: Config, suite: str) -> int:
     """Run a suite that does not use a node and return its number of failures."""
     results = cfg.state / "results"
@@ -391,6 +429,8 @@ def run_host_suite(cfg: Config, suite: str) -> int:
             status = _amd64_boot(cfg, log)
         elif suite == "amd64-init":
             status = _amd64_init(cfg, log)
+        elif suite == "amd64-disk":
+            status = _amd64_disk(cfg, log)
         else:
             raise HarnessError(f"unknown host suite '{suite}'")
         log(f"# {status} failures, log: {log_path}\n")

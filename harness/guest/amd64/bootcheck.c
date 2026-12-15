@@ -9,6 +9,9 @@
  *    usermapped_glo_ipc.S do it;
  *  - clock interrupts that come while the program runs in user mode;
  *  - the first use of the FPU (the #NM exception);
+ *  - a string I/O kernel call (SYS_SDEVIO) into a buffer of the program:
+ *    the kernel must use the buffer address as a virtual address of the
+ *    program, not as a physical address;
  *  - many kernel calls with each entry: an entry that does not restore its
  *    state (for example %gs or the kernel stack) fails after some calls.
  *    The program also prints the cycles of one call on each entry.
@@ -153,6 +156,34 @@ static void check_fpu(void)
 	check("the FPU works after the first use (#NM)", c == 4.0);
 }
 
+/*
+ * QEMU fw_cfg: write a key to the selector port, then read the item from
+ * the data port. Item 0 is the signature "QEMU".
+ */
+#define FW_CFG_PORT_SEL		0x510
+#define FW_CFG_PORT_DATA	0x511
+#define FW_CFG_SIGNATURE	0x0000
+
+/*
+ * Read the fw_cfg signature with SYS_SDEVIO into a buffer on the stack. The
+ * virtual address of the buffer is not equal to its physical address, so a
+ * kernel that uses the address as physical writes to other memory or faults.
+ */
+static void check_sdevio(void)
+{
+	char sig[8];
+	int r;
+
+	memset(sig, 0, sizeof(sig));
+	r = sys_outw(FW_CFG_PORT_SEL, FW_CFG_SIGNATURE);
+	if (r == OK)
+		r = sys_insb(FW_CFG_PORT_DATA, SELF, sig, 4);
+	if (r != OK)
+		printf("sys_insb: error %d\n", r);
+	check("a string input kernel call writes the buffer of the caller",
+	    r == OK && memcmp(sig, "QEMU", 5) == 0);
+}
+
 int main(void)
 {
 	clock_t ticks;
@@ -161,6 +192,7 @@ int main(void)
 		sys_times(NONE, NULL, NULL, &ticks, NULL) == OK);
 	check_syscall_entry();
 	check_repeat();
+	check_sdevio();
 	check_clock();
 	check_fpu();
 

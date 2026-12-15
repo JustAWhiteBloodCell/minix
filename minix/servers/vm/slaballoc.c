@@ -26,7 +26,7 @@
 #include "util.h"
 #include "sanitycheck.h"
 
-#define SLABSIZES 200
+#define SLABSIZES (SLAB_MAXSIZE - SLAB_MINSIZE + 1)
 
 #define ITEMSPERPAGE(bytes) (int)(DATABYTES / (bytes))
 
@@ -70,10 +70,10 @@
 #define SETBIT(f, b)   {OFF(f,b); SLABDATAUSE(f, BITEL(f,b)|= BITPAT(b); (f)->sdh.nused++;); }
 #define CLEARBIT(f, b) {ON(f, b); SLABDATAUSE(f, BITEL(f,b)&=~BITPAT(b); (f)->sdh.nused--; (f)->sdh.freeguess = (b);); }
 
-#define OBJALIGN	8
+#define OBJALIGN	SLAB_OBJALIGN
 
-#define MINSIZE 8
-#define MAXSIZE (SLABSIZES-1+MINSIZE)
+#define MINSIZE SLAB_MINSIZE
+#define MAXSIZE SLAB_MAXSIZE
 #define USEELEMENTS (1+(VM_PAGE_SIZE/MINSIZE/8))
 
 static int pages = 0;

@@ -121,20 +121,25 @@ def build_amd64(cfg: Config) -> None:
 
 
 def boot(cfg: Config, log, mods: list[Path], args: str, wait_for: str,
-         timeout: float = 120) -> str:
+         timeout: float = 120, boot_kernel: Path | None = None,
+         extra: list[str] | None = None) -> str:
     """Boot the amd64 kernel with the boot modules mods. Return the console
     text when it contains wait_for, or when the time is out.
+
+    boot_kernel replaces the kernel of the checks build. extra gives more
+    QEMU arguments, for example a disk.
 
     The kernel cannot power off QEMU without ACPI, so the harness stops
     QEMU. It waits a short time after wait_for to see a fault that follows.
     """
-    for path in (kernel(cfg), *mods):
+    boot_kernel = boot_kernel or kernel(cfg)
+    for path in (boot_kernel, *mods):
         if not path.exists():
-            raise HarnessError(f"{path} is missing: run 'mxh build --arch amd64'")
+            raise HarnessError(f"{path} is missing: run 'mxh build --arch amd64 --checks-only'")
     cmd = ["qemu-system-x86_64", "-machine", "pc", "-accel", "kvm" if kvm_available() else "tcg",
            "-cpu", "host" if kvm_available() else "max", "-m", "512", "-display", "none",
-           "-no-reboot", "-serial", "stdio", "-kernel", str(kernel(cfg)),
-           "-initrd", ",".join(str(m) for m in mods), "-append", args]
+           "-no-reboot", "-serial", "stdio", "-kernel", str(boot_kernel),
+           "-initrd", ",".join(str(m) for m in mods), "-append", args, *(extra or [])]
     log(f"# {' '.join(cmd)}\n")
     console = ""
     with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,

@@ -1086,7 +1086,7 @@ static int setup_prdt(struct port_state *ps, endpoint_t endpt,
 		bytes = MIN(iovec[i].iov_size, size);
 
 		if (endpt == SELF)
-			vvec[i].vv_addr = (vir_bytes) iovec[i].iov_grant;
+			vvec[i].vv_addr = iovec[i].iov_addr;
 		else
 			vvec[i].vv_grant = iovec[i].iov_grant;
 

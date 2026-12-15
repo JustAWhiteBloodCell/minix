@@ -47,14 +47,21 @@
  * 24 == _REG_URSP
  */
 
+/*
+ * _getcontext and setcontext can call C functions: %rsp must be a multiple
+ * of 16 before each call. At the entry of swapcontext %rsp is 8 below a
+ * multiple of 16.
+ */
 ENTRY(swapcontext)
 	pushq	%rdi				/* preserve oucp */
 	pushq	%rsi				/* preserve ucp */
+	subq	$8,%rsp				/* align the stack */
 #ifdef __PIC__
 	call	PIC_PLT(_C_LABEL(_getcontext))
 #else
 	call	_C_LABEL(_getcontext)
 #endif
+	addq	$8,%rsp
 	popq	%rsi
 	popq	%rdi
 	testl	%eax,%eax
@@ -64,11 +71,13 @@ ENTRY(swapcontext)
 	leaq	8(%rsp),%r11
 	movq	%r11,(56 + 24 * 8)(%rdi)
 	movq	%rsi,%rdi
+	subq	$8,%rsp				/* align the stack */
 #ifdef __PIC__
 	call	PIC_PLT(_C_LABEL(setcontext))
 #else
 	call	_C_LABEL(setcontext)
 #endif
+	addq	$8,%rsp
 2:
 	ret
 END(swapcontext)

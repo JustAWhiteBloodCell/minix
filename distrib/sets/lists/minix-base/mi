@@ -576,7 +576,6 @@
 ./usr/bin/sum                                           minix-base
 ./usr/bin/svclog                                        minix-base      obsolete
 ./usr/bin/svrctl                                        minix-base
-./usr/bin/swifi                                         minix-base
 ./usr/bin/synctree                                      minix-base
 ./usr/bin/sz                                            minix-base
 ./usr/bin/tail                                          minix-base
@@ -1065,6 +1064,7 @@
 ./usr/libdata/debug/usr/tests/minix-posix/blocktest     minix-base
 ./usr/libdata/debug/usr/tests/minix-posix/ddekit        minix-base
 ./usr/libdata/debug/usr/tests/minix-posix/rmibtest      minix-base
+./usr/libdata/ldscripts                                 minix-base
 ./usr/libexec                                           minix-base
 ./usr/libexec/atf-check                                 minix-base      atf
 ./usr/libexec/blacklistd-helper                         minix-base

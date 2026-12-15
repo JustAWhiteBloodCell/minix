@@ -26,9 +26,9 @@
 ./etc/system.conf.d/ti1225                              minix-base
 ./etc/system.conf.d/trident                             minix-base
 ./etc/system.conf.d/vbfs                                minix-base
-./etc/system.conf.d/virtiofs                            minix-base
 ./etc/system.conf.d/vbox                                minix-base
 ./etc/system.conf.d/virtio_net                          minix-base
+./etc/system.conf.d/virtiofs                            minix-base
 ./etc/system.conf.d/vt6105                              minix-base
 ./service/3c90x                                         minix-base
 ./service/acpi                                          minix-base
@@ -63,11 +63,12 @@
 ./service/ti1225                                        minix-base
 ./service/trident                                       minix-base
 ./service/vbfs                                          minix-base
-./service/virtiofs                                      minix-base
 ./service/vbox                                          minix-base
 ./service/virtio_blk                                    minix-base
 ./service/virtio_net                                    minix-base
+./service/virtiofs                                      minix-base
 ./service/vt6105                                        minix-base
+./usr/bin/swifi                                         minix-base
 ./usr/lib/libacpi.a                                     minix-base
 ./usr/lib/libacpi_pic.a                                 minix-base
 ./usr/lib/libhgfs.a                                     minix-base

@@ -35,6 +35,7 @@ struct pf_state {
         vir_bytes vaddr;
 	u32_t err;
 };
+VFS_REQ_CHECK_STATE(struct pf_state);
 
 struct hm_state {
 	endpoint_t caller;	/* KERNEL or process? if NONE, no callback */
@@ -47,6 +48,7 @@ struct hm_state {
 	int vfs_avail;		/* may vfs be called to satisfy this range? */
 #define VALID	0xc0ff1
 };
+VFS_REQ_CHECK_STATE(struct hm_state);
 
 static void handle_memory_continue(struct vmproc *vmp, message *m,
         void *arg, void *statearg);

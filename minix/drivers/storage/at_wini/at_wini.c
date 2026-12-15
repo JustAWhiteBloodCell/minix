@@ -94,13 +94,23 @@ static phys_bytes dma_buf_phys;
 
 #define N_PRDTE	1024	/* Should be enough for large requests */
 
+/* A physical region descriptor: the layout that the bus master reads. The
+ * controller can only address the first 4 GB of physical memory.
+ */
 struct prdte
 {
-	phys_bytes prdte_base;
+	u32_t prdte_base;
 	u16_t prdte_count;
 	u8_t prdte_reserved;
 	u8_t prdte_flags;
 };
+_Static_assert(sizeof(struct prdte) == 8, "PRD table entries are 8 bytes");
+
+/* Return TRUE if the bus master can address the range addr to addr+len. */
+static int dma_addr_ok(phys_bytes addr, u64_t len)
+{
+	return (u64_t) addr + len <= ((u64_t) 1 << 32);
+}
 
 #define PRDT_BYTES (sizeof(struct prdte) * N_PRDTE)
 static struct prdte *prdt;
@@ -272,6 +282,10 @@ static int init_params(void)
 	if(!dma_buf || !prdt) {
 		disable_dma = 1;
 		printf("at_wini%ld: no dma\n", w_instance);
+	} else if (!dma_addr_ok(dma_buf_phys, ATA_DMA_BUF_SIZE) ||
+		!dma_addr_ok(prdt_phys, PRDT_BYTES)) {
+		disable_dma = 1;
+		printf("at_wini%ld: no dma: buffers above 4 GB\n", w_instance);
 	}
   }
 
@@ -1373,6 +1387,11 @@ static int setup_dma(
 		{
 			/* Buffer is not aligned */
 			printf("setup_dma: user buffer is not aligned\n");
+			return 0;
+		}
+		if (!dma_addr_ok(user_phys, n))
+		{
+			/* The caller uses PIO for this request. */
 			return 0;
 		}
 

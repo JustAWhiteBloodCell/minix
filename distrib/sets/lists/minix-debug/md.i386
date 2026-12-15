@@ -42,11 +42,12 @@
 ./usr/libdata/debug/service/ti1225.debug                minix-debug     debug
 ./usr/libdata/debug/service/trident.debug               minix-debug     debug
 ./usr/libdata/debug/service/vbfs.debug                  minix-debug     debug
-./usr/libdata/debug/service/virtiofs.debug              minix-debug     debug
 ./usr/libdata/debug/service/vbox.debug                  minix-debug     debug
 ./usr/libdata/debug/service/virtio_blk.debug            minix-debug     debug
 ./usr/libdata/debug/service/virtio_net.debug            minix-debug     debug
+./usr/libdata/debug/service/virtiofs.debug              minix-debug     debug
 ./usr/libdata/debug/service/vt6105.debug                minix-debug     debug
+./usr/libdata/debug/usr/bin/swifi.debug                 minix-debug     debug
 ./usr/libdata/debug/usr/lib/libm387.so.0.1.debug        minix-debug     debug
 ./usr/libdata/debug/usr/tests/minix-posix/test47.debug  minix-debug     debug
 ./usr/libdata/debug/usr/tests/minix-posix/test51.debug  minix-debug     debug

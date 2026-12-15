@@ -26,7 +26,7 @@ it are complete, if it does not need them.
 | QEMU harness (`harness/`) | Done | All items |
 | virtiofs | Done | Fast builds and tests |
 | Kernel threads (`kernel-threads.md`) | Open: stages 1 to 4 done | LXQt (Qt, GLib), Debian, all later items |
-| amd64 port (`amd64.md`) | Open: stages 0 to 7 done, stage 8 most | Speed, Debian, VMs with large memory |
+| amd64 port (`amd64.md`) | Open: stages 0 to 7 and 10 done, stage 8 most (nodes boot from disk, `smoke` passes); to do: threads and TLS, stage 9 | Speed, Debian, VMs with large memory |
 | Time without IPC: a shared time page (`amd64.md`, D11) | Design done | Fast `clock_gettime()` for Qt and GLib event loops |
 | PCID (`amd64.md`, D10) | Design done, with SMP | Fewer TLB flushes on each IPC |
 | Direct switch and IPC fast path (`amd64.md`, D12) | Design done | Fast IPC for all servers |

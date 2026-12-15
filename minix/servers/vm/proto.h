@@ -149,7 +149,18 @@ void *slaballoc(int bytes);
 void slabfree(void *mem, int bytes);
 void slabstats(void);
 void slab_sanitycheck(const char *file, int line);
-#define SLABALLOC(var) (var = slaballoc(sizeof(*var)))
+/* The sizes of the objects that the slab allocator gives, in bytes. The
+ * allocator rounds each size up to a multiple of SLAB_OBJALIGN.
+ */
+#define SLAB_OBJALIGN	8
+#define SLAB_MINSIZE	8
+#define SLAB_MAXSIZE	512
+/* The build fails for an object that is larger than SLAB_MAXSIZE after
+ * the allocator rounds its size up.
+ */
+#define SLAB_CHECK_SIZE(var) ((void)sizeof(char[ \
+	roundup(sizeof(*(var)), SLAB_OBJALIGN) <= SLAB_MAXSIZE ? 1 : -1]))
+#define SLABALLOC(var) (SLAB_CHECK_SIZE(var), var = slaballoc(sizeof(*var)))
 #define SLABFREE(ptr) do { slabfree(ptr, sizeof(*(ptr))); (ptr) = NULL; } while(0)
 #if SANITYCHECKS
 
@@ -178,6 +189,13 @@ int map_proc_copy_range(struct vmproc *dst, struct vmproc *src, struct
 	vir_region *start_src_vr, struct vir_region *end_src_vr);
 struct vir_region *map_lookup(struct vmproc *vmp, vir_bytes addr,
 	struct phys_region **pr);
+/* The largest state that vfs_request keeps for its callback. The largest
+ * state is a request message (do_mmap). Each other state type has a
+ * VFS_REQ_CHECK_STATE.
+ */
+#define VFS_REQ_STATELEN	sizeof(message)
+#define VFS_REQ_CHECK_STATE(type) _Static_assert( \
+	sizeof(type) <= VFS_REQ_STATELEN, #type " is too large for vfs_request")
 int map_pf(struct vmproc *vmp, struct vir_region *region, vir_bytes
 	offset, int write, vfs_callback_t pf_callback, void *state, int len,
 	int *io);

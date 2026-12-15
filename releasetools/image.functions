@@ -141,9 +141,13 @@ none		/dev/shm	shmfs	rw,rslabel=shmfs	0	0
 END_FSTAB
 	add_file_spec "etc/fstab" extra.fstab
 
-	# Add boot monitor
-	cp ${DESTDIR}/usr/mdec/boot_monitor ${ROOT_DIR}/boot_monitor
-	add_file_spec "boot_monitor" extra.boot
+	# Add boot monitor. It is i386 code: an amd64 system starts from a
+	# multiboot loader that loads the kernel and the modules.
+	if [ ${ARCH} = i386 ]
+	then
+		cp ${DESTDIR}/usr/mdec/boot_monitor ${ROOT_DIR}/boot_monitor
+		add_file_spec "boot_monitor" extra.boot
+	fi
 }
 
 #

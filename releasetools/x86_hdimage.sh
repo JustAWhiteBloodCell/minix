@@ -122,7 +122,11 @@ else
        ${CROSS_TOOLS}/nbpartition -m ${IMG} ${BOOTXX_SECS} 81:${_ROOT_SIZE}* 81:${_USR_SIZE} 81:${_HOME_SIZE}
 fi
 
-${CROSS_TOOLS}/nbinstallboot -f -m ${ARCH} ${IMG} ${DESTDIR}/usr/mdec/bootxx_minixfs3
+# The boot blocks are i386 code (see workdir_add_hdd_files).
+if [ ${ARCH} = i386 ]
+then
+	${CROSS_TOOLS}/nbinstallboot -f -m ${ARCH} ${IMG} ${DESTDIR}/usr/mdec/bootxx_minixfs3
+fi
 
 echo ""
 echo "Disk image at `pwd`/${IMG}"

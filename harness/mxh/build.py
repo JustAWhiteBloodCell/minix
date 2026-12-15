@@ -105,18 +105,32 @@ def fetch_xsrc(cfg: Config) -> None:
         _check(subprocess.run(git + [str(patch)]))
 
 
-def build(cfg: Config, image_only: bool = False, x11: bool = False) -> Path:
+def obj_dir(cfg: Config, arch: str) -> Path:
+    """The object directory of the build for arch (i386 or amd64)."""
+    return cfg.obj if arch == "i386" else cfg.state / f"obj.{arch}"
+
+
+def latest_name(arch: str) -> str:
+    """The name of the link to the latest snapshot of arch."""
+    return LATEST if arch == "i386" else f"{LATEST}-{arch}"
+
+
+def build(cfg: Config, image_only: bool = False, x11: bool = False,
+          arch: str = "i386") -> Path:
     """Build MINIX incrementally, make the disk image and keep it as a snapshot.
 
     With x11, also build X11 from cfg.xsrc and put the X sets in the image.
     """
-    scratch_img = cfg.obj / "minix_x86.img"
-    env = {"OBJ": str(cfg.obj), "JOBS": str(cfg.jobs), "IMG": str(scratch_img),
+    obj = obj_dir(cfg, arch)
+    scratch_img = obj / ("minix_x86.img" if arch == "i386" else f"minix_{arch}.img")
+    env = {"OBJ": str(obj), "JOBS": str(cfg.jobs), "IMG": str(scratch_img),
            # The image build copies this file to /usr/etc/rc.local.
            "RC": str(cfg.guest_dir / "rc.local")}
+    if arch == "amd64":
+        env.update(ARCH="amd64", TOOLCHAIN_TRIPLET="x86_64-elf64-minix-")
     if image_only:
         env["CREATE_IMAGE_ONLY"] = "1"
-    log = cfg.state / "build.log"
+    log = cfg.state / ("build.log" if arch == "i386" else f"build-{arch}.log")
     log.unlink(missing_ok=True)
     print(f"mxh: building MINIX with {cfg.jobs} jobs (log: {log})")
     options = []
@@ -124,19 +138,26 @@ def build(cfg: Config, image_only: bool = False, x11: bool = False) -> Path:
         fetch_xsrc(cfg)
         options = ["-x", "-X", str(cfg.xsrc)]
     run_in_container(cfg, ["bash", "releasetools/x86_hdimage.sh", *options], env, log)
-    return snapshot(cfg, scratch_img)
+    return snapshot(cfg, scratch_img, arch)
 
 
-def snapshot(cfg: Config, image: Path) -> Path:
-    """Copy the disk image, the kernel and the boot modules to a new build snapshot."""
-    moddir = cfg.obj / "destdir.i386" / "boot" / "minix" / ".temp"
+def snapshot(cfg: Config, image: Path, arch: str = "i386") -> Path:
+    """Copy the disk image, the kernel and the boot modules to a new build snapshot.
+
+    The file "kernel" has the symbols for 'mxh inspect'. QEMU boots the file
+    that the manifest gives as "boot_kernel": on amd64 that is kernel32, the
+    kernel as an ELF32 file with the physical addresses.
+    """
+    obj = obj_dir(cfg, arch)
+    destdir = obj / f"destdir.{arch}"
+    moddir = destdir / "boot" / "minix" / ".temp"
     if not image.is_file() or not (moddir / "kernel").is_file():
         raise HarnessError(f"build output is missing: {image} or {moddir}/kernel")
 
     rev = git(cfg, "rev-parse", "--short=12", "HEAD") or "unknown"
     dirty = bool(git(cfg, "status", "--porcelain", "--untracked-files=no"))
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
-    name = f"{stamp}-{rev}{'-dirty' if dirty else ''}"
+    name = f"{stamp}-{rev}{'' if arch == 'i386' else '-' + arch}{'-dirty' if dirty else ''}"
     dest = cfg.builds / name
     dest.mkdir(parents=True)
 
@@ -146,14 +167,18 @@ def snapshot(cfg: Config, image: Path) -> Path:
     modules = sorted(p.name for p in moddir.glob("mod*"))
     for item in ["kernel", *modules]:
         shutil.copy2(moddir / item, dest / item)
+    boot_kernel = "kernel"
+    if arch == "amd64":
+        boot_kernel = "kernel32"
+        shutil.copy2(obj / "minix" / "kernel" / "kernel32", dest / boot_kernel)
     # The services with symbols and debug information, for 'mxh inspect'.
-    shutil.copytree(cfg.obj / "destdir.i386" / "service", dest / "service", symlinks=True)
-    manifest = {"name": name, "git_rev": rev, "dirty": dirty,
+    shutil.copytree(destdir / "service", dest / "service", symlinks=True)
+    manifest = {"name": name, "git_rev": rev, "dirty": dirty, "arch": arch,
                 "created": datetime.datetime.now().isoformat(timespec="seconds"),
-                "modules": modules}
+                "modules": modules, "boot_kernel": boot_kernel}
     (dest / MANIFEST).write_text(json.dumps(manifest, indent=2) + "\n")
 
-    latest = cfg.builds / LATEST
+    latest = cfg.builds / latest_name(arch)
     latest.unlink(missing_ok=True)
     latest.symlink_to(name)
     print(f"mxh: build snapshot {name}")

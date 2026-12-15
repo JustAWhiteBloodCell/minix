@@ -63,6 +63,14 @@ CONFIGURE_ARGS+= \
 .include "${.CURDIR}/../Makefile.gnuhost"
 
 CCADDFLAGS=	-I${DESTDIR}/usr/include -L${DESTDIR}/lib -L${DESTDIR}/usr/lib -B${DESTDIR}/usr/lib/
+.if ${ACTIVE_CC} == "clang"
+# The configure checks must see the headers and libraries of DESTDIR only,
+# not those of the build host.
+CCADDFLAGS+=	--sysroot=${DESTDIR}
+# configure runs "$CC -E" for its header checks and counts any message on
+# stderr as a failure. Clang warns about the -L and -B options with -E.
+CCADDFLAGS+=	-Qunused-arguments
+.endif
 
 # Force avoiding possibly non-executable install-sh.
 CONFIGURE_ENV+= ac_cv_path_mkdir="${TOOLDIR}/bin/${MACHINE_GNU_PLATFORM}-install -d"

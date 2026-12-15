@@ -38,8 +38,13 @@ mxh_agent()
 if [ "$1" = start ]
 then
 	# The ramdisk starts only the system disk (virtio_blk instance 0, c0d0).
-	# Start the driver for the transfer disk of the harness.
-	minix-service -c up /service/virtio_blk -dev /dev/c1d0 \
-	    -label virtio_blk_1 -args instance=1 > /dev/null 2>&1 || :
+	# Start the driver for the transfer disk of the harness, the second
+	# virtio block device. A boot from an IDE disk has no such device.
+	mount -t procfs none /proc > /dev/null 2>&1 || :
+	if [ "`grep -c -e ' 1AF4:1001' -e ' 1AF4:1042' /proc/pci 2>/dev/null`" -ge 2 ]
+	then
+		minix-service -c up /service/virtio_blk -dev /dev/c1d0 \
+		    -label virtio_blk_1 -args instance=1 > /dev/null 2>&1 || :
+	fi
 	mxh_agent > /dev/null 2>&1 &
 fi

@@ -58,8 +58,16 @@ typedef struct {
   vir_bytes iov_size;		/* sizeof an I/O buffer */
 } iovec_t;
 
+/* A driver that gets a request from itself (SELF), for example to read a
+ * partition table, gets addresses in the vector, not grants: then it uses
+ * iov_addr. The layout is that of iovec_t, so that the two types can
+ * describe the same array.
+ */
 typedef struct {
-  cp_grant_id_t iov_grant;	/* grant ID of an I/O buffer */
+  union {
+	cp_grant_id_t iov_grant;	/* grant ID of an I/O buffer */
+	vir_bytes iov_addr;		/* address, for requests from SELF */
+  };
   vir_bytes iov_size;		/* sizeof an I/O buffer */
 } iovec_s_t;
 

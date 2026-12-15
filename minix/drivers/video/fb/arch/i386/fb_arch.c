@@ -156,7 +156,7 @@ find_device(phys_bytes *base, size_t *size)
 		return ENXIO;
 	}
 
-	mmio = (vir_bytes) vm_map_phys(SELF, (void *) mmio_base,
+	mmio = (vir_bytes) vm_map_phys(SELF, (void *)(uintptr_t) mmio_base,
 	    DISPI_MMIO_SIZE);
 	if (mmio == (vir_bytes) MAP_FAILED) {
 		log_warn(&log, "cannot map the MMIO registers\n");

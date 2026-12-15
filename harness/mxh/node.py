@@ -176,11 +176,14 @@ class Machine:
 
         manifest = build.manifest(snapshot)
         modules = ",".join(str(snapshot / m) for m in manifest["modules"])
+        arch = manifest.get("arch", "i386")
         cmd = [
-            "qemu-system-i386", "-name", f"mxh-{self.name}",
+            "qemu-system-i386" if arch == "i386" else "qemu-system-x86_64",
+            "-name", f"mxh-{self.name}",
             "-machine", "pc", "-accel", "kvm" if kvm_available() else "tcg",
             "-m", str(cfg.memory_mb),
-            "-kernel", str(snapshot / "kernel"), "-initrd", modules, "-append", KERNEL_ARGS,
+            "-kernel", str(snapshot / manifest.get("boot_kernel", "kernel")),
+            "-initrd", modules, "-append", KERNEL_ARGS,
             "-chardev", (f"socket,id=con,path={self.console_sock},server=on,wait=off,"
                          f"logfile={self.console_log},logappend=on"),
             "-serial", "chardev:con",

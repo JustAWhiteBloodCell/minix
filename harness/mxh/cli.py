@@ -41,6 +41,8 @@ def cmd_build(cfg: Config, args) -> int:
         build.run_in_container(cfg, ["bash"], {"OBJ": str(cfg.obj)})
         return 0
     if args.arch == "amd64":
+        if not args.checks_only:
+            build.build(cfg, image_only=args.image_only, arch="amd64")
         amd64.build_amd64(cfg)
         return 0
     build.build(cfg, image_only=args.image_only, x11=args.x11)
@@ -369,7 +371,10 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--image-only", action="store_true",
                    help="make only the disk image from the last build")
     p.add_argument("--arch", choices=["i386", "amd64"], default="i386",
-                   help="amd64: build only the kernel and the boot check of the amd64 port")
+                   help="amd64: build the amd64 port; its snapshots are 'latest-amd64'")
+    p.add_argument("--checks-only", action="store_true",
+                   help="amd64: build only the kernel, the boot modules and the check "
+                        "programs of the amd64-boot and amd64-init suites")
 
     p = add("up", cmd_up, "Create and start nodes. Wait until each node is ready.")
     p.add_argument("nodes", nargs="*", help=f"{node_names}; default: node1")

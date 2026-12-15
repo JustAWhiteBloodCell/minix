@@ -1,6 +1,7 @@
 .include <bsd.own.mk>
 
-.if ${MACHINE_ARCH} == "earm" || ${MACHINE_ARCH} == "i386"
+.if ${MACHINE_ARCH} == "earm" || ${MACHINE_ARCH} == "i386" || \
+    ${MACHINE_ARCH} == "x86_64"
 SUBDIR+=	fb
 .endif
 
