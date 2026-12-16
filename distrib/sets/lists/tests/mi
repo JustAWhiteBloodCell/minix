@@ -2920,6 +2920,7 @@
 ./usr/tests/lib/libppath/t_ppath		tests-lib-tests		compattestfile,atf,minix-false
 ./usr/tests/lib/libproc						tests-lib-debug	compattestdir
 ./usr/tests/lib/libproc/Atffile					tests-lib-debug	compattestfile,atf,dtrace
+./usr/tests/lib/libproc/Kyuafile					tests-lib-debug	compattestfile,atf,dtrace,kyua
 ./usr/tests/lib/libproc/proc_test				tests-lib-debug	compattestfile,atf,dtrace
 ./usr/tests/lib/libproc/target_prog				tests-lib-debug	compattestfile,atf,dtrace
 ./usr/tests/lib/libprop				tests-lib-tests		compattestfile,atf

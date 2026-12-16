@@ -38,6 +38,7 @@
 #include "clock.h"
 #include "spinlock.h"
 #include "arch_proto.h"
+#include "dtrace.h"
 
 #include <minix/syslib.h>
 
@@ -367,6 +368,10 @@ void switch_to_user(void)
 #ifdef CONFIG_SMP
 	int tlb_must_refresh = 0;
 #endif
+
+	/* The dtrace driver must read the probe records if a ring is half
+	 * full: this can make the driver runnable. */
+	dtk_notify();
 
 	p = get_cpulocal_var(proc_ptr);
 	/*
@@ -985,6 +990,10 @@ int mini_send(
 	hook_ipc_msgsend(&dst_ptr->p_delivermsg, caller_ptr, dst_ptr);
 	hook_ipc_msgrecv(&dst_ptr->p_delivermsg, caller_ptr, dst_ptr);
 #endif
+	DTK_PROBE(DTK_IPC_SEND, caller_ptr, caller_ptr->p_endpoint,
+	    dst_ptr->p_endpoint, dst_ptr->p_delivermsg.m_type, call, 0);
+	DTK_PROBE(DTK_IPC_RECEIVE, dst_ptr, caller_ptr->p_endpoint,
+	    dst_ptr->p_endpoint, dst_ptr->p_delivermsg.m_type, call, 0);
   } else {
 	if(flags & NON_BLOCKING) {
 		return(ENOTREADY);
@@ -1021,6 +1030,9 @@ int mini_send(
 #if DEBUG_IPC_HOOK
 	hook_ipc_msgsend(&caller_ptr->p_sendmsg, caller_ptr, dst_ptr);
 #endif
+	DTK_PROBE(DTK_IPC_SEND, caller_ptr, caller_ptr->p_endpoint,
+	    dst_ptr->p_endpoint, caller_ptr->p_sendmsg.m_type,
+	    (caller_ptr->p_misc_flags & MF_REPLY_PEND) ? SENDREC : SEND, 0);
   }
   return(OK);
 }
@@ -1095,6 +1107,9 @@ static int mini_receive(struct proc * caller_ptr,
 	    caller_ptr->p_misc_flags |= MF_DELIVERMSG;
 
 	    IPC_STATUS_ADD_CALL(caller_ptr, NOTIFY);
+	    DTK_PROBE(DTK_IPC_RECEIVE, caller_ptr, sender_e,
+		caller_ptr->p_endpoint, caller_ptr->p_delivermsg.m_type,
+		NOTIFY, 0);
 
 	    goto receive_done;
         }
@@ -1149,6 +1164,9 @@ static int mini_receive(struct proc * caller_ptr,
 #if DEBUG_IPC_HOOK
             hook_ipc_msgrecv(&caller_ptr->p_delivermsg, *xpp, caller_ptr);
 #endif
+	    DTK_PROBE(DTK_IPC_RECEIVE, caller_ptr, sender->p_endpoint,
+		caller_ptr->p_endpoint, caller_ptr->p_delivermsg.m_type,
+		call, 0);
 		
             *xpp = sender->p_q_link;		/* remove from queue */
 	    sender->p_q_link = NULL;
@@ -1199,6 +1217,7 @@ int mini_notify(
   }
 
   dst_ptr = proc_addr(dst_p);
+  DTK_PROBE(DTK_IPC_NOTIFY, caller_ptr, caller_ptr->p_endpoint, dst_e, 0, 0, 0);
 
   /* Check to see if target is blocked waiting for this message. A process 
    * can be both sending and receiving during a SENDREC system call.
@@ -1353,6 +1372,12 @@ int try_deliver_senda(struct proc *caller_ptr,
 #if DEBUG_IPC_HOOK
 		hook_ipc_msgrecv(&dst_ptr->p_delivermsg, caller_ptr, dst_ptr);
 #endif
+		DTK_PROBE(DTK_IPC_SEND, caller_ptr, caller_ptr->p_endpoint,
+		    dst_ptr->p_endpoint, dst_ptr->p_delivermsg.m_type, SENDA,
+		    0);
+		DTK_PROBE(DTK_IPC_RECEIVE, dst_ptr, caller_ptr->p_endpoint,
+		    dst_ptr->p_endpoint, dst_ptr->p_delivermsg.m_type, SENDA,
+		    0);
 	} else if (r == OK) {
 		/* Inform receiver that something is pending */
 		set_sys_bit(priv(dst_ptr)->s_asyn_pending, 
@@ -1539,6 +1564,8 @@ static int try_one(endpoint_t receive_e, struct proc *src_ptr,
 #if DEBUG_IPC_HOOK
 	hook_ipc_msgrecv(&dst_ptr->p_delivermsg, src_ptr, dst_ptr);
 #endif
+	DTK_PROBE(DTK_IPC_RECEIVE, dst_ptr, src_ptr->p_endpoint,
+	    dst_ptr->p_endpoint, dst_ptr->p_delivermsg.m_type, SENDA, 0);
 
 store_result:
 	/* Store results for sender. We may just have started delivering a
@@ -1704,12 +1731,18 @@ void enqueue(
   }
 #ifdef CONFIG_SMP
   /*
-   * if the process was enqueued on a different cpu and the cpu is idle, i.e.
-   * the time is off, we need to wake up that cpu and let it schedule this new
-   * process
+   * If the process is on a different CPU, tell that CPU to schedule when it
+   * is idle (its timer is off), or when it runs a preemptible process with a
+   * lower priority. Else the process waits until the process on that CPU
+   * blocks or uses all of its quantum.
    */
-  else if (get_cpu_var(rp->p_cpu, cpu_is_idle)) {
-	  smp_schedule(rp->p_cpu);
+  else {
+	  struct proc *p = get_cpu_var(rp->p_cpu, proc_ptr);
+
+	  if (get_cpu_var(rp->p_cpu, cpu_is_idle) ||
+			  (p->p_priority > rp->p_priority &&
+			   (priv(p)->s_flags & PREEMPTIBLE)))
+		  smp_schedule(rp->p_cpu);
   }
 #endif
 

@@ -235,18 +235,33 @@ void smp_sched_handler(void)
 
 /*
  * This function gets always called only after smp_sched_handler() has been
- * already called. It only serves the purpose of acknowledging the IPI and
- * preempting the current process if the CPU was not idle.
+ * already called. It acknowledges the IPI and preempts the current process
+ * when a process with a higher priority is ready.
  */
 void smp_ipi_sched_handler(void)
 {
 	struct proc * curr;
+	struct proc ** rdy_head;
+	int q;
 
 	ipi_ack();
 
+	/*
+	 * Preempt the current process if a process with a higher priority is
+	 * ready on this CPU. If the current process cannot run, for example
+	 * because smp_sched_handler() stopped it, switch_to_user() picks
+	 * another process.
+	 */
 	curr = get_cpulocal_var(proc_ptr);
-	if (curr->p_endpoint != IDLE) {
-		RTS_SET(curr, RTS_PREEMPTED);
+	if (curr->p_endpoint == IDLE || !proc_is_runnable(curr) ||
+			!(priv(curr)->s_flags & PREEMPTIBLE))
+		return;
+	rdy_head = get_cpulocal_var(run_q_head);
+	for (q = 0; q < curr->p_priority; q++) {
+		if (rdy_head[q] != NULL) {
+			RTS_SET(curr, RTS_PREEMPTED);
+			return;
+		}
 	}
 }
 

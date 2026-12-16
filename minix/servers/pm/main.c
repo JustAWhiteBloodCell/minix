@@ -218,6 +218,7 @@ static int sef_cb_init_fresh(int UNUSED(type), sef_init_info_t *UNUSED(info))
 		/* Set process details found in the image table. */
 		rmp = &mproc[ip->proc_nr];
   		strlcpy(rmp->mp_name, ip->proc_name, PROC_NAME_LEN);
+		rmp->mp_core_cur = rmp->mp_core_max = RLIM_INFINITY;
   		(void) sigemptyset(&rmp->mp_ignore);
   		(void) sigemptyset(&rmp->mp_sigmask);
   		(void) sigemptyset(&rmp->mp_catch);

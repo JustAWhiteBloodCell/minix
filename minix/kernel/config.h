@@ -52,6 +52,7 @@
 
 #if defined(__i386__) || defined(__x86_64__)
 #define USE_SETTLS         1	/* set the TLS base of a process */
+#define USE_DTRACE         1	/* kernel probes of DTrace */
 #endif /* x86 */
 
 /* This section contains defines for valuable system resources that are used

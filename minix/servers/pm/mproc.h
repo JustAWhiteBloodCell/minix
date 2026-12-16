@@ -84,6 +84,13 @@ EXTERN struct mproc {
 
   char mp_name[PROC_NAME_LEN];	/* process name */
 
+  /* RLIMIT_CORE, kept in the slot of the leader. With a soft limit of 0,
+   * a signal ends the process without a core file. PM does not make a core
+   * file smaller for other values.
+   */
+  uint64_t mp_core_cur;
+  uint64_t mp_core_max;
+
   /* Threads. A process is a group of slots: the leader and its threads. */
   int mp_leader;		/* THREAD: slot of the leader */
   int mp_threads;		/* leader: number of THREAD slots */

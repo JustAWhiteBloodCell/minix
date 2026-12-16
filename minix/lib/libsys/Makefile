@@ -88,6 +88,7 @@ SRCS+=  \
 	sys_sigsend.c \
 	sys_sprof.c \
 	sys_settls.c \
+	sys_dtrace.c \
 	sys_statectl.c \
 	sys_stime.c \
 	sys_times.c \

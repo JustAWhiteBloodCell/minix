@@ -4,6 +4,8 @@
 #include "mib.h"
 
 #include <sys/exec.h>
+#include <sys/mman.h>
+#include <uvm/uvm_param.h>
 #include <minix/sysinfo.h>
 
 #include <machine/archtypes.h>
@@ -1285,4 +1287,73 @@ mib_minix_proc_data(struct mib_call * call, struct mib_node * node __unused,
 		strlcpy(mpd.mpd_name, kp->p_name, sizeof(mpd.mpd_name));
 
 	return mib_copyout(oldp, 0, &mpd, sizeof(mpd));
+}
+
+/*
+ * Implementation of CTL_VM VM_PROC VM_PROC_MAP: the memory regions of a
+ * process, as an array of struct kinfo_vmentry (kinfo_getvmmap(3)). The
+ * name is VM_PROC_MAP, the PID, and the size of the structure of the
+ * caller. Only the owner of the process and the superuser can get them.
+ * The regions have their address, size and protection; VM does not keep
+ * the file of a mapping, thus kve_path is empty.
+ */
+ssize_t
+mib_vm_proc(struct mib_call * call, struct mib_node * node __unused,
+	struct mib_oldp * oldp, struct mib_newp * newp __unused)
+{
+	struct vm_region_info vri[MAX_VRI_COUNT];
+	struct kinfo_vmentry kve;
+	struct mproc *mp;
+	vir_bytes next;
+	size_t off, elsz;
+	ssize_t cr;
+	pid_t pid;
+	int i, r, mslot;
+
+	if (call->call_namelen != 3 || call->call_name[0] != VM_PROC_MAP)
+		return EOPNOTSUPP;
+	pid = call->call_name[1];
+	elsz = call->call_name[2];
+	if (elsz == 0 || elsz > sizeof(kve))
+		return EINVAL;
+
+	if (!update_tables())
+		return EINVAL;
+	if ((mslot = get_mslot(pid)) == NO_SLOT)
+		return ESRCH;
+	mp = &mproc_tab[mslot];
+	if (mp->mp_flags & (TRACE_ZOMBIE | ZOMBIE))
+		return ESRCH;
+	if (!mib_authed(call) &&
+	    getnuid(call->call_endpt) != mp->mp_effuid)
+		return EPERM;
+
+	off = 0;
+	next = 0;
+	do {
+		if ((r = vm_info_region(mp->mp_endpoint, vri, MAX_VRI_COUNT,
+		    &next)) < 0)
+			return EINVAL;
+		for (i = 0; i < r; i++, off += elsz) {
+			if (oldp == NULL)
+				continue;
+			memset(&kve, 0, sizeof(kve));
+			kve.kve_start = vri[i].vri_addr;
+			kve.kve_end = vri[i].vri_addr + vri[i].vri_length;
+			if (vri[i].vri_prot & PROT_READ)
+				kve.kve_protection |= KVME_PROT_READ;
+			if (vri[i].vri_prot & PROT_WRITE)
+				kve.kve_protection |= KVME_PROT_WRITE;
+			if (vri[i].vri_prot & PROT_EXEC)
+				kve.kve_protection |= KVME_PROT_EXEC;
+			kve.kve_max_protection = kve.kve_protection;
+			kve.kve_count = vri[i].vri_length / PAGE_SIZE;
+			if (!mib_inrange(oldp, off))
+				continue;
+			if ((cr = mib_copyout(oldp, off, &kve, elsz)) < 0)
+				return cr;
+		}
+	} while (r == MAX_VRI_COUNT);
+
+	return off;
 }

@@ -1055,6 +1055,18 @@ sdev_reply(void)
 		printf("VFS: ignoring sock dev reply, %d not blocked on %d\n",
 		    rfp->fp_endpoint, who_e);
 		return;
+	} else if (rfp->fp_worker != NULL) {
+		/*
+		 * The worker thread of the call that suspended the process
+		 * still runs: for example, the thread of close(2) releases
+		 * the vnode after it sends the close request. If we resume
+		 * the call now, the process can make its next call before
+		 * the thread ends. Thus the thread resumes the call when it
+		 * ends; see sdev_reply_deferred().
+		 */
+		assert(!(rfp->fp_flags & FP_SDEV_REPLY));
+		rfp->fp_sdev_reply = m_in;
+		rfp->fp_flags |= FP_SDEV_REPLY;
 	} else if (call_nr == SDEV_ACCEPT_REPLY &&
 	    m_in.m_lsockdriver_vfs_accept_reply.sock_id >= 0) {
 		/*
@@ -1086,7 +1098,7 @@ sdev_reply(void)
 		 * two accept replies in a row may never cause VFS to attempt
 		 * spawning two threads; the second reply should be ignored.
 		 */
-		assert(fp->fp_func == NULL);
+		assert(rfp->fp_func == NULL);
 
 		worker_start(rfp, do_accept_reply, &m_in, FALSE /*use_spare*/);
 
@@ -1111,4 +1123,35 @@ sdev_reply(void)
 
 		sdev_finish(rfp, &m_in);
 	}
+}
+
+/*
+ * Resume the socket call of the current process with the socket driver reply
+ * that sdev_reply() kept while the worker thread of the process still ran.
+ * The current worker thread runs for this process and ends its work now.
+ */
+void
+sdev_reply_deferred(void)
+{
+	message m;
+
+	assert(fp->fp_flags & FP_SDEV_REPLY);
+	assert(fp->fp_worker == self);
+
+	fp->fp_flags &= ~FP_SDEV_REPLY;
+	m = fp->fp_sdev_reply;
+
+	/* The driver can have died, or the call can have been canceled. */
+	if (fp->fp_blocked_on != FP_BLOCKED_ON_SDEV)
+		return;
+
+	fp->fp_blocked_on = FP_BLOCKED_ON_NONE;
+
+	if (m.m_type == SDEV_ACCEPT_REPLY &&
+	    m.m_lsockdriver_vfs_accept_reply.sock_id >= 0) {
+		/* This thread does the work of do_accept_reply(). */
+		job_m_in = m;
+		do_accept_reply();
+	} else
+		sdev_finish(fp, &m);
 }

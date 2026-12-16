@@ -35,6 +35,7 @@
 #include "kernel/system.h"
 #include "kernel/vm.h"
 #include "kernel/clock.h"
+#include "kernel/dtrace.h"
 #include <stdlib.h>
 #include <stddef.h>
 #include <assert.h>
@@ -74,6 +75,8 @@ static void kernel_call_finish(struct proc * caller, message *msg, int result)
 	   */
 	  caller->p_vmrequest.saved.reqmsg.m_source = NONE;
 	  if (result != EDONTREPLY) {
+		  DTK_PROBE(DTK_IPC_KRESULT, caller, caller->p_endpoint,
+		      msg->m_type - KERNEL_CALL, result, 0, 0);
 		  /* copy the result as a message to the original user buffer */
 		  msg->m_source = SYSTEM;
 		  msg->m_type = result;		/* report status of call */
@@ -101,6 +104,7 @@ static int kernel_call_dispatch(struct proc * caller, message *msg)
 	hook_ipc_msgkcall(msg, caller);
 #endif
   call_nr = msg->m_type - KERNEL_CALL;
+  DTK_PROBE(DTK_IPC_KCALL, caller, caller->p_endpoint, call_nr, 0, 0, 0);
 
   /* See if the caller made a valid request and try to handle it. */
   if (call_nr < 0 || call_nr >= NR_SYS_CALLS) {	/* check call number */
@@ -259,6 +263,9 @@ void system_init(void)
   map(SYS_SDEVIO, do_sdevio);		/* phys_insb, _insw, _outsb, _outsw */
   map(SYS_SETTLS, do_settls);		/* set the TLS base of a process */
 #endif
+
+  /* DTrace. */
+  map(SYS_DTRACE, do_dtrace);		/* kernel probes of DTrace */
 
   /* Machine state switching. */
   map(SYS_SETMCONTEXT, do_setmcontext); /* set machine context */

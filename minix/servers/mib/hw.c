@@ -79,10 +79,11 @@ mib_hw_usermem(struct mib_call * call __unused, struct mib_node * node,
 }
 
 /*
- * Implementation of CTL_HW HW_NCPUONLINE.
+ * Implementation of CTL_HW HW_NCPU and HW_NCPUONLINE. The kernel starts all
+ * the CPUs that it finds, thus the two values are the same.
  */
 static ssize_t
-mib_hw_ncpuonline(struct mib_call * call __unused,
+mib_hw_ncpu(struct mib_call * call __unused,
 	struct mib_node * node __unused, struct mib_oldp * oldp,
 	struct mib_newp * newp __unused)
 {
@@ -102,8 +103,8 @@ static struct mib_node mib_hw_table[] = {
 /* 1*/	[HW_MACHINE]		= MIB_STRING(_P | _RO, mach, "machine",
 				    "Machine class"),
 /* 2*/	/* HW_MODEL: not yet supported */
-/* 3*/	[HW_NCPU]		= MIB_INT(_P | _RO, CONFIG_MAX_CPUS,
-				    "ncpu", "Number of CPUs configured"),
+/* 3*/	[HW_NCPU]		= MIB_FUNC(_P | _RO | CTLTYPE_INT, sizeof(int),
+				    mib_hw_ncpu, "ncpu", "Number of CPUs configured"),
 /* 4*/	[HW_BYTEORDER]		= MIB_INT(_P | _RO, BYTE_ORDER, "byteorder",
 				    "System byte order"),
 /* 5*/	[HW_PHYSMEM]		= MIB_FUNC(_P | _RO | CTLFLAG_UNSIGNED |
@@ -128,7 +129,7 @@ static struct mib_node mib_hw_table[] = {
 				    "usermem64", "Bytes of non-kernel memory"),
 /*15*/	/* HW_IOSTATNAMES: not yet supported */
 /*16*/	[HW_NCPUONLINE]		= MIB_FUNC(_P | _RO | CTLTYPE_INT, sizeof(int),
-				    mib_hw_ncpuonline, "ncpuonline",
+				    mib_hw_ncpu, "ncpuonline",
 				    "Number of CPUs online"),
 };
 

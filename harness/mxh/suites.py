@@ -266,6 +266,10 @@ REGRESS_CHECKS = [
      "cc -o dynamic dynamic.c", "./dynamic"),
     ("exec accepts a program header table after byte 512",
      "cc -o phdrs phdrs.c", "./phdrs"),
+    ("RLIMIT_CORE 0 gives no core file",
+     "cc -o rlimit_core rlimit_core.c", "./rlimit_core"),
+    ("VM uses no free page for a read fault on a present page",
+     "cc -o vm_readfault vm_readfault.c", "./vm_readfault"),
     ("VM keeps a memory reserve for system processes",
      "cc -o memreserve memreserve.c", "./memreserve"),
     ("mmap of a file on a file system without a device (builtin peek)",
@@ -276,6 +280,12 @@ REGRESS_CHECKS = [
      "LD_LIBRARY_PATH=. ./lazybind"),
     ("minix_stack_fill(3) makes a correct exec stack frame",
      "cc -o stack_aux stack_aux.c", "./stack_aux"),
+    ("a process that wakes up preempts a process with a lower priority",
+     "cc -o wakeup_preempt wakeup_preempt.c", "./wakeup_preempt"),
+    ("recv(2) of zero bytes on an empty UNIX domain stream socket",
+     "cc -o uds_recv0 uds_recv0.c", "./uds_recv0"),
+    ("close(2) of a socket ends before the next call of the process",
+     "cc -o socket_close socket_close.c", "./socket_close"),
     ("arc4random(3) gets a new key in the child of fork(2)",
      "cc -o arc4random_fork arc4random_fork.c", "./arc4random_fork"),
     ("fdatasync(2), fsync_range(2), msync(2) and rasctl(2) are in libc",
@@ -308,6 +318,8 @@ REGRESS_CHECKS = [
      "true", "sh memobj_dev.sh"),
     ("RS gives a static service the aux vector for its TLS (AT_PHDR)",
      "true", "sh rs_tls.sh"),
+    ("the drivers answer the pings of RS while PM is busy",
+     "cc -o pm_flood pm_flood.c", "sh driver_ping.sh"),
     ("a named pipe gets a new PFS node after VFS releases its vnode",
      "cc -o fifo_reopen fifo_reopen.c",
      "mkdir -p /usr/tmp/fifo_reopen && cd /usr/tmp/fifo_reopen && "
@@ -318,6 +330,22 @@ REGRESS_CHECKS = [
      "cc -o kint_window kint_window.c", "./kint_window 15 /dev/c0d0"),
     ("a process that runs less than one tick at a time gets the ticks",
      "cc -o tick_charge tick_charge.c", "./tick_charge 3"),
+]
+
+# The checks of the dtrace suite: harness/guest/dtrace.
+DTRACE_CHECKS = [
+    ("dtrace -l lists the ipc, profile and dtrace probes", "true",
+     "sh dtrace.sh list"),
+    ("an error of the DTrace framework gets to the caller",
+     "cc -o dterrno dterrno.c", "./dterrno"),
+    ("a D program with BEGIN and exit()", "true", "sh dtrace.sh begin"),
+    ("ipc:::send fires once for each message to PM",
+     "cc -o dtloop dtloop.c", "sh dtrace.sh send"),
+    ("ipc:::receive gives the source endpoint",
+     "cc -o dtloop dtloop.c", "sh dtrace.sh receive"),
+    ("the profile provider fires", "true", "sh dtrace.sh profile"),
+    ("the aggregations have the records of each CPU", "true",
+     "sh dtrace.sh cpus"),
 ]
 
 # A check that deadlocks must not stop the guest agent: run the program in the
@@ -448,6 +476,7 @@ SUITES = {
     "regress": "Build and run the regression checks of harness/guest/regress.",
     "posix": "Run the MINIX test programs in /usr/tests/minix-posix (about 30 minutes).",
     "kyua": "Run the NetBSD ATF tests with kyua in /usr/tests (hours).",
+    "dtrace": "Run the DTrace checks of harness/guest/dtrace.",
     "apic": "Check that the I/O APIC entries of the PCI interrupts are level triggered.",
     "himem": "Check memory above 4 GB; needs a node with more than 4.5 GB (mxh up --memory 6144).",
     "amd64-boot": "Boot the amd64 kernel with the boot check as the first process (no node).",
@@ -583,6 +612,8 @@ def run_tests(cfg: Config, node: Node, suite: str, only: str | None) -> int:
             status = _guest_checks(cfg, node, log, "threads", THREAD_CHECKS)
         elif suite == "regress":
             status = _guest_checks(cfg, node, log, "regress", REGRESS_CHECKS)
+        elif suite == "dtrace":
+            status = _guest_checks(cfg, node, log, "dtrace", DTRACE_CHECKS)
         elif suite == "apic":
             status = _apic(node, log)
         elif suite == "himem":

@@ -1713,6 +1713,14 @@ uds_recv(struct sock * sock, const struct sockdriver_data * data, size_t len,
 		return r;
 
 	/*
+	 * With an empty receive buffer, uds_recv_test() gives OK only for a
+	 * stream receive of zero bytes, which ends without data. Do not read
+	 * the buffer then: it still has the header of the last segment.
+	 */
+	if (uds->uds_len == 0)
+		return OK;
+
+	/*
 	 * Copy out regular data, if any.  Do this before copying out control
 	 * data, because the latter is harder to undo on failure.  This data
 	 * copy function returns returns OK (0) if we are to return a result of

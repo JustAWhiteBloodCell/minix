@@ -89,6 +89,7 @@ EXTERN struct fproc {
   void (*fp_func)(void);		/* handler function for pending work */
   message fp_msg;		/* pending or active message from process */
   message fp_pm_msg;		/* pending/active postponed PM request */
+  message fp_sdev_reply;	/* socket driver reply, see FP_SDEV_REPLY */
 
   char fp_name[PROC_NAME_LEN];	/* Last exec() */
 #if LOCK_DEBUG
@@ -115,6 +116,7 @@ EXTERN struct fproc {
 #define FP_PM_WORK	 0040	/* Set if process has a postponed PM request */
 #define FP_THREAD	 0100	/* Set if slot is a thread, not a leader */
 #define FP_KEVENT_RESUME 0200	/* kevent continues after a wake-up */
+#define FP_SDEV_REPLY	 0400	/* fp_sdev_reply waits for the worker to end */
 
 /* Field values. */
 #define NOT_REVIVING       0xC0FFEEE	/* process is not being revived */

@@ -1127,6 +1127,7 @@
 ./usr/include/libexec.h                                 minix-comp
 ./usr/include/libgen.h                                  minix-comp
 ./usr/include/libintl.h                                 minix-comp
+./usr/include/libproc.h                                 minix-comp
 ./usr/include/libutil.h                                 minix-comp
 ./usr/include/limits.h                                  minix-comp
 ./usr/include/link.h                                    minix-comp
@@ -1195,6 +1196,7 @@
 ./usr/include/minix/devio.h                             minix-comp
 ./usr/include/minix/devman.h                            minix-comp
 ./usr/include/minix/dmap.h                              minix-comp
+./usr/include/minix/dtrace.h                            minix-comp
 ./usr/include/minix/driver.h                            minix-comp
 ./usr/include/minix/drivers.h                           minix-comp
 ./usr/include/minix/drvlib.h                            minix-comp
@@ -1531,6 +1533,7 @@
 ./usr/include/rpcsvc                                    minix-comp
 ./usr/include/rpcsvc/yp_prot.h                          minix-comp
 ./usr/include/rpcsvc/ypclnt.h                           minix-comp
+./usr/include/rtld_db.h                                 minix-comp
 ./usr/include/saslc.h                                   minix-comp      crypto
 ./usr/include/sched.h                                   minix-comp
 ./usr/include/search.h                                  minix-comp
@@ -2038,6 +2041,8 @@
 ./usr/lib/libcompat_minix_pic.a                         minix-comp      obsolete
 ./usr/lib/libcrypt.a                                    minix-comp
 ./usr/lib/libcrypt_pic.a                                minix-comp
+./usr/lib/libctf.a                                      minix-comp
+./usr/lib/libctf_pic.a                                  minix-comp
 ./usr/lib/libcurses.a                                   minix-comp
 ./usr/lib/libcurses_pic.a                               minix-comp
 ./usr/lib/libddekit.a                                   minix-comp
@@ -2050,6 +2055,8 @@
 ./usr/lib/libdevman_pic.a                               minix-comp
 ./usr/lib/libdns.a                                      minix-comp
 ./usr/lib/libdns_pic.a                                  minix-comp
+./usr/lib/libdtrace.a                                   minix-comp
+./usr/lib/libdtrace_pic.a                               minix-comp
 ./usr/lib/libedit.a                                     minix-comp
 ./usr/lib/libedit_pic.a                                 minix-comp
 ./usr/lib/libelf.a                                      minix-comp
@@ -2121,6 +2128,8 @@
 ./usr/lib/libpcap_pic.a                                 minix-comp
 ./usr/lib/libpci.a                                      minix-comp
 ./usr/lib/libpci_pic.a                                  minix-comp
+./usr/lib/libproc.a                                     minix-comp
+./usr/lib/libproc_pic.a                                 minix-comp
 ./usr/lib/libprop.a                                     minix-comp
 ./usr/lib/libprop_pic.a                                 minix-comp
 ./usr/lib/libpthread.a                                  minix-comp
@@ -2130,6 +2139,8 @@
 ./usr/lib/librefuse.a                                   minix-comp
 ./usr/lib/librefuse_pic.a                               minix-comp
 ./usr/lib/librmt.a                                      minix-comp
+./usr/lib/librtld_db.a                                  minix-comp
+./usr/lib/librtld_db_pic.a                              minix-comp
 ./usr/lib/libsffs.a                                     minix-comp
 ./usr/lib/libsffs_pic.a                                 minix-comp
 ./usr/lib/libsockdriver.a                               minix-comp
@@ -2159,6 +2170,7 @@
 ./usr/lib/libvtreefs_pic.a                              minix-comp
 ./usr/lib/libwrap.a                                     minix-comp
 ./usr/lib/libwrap_pic.a                                 minix-comp
+./usr/lib/liby.a                                        minix-comp
 ./usr/lib/libz.a                                        minix-comp
 ./usr/lib/libz_pic.a                                    minix-comp
 ./usr/libexec/cc1                                       minix-comp      gcccmds

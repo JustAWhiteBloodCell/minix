@@ -267,6 +267,7 @@ int req_newdriver(endpoint_t fs_e, dev_t dev, char *label);
 
 /* sdev.c */
 int sdev_socket(int domain, int type, int protocol, dev_t *dev, int pair);
+void sdev_reply_deferred(void);
 int sdev_bind(dev_t dev, vir_bytes addr, unsigned int addr_len,
 	int filp_flags);
 int sdev_connect(dev_t dev, vir_bytes addr, unsigned int addr_len,

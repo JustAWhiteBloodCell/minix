@@ -266,6 +266,10 @@ static void *worker_main(void *arg)
 		fp->fp_func = NULL;	/* deliberately unset AFTER the call */
 	}
 
+	/* Resume a socket call that a socket driver replied to. */
+	if (fp->fp_flags & FP_SDEV_REPLY)
+		sdev_reply_deferred();
+
 	/* Perform postponed PM work, if any. */
 	if (fp->fp_flags & FP_PM_WORK) {
 		self->w_m_in = fp->fp_pm_msg;
@@ -274,6 +278,10 @@ static void *worker_main(void *arg)
 
 		fp->fp_flags &= ~FP_PM_WORK;
 	}
+
+	/* The socket driver can reply while the PM work runs. */
+	if (fp->fp_flags & FP_SDEV_REPLY)
+		sdev_reply_deferred();
 
 	/* Perform cleanup actions. */
 	thread_cleanup();

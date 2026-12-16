@@ -85,15 +85,24 @@ libpthread is the NetBSD code without changes for MINIX.
   a process on a different CPU, the system time and the `ITIMER_PROF` time
   of that process do not include the work of the server. The bill must
   follow the request, as the priority donation of D14 does.
-* Open issue on SMP: RS sometimes kills the e1000 drivers, because they do
-  not answer its pings in time. To restart a driver, RS calls VFS, and VFS
-  needs the disk. The disk shares an IRQ line with the killed driver, and
-  the kernel keeps the line masked until this driver enables it again.
-  Then the node stops.
-* Open issue on SMP: posix test 79 (many signals) stops the node. All
-  processes then wait: RS waits for a reply from VFS while VFS waits for
-  a request, and VM does not handle a page fault of a test process. A
-  capture of the node shows this state.
+* Open issue: when RS kills a driver that shares an IRQ line, the kernel
+  keeps the line masked until the new driver enables it. To start the new
+  driver, RS calls VFS, and VFS can need the disk. If the disk is on the
+  same line, the node stops.
+* Open issue: while one user process has all the user memory, each other
+  user process that needs a new page gets SIGSEGV. VM has no way to make a
+  process wait for memory or to stop the process that uses the most memory.
+* Open issue: when a process forks while user memory is exhausted, VM panics
+  with "do_fork: handle_memory for child failed". If `do_fork()` ignores
+  that error, the memory of VFS changes later (its grant table gets bytes
+  of text) and the posix tests stop. Thus a page stays in use after VM
+  frees it. A process that uses the last user pages and then forks shows
+  the issue.
+* Open issue: one time, after the `memreserve` check, a `cat` process ran
+  without end in the initialization of `malloc(3)`, because
+  `sysconf(_SC_PAGESIZE)` gave 0. The `sysctl(2)` call to MIB must give the
+  page size or an error. The cause is not known; the issue did not occur
+  again.
 * Open issue on SMP: in approximately one of six runs of the `regress`
   suite, the check of `arc4random(3)` after `fork(2)` fails: the parent and
   the child give the same numbers. The check does not fail when it runs

@@ -7,10 +7,12 @@
  */
  
 #include <sys/cdefs.h>
+#include <lib.h>
 #include "namespace.h"
 
 #include <errno.h>
 #include <limits.h>
+#include <string.h>
 #include <minix/sys_config.h>
 #include <sys/resource.h>
 #include <unistd.h>
@@ -18,13 +20,24 @@
 int getrlimit(int resource, struct rlimit *rlp)
 {
 	rlim_t limit;
-	
+	message m;
+
+	if (resource == RLIMIT_CORE) {
+		/* PM keeps the core file limit. */
+		memset(&m, 0, sizeof(m));
+		m.m_lc_pm_rlimit.resource = resource;
+		if (_syscall(PM_PROC_NR, PM_RLIMIT, &m) < 0)
+			return -1;
+		rlp->rlim_cur = m.m_lc_pm_rlimit.cur;
+		rlp->rlim_max = m.m_lc_pm_rlimit.max;
+		return 0;
+	}
+
 	switch (resource)
 	{
 		case RLIMIT_CPU:
 		case RLIMIT_FSIZE:
 		case RLIMIT_DATA:
-		case RLIMIT_CORE:
 		case RLIMIT_RSS:
 		case RLIMIT_MEMLOCK:
 		case RLIMIT_SBSIZE:

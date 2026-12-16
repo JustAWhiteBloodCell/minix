@@ -290,6 +290,8 @@ start)
 
     up mqueue -dev /dev/mqueue
 
+    up dtrace -dev /dev/dtrace/dtrace
+
     up log -dev /dev/klog
 
     if [ $ARCH = i386 ]

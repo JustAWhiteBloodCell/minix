@@ -57,61 +57,83 @@ all processes and servers at the same time.
 On MINIX most of the operating system is in user-space servers. A probe
 in PM or VFS fires in a server process, not in the kernel.
 
-Decision: the kernel runs the DIF, in the context of the process where the
-probe fires. All probes go through the same path:
+Decision: the DTrace framework runs in the `dtrace` driver. The kernel
+only writes probe records.
 
-1. The probe point traps into the kernel (`int3`, see T3).
-2. The kernel finds the enabled actions for the probe, runs their DIF with
-   the registers and the address space of the process, and writes the
-   records into the buffer of the CPU.
-3. The process continues.
+1. When the driver enables a kernel probe, the kernel writes a record each
+   time that the probe fires. The record goes into a ring buffer of the
+   CPU. A record has the time (TSC), the CPU, the endpoint and the name of
+   the process, and five arguments (`struct dtk_record` in
+   `<minix/dtrace.h>`).
+2. The driver reads the rings with the kernel call `SYS_DTRACE`, at each
+   clock tick and before each ioctl call. When a ring becomes half full,
+   the kernel sends a clock notification to the driver at the next return
+   to user mode, and the driver reads the rings at once. Thus a burst of
+   events that is shorter than a clock tick does not fill the ring.
+3. For each record, the driver calls `dtrace_probe()` of the framework, with
+   the context of the record: `execname`, `pid`, `cpu` and `timestamp` are
+   the values of the record.
 
-The other choice is a DTrace server that gets a message at each probe. That
-keeps the kernel smaller, but each probe then costs an IPC round trip
-(approximately 2700 cycles, D9 in `amd64.md`), and a probe in the IPC path
-itself cannot use IPC. DTrace must be cheap enough to leave on.
+The framework is `dtrace.c` of NetBSD without changes to its logic. The
+driver gives it the kernel interfaces that it uses
+(`minix/drivers/system/dtrace/kshim`, `dtrace_minix.c`).
 
-The kernel part is small and has a fixed size. It contains:
+Reasons:
 
-* the DIF interpreter, with safe loads: a fault in a DIF load sets an error
-  flag;
-* the table of enabled probes and actions (ECBs);
-* a buffer for each CPU, and the aggregation buffers.
+* The kernel part is small: approximately 150 lines. It has no DIF
+  interpreter.
+* A disabled probe costs one load and one branch.
+* The framework and `libdtrace` are the NetBSD code. Thus the D language,
+  the aggregations and the buffers work as on NetBSD.
 
-The parts that are not in the kernel:
+Limits:
 
-* the D compiler (`libdtrace`);
-* the provider tables and the probe names;
-* CTF and symbol data;
-* the code that reads the buffers.
+* An enabled probe writes a record for each event. A predicate does not
+  make the event cheaper, because the predicate runs in the driver.
+* The probe actions run later than the event: at the next clock tick or
+  ioctl call. Thus an action cannot stop the process at the event, and
+  `stack()` and `ustack()` have no frames. `ustack()` of a `profile` probe
+  has the program counter.
+* If a ring buffer is full, the kernel loses records. The driver writes the
+  number of lost records to the console when the last tracing state closes.
+* The `profile` provider counts clock ticks. Its rate is at most the clock
+  frequency (`hz`), and the interval is a number of ticks. An idle CPU
+  stops its clock, thus `profile-N` does not fire on an idle CPU.
+* `copyin()` and `copyinstr()` read the memory of the process of the
+  record when the action runs. The memory can have changed after the event.
+  The driver does not write into processes in probe context
+  (`copyout()` gives an error).
 
-All of these are in `libdtrace` or in a DTrace driver (T2). The kernel part
-is to be approximately 3000 lines. The `amd64-init` benchmark must show that
-a disabled probe adds no measurable cost.
+Probes that need the state of the process at the event (`fbt`, `pid`,
+`sdt` in servers) need a different method: the kernel stops the process at
+the probe until the driver has run the actions, or the kernel runs the DIF.
+That decision comes with stage 4.
 
 ### T2. The DTrace driver and the kernel calls
 
 `libdtrace` uses ioctl calls on `/dev/dtrace/dtrace` and on one device for
 each provider.
 
-Decision: a character driver, `dtrace`, gives these devices and accepts the
-NetBSD ioctl calls without changes to `libdtrace`.
+Decision: a character driver, `dtrace`, gives `/dev/dtrace/dtrace`
+(major 136) and accepts the NetBSD ioctl calls without changes to
+`libdtrace`.
 
-* The driver keeps the provider tables and the probe IDs. It changes an
-  ioctl that enables probes into a new kernel call, `SYS_DTRACE`, with the
-  DIF and the ECBs.
-* The driver reads the buffers of the kernel with `SYS_DTRACE` and copies
-  them to `libdtrace`.
-* Only the driver can use `SYS_DTRACE` (the privilege table of RS). Only
-  root can open `/dev/dtrace/dtrace`.
+* Each open gives a new minor (a clone) with its own tracing state.
+* The driver contains the framework (T1). An enable of a probe that uses a
+  kernel probe turns the kernel probe on with `SYS_DTRACE` (`DTRACE_ENABLE`).
+* `SYS_DTRACE` also gives the number of CPUs, the TSC frequency and the
+  clock frequency (`DTRACE_INFO`), and copies the records of a CPU
+  (`DTRACE_READ`).
+* Only the driver can use `SYS_DTRACE` (its `system.conf.d` file). Only
+  root can open `/dev/dtrace/dtrace` (mode 600).
 
 ### T3. Providers
 
 | Provider | Probes | How |
 |---|---|---|
-| `ipc` | `send`, `receive`, `notify`, `senda`, with the source, the destination and the message type. | `sdt` probes in the IPC code of the kernel. This is the MINIX form of the `syscall` provider: each system call is a message. |
+| `ipc` | `send`, `receive`, `notify`, `kcall`, `kresult`. For `send` and `receive`: `arg0` the source endpoint, `arg1` the destination endpoint, `arg2` the message type, `arg3` the IPC call (`SEND`, `SENDREC`, `SENDA`, `NOTIFY`). For `kcall` and `kresult`: `arg0` the caller, `arg1` the kernel call number, `arg2` the result (`kresult`). | Kernel probe records (T1). This is the MINIX form of the `syscall` provider: each system call is a message. The process of `receive` is the process that gets the message. |
 | `sdt` | Static probes in servers and drivers, for example `proc:::exec-success` in PM and `vfs:::lookup` in VFS. | The `DTRACE_PROBE` macros make a 5-byte `nop`. The `dtrace` driver tells the kernel to write `int3` there when the probe is enabled. |
-| `profile` | `profile-N` and `tick-N`. | The clock interrupt of the kernel. |
+| `profile` | `profile-N` and `tick-N`. `arg1` is the program counter of the process that the tick stopped. | Kernel probe records of the clock interrupt (T1). `profile-N` fires on each CPU, `tick-N` on CPU 0. |
 | `sched` | `on-cpu`, `off-cpu`, `enqueue`, `dequeue`. | `sdt` probes in the scheduler of the kernel. |
 | `fbt` | Entry and return of the functions of the kernel and of the servers. | The kernel writes `int3` on the first instruction of the function, and emulates that instruction. |
 | `pid`, USDT | Functions and static probes in user programs. | The `fasttrap` method, with the same `int3` path. |
@@ -147,7 +169,7 @@ CTF data to the kernel, the servers, the drivers and the libraries. The
 
 The NetBSD source tree has the CDDL DTrace code in `external/cddl/osnet`:
 `libdtrace`, `libctf`, `libproc`, `dtrace(1)`, `ctfconvert`, `ctfmerge`
-and the kernel framework. The MINIX-CS tree does not have it yet.
+and the kernel framework. MINIX-CS has it, without the ZFS parts.
 
 * Import `external/cddl/osnet` from NetBSD. Use the user-space parts
   without changes.
@@ -157,6 +179,18 @@ and the kernel framework. The MINIX-CS tree does not have it yet.
   for the buffers.
 * The CDDL license applies to the imported code and to the files that come
   from it.
+
+## Status
+
+* Stage 1: done for i386 and amd64 tools. `ctfconvert` and `ctfmerge` are
+  in the tools; the i386 userland has `libctf`, `libdtrace`, `libproc`,
+  `librtld_db` and `dtrace(1)`.
+* Stages 2 and 3: the `profile` and `ipc` providers work on i386 (T1). The
+  `sched` provider is not done.
+* i386 comes first because amd64 nodes do not boot a disk userland yet.
+* `/usr/lib/dtrace` has no `psinfo.d`. Its translator reads the NetBSD
+  kernel `struct proc`, and the MINIX kernel has no such structure. Thus
+  `curpsinfo` is not available. Use `execname` and `pid`.
 
 ## Order of work
 
@@ -181,7 +215,8 @@ work. They can start when amd64 nodes boot from disk (stage 10 of
 
 ## Tests
 
-* The `dtrace` suite runs on amd64 nodes. Each stage adds its test above.
+* The `dtrace` suite (`harness/guest/dtrace`) runs on i386 nodes now, and
+  on amd64 nodes when they boot from disk. Each stage adds its test above.
 * A test enables and disables each provider 100 times while the `smoke`
   suite runs, and checks that no process changes its behaviour and that the
   kernel does not panic.

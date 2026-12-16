@@ -4,6 +4,7 @@
 
 #include <sys/resource.h>
 #include <uvm/uvm_extern.h>
+#include <uvm/uvm_param.h>
 
 /*
  * Implementation of CTL_VM VM_LOADAVG.
@@ -141,6 +142,9 @@ static struct mib_node mib_vm_table[] = {
 /*11*/	/* VM_ANONMAX: not yet supported */
 /*12*/	/* VM_EXECMAX: not yet supported */
 /*13*/	/* VM_FILEMAX: not yet supported */
+/*16*/	[VM_PROC]		= MIB_FUNC(_P | _RO | CTLTYPE_NODE, 0,
+				    mib_vm_proc, "proc",
+				    "Process virtual memory information"),
 };
 
 /*

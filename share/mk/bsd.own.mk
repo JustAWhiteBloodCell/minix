@@ -1240,6 +1240,13 @@ MKZFS?=		yes
 .endif
 
 #
+# MINIX-CS has DTrace on x86.
+#
+.if defined(__MINIX) && (${MACHINE_ARCH} == "i386" || ${MACHINE_ARCH} == "x86_64")
+MKDTRACE?=	yes
+.endif
+
+#
 # MK* options which default to "yes".
 #
 _MKVARS.yes= \

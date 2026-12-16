@@ -85,7 +85,7 @@ SUBDIR+=	\
 		libpci libprop libpthread \
 		libpuffs librmt \
 		libtelnet libterminfo \
-		libutil libwrap libz
+		libutil libwrap liby libz
 
 .if !defined(BSD_MK_COMPAT_FILE)
 #SUBDIR+=	libkern

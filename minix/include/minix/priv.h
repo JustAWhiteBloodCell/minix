@@ -89,9 +89,15 @@
 #define DSRV_SCH  SCHED_PROC_NR                    /* dynamic system services */
 #define USR_SCH   NONE                             /* user processes */
 
-/* scheduling priority queue. */
+/*
+ * Scheduling priority queue. The kernel schedules PM (queue 4) and VFS
+ * (queue 5) with a fixed priority. Drivers and the other dynamic services
+ * start in a higher queue: PM and VFS wait for them, and when PM and VFS have
+ * work all the time, a service in a lower queue does not run. SCHED moves a
+ * service that uses all of its quantum to a lower queue.
+ */
 #define SRV_Q     USER_Q                           /* system services */
-#define DSRV_Q    USER_Q                           /* dynamic system services */
+#define DSRV_Q    3                                /* dynamic system services */
 #define USR_Q     USER_Q                           /* user processes */
 
 /* scheduling quantum. */

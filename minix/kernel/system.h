@@ -211,5 +211,10 @@ int do_settls(struct proc * caller, message *m_ptr);
 #define do_settls NULL
 #endif
 
+int do_dtrace(struct proc * caller, message *m_ptr);
+#if ! USE_DTRACE
+#define do_dtrace NULL
+#endif
+
 #endif	/* SYSTEM_H */
 

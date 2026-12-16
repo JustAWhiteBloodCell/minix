@@ -400,6 +400,40 @@ int do_svrctl(void)
 }
 
 /*===========================================================================*
+ *				do_rlimit				     *
+ *===========================================================================*/
+int
+do_rlimit(void)
+{
+/* Get and set a resource limit that PM keeps: getrlimit(2), setrlimit(2).
+ * PM keeps RLIMIT_CORE; the C library gives the other limits.
+ */
+	struct mproc *lmp;
+	uint64_t cur, max;
+
+	if (m_in.m_lc_pm_rlimit.resource != RLIMIT_CORE)
+		return EINVAL;
+
+	lmp = (mp->mp_flags & THREAD) ? &mproc[mp->mp_leader] : mp;
+	cur = lmp->mp_core_cur;
+	max = lmp->mp_core_max;
+
+	if (m_in.m_lc_pm_rlimit.set) {
+		if (m_in.m_lc_pm_rlimit.cur > m_in.m_lc_pm_rlimit.max)
+			return EINVAL;
+		/* Only the superuser can make the hard limit larger. */
+		if (m_in.m_lc_pm_rlimit.max > max && mp->mp_effuid != SUPER_USER)
+			return EPERM;
+		lmp->mp_core_cur = m_in.m_lc_pm_rlimit.cur;
+		lmp->mp_core_max = m_in.m_lc_pm_rlimit.max;
+	}
+
+	mp->mp_reply.m_lc_pm_rlimit.cur = cur;
+	mp->mp_reply.m_lc_pm_rlimit.max = max;
+	return OK;
+}
+
+/*===========================================================================*
  *				do_getrusage				     *
  *===========================================================================*/
 int

@@ -4,6 +4,7 @@
 SUBDIR+=	gpio
 .endif # ${MACHINE_ARCH} == "earm"
 
+SUBDIR+=	dtrace
 SUBDIR+=	log
 SUBDIR+=	mqueue
 SUBDIR+=	random

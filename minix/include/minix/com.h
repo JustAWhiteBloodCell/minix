@@ -268,8 +268,10 @@
 
 #  define SYS_SETTLS (KERNEL_CALL + 58)	/* sys_settls() */
 
+#  define SYS_DTRACE (KERNEL_CALL + 59)	/* sys_dtrace() */
+
 /* Total */
-#define NR_SYS_CALLS	59	/* number of kernel calls */
+#define NR_SYS_CALLS	60	/* number of kernel calls */
 
 #define SYS_CALL_MASK_SIZE BITMAP_CHUNKS(NR_SYS_CALLS)
 

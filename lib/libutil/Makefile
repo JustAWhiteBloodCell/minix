@@ -16,6 +16,7 @@ SRCS+=	efun.c \
 	getfsspecname.c getmntopts.c getmaxpartitions.c \
 	\
 	if_media.c \
+	kinfo_getvmmap.c \
 	login.c loginx.c login_cap.c login_tty.c logout.c logoutx.c \
 	logwtmp.c logwtmpx.c opendisk.c parsedate.y \
 	passwd.c pw_scan.c pidfile.c pidlock.c pty.c \
@@ -27,6 +28,7 @@ MAN=	efun.3 \
 	\
 	getmaxpartitions.3 getmntopts.3 \
 	getfsspecname.3 \
+	kinfo_getvmmap.3 \
 	login.3 login_cap.3 loginx.3 \
 	\
 	opendisk.3 openpty.3 parsedate.3 pidfile.3 pidlock.3 \

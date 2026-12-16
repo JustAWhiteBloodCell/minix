@@ -50,10 +50,14 @@ CPPFLAGS+=	-DXORG_VERSION_CURRENT=${XORG_VERSION_CURRENT}
 # must resolve these references when the server loads the driver, before the
 # driver loads the submodule itself. Thus record each submodule as a
 # dependency of the driver, so that the dynamic linker loads it first.
+# The driver links with the submodule in the object directory of the
+# submodule: the build installs the server modules only after it builds
+# all the drivers.
 .if defined(DRIVER_SUBMODULES)
 .for _m in ${DRIVER_SUBMODULES}
-LDADD+=		-L${DESTDIR}${X11USRLIBDIR}/modules -l${_m}
-DPADD+=		${DESTDIR}${X11USRLIBDIR}/modules/lib${_m}.so
+SUBMODOBJ.${_m}!= cd ${NETBSDSRCDIR}/external/mit/xorg/server/xorg-server/hw/xfree86/${_m} && ${PRINTOBJDIR}
+LDADD+=		-L${SUBMODOBJ.${_m}} -l${_m}
+DPADD+=		${SUBMODOBJ.${_m}}/lib${_m}.so
 .endfor
 LDFLAGS+=	-Wl,-rpath,${X11USRLIBDIR}/modules
 .endif

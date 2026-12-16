@@ -510,6 +510,17 @@ typedef struct {
 } mess_lc_pm_sigaltstack;
 _ASSERT_MSG_SIZE(mess_lc_pm_sigaltstack);
 
+/* PM_RLIMIT: the request, and the reply with the old limits. */
+typedef struct {
+	uint64_t cur;		/* rlim_cur */
+	uint64_t max;		/* rlim_max */
+	int resource;		/* RLIMIT_ */
+	int set;		/* request: set the new limits */
+
+	uint8_t padding[32];
+} mess_lc_pm_rlimit;
+_ASSERT_MSG_SIZE(mess_lc_pm_rlimit);
+
 typedef struct {
 	vir_bytes base;
 } mess_lc_pm_settls;
@@ -1162,6 +1173,27 @@ typedef struct {
 	vir_bytes base;
 } mess_lsys_krn_sys_settls;
 _ASSERT_MSG_SIZE(mess_lsys_krn_sys_settls);
+
+/* SYS_DTRACE: see <minix/dtrace.h>. */
+typedef struct {
+	int request;		/* DTRACE_INFO, DTRACE_ENABLE, DTRACE_READ */
+	int probe;		/* DTRACE_ENABLE: the DTK_ probe */
+	int enable;		/* DTRACE_ENABLE: 1 to enable, 0 to disable */
+	int cpu;		/* DTRACE_READ: the CPU */
+	vir_bytes addr;		/* DTRACE_READ: buffer for the records */
+	int count;		/* DTRACE_READ: size of the buffer in records */
+} mess_lsys_krn_sys_dtrace;
+_ASSERT_MSG_SIZE(mess_lsys_krn_sys_dtrace);
+
+typedef struct {
+	uint64_t freq;		/* DTRACE_INFO: TSC frequency in Hz */
+	int ncpu;		/* DTRACE_INFO: number of CPUs */
+	int nprobes;		/* DTRACE_INFO: DTK_NPROBES of the kernel */
+	int hz;			/* DTRACE_INFO: clock ticks per second */
+	int count;		/* DTRACE_READ: records copied */
+	uint32_t drops;		/* DTRACE_READ: records lost since last read */
+} mess_krn_lsys_sys_dtrace;
+_ASSERT_MSG_SIZE(mess_krn_lsys_sys_dtrace);
 
 typedef struct {
 	int request;
@@ -2330,6 +2362,7 @@ typedef struct noxfer_message {
 		mess_lc_pm_setuid	m_lc_pm_setuid;
 		mess_lc_pm_sig		m_lc_pm_sig;
 		mess_lc_pm_sigaltstack	m_lc_pm_sigaltstack;
+		mess_lc_pm_rlimit	m_lc_pm_rlimit;
 		mess_lc_pm_settls	m_lc_pm_settls;
 		mess_lc_pm_thread	m_lc_pm_thread;
 		mess_lc_pm_park		m_lc_pm_park;
@@ -2414,6 +2447,8 @@ typedef struct noxfer_message {
 		mess_lsys_krn_sys_vmctl m_lsys_krn_sys_vmctl;
 		mess_lsys_krn_sys_exec	m_lsys_krn_sys_exec;
 		mess_lsys_krn_sys_settls m_lsys_krn_sys_settls;
+		mess_lsys_krn_sys_dtrace m_lsys_krn_sys_dtrace;
+		mess_krn_lsys_sys_dtrace m_krn_lsys_sys_dtrace;
 		mess_lsys_krn_sys_fork	m_lsys_krn_sys_fork;
 		mess_lsys_krn_sys_getinfo m_lsys_krn_sys_getinfo;
 		mess_lsys_krn_sys_getmcontext m_lsys_krn_sys_getmcontext;

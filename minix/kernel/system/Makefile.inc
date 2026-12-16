@@ -38,7 +38,8 @@ SRCS+= 	\
 	do_schedule.c \
 	do_schedctl.c \
 	do_statectl.c \
-	do_settls.c
+	do_settls.c \
+	do_dtrace.c
 
 .if ${MACHINE_ARCH} == "i386" || ${MACHINE_ARCH} == "x86_64"
 SRCS+=  \

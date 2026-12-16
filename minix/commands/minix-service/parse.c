@@ -849,6 +849,7 @@ struct
 	{ "MEMSET",		SYS_MEMSET },
 	{ "PADCONF",		SYS_PADCONF },
 	{ "SETTLS",		SYS_SETTLS },
+	{ "DTRACE",		SYS_DTRACE },
 	{ NULL,		0 }
 };
 

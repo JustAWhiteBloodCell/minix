@@ -21,6 +21,7 @@
 
 #ifdef USE_WATCHDOG
 #include "watchdog.h"
+#include "dtrace.h"
 #endif
 
 /* Function prototype for PRIVATE functions.
@@ -112,6 +113,9 @@ int timer_int_handler(void)
 
 	p = get_cpulocal_var(proc_ptr);
 	billp = get_cpulocal_var(bill_ptr);
+
+	/* DTrace profile probe: the process and its program counter. */
+	DTK_PROBE(DTK_PROFILE_TICK, p, p->p_reg.pc, 0, 0, 0, 0);
 
 	p->p_user_time++;
 

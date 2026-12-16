@@ -325,6 +325,10 @@ exit_proc(
   if (dump_core && rmp->mp_realuid != rmp->mp_effuid)
 	dump_core = FALSE;
 
+  /* Do not create a core file when RLIMIT_CORE is 0. */
+  if (dump_core && rmp->mp_core_cur == 0)
+	dump_core = FALSE;
+
   /* System processes are destroyed before informing VFS, meaning that VFS can
    * not get their CPU state, so we can't generate a coredump for them either.
    */

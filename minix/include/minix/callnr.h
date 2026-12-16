@@ -69,8 +69,9 @@
 #define PM_SCHED_YIELD		(PM_BASE + 56)
 #define PM_SIGTIMEDWAIT		(PM_BASE + 57)
 #define PM_SIGALTSTACK		(PM_BASE + 58)
+#define PM_RLIMIT		(PM_BASE + 59)
 
-#define NR_PM_CALLS		59	/* highest number from base plus one */
+#define NR_PM_CALLS		60	/* highest number from base plus one */
 
 /*===========================================================================*
  *				Calls to VFS				     *
