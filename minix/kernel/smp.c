@@ -33,6 +33,31 @@ static struct proc * volatile ap_page_table;
 SPINLOCK_DEFINE(big_kernel_lock)
 SPINLOCK_DEFINE(boot_lock)
 
+/* The number of the CPU that holds the big kernel lock plus one, or 0. */
+static volatile unsigned bkl_holder;
+
+void bkl_lock(void)
+{
+	spinlock_lock(&big_kernel_lock);
+	bkl_holder = cpuid + 1;
+}
+
+/*
+ * Release the big kernel lock. Some boot paths release the lock when no CPU
+ * holds it. But a CPU must not release the lock that another CPU holds: then
+ * two CPUs run in the kernel at the same time.
+ */
+void bkl_unlock(void)
+{
+	unsigned holder = bkl_holder;
+
+	if (holder != 0 && holder != cpuid + 1)
+		panic("CPU %d releases the big kernel lock of CPU %d",
+			cpuid, holder - 1);
+	bkl_holder = 0;
+	spinlock_unlock(&big_kernel_lock);
+}
+
 void wait_for_APs_to_finish_booting(struct proc *pt)
 {
 	unsigned n = 0;

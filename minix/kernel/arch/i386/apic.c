@@ -78,7 +78,7 @@
 #define APIC_ICR_LEVEL_DEASSERT		(0 << 14)
 
 #define APIC_ICR_TRIGGER		(1 << 15)
-#define APIC_ICR_TM_LEVEL		IS_CLEAR(APIC_ICR_TRIGGER)
+#define APIC_ICR_TM_LEVEL		IS_SET(APIC_ICR_TRIGGER)
 #define APIC_ICR_TM_EDGE		IS_CLEAR(APIC_ICR_TRIGGER)
 
 #define APIC_ICR_INT_MASK		(1 << 16)
@@ -1121,11 +1121,16 @@ int apic_send_init_ipi(unsigned cpu, phys_bytes trampoline)
 	/* clear error state register. */
 	lapic_errstatus();
 
-	/* deassert INIT IPI , No Shorthand, destination mode : physical */
+	/*
+	 * Deassert the INIT IPI: delivery mode INIT, level trigger, level
+	 * deassert, to the same CPU. The delivery mode must be INIT: with the
+	 * delivery mode Fixed, the IPI puts the illegal vector 0 in the IRR of
+	 * the local APIC.
+	 */
 	lapic_write(LAPIC_ICR2, (lapic_read (LAPIC_ICR2) & 0xFFFFFF) |
 					(cpuid2apicid[cpu] << 24));
 	lapic_write(LAPIC_ICR1, (lapic_read (LAPIC_ICR1) & 0xFFF32000) |
-		APIC_ICR_DEST_ALL | APIC_ICR_TM_LEVEL);
+		APIC_ICR_DM_INIT | APIC_ICR_TM_LEVEL);
 
 	timeout = 1000;
 	errstatus = 0;

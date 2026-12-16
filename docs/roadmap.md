@@ -90,10 +90,15 @@ libpthread is the NetBSD code without changes for MINIX.
   needs the disk. The disk shares an IRQ line with the killed driver, and
   the kernel keeps the line masked until this driver enables it again.
   Then the node stops.
-* Open issue on SMP: PM sometimes cannot reply to a process, because the
-  process is not yet receiving from PM (ENOTREADY), and the process then
-  waits forever. `smp_schedule_sync()` releases the big kernel lock in the
-  middle of a kernel operation.
+* Open issue on SMP: posix test 79 (many signals) stops the node. All
+  processes then wait: RS waits for a reply from VFS while VFS waits for
+  a request, and VM does not handle a page fault of a test process. A
+  capture of the node shows this state.
+* Open issue on SMP: in approximately one of six runs of the `regress`
+  suite, the check of `arc4random(3)` after `fork(2)` fails: the parent and
+  the child give the same numbers. The check does not fail when it runs
+  alone. On a failure, the check shows the result of a read of
+  `/dev/urandom` in the parent and in the child.
 * VFS keeps the kqueues (`minix/servers/vfs/event.c`). Each kqueue has a
   slot in the `select` table, so the replies of the drivers and the pipe
   code reach it. `epoll` can use the same code.

@@ -12,6 +12,19 @@
 
 #if USE_RUNCTL
 
+/*
+ * With RC_DELAY, a process that is queued sending or that is stopped for
+ * system call tracing must not get RTS_PROC_STOP. Then set MF_SIG_DELAY and
+ * return TRUE.
+ */
+static int delay_stop(struct proc *rp)
+{
+  if (RTS_ISSET(rp, RTS_SENDING) || (rp->p_misc_flags & MF_SC_DEFER))
+	rp->p_misc_flags |= MF_SIG_DELAY;
+
+  return (rp->p_misc_flags & MF_SIG_DELAY) != 0;
+}
+
 /*===========================================================================*
  *				  do_runctl				     *
  *===========================================================================*/
@@ -41,13 +54,8 @@ int do_runctl(struct proc * caller, message * m_ptr)
    * should not also install signal handlers *and* expect POSIX compliance.
    */
 
-  if (action == RC_STOP && (flags & RC_DELAY)) {
-	if (RTS_ISSET(rp, RTS_SENDING) || (rp->p_misc_flags & MF_SC_DEFER))
-		rp->p_misc_flags |= MF_SIG_DELAY;
-
-	if (rp->p_misc_flags & MF_SIG_DELAY)
-		return (EBUSY);
-  }
+  if (action == RC_STOP && (flags & RC_DELAY) && delay_stop(rp))
+	return (EBUSY);
 
   /* Either set or clear the stop flag. */
   switch (action) {
@@ -56,6 +64,16 @@ int do_runctl(struct proc * caller, message * m_ptr)
 	  /* check if we must stop a process on a different CPU */
 	  if (rp->p_cpu != cpuid) {
 		  smp_schedule_stop_proc(rp);
+		  /*
+		   * smp_schedule_stop_proc() releases the big kernel lock
+		   * while it waits for the other CPU. In that time, the
+		   * process can enter the kernel and start to send. Thus do
+		   * the RC_DELAY check again.
+		   */
+		  if ((flags & RC_DELAY) && delay_stop(rp)) {
+			  RTS_UNSET(rp, RTS_PROC_STOP);
+			  return (EBUSY);
+		  }
 		  break;
 	  }
 #endif

@@ -39,6 +39,8 @@ def _smoke(node: Node, log) -> int:
          "cd /tmp && printf 'int main(void){return 42;}\\n' > mxh_t.c && "
          "cc -o mxh_t mxh_t.c && { ./mxh_t; test $? -eq 42; }", 0),
         ("exit status comes back to the host", "exit 3", 3),
+        ("the random driver gives bytes",
+         "dd if=/dev/urandom of=/dev/null bs=32 count=1", 0),
     ]
     failures = 0
     for title, command, expected in checks:
@@ -63,6 +65,17 @@ def _smoke(node: Node, log) -> int:
         failures += not passed
         log(f"{'PASS' if passed else 'FAIL'}  file transfer, host to guest and back "
             f"({len(data)} bytes)\n")
+
+    # /etc/rc writes the saved seed to /dev/random. If the write fails, the
+    # random driver can stay without a seed: then /dev/urandom gives EAGAIN,
+    # and arc4random(3) gives the same numbers in the parent and the child of
+    # fork(2). The boot messages of /etc/rc go to the console.
+    boot = node.machine.console_log.read_text(errors="replace")
+    errors = [line for line in boot.splitlines() if "Input/output error" in line]
+    passed = not errors
+    failures += not passed
+    log(f"{'PASS' if passed else 'FAIL'}  the boot scripts have no I/O errors\n"
+        + "".join(f"{line}\n" for line in errors))
 
     failures += _smoke_input(node, log)
     failures += _smoke_framebuffer(node, log)
@@ -362,6 +375,30 @@ def _clock_rate(node: Node, log, seconds: int = 10) -> int:
     return not ok
 
 
+def _lapic_vectors(node: Node, log) -> int:
+    """Check that no local APIC has an illegal vector (0 to 15) pending.
+
+    The vectors 0 to 15 are illegal for interrupts. A vector that a local
+    APIC accepts but cannot deliver stays in its IRR. Return the number of
+    failures.
+    """
+    failures = 0
+    ncpus = sum(1 for line in _hmp(node, "info cpus").splitlines() if "CPU #" in line)
+    for cpu in range(ncpus):
+        regs = {}
+        for line in _hmp(node, f"info lapic {cpu}").splitlines():
+            fields = line.split()
+            if fields and fields[0] in ("IRR", "ISR"):
+                regs[fields[0]] = [int(v.split("(")[0]) for v in fields[1:]
+                                   if v[0].isdigit()]
+        bad = sorted(v for vectors in regs.values() for v in vectors if v < 16)
+        ok = not bad
+        failures += not ok
+        log(f"{'PASS' if ok else 'FAIL'}  CPU {cpu}: no illegal vector in the "
+            f"local APIC (IRR {regs.get('IRR', [])}, ISR {regs.get('ISR', [])})\n")
+    return failures
+
+
 def _apic(node: Node, log) -> int:
     """Check the I/O APIC entries of the PCI interrupts.
 
@@ -380,6 +417,7 @@ def _apic(node: Node, log) -> int:
                                     "masked": "masked" in fields}
     irqs = sorted({int(m) for m in re.findall(r"IRQ (\d+), pin", _hmp(node, "info pci"))})
     failures = _clock_rate(node, log)
+    failures += _lapic_vectors(node, log)
     used = [pin for pin, entry in pins.items() if entry["vector"] or not entry["masked"]]
     ok = bool(used)
     failures += not ok

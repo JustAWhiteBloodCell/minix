@@ -218,6 +218,23 @@ void lwpctl_clear(struct proc *p)
 	klwpctl[proc_nr(p)].lc_pctr = 0;
 }
 
+/*
+ * Halt the CPU until an interrupt comes. The interrupt handler takes the big
+ * kernel lock for the idle CPU (see context_stop_idle()). But halt_cpu() can
+ * also return with no interrupt. Then the CPU does not hold the lock, and it
+ * must not continue in the kernel: it halts again.
+ */
+static void idle_halt(void)
+{
+#ifdef CONFIG_SMP
+	do {
+		halt_cpu();
+	} while (get_cpulocal_var(cpu_is_idle));
+#else
+	halt_cpu();
+#endif
+}
+
 static void idle(void)
 {
 	struct proc * p;
@@ -252,10 +269,10 @@ static void idle(void)
 	/* start accounting for the idle time */
 	context_stop(proc_addr(KERNEL));
 #if !SPROFILE
-	halt_cpu();
+	idle_halt();
 #else
 	if (!sprofiling)
-		halt_cpu();
+		idle_halt();
 	else {
 		volatile int * v;
 
