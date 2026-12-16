@@ -39,8 +39,10 @@ XFER_DEVICE = "/dev/c1d0"
 DISK_PCI_SLOT = 0x10  # PCI slot of the system disk; the transfer disk is next
 # user_exceptions=1: the kernel reports each CPU exception of a user process
 # on the console (see "Captures of stuck nodes" in README.md).
+# no_apic=0 acpi=1: the kernel uses the local APIC and the I/O APIC, and the
+# ACPI driver gives the PCI interrupt routing, as on real hardware.
 KERNEL_ARGS = ("rootdevname=c0d0p0 console=tty00 consdev=com0 "
-               "user_exceptions=1")
+               "user_exceptions=1 no_apic=0 acpi=1")
 VIRTIOFSD_PATHS = ("/usr/libexec/virtiofsd", "/usr/lib/qemu/virtiofsd")
 SHARE_TAG = "host"
 SHARE_MOUNTPOINT = "/mnt/host"

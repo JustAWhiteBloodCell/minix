@@ -10,9 +10,10 @@
  * a frame with an int-sized argc puts ps_argvstr 4 bytes too low, and the
  * strings overlap the aux vector.
  *
- * RS starts system services with a frame from minix_stack_fill(), and does
- * not fill in aux vector entries. libc reads the aux vector at start
- * (dl_iterate_phdr(3)), so the frame must not hold stale data there.
+ * RS starts system services with a frame from minix_stack_fill(), and fills
+ * in only some aux vector entries (rs_tls.sh checks them). libc reads the
+ * aux vector at start (dl_iterate_phdr(3)), so the frame must not hold
+ * stale data in the other entries.
  *
  * The program exits with status 0 only if all checks pass.
  */

@@ -1,11 +1,12 @@
 #include "inc.h"
 #include <assert.h>
 #include <sys/exec.h>
+#include <sys/exec_elf.h>
 #include <libexec.h>
 #include <machine/vmparam.h>
 
 static int do_exec(int proc_e, char *exec, size_t exec_len, char *progname,
-	char *frame, int frame_len, vir_bytes ps_str);
+	char *frame, int frame_len, vir_bytes vsp, struct ps_strings *psp);
 static int exec_restart(int proc_e, int result, vir_bytes pc, vir_bytes ps_str);
 static int read_seg(struct exec_info *execi, off_t off,
         vir_bytes seg_addr, size_t seg_bytes);
@@ -49,8 +50,8 @@ int srv_execve(int proc_e, char *exec, size_t exec_len, char *progname,
 	minix_stack_fill(argv[0], argc, argv, envc, envp, frame_size, frame,
 		&vsp, &psp);
 
-	r = do_exec(proc_e, exec, exec_len, progname, frame, frame_size,
-		vsp + ((char *)psp - frame));
+	r = do_exec(proc_e, exec, exec_len, progname, frame, frame_size, vsp,
+		psp);
 
 	/* Failure, return the memory used for the frame and exit. */
 	(void) sbrk(-frame_size);
@@ -59,11 +60,48 @@ int srv_execve(int proc_e, char *exec, size_t exec_len, char *progname,
 }
 
 
+/*
+ * Fill the aux vector in the stack frame, as the exec of VFS does for a
+ * static program. libc of the program uses the program headers to find its
+ * TLS segment (dl_iterate_phdr(3)). minix_stack_fill() makes the room for
+ * PMEF_AUXVECTORS entries, all AT_NULL, after the environment pointers.
+ */
+static void fill_aux_vector(struct exec_info *execi, char *frame,
+	vir_bytes vsp, struct ps_strings *psp)
+{
+	Elf_Ehdr *hdr = (Elf_Ehdr *) execi->hdr;
+	vir_bytes phdr_addr;
+	AuxInfo *aux, *aux_end;
+
+	aux = (AuxInfo *) (frame +
+		((vir_bytes) (psp->ps_envstr + psp->ps_nenvstr + 1) - vsp));
+	aux_end = aux + PMEF_AUXVECTORS - 1;	/* keep the last AT_NULL */
+
+#define AUX(type, value) do {						\
+		assert(aux < aux_end);					\
+		aux->a_type = (type);					\
+		aux->a_v = (value);					\
+		aux++;							\
+	} while (0)
+
+	if (elf_phdr(execi->hdr, execi->hdr_len, &phdr_addr) == OK) {
+		AUX(AT_PHDR, phdr_addr);
+		AUX(AT_PHENT, hdr->e_phentsize);
+		AUX(AT_PHNUM, hdr->e_phnum);
+	}
+	AUX(AT_ENTRY, execi->pc);
+	AUX(AT_PAGESZ, PAGE_SIZE);
+	/* libpthread finds the stack of the main thread with this address. */
+	AUX(AT_STACKBASE, execi->stack_high);
+#undef AUX
+}
+
 static int do_exec(int proc_e, char *exec, size_t exec_len, char *progname,
-	char *frame, int frame_len, vir_bytes ps_str)
+	char *frame, int frame_len, vir_bytes frame_vsp, struct ps_strings *psp)
 {
 	int r;
 	vir_bytes vsp;
+	vir_bytes ps_str = frame_vsp + ((char *) psp - frame);
 	struct exec_info execi;
 	int i;
 
@@ -103,7 +141,9 @@ static int do_exec(int proc_e, char *exec, size_t exec_len, char *progname,
 		return r;
 
 	/* Patch up stack and copy it from RS to new core image. */
+	fill_aux_vector(&execi, frame, frame_vsp, psp);
 	vsp = execi.stack_high - frame_len;
+	assert(vsp == frame_vsp);
 	r = sys_datacopy(SELF, (vir_bytes) frame,
 		proc_e, (vir_bytes) vsp, (phys_bytes)frame_len);
 	if (r != OK) {

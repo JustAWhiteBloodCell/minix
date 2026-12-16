@@ -21,8 +21,6 @@ LDFLAGS+= -z max-page-size=4096
 # These features are not ported to x86_64 yet (see docs/amd64.md).
 USE_WATCHDOG:=	no
 USE_DEBUGREG:=	no
-USE_APIC:=	no
-USE_ACPI:=	no
 
 SRCS+=	head.S mpx.S klib.S pre_init.c protect.c memory.c pg_utils.c \
 	exception.c arch_system.c arch_do_vmctl.c io.S \

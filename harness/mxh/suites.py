@@ -8,14 +8,17 @@ import datetime
 import json
 import os
 import platform
+import re
 import shutil
 import statistics
 import struct
 import subprocess
 import tempfile
+import time
 from pathlib import Path
 
 from . import amd64, build
+from .channel import Qmp
 from .config import Config, HarnessError
 from .node import FB_DISPLAY_ID, SHARE_MOUNTPOINT, Node, kvm_available
 
@@ -290,6 +293,12 @@ REGRESS_CHECKS = [
      "cc -o shm shm.c", "./shm"),
     ("mmap of a character device (CDEV_MMAP)",
      "true", "sh memobj_dev.sh"),
+    ("RS gives a static service the aux vector for its TLS (AT_PHDR)",
+     "true", "sh rs_tls.sh"),
+    ("a named pipe gets a new PFS node after VFS releases its vnode",
+     "cc -o fifo_reopen fifo_reopen.c",
+     "mkdir -p /usr/tmp/fifo_reopen && cd /usr/tmp/fifo_reopen && "
+     "/tmp/regress/fifo_reopen"),
     ("sigaltstack(2) and SA_ONSTACK",
      "cc -o sigaltstack sigaltstack.c -lpthread", "./sigaltstack"),
 ]
@@ -324,6 +333,65 @@ def _guest_checks(cfg: Config, node: Node, log, name: str, checks) -> int:
     return failures
 
 
+def _hmp(node: Node, command: str) -> str:
+    """Run a QEMU monitor command on the node and return its output."""
+    with Qmp(node.machine.qmp_sock) as qmp:
+        return qmp.execute("human-monitor-command", **{"command-line": command})
+
+
+def _clock_rate(node: Node, log, seconds: int = 10) -> int:
+    """Check that the clock of the guest keeps the time of the host.
+
+    The kernel sets its timer from a calibration of the local APIC timer
+    against the PIT. If the calibration is wrong, the clock ticks too fast
+    or too slow. Return the number of failures.
+    """
+    def guest_time() -> int:
+        return int(node.run_checked("date +%s").output.split()[-1])
+
+    start = guest_time()
+    time.sleep(seconds)
+    elapsed = guest_time() - start
+    ok = abs(elapsed - seconds) <= 2
+    log(f"{'PASS' if ok else 'FAIL'}  the guest clock keeps the host time "
+        f"({elapsed} s in {seconds} s)\n")
+    return not ok
+
+
+def _apic(node: Node, log) -> int:
+    """Check the I/O APIC entries of the PCI interrupts.
+
+    A PCI interrupt is level triggered, and devices can share it. If the
+    I/O APIC entry is edge triggered, an interrupt is lost when a device
+    asserts the line while an other device holds it asserted. QEMU connects
+    the PCI interrupt links to the ISA IRQs 5, 9, 10 and 11; the ACPI MADT
+    makes these IRQs level triggered. Return the number of failures.
+    """
+    pins = {}
+    for line in _hmp(node, "info pic").splitlines():
+        fields = line.split()
+        if len(fields) > 5 and fields[0] == "pin":
+            pins[int(fields[1])] = {"vector": int(fields[4].removeprefix("vec=")),
+                                    "level": "level" in fields,
+                                    "masked": "masked" in fields}
+    irqs = sorted({int(m) for m in re.findall(r"IRQ (\d+), pin", _hmp(node, "info pci"))})
+    failures = _clock_rate(node, log)
+    used = [pin for pin, entry in pins.items() if entry["vector"] or not entry["masked"]]
+    ok = bool(used)
+    failures += not ok
+    log(f"{'PASS' if ok else 'FAIL'}  the kernel uses the I/O APIC (pins {used})\n")
+    for irq in irqs:
+        entry = pins.get(irq)
+        if entry is None or not entry["vector"]:
+            log(f"SKIP  PCI IRQ {irq}: no I/O APIC entry (no driver)\n")
+            continue
+        ok = entry["level"]
+        failures += not ok
+        log(f"{'PASS' if ok else 'FAIL'}  PCI IRQ {irq} is level triggered "
+            f"({'level' if entry['level'] else 'edge'})\n")
+    return failures
+
+
 def _guest_tool(cfg: Config, node: Node, name: str, libs: str = "") -> str:
     """Build the tool harness/guest/tools/NAME.c in the guest. Return its path."""
     node.run_checked("rm -rf /tmp/tools")
@@ -338,6 +406,7 @@ SUITES = {
     "regress": "Build and run the regression checks of harness/guest/regress.",
     "posix": "Run the MINIX test programs in /usr/tests/minix-posix (about 30 minutes).",
     "kyua": "Run the NetBSD ATF tests with kyua in /usr/tests (hours).",
+    "apic": "Check that the I/O APIC entries of the PCI interrupts are level triggered.",
     "himem": "Check memory above 4 GB; needs a node with more than 4.5 GB (mxh up --memory 6144).",
     "amd64-boot": "Boot the amd64 kernel with the boot check as the first process (no node).",
     "amd64-init": "Boot amd64 with the system servers and the init check as init (no node).",
@@ -472,6 +541,8 @@ def run_tests(cfg: Config, node: Node, suite: str, only: str | None) -> int:
             status = _guest_checks(cfg, node, log, "threads", THREAD_CHECKS)
         elif suite == "regress":
             status = _guest_checks(cfg, node, log, "regress", REGRESS_CHECKS)
+        elif suite == "apic":
+            status = _apic(node, log)
         elif suite == "himem":
             status = _guest_checks(cfg, node, log, "himem", HIMEM_CHECKS)
         elif suite == "posix":

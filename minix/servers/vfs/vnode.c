@@ -287,9 +287,14 @@ void put_vnode(struct vnode *vp)
   }
 
   /* This inode could've been mapped. If so, tell mapped FS to close it as
-   * well. If mapped onto same FS, this putnode is not needed. */
+   * well. If mapped onto same FS, this putnode is not needed. The mapped
+   * FS frees its node, so remove the mapping: a lookup that found this
+   * vnode before the put can use the vnode again (see advance() in
+   * path.c), and an open must then make a new mapping. */
   if (vp->v_mapfs_e != NONE && vp->v_mapfs_e != vp->v_fs_e)
 	req_putnode(vp->v_mapfs_e, vp->v_mapinode_nr, vp->v_mapfs_count);
+  vp->v_mapfs_e = NONE;
+  vp->v_mapinode_nr = 0;
 
   vp->v_fs_count = 0;
   vp->v_ref_count = 0;

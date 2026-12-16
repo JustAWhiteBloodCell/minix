@@ -166,6 +166,11 @@ apic_hwint(61)
 apic_hwint(62)
 apic_hwint(63)
 
+/*
+ * The table starts at a handler and ends after a full handler slot, so that
+ * handler N is at start + N * size and the table has 256 slots.
+ */
+	.balign	LAPIC_INTR_DUMMY_HANDLER_SIZE
 LABEL(lapic_intr_dummy_handles_start)
 	LAPIC_INTR_DUMMY_HANDLER(0)
 	LAPIC_INTR_DUMMY_HANDLER(1)
@@ -423,6 +428,7 @@ LABEL(lapic_intr_dummy_handles_start)
 	LAPIC_INTR_DUMMY_HANDLER(253)
 	LAPIC_INTR_DUMMY_HANDLER(254)
 	LAPIC_INTR_DUMMY_HANDLER(255)
+	.balign	LAPIC_INTR_DUMMY_HANDLER_SIZE
 LABEL(lapic_intr_dummy_handles_end)
 
 

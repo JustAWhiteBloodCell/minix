@@ -140,6 +140,12 @@ struct acpi_madt_int_src {
 	u16_t	mps_flags;
 };
 
+/* The MPS INTI flags of an interrupt source override. */
+#define ACPI_MADT_POLARITY_MASK		0x3
+#define ACPI_MADT_POLARITY_ACTIVE_LOW	0x3
+#define ACPI_MADT_TRIGGER_MASK		0xc
+#define ACPI_MADT_TRIGGER_LEVEL		0xc
+
 struct acpi_madt_nmi {
 	struct acpi_madt_item_hdr hdr;
 	u16_t	flags;
@@ -147,6 +153,13 @@ struct acpi_madt_nmi {
 };
 
 void acpi_init(void);
+
+/*
+ * Get the trigger mode and the polarity of an ISA IRQ (0 to 15). The MADT
+ * interrupt source overrides give them; an IRQ without an override is edge
+ * triggered and active high.
+ */
+void acpi_get_isa_irq_mode(unsigned irq, int *level, int *active_low);
 
 void acpi_poweroff(void);
 

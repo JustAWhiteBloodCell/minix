@@ -892,9 +892,13 @@ static int
 derive_irq(struct pcidev * dev, int pin)
 {
 	struct pcidev * parent_bridge;
-	int slot;
+	int slot, bridge_devind;
 
-	parent_bridge = &pcidev[pcibus[get_busind(dev->pd_busnr)].pb_devind];
+	/* A device on the root bus has no parent bridge (pb_devind -1). */
+	bridge_devind = pcibus[get_busind(dev->pd_busnr)].pb_devind;
+	if (bridge_devind < 0)
+		return -1;
+	parent_bridge = &pcidev[bridge_devind];
 
 	/*
 	 * We don't support PCI-Express, no ARI, decode the slot of the device

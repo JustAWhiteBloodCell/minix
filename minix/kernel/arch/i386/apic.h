@@ -119,8 +119,21 @@ struct io_apic {
 EXTERN struct io_apic io_apic[MAX_NR_IOAPICS];
 EXTERN unsigned nioapics;
 
-EXTERN u32_t lapic_addr_vaddr; /* we remember the virtual address here until we
-				  switch to paging */
+EXTERN vir_bytes lapic_addr_vaddr; /* we remember the virtual address here until
+				  we switch to paging */
+
+/*
+ * The kernel address of the APIC registers at the physical address 'phys'.
+ * The i386 kernel uses the physical address until VM enables paging, and
+ * then the address that VM maps (arch_enable_paging()). The x86_64 kernel
+ * uses its direct map, which maps the memory for devices below 4 GB
+ * uncached.
+ */
+#if defined(__x86_64__)
+#define APIC_KADDR(phys)	((vir_bytes) PHYS_TO_VIR(phys))
+#else
+#define APIC_KADDR(phys)	((vir_bytes) (phys))
+#endif
 
 int lapic_enable(unsigned cpu);
 void ioapic_unmask_irq(unsigned irq);
@@ -147,7 +160,7 @@ void apic_idt_init(int reset);
 int apic_send_startup_ipi(unsigned cpu, phys_bytes trampoline);
 int apic_send_init_ipi(unsigned cpu, phys_bytes trampoline);
 unsigned int apicid(void);
-void ioapic_set_id(u32_t addr, unsigned int id);
+void ioapic_set_id(vir_bytes addr, unsigned int id);
 #else
 int apic_single_cpu_init(void);
 #endif

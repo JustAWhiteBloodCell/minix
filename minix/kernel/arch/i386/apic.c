@@ -142,7 +142,7 @@ static struct irq io_apic_irq[NR_IRQ_VECTORS];
 #define VERBOSE_APIC(x) x
 
 int ioapic_enabled;
-u32_t lapic_addr_vaddr;
+vir_bytes lapic_addr_vaddr;
 vir_bytes lapic_addr;
 vir_bytes lapic_eoi_addr;
 int bsp_lapic_id;
@@ -171,13 +171,13 @@ static u32_t lapic_bus_freq[CONFIG_MAX_CPUS];
 #define IOAPIC_IOREGSEL	0x0
 #define IOAPIC_IOWIN	0x10
 
-static u32_t ioapic_read(u32_t ioa_base, u32_t reg)
+static u32_t ioapic_read(vir_bytes ioa_base, u32_t reg)
 {
 	*((volatile u32_t *)(ioa_base + IOAPIC_IOREGSEL)) = (reg & 0xff);
 	return *(volatile u32_t *)(ioa_base + IOAPIC_IOWIN);
 }
 
-static void ioapic_write(u32_t ioa_base, u8_t reg, u32_t val)
+static void ioapic_write(vir_bytes ioa_base, u8_t reg, u32_t val)
 {
 	*((volatile u32_t *)(ioa_base + IOAPIC_IOREGSEL)) = reg;
 	*((volatile u32_t *)(ioa_base + IOAPIC_IOWIN)) = val;
@@ -202,29 +202,13 @@ static void ioapic_disable_pin(vir_bytes ioapic_addr, int pin)
 	ioapic_write(ioapic_addr, IOAPIC_REDIR_TABLE + pin * 2, lo);
 }
 
-#if 0
-static void ioapic_redirt_entry_read(void * ioapic_addr,
-					int entry,
-					u32_t *hi,
-					u32_t *lo)
-{
-	*lo = ioapic_read((u32_t)ioapic_addr, (u8_t) (IOAPIC_REDIR_TABLE + entry * 2));
-	*hi = ioapic_read((u32_t)ioapic_addr, (u8_t) (IOAPIC_REDIR_TABLE + entry * 2 + 1));
-
-}
-#endif
-
-static void ioapic_redirt_entry_write(void * ioapic_addr,
+static void ioapic_redirt_entry_write(vir_bytes ioapic_addr,
 					int entry,
 					u32_t hi,
 					u32_t lo)
 {
-#if 0
-	VERBOSE_APIC(printf("IO apic redir entry %3d "
-				"write 0x%08x 0x%08x\n", entry, hi, lo));
-#endif
-	ioapic_write((u32_t)ioapic_addr, (u8_t) (IOAPIC_REDIR_TABLE + entry * 2 + 1), hi);
-	ioapic_write((u32_t)ioapic_addr, (u8_t) (IOAPIC_REDIR_TABLE + entry * 2), lo);
+	ioapic_write(ioapic_addr, (u8_t) (IOAPIC_REDIR_TABLE + entry * 2 + 1), hi);
+	ioapic_write(ioapic_addr, (u8_t) (IOAPIC_REDIR_TABLE + entry * 2), lo);
 }
 
 #define apic_read_tmr_vector(vec) \
@@ -294,7 +278,7 @@ void ioapic_eoi(int irq)
 		irq_8259_eoi(irq);
 }
  
-void ioapic_set_id(u32_t addr, unsigned int id)
+void ioapic_set_id(vir_bytes addr, unsigned int id)
 {
 	ioapic_write(addr, IOAPIC_ID, id << 24);
 }
@@ -319,16 +303,16 @@ static void ioapic_disable(struct io_apic * ioapic)
 	
 	for (p = 0; p < io_apic->pins; p++) {
 		u32_t low_32, hi_32;
-		low_32 = ioapic_read((u32_t)ioapic->addr,
+		low_32 = ioapic_read(ioapic->addr,
 				(uint8_t) (IOAPIC_REDIR_TABLE + p * 2));
-		hi_32 = ioapic_read((u32_t)ioapic->addr,
+		hi_32 = ioapic_read(ioapic->addr,
 				(uint8_t) (IOAPIC_REDIR_TABLE + p * 2 + 1));
 
 		if (!(low_32 & APIC_ICR_INT_MASK)) {
 			low_32 |= APIC_ICR_INT_MASK;
-			ioapic_write((u32_t)ioapic->addr,
+			ioapic_write(ioapic->addr,
 				(uint8_t) (IOAPIC_REDIR_TABLE + p * 2 + 1), hi_32);
-			ioapic_write((u32_t)ioapic->addr,
+			ioapic_write(ioapic->addr,
 				(uint8_t) (IOAPIC_REDIR_TABLE + p * 2), low_32);
 		}
 	}
@@ -514,7 +498,9 @@ static void apic_calibrate_clocks(unsigned cpu)
 	lapic_delta = lapic_tctr0 - lapic_tctr1;
 	tsc_delta = tsc1 - tsc0;
 
-	lapic_bus_freq[cpuid] = system_hz * lapic_delta / (PROBE_TICKS - 1);
+	/* The product is larger than 32 bits for a bus frequency of 1 GHz. */
+	lapic_bus_freq[cpuid] = (u32_t) ((u64_t) system_hz * lapic_delta /
+		(PROBE_TICKS - 1));
 	BOOT_VERBOSE(printf("APIC bus freq %u MHz\n",
 				lapic_bus_freq[cpuid] / 1000000));
 	cpu_freq = (tsc_delta / (PROBE_TICKS - 1)) * make64(system_hz, 0);
@@ -848,16 +834,24 @@ static struct gate_table_s gate_table_smp[] = {
 #endif
 
 #ifdef APIC_DEBUG
+/*
+ * Set the dummy handler of apic_asm.S for each vector after the reserved
+ * vectors. The handlers have a fixed size: handler N is at
+ * lapic_intr_dummy_handles_start + N * LAPIC_INTR_DUMMY_HANDLER_SIZE. The
+ * IDT has 256 gates; a gate after it would write over the IDT descriptor.
+ */
 static void lapic_set_dummy_handlers(void)
 {
 	char * handler;
-	int vect = 32; /* skip the reserved vectors */
+	int vect;
 
-	handler = &lapic_intr_dummy_handles_start;
-	handler += vect * LAPIC_INTR_DUMMY_HANDLER_SIZE;
-	for(; handler < &lapic_intr_dummy_handles_end;
-			handler += LAPIC_INTR_DUMMY_HANDLER_SIZE) {
-		int_gate_idt(vect++, (vir_bytes) handler,
+	assert(&lapic_intr_dummy_handles_end - &lapic_intr_dummy_handles_start ==
+		256 * LAPIC_INTR_DUMMY_HANDLER_SIZE);
+
+	for (vect = 32; vect < 256; vect++) { /* skip the reserved vectors */
+		handler = &lapic_intr_dummy_handles_start +
+			vect * LAPIC_INTR_DUMMY_HANDLER_SIZE;
+		int_gate_idt(vect, (vir_bytes) handler,
 				PRESENT | INT_GATE_TYPE |
 				(INTR_PRIVILEGE << DPL_SHIFT));
 	}
@@ -929,8 +923,8 @@ static int acpi_get_ioapics(struct io_apic * ioa, unsigned * nioa, unsigned max)
 		assert(acpi_ioa->address);
 
 		ioa[n].id = acpi_ioa->id;
-		ioa[n].addr = acpi_ioa->address;
 		ioa[n].paddr = (phys_bytes) acpi_ioa->address;
+		ioa[n].addr = APIC_KADDR(ioa[n].paddr);
 		ioa[n].gsi_base = acpi_ioa->global_int_base;
 		ioa[n].pins = ((ioapic_read(ioa[n].addr,
 				IOAPIC_VERSION) & 0xff0000) >> 16)+1;
@@ -1127,7 +1121,7 @@ int apic_single_cpu_init(void)
 	if (!cpu_feature_apic_on_chip())
 		return 0;
 
-	lapic_addr = LOCAL_APIC_DEF_ADDR;
+	lapic_addr = APIC_KADDR(LOCAL_APIC_DEF_ADDR);
 	ioapic_enabled = 0;
 
 	if (!lapic_enable(0)) {
@@ -1157,41 +1151,41 @@ int apic_single_cpu_init(void)
 }
 #endif
 
+/*
+ * Get the trigger mode and the polarity of an I/O APIC input. The inputs
+ * 0 to 15 are the ISA IRQs: edge triggered and active high, unless the ACPI
+ * MADT overrides them (a PCI interrupt link that uses an ISA IRQ is level
+ * triggered). The other inputs are PCI interrupts: level triggered and
+ * active low.
+ */
+static void get_irq_mode(unsigned irq, int *level, int *active_low)
+{
+	if (irq < 16)
+		acpi_get_isa_irq_mode(irq, level, active_low);
+	else
+		*level = *active_low = 1;
+}
+
 static eoi_method_t set_eoi_method(unsigned irq)
 {
-	/*
-	 * in APIC mode the lowest 16 IRQs are reserved for legacy (E)ISA edge
-	 * triggered interrupts. All the rest is for PCI level triggered
-	 * interrupts
-	 */
-	if (irq < 16)
-		return ioapic_eoi_edge;
-	else
-		return ioapic_eoi_level;
+	int level, active_low;
+
+	get_irq_mode(irq, &level, &active_low);
+	return level ? ioapic_eoi_level : ioapic_eoi_edge;
 }
 
 void set_irq_redir_low(unsigned irq, u32_t * low)
 {
-	u32_t val = 0;
+	int level, active_low;
+	u32_t val;
 
-	/* clear the polarity, trigger, mask and vector fields */
-	val &= ~(APIC_ICR_VECTOR | APIC_ICR_INT_MASK |
-			APIC_ICR_TRIGGER | APIC_ICR_INT_POLARITY);
+	get_irq_mode(irq, &level, &active_low);
 
-	if (irq < 16) {
-		/* ISA active-high */
-		val &= ~APIC_ICR_INT_POLARITY;
-		/* ISA edge triggered */
-		val &= ~APIC_ICR_TRIGGER;
-	}
-	else {
-		/* PCI active-low */
-		val |= APIC_ICR_INT_POLARITY;
-		/* PCI level triggered */
+	val = io_apic_irq[irq].vector;
+	if (level)
 		val |= APIC_ICR_TRIGGER;
-	}
-
-	val |= io_apic_irq[irq].vector;
+	if (active_low)
+		val |= APIC_ICR_INT_POLARITY;
 
 	*low = val;
 }
@@ -1224,7 +1218,7 @@ void ioapic_set_irq(unsigned irq)
 			 * route the interrupts to the bsp by default
 			 */
 			hi_32 = bsp_lapic_id << 24;
-			ioapic_redirt_entry_write((void *) io_apic[ioa].addr,
+			ioapic_redirt_entry_write(io_apic[ioa].addr,
 					io_apic_irq[irq].pin, hi_32, low_32);
 		}
 	}

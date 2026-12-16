@@ -1,4 +1,5 @@
 
+#include <assert.h>
 #include <string.h>
 
 #include "acpi.h"
@@ -56,22 +57,31 @@ static int acpi_check_signature(const char * orig, const char * match)
 	return strncmp(orig, match, ACPI_SDT_SIGNATURE_LEN);
 }
 
-static u32_t acpi_phys2vir(u32_t p)
+/*
+ * Return the kernel address of the ACPI table memory at 'p'. The x86_64
+ * kernel uses its direct map. The i386 kernel can use the physical address
+ * only until VM enables paging. A table that is not there has the address 0,
+ * and its kernel address is 0 (NULL) too.
+ */
+static vir_bytes acpi_phys2vir(phys_bytes p)
 {
+	if (p == 0)
+		return 0;
+#if defined(__x86_64__)
+	return (vir_bytes) PHYS_TO_VIR(p);
+#else
 	if(!vm_running) {
 		DEBUGEXTRA(("acpi: returning 0x%lx as vir addr\n", p));
 		return p;
 	}
 	panic("acpi: can't get virtual address of arbitrary physical address");
+#endif
 }
 
 static int acpi_phys_copy(phys_bytes phys, void *target, size_t len)
 {
-	if(!vm_running) {
-		memcpy(target, (void *) phys, len);
-		return 0;
-	}
-	panic("can't acpi_phys_copy with vm");
+	memcpy(target, (void *) acpi_phys2vir(phys), len);
+	return 0;
 }
 
 static int acpi_read_sdt_at(phys_bytes addr,
@@ -227,6 +237,44 @@ static int get_acpi_rsdp(void)
 	return 0;
 }
 
+#define ISA_IRQS	16
+
+/* The ISA IRQs that the MADT makes level triggered or active low. */
+static u16_t isa_irq_level, isa_irq_active_low;
+
+/*
+ * Read the interrupt source overrides of the MADT. A firmware connects the
+ * PCI interrupt links to ISA IRQs (for example 5, 9, 10 and 11 on QEMU),
+ * and it uses an override to make these IRQs level triggered. The kernel
+ * uses the IRQ number as the I/O APIC input, so it uses only the overrides
+ * that keep the IRQ on its input.
+ */
+static void acpi_init_isa_irq_modes(void)
+{
+	struct acpi_madt_hdr * madt_hdr;
+	struct acpi_madt_int_src * iso;
+	unsigned idx;
+
+	isa_irq_level = isa_irq_active_low = 0;
+
+	madt_hdr = (struct acpi_madt_hdr *)
+		acpi_phys2vir(acpi_get_table_base("APIC"));
+	if (madt_hdr == NULL)
+		return;
+
+	for (idx = 0; (iso = acpi_madt_get_typed_item(madt_hdr,
+			ACPI_MADT_TYPE_INT_SRC, idx)) != NULL; idx++) {
+		if (iso->bus_int >= ISA_IRQS || iso->global_int != iso->bus_int)
+			continue;
+		if ((iso->mps_flags & ACPI_MADT_TRIGGER_MASK) ==
+				ACPI_MADT_TRIGGER_LEVEL)
+			isa_irq_level |= 1 << iso->bus_int;
+		if ((iso->mps_flags & ACPI_MADT_POLARITY_MASK) ==
+				ACPI_MADT_POLARITY_ACTIVE_LOW)
+			isa_irq_active_low |= 1 << iso->bus_int;
+	}
+}
+
 static void acpi_init_poweroff(void)
 {
 	u8_t *ptr = NULL;
@@ -337,7 +385,16 @@ void acpi_init(void)
 		sdt_trans[i].length = hdr.length;
 	}
 
+	acpi_init_isa_irq_modes();
 	acpi_init_poweroff();
+}
+
+void acpi_get_isa_irq_mode(unsigned irq, int *level, int *active_low)
+{
+	assert(irq < ISA_IRQS);
+
+	*level = !!(isa_irq_level & (1 << irq));
+	*active_low = !!(isa_irq_active_low & (1 << irq));
 }
 
 struct acpi_madt_ioapic * acpi_get_ioapic_next(void)

@@ -220,7 +220,13 @@ and the logs are in `$XDG_RUNTIME_DIR/mxh-<id>/<node>`, because the path of
 a UNIX socket must be short. The console log is `console.log` in that
 directory.
 
-The kernel of a node starts with the boot option `user_exceptions=1`. It
+The kernel of a node uses the local APIC and the I/O APIC, and the ACPI
+driver gives the PCI interrupt routing (boot options `no_apic=0` and
+`acpi=1`), as on real hardware. The `apic` suite checks that the guest clock
+keeps the host time, and that the I/O APIC entries of the PCI interrupts are
+level triggered.
+
+The kernel of a node starts also with the boot option `user_exceptions=1`. It
 writes each CPU exception of a user process to the console, except traps
 (`SIGTRAP`), with the process name, the instruction pointer, the stack
 pointer and a stack trace. For example, a general protection fault from an SSE instruction with a bad

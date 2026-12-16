@@ -414,8 +414,8 @@ need a 64-bit kernel.
    entry changes no user register before it saves it: all registers are
    free for the arguments of D9. The boot check makes 10000 kernel calls
    with each entry and prints the cycles of one call (KVM: `int` about
-   400, `syscall` about 260, with the message copy). To do: `apic_asm.S`
-   and the APIC timer. The register path and the direct process switch of
+   400, `syscall` about 260, with the message copy). Stage 9 has
+   `apic_asm.S` and the APIC timer. The register path and the direct process switch of
    D9 come after stage 7: a `SENDREC` round trip needs two processes, and
    only VM runs before VM is ported. The benchmarks then decide if the path
    stays.
@@ -463,7 +463,16 @@ need a 64-bit kernel.
 9. **Drivers and large memory.** The drivers with `arch/i386` directories,
    memory above 4 GB (D7), SMP with PCID (D10), X11 and the `--x11`
    build. Done: memory above 4 GB. The `himem`, `smoke`, `regress`,
-   `threads` and `posix` suites pass on a node with 6 GB.
+   `threads` and `posix` suites pass on a node with 6 GB. Done: the APIC
+   and ACPI on x86_64. The kernel uses its direct map for the local APIC,
+   the I/O APIC and the ACPI tables, and `apic_asm.S` has the APIC
+   entries. The trigger mode and the polarity of an ISA IRQ come from the
+   interrupt source overrides of the MADT: a PCI interrupt link that uses
+   an ISA IRQ is level triggered. The ACPI driver gets the PCI routing
+   table (`_PRT`) in a buffer that ACPICA allocates. The harness nodes boot
+   with the APIC and ACPI, and the `apic` suite checks the clock rate and
+   the I/O APIC entries of the PCI interrupts. To do: SMP, PCID, the
+   watchdog and the debug registers.
 10. **Disk image and harness.** `mxh build --arch amd64` builds the
     release and a disk image, and keeps them as a snapshot
     (`latest-amd64`). `mxh up --build latest-amd64 NODE` starts an amd64
