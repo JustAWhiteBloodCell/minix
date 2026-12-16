@@ -255,6 +255,7 @@ void arch_init(void)
 	 * configuration does this in smp_init() for all cpus at once
 	 */
 	tss_init(0, get_k_stack_top(0));
+	cpu_init_syscall_msrs(0);
 #endif
 
 #if !CONFIG_OXPCIE

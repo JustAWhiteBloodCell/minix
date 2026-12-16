@@ -158,6 +158,16 @@
  * forever. Real hardware saves the address after the hlt, but KVM can
  * deliver the interrupt with the address of the hlt.
  */
+/*
+ * Start the handling of an interrupt that came while the CPU was in kernel
+ * mode, which must be in halt_cpu(). Use after PUSH_ALL, with the stack
+ * pointer of PUSH_ALL in %rbx. kernel_int_check() makes sure of the location.
+ */
+#define IDLE_INT_ENTRY						\
+	movq	(PUSH_ALL_SIZE + IFRAME_RIP)(%rbx), %rdi		;\
+	call	_C_LABEL(kernel_int_check)				;\
+	call	_C_LABEL(context_stop_idle)				;
+
 #define IDLE_INT_RETURN_FIXUP						\
 	andq	$~IF_MASK, (PUSH_ALL_SIZE + IFRAME_RFLAGS)(%rsp)	;\
 	leaq	_C_LABEL(halt_cpu_hlt)(%rip), %rax			;\

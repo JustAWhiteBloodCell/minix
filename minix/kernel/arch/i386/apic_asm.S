@@ -28,7 +28,7 @@ ENTRY(apic_hwint##irq)							\
 									\
 0:									\
 	pusha								;\
-	call	_C_LABEL(context_stop_idle)				;\
+	IDLE_INT_ENTRY							\
 	APIC_IRQ_HANDLER(irq)						;\
 	IDLE_INT_RETURN_FIXUP						;\
 	popa								;\
@@ -57,7 +57,7 @@ ENTRY(apic_hwint##irq)							\
 	\
 0:	\
 	pusha								;\
-	call	_C_LABEL(context_stop_idle)				;\
+	IDLE_INT_ENTRY							\
 	LAPIC_INTR_HANDLER(func)					;\
 	IDLE_INT_RETURN_FIXUP						;\
 	popa								;\

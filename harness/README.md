@@ -65,11 +65,13 @@ Run `mxh COMMAND --help` for all options of a command.
 |---|---|
 | `build` | Build MINIX and the disk image in the build container. |
 | `build --x11` | Also build X11 and put the X sets in the disk image. |
+| `build --smp` | Build the kernel and the servers for SMP. See "SMP" in section 4. |
 | `build list` | Show the build snapshots. |
 | `build shell` | Open a shell in the build container. |
 | `up [NODE...] [-n N]` | Create and start nodes. |
 | `up NODE --share DIR` | Start a node with a host directory on `/mnt/host` (virtiofs). |
 | `up NODE --memory MB` | Start a node with MB of memory. The node keeps this size. |
+| `up NODE --cpus N` | Start a node with N CPUs. The node keeps this number. |
 | `down [NODE...] [-a]` | Stop nodes. |
 | `restart [NODE...]` | Stop and start nodes. |
 | `destroy [NODE...] [-a]` | Stop nodes and delete their disks. |
@@ -134,6 +136,21 @@ To start an amd64 node, give the snapshot:
 ```
 mxh up --build latest-amd64 node2
 ```
+
+### SMP
+
+`mxh build --smp` builds the kernel and the servers with `CONFIG_SMP` for 8
+CPUs or less. The build uses a separate object directory,
+`.mxh/obj.i386-smp`, and makes a snapshot with the name suffix `-smp`.
+`.mxh/builds/latest-smp` points to the last SMP snapshot. A node of an SMP
+snapshot has 2 CPUs, if you do not give `--cpus`:
+
+```
+mxh up --build latest-smp node3
+mxh up --build latest-smp --cpus 4 node3
+```
+
+All CPUs share one big kernel lock: only one CPU at a time runs kernel code.
 
 ### X11
 

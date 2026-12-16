@@ -301,6 +301,10 @@ REGRESS_CHECKS = [
      "/tmp/regress/fifo_reopen"),
     ("sigaltstack(2) and SA_ONSTACK",
      "cc -o sigaltstack sigaltstack.c -lpthread", "./sigaltstack"),
+    ("the return from a system call takes no interrupt in kernel mode",
+     "cc -o kint_window kint_window.c", "./kint_window 15 /dev/c0d0"),
+    ("a process that runs less than one tick at a time gets the ticks",
+     "cc -o tick_charge tick_charge.c", "./tick_charge 3"),
 ]
 
 # A check that deadlocks must not stop the guest agent: run the program in the

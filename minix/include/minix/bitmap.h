@@ -19,6 +19,9 @@
 
 #if defined(CONFIG_SMP) && defined(__GNUC__)
 #ifndef __ASSEMBLY__
+#include <sys/types.h>		/* bitchunk_t */
+#include <limits.h>		/* CHAR_BIT */
+
 static inline void bits_fill(bitchunk_t * chunks, unsigned bits)
 {
 	unsigned c, cnt;

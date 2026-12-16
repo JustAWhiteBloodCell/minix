@@ -105,32 +105,53 @@ def fetch_xsrc(cfg: Config) -> None:
         _check(subprocess.run(git + [str(patch)]))
 
 
-def obj_dir(cfg: Config, arch: str) -> Path:
-    """The object directory of the build for arch (i386 or amd64)."""
+# The SMP build: the kernel and the servers with CONFIG_SMP, for this number
+# of CPUs at most.
+SMP_MAX_CPUS = 8
+
+
+def obj_dir(cfg: Config, arch: str, smp: bool = False) -> Path:
+    """The object directory of the build for arch (i386 or amd64).
+
+    CONFIG_SMP goes into the CPPFLAGS of all programs, and an incremental
+    build does not compile a file again when only its flags change. Thus the
+    SMP build has its own object directory.
+    """
+    if smp:
+        return cfg.state / f"obj.{arch}-smp"
     return cfg.obj if arch == "i386" else cfg.state / f"obj.{arch}"
 
 
-def latest_name(arch: str) -> str:
+def flavor(arch: str, smp: bool = False) -> str:
+    """The suffix of the snapshot names of a build: '', '-amd64', '-smp', ..."""
+    return ("" if arch == "i386" else f"-{arch}") + ("-smp" if smp else "")
+
+
+def latest_name(arch: str, smp: bool = False) -> str:
     """The name of the link to the latest snapshot of arch."""
-    return LATEST if arch == "i386" else f"{LATEST}-{arch}"
+    return f"{LATEST}{flavor(arch, smp)}"
 
 
 def build(cfg: Config, image_only: bool = False, x11: bool = False,
-          arch: str = "i386") -> Path:
+          arch: str = "i386", smp: bool = False) -> Path:
     """Build MINIX incrementally, make the disk image and keep it as a snapshot.
 
     With x11, also build X11 from cfg.xsrc and put the X sets in the image.
+    With smp, build the kernel and the servers for SMP (CONFIG_SMP).
     """
-    obj = obj_dir(cfg, arch)
+    obj = obj_dir(cfg, arch, smp)
     scratch_img = obj / ("minix_x86.img" if arch == "i386" else f"minix_{arch}.img")
     env = {"OBJ": str(obj), "JOBS": str(cfg.jobs), "IMG": str(scratch_img),
            # The image build copies this file to /usr/etc/rc.local.
            "RC": str(cfg.guest_dir / "rc.local")}
     if arch == "amd64":
         env.update(ARCH="amd64", TOOLCHAIN_TRIPLET="x86_64-elf64-minix-")
+    if smp:
+        # bsd.own.mk takes these variables from the environment.
+        env.update(CONFIG_SMP="yes", CONFIG_MAX_CPUS=str(SMP_MAX_CPUS))
     if image_only:
         env["CREATE_IMAGE_ONLY"] = "1"
-    log = cfg.state / ("build.log" if arch == "i386" else f"build-{arch}.log")
+    log = cfg.state / f"build{flavor(arch, smp)}.log"
     log.unlink(missing_ok=True)
     print(f"mxh: building MINIX with {cfg.jobs} jobs (log: {log})")
     options = []
@@ -138,17 +159,17 @@ def build(cfg: Config, image_only: bool = False, x11: bool = False,
         fetch_xsrc(cfg)
         options = ["-x", "-X", str(cfg.xsrc)]
     run_in_container(cfg, ["bash", "releasetools/x86_hdimage.sh", *options], env, log)
-    return snapshot(cfg, scratch_img, arch)
+    return snapshot(cfg, scratch_img, arch, smp)
 
 
-def snapshot(cfg: Config, image: Path, arch: str = "i386") -> Path:
+def snapshot(cfg: Config, image: Path, arch: str = "i386", smp: bool = False) -> Path:
     """Copy the disk image, the kernel and the boot modules to a new build snapshot.
 
     The file "kernel" has the symbols for 'mxh inspect'. QEMU boots the file
     that the manifest gives as "boot_kernel": on amd64 that is kernel32, the
     kernel as an ELF32 file with the physical addresses.
     """
-    obj = obj_dir(cfg, arch)
+    obj = obj_dir(cfg, arch, smp)
     destdir = obj / f"destdir.{arch}"
     moddir = destdir / "boot" / "minix" / ".temp"
     if not image.is_file() or not (moddir / "kernel").is_file():
@@ -157,7 +178,7 @@ def snapshot(cfg: Config, image: Path, arch: str = "i386") -> Path:
     rev = git(cfg, "rev-parse", "--short=12", "HEAD") or "unknown"
     dirty = bool(git(cfg, "status", "--porcelain", "--untracked-files=no"))
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
-    name = f"{stamp}-{rev}{'' if arch == 'i386' else '-' + arch}{'-dirty' if dirty else ''}"
+    name = f"{stamp}-{rev}{flavor(arch, smp)}{'-dirty' if dirty else ''}"
     dest = cfg.builds / name
     dest.mkdir(parents=True)
 
@@ -173,12 +194,12 @@ def snapshot(cfg: Config, image: Path, arch: str = "i386") -> Path:
         shutil.copy2(obj / "minix" / "kernel" / "kernel32", dest / boot_kernel)
     # The services with symbols and debug information, for 'mxh inspect'.
     shutil.copytree(destdir / "service", dest / "service", symlinks=True)
-    manifest = {"name": name, "git_rev": rev, "dirty": dirty, "arch": arch,
+    manifest = {"name": name, "git_rev": rev, "dirty": dirty, "arch": arch, "smp": smp,
                 "created": datetime.datetime.now().isoformat(timespec="seconds"),
                 "modules": modules, "boot_kernel": boot_kernel}
     (dest / MANIFEST).write_text(json.dumps(manifest, indent=2) + "\n")
 
-    latest = cfg.builds / latest_name(arch)
+    latest = cfg.builds / latest_name(arch, smp)
     latest.unlink(missing_ok=True)
     latest.symlink_to(name)
     print(f"mxh: build snapshot {name}")

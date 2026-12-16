@@ -368,7 +368,7 @@ void busy_wait(secs)
 int secs;
 {
   time_t now, exp;
-  int i;
+  volatile int i;	/* the compiler must not remove the busy loop */
 
   exp = time(&now) + secs + 1;
 

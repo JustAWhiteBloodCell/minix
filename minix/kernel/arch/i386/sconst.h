@@ -98,6 +98,17 @@
 	mov	%eax, where						;
 
 /*
+ * Start the handling of an interrupt that came while the CPU was in kernel
+ * mode, which must be in halt_cpu(). Use after pusha: the saved EIP is above
+ * the eight saved registers. kernel_int_check() makes sure of the location.
+ */
+#define IDLE_INT_ENTRY						\
+	pushl	8*4(%esp)						;\
+	call	_C_LABEL(kernel_int_check)				;\
+	add	$4, %esp						;\
+	call	_C_LABEL(context_stop_idle)				;
+
+/*
  * Prepare the return from an interrupt that came while the CPU was idle in
  * halt_cpu(). Use after pusha: the iret frame (EIP, CS, EFLAGS) is above the
  * eight saved registers.

@@ -86,7 +86,7 @@ IMPORT(multiboot_init)
 									\
 0:									\
 	pusha								;\
-	call	_C_LABEL(context_stop_idle)				;\
+	IDLE_INT_ENTRY							\
 	PIC_IRQ_HANDLER(irq)						;\
 	movb	$END_OF_INT, %al					;\
 	outb	$INT_CTL	/* reenable interrupts in master pic */	;\
@@ -147,7 +147,7 @@ ENTRY(hwint07)
 									\
 0:									\
 	pusha								;\
-	call	_C_LABEL(context_stop_idle)				;\
+	IDLE_INT_ENTRY							\
 	PIC_IRQ_HANDLER(irq)						;\
 	movb	$END_OF_INT, %al					;\
 	outb	$INT_CTL	/* reenable interrupts in master pic */	;\
@@ -403,10 +403,15 @@ ENTRY(restore_user_context_sysenter)
 	mov	AXREG(%ebp), %eax	/* trap return value */
 	mov	BXREG(%ebp), %ebx	/* secondary return value */
 
-        /* restore PSW */
-        movl    PSWREG(%ebp), %edi      /* load desired PSW to EDI */
-        push    %edi
-        popf
+	/*
+	 * Restore the PSW with interrupts disabled: an interrupt here would
+	 * come in kernel mode, outside halt_cpu(). The sti takes effect after
+	 * the next instruction, so interrupts come only in user mode.
+	 */
+	movl	PSWREG(%ebp), %edi	/* load desired PSW to EDI */
+	andl	$~IF_MASK, %edi
+	push	%edi
+	popf
 
 	sti				/* enable interrupts */
 	sysexit				/* jump to EIP in user */
@@ -419,10 +424,15 @@ ENTRY(restore_user_context_syscall)
 	 */
 	mov	4(%esp), %ebp		/* retrieve proc ptr arg */
 
-        /* restore PSW (before we switch to user stack!) */
-        movl    PSWREG(%ebp), %edi      /* load desired PSW to EDI */
-        push    %edi
-        popf
+	/*
+	 * Restore the PSW (before we switch to the user stack) with interrupts
+	 * disabled: an interrupt after the switch would put its frame on the
+	 * user stack. SYSRET in legacy mode enables interrupts.
+	 */
+	movl	PSWREG(%ebp), %edi	/* load desired PSW to EDI */
+	andl	$~IF_MASK, %edi
+	push	%edi
+	popf
 
 	mov	PCREG(%ebp), %ecx	/* sysret restores EIP using ECX */
 	mov	SPREG(%ebp), %esp	/* restore ESP directly */

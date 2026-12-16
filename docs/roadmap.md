@@ -29,6 +29,7 @@ it are complete, if it does not need them.
 | amd64 port (`amd64.md`) | Open: stages 0 to 7 and 10 done, stage 8 most (nodes boot from disk; `smoke`, `regress` and `threads` pass); to do: stage 9 | Speed, Debian, VMs with large memory |
 | Time without IPC: a shared time page (`amd64.md`, D11) | Design done | Fast `clock_gettime()` for Qt and GLib event loops |
 | PCID (`amd64.md`, D10) | Design done, with SMP | Fewer TLB flushes on each IPC |
+| SMP without the big kernel lock | Not started; after the SMP port of amd64 | Kernel calls and IPC on all CPUs at the same time |
 | Direct switch and IPC fast path (`amd64.md`, D12) | Design done | Fast IPC for all servers |
 | Concurrent calls to PM (`amd64.md`, D13) | Design done | No short call waits behind fork or exec |
 | Priority donation (`amd64.md`, D14) | Design done | A responsive desktop under load |
@@ -75,6 +76,24 @@ libpthread is the NetBSD code without changes for MINIX.
 
 ## Notes
 
+* SMP without the big kernel lock: each run queue and each process gets a
+  lock, and each CPU keeps its own timers. Then IPC between two processes
+  locks only these two processes, and the CPUs do not wait for each other.
+  The work starts after the SMP port of amd64.
+* SMP accounting: the clock tick bills the time of a server to the last
+  billable process on the same CPU (`bill_ptr`). When the server works for
+  a process on a different CPU, the system time and the `ITIMER_PROF` time
+  of that process do not include the work of the server. The bill must
+  follow the request, as the priority donation of D14 does.
+* Open issue on SMP: RS sometimes kills the e1000 drivers, because they do
+  not answer its pings in time. To restart a driver, RS calls VFS, and VFS
+  needs the disk. The disk shares an IRQ line with the killed driver, and
+  the kernel keeps the line masked until this driver enables it again.
+  Then the node stops.
+* Open issue on SMP: PM sometimes cannot reply to a process, because the
+  process is not yet receiving from PM (ENOTREADY), and the process then
+  waits forever. `smp_schedule_sync()` releases the big kernel lock in the
+  middle of a kernel operation.
 * VFS keeps the kqueues (`minix/servers/vfs/event.c`). Each kqueue has a
   slot in the `select` table, so the replies of the drivers and the pipe
   code reach it. `epoll` can use the same code.

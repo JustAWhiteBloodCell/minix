@@ -83,7 +83,7 @@ IMPORT(switch_to_user)
 	PUSH_ALL							;\
 	movq	%rsp, %rbx						;\
 	ALIGN_STACK							;\
-	call	_C_LABEL(context_stop_idle)				;\
+	IDLE_INT_ENTRY							\
 	PIC_IRQ_HANDLER(irq)						;\
 	eoi								;\
 	movq	%rbx, %rsp						;\

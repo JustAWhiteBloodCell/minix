@@ -172,7 +172,8 @@ class Machine:
 
     def launch(self, cfg: Config, snapshot: Path, disks: list[Path], index: int,
                network: bool, gui: bool, extra: list[str],
-               share: Path | None = None, memory_mb: int | None = None) -> None:
+               share: Path | None = None, memory_mb: int | None = None,
+               cpus: int | None = None) -> None:
         memory_mb = memory_mb or cfg.memory_mb
         if self.running():
             raise HarnessError(f"{self.name} runs already")
@@ -183,11 +184,12 @@ class Machine:
         manifest = build.manifest(snapshot)
         modules = ",".join(str(snapshot / m) for m in manifest["modules"])
         arch = manifest.get("arch", "i386")
+        cpus = cpus or (2 if manifest.get("smp") else 1)
         cmd = [
             "qemu-system-i386" if arch == "i386" else "qemu-system-x86_64",
             "-name", f"mxh-{self.name}",
             "-machine", "pc", "-accel", "kvm" if kvm_available() else "tcg",
-            "-m", str(memory_mb),
+            "-m", str(memory_mb), "-smp", str(cpus),
             "-kernel", str(snapshot / manifest.get("boot_kernel", "kernel")),
             "-initrd", modules, "-append", KERNEL_ARGS,
             "-chardev", (f"socket,id=con,path={self.console_sock},server=on,wait=off,"
@@ -360,6 +362,16 @@ class Node:
         info["memory_mb"] = memory_mb
         self.info_file.write_text(json.dumps(info, indent=2) + "\n")
 
+    def cpus(self) -> int | None:
+        """The number of CPUs of the node (None: the default for its build)."""
+        return self.info().get("cpus")
+
+    def set_cpus(self, cpus: int | None) -> None:
+        """Set the number of CPUs of the node for its next start (None: the default)."""
+        info = self.info()
+        info["cpus"] = cpus
+        self.info_file.write_text(json.dumps(info, indent=2) + "\n")
+
     def set_share(self, share: Path | None) -> None:
         """Set the host directory that the node mounts on /mnt/host (None: no share)."""
         info = self.info()
@@ -371,7 +383,7 @@ class Node:
         share = self.share()
         self.machine.launch(self.cfg, self.snapshot(), [self.disk, self.xfer],
                             index=self.index, network=True, gui=gui, extra=extra or [],
-                            share=share, memory_mb=self.memory_mb())
+                            share=share, memory_mb=self.memory_mb(), cpus=self.cpus())
         if not wait:
             return None
         try:

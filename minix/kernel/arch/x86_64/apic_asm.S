@@ -38,7 +38,7 @@
 	PUSH_ALL							;\
 	movq	%rsp, %rbx						;\
 	ALIGN_STACK							;\
-	call	_C_LABEL(context_stop_idle)				;\
+	IDLE_INT_ENTRY							\
 	handler							;\
 	movq	%rbx, %rsp						;\
 	IDLE_INT_RETURN_FIXUP						;\

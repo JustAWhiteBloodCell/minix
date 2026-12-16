@@ -1,7 +1,11 @@
 #ifndef __SPINLOCK_H__
 #define __SPINLOCK_H__
 
-#include "kernel/kernel.h"
+/*
+ * This file does not include kernel/kernel.h: kernel.h includes smp.h, and
+ * smp.h needs the macros of this file.
+ */
+#include <machine/archtypes.h>	/* atomic_t */
 
 typedef struct spinlock {
 	atomic_t val;
@@ -10,7 +14,6 @@ typedef struct spinlock {
 #ifndef CONFIG_SMP
 
 #define SPINLOCK_DEFINE(name)
-#define PRIVATE_SPINLOCK_DEFINE(name)
 #define SPINLOCK_DECLARE(name)
 #define spinlock_init(sl)
 #define spinlock_lock(sl)
@@ -20,7 +23,6 @@ typedef struct spinlock {
 
 /* SMP */
 #define SPINLOCK_DEFINE(name)	spinlock_t name;
-#define PRIVATE_SPINLOCK_DEFINE(name)	PRIVATE SPINLOCK_DEFINE(name)
 #define SPINLOCK_DECLARE(name)	extern SPINLOCK_DEFINE(name)
 #define spinlock_init(sl) do { (sl)->val = 0; } while (0)
 

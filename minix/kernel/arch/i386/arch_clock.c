@@ -3,6 +3,7 @@
 #include <machine/ports.h>
 
 #include "kernel/clock.h"
+#include "arch_proto.h"
 #include "kernel/interrupt.h"
 #include <minix/u64.h>
 
@@ -128,6 +129,9 @@ static void estimate_cpu_freq(void)
 	BOOT_VERBOSE(cpu_print_freq(cpuid));
 }
 
+/* Set when an interrupt in kernel mode can come in halt_cpu() only. */
+static int kernel_int_idle_only;
+
 int init_local_timer(unsigned freq)
 {
 #ifdef USE_APIC
@@ -149,7 +153,28 @@ int init_local_timer(unsigned freq)
 		tsc_per_tick[0] = (unsigned)(cpu_get_freq(0) / system_hz);
 	}
 
+	/* The calibration of the timer was the last code that enables
+	 * interrupts in kernel mode. From now on only halt_cpu() does.
+	 */
+	kernel_int_idle_only = 1;
+
 	return 0;
+}
+
+/*
+ * The CPU took an interrupt in kernel mode at 'pc'. The handler assumes that
+ * the CPU was idle: it does the time accounting of the idle process, takes
+ * the big kernel lock and returns to halt_cpu() with interrupts disabled.
+ * Thus after the boot, an interrupt in kernel mode must come in halt_cpu()
+ * only. An interrupt in other kernel code means that this code has
+ * enabled interrupts: the handler can then corrupt the state of the kernel.
+ */
+void kernel_int_check(vir_bytes pc)
+{
+	if (kernel_int_idle_only && pc != (vir_bytes) halt_cpu_hlt &&
+			pc != (vir_bytes) halt_cpu_hlt + 1)
+		panic("interrupt in kernel mode at 0x%lx, outside halt_cpu()",
+			(unsigned long) pc);
 }
 
 void stop_local_timer(void)

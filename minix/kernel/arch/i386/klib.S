@@ -401,8 +401,8 @@ idt_zero:
 /*===========================================================================*/
 /*
  * PUBLIC void halt_cpu(void);
- * reanables interrupts and puts the cpu in the halts state. Once an interrupt
- * is handled the execution resumes by disabling interrupts and continues
+ * Enable interrupts and halt the CPU until an interrupt comes. Return with
+ * interrupts disabled.
  */
 ENTRY(halt_cpu)
 	sti
@@ -410,9 +410,14 @@ ENTRY(halt_cpu)
 _C_LABEL(halt_cpu_hlt):
 	hlt /* interrupts enabled only after this instruction is executed! */
 	/*
-	 * interrupt handlers make sure that the interrupts are disabled when we
-	 * get here so we take only _one_ interrupt after halting the CPU
+	 * The handler of the interrupt that stops the halt returns here with
+	 * interrupts disabled, so the CPU takes only one interrupt. But the
+	 * CPU can also continue after hlt with no interrupt, for example after
+	 * a system management interrupt or in a virtual machine. Then
+	 * interrupts are still enabled: disable them. An interrupt before the
+	 * cli returns to the cli, which is the instruction after hlt.
 	 */
+	cli
 	ret
 
 /*===========================================================================*/

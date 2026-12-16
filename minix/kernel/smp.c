@@ -24,10 +24,16 @@ static struct sched_ipi_data  sched_ipi_data[CONFIG_MAX_CPUS];
 
 static volatile unsigned ap_cpus_booted;
 
+/*
+ * The process whose page table the APs load to finish booting. It is set when
+ * the BSP has enabled paging; until then it is NULL.
+ */
+static struct proc * volatile ap_page_table;
+
 SPINLOCK_DEFINE(big_kernel_lock)
 SPINLOCK_DEFINE(boot_lock)
 
-void wait_for_APs_to_finish_booting(void)
+void wait_for_APs_to_finish_booting(struct proc *pt)
 {
 	unsigned n = 0;
 	int i;
@@ -41,11 +47,27 @@ void wait_for_APs_to_finish_booting(void)
 		printf("WARNING only %d out of %d cpus booted\n", n, ncpus);
 
 	/* we must let the other CPUs to run in kernel mode first */
+	ap_page_table = pt;
+	barrier();
 	BKL_UNLOCK();
 	while (ap_cpus_booted != (n - 1))
 		arch_pause();
 	/* now we have to take the lock again as we continue execution */
 	BKL_LOCK();
+}
+
+/*
+ * An AP calls this function before it touches its local APIC. The kernel
+ * reaches the local APICs through the address in lapic_addr. When the BSP
+ * enables paging, this address changes to an address that only the page
+ * tables of VM map. Thus the AP waits until the BSP has enabled paging, and
+ * then loads the page table that this function returns.
+ */
+struct proc *ap_wait_for_paging(void)
+{
+	while (ap_page_table == NULL)
+		arch_pause();
+	return ap_page_table;
 }
 
 void ap_boot_finished(unsigned cpu)

@@ -51,7 +51,8 @@ SPINLOCK_DECLARE(big_kernel_lock)
  */
 SPINLOCK_DECLARE(boot_lock)
 	
-void wait_for_APs_to_finish_booting(void);
+void wait_for_APs_to_finish_booting(struct proc *pt);
+struct proc *ap_wait_for_paging(void);
 void ap_boot_finished(unsigned cpu);
 void smp_shutdown_aps(void );
 

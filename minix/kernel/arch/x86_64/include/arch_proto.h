@@ -197,6 +197,8 @@ struct gate_table_s {
 /* copies an array of vectors to the IDT. The last vector must be zero filled */
 void idt_copy_vectors(struct gate_table_s * first);
 void idt_copy_vectors_pic(void);
+void kernel_int_check(vir_bytes pc);
+extern char halt_cpu_hlt[];
 void idt_reload(void);
 
 EXTERN void * k_stacks_start;

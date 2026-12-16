@@ -199,39 +199,75 @@ int tss_init(unsigned cpu, void * kernel_stack)
 	 */
 	*((reg_t *)(t->sp0 + 1 * sizeof(reg_t))) = cpu;
 
-	/* Set up Intel SYSENTER support if available. */
-	if(minix_feature_flags & MKF_I386_INTEL_SYSENTER) {
-	  ia32_msr_write(INTEL_MSR_SYSENTER_CS, 0, KERN_CS_SELECTOR);
-  	  ia32_msr_write(INTEL_MSR_SYSENTER_ESP, 0, t->sp0);
-  	  ia32_msr_write(INTEL_MSR_SYSENTER_EIP, 0, (u32_t) ipc_entry_sysenter);
-  	}
+	return SEG_SELECTOR(index);
+}
 
-	/* Set up AMD SYSCALL support if available. */
-	if(minix_feature_flags & MKF_I386_AMD_SYSCALL) {
+/*
+ * The SYSCALL entry of 'cpu'. SYSCALL does not load a stack: each CPU has an
+ * entry that loads the kernel stack of this CPU.
+ */
+static u32_t syscall_entry(unsigned cpu)
+{
+	static void (* const entry[])(void) = {
+		ipc_entry_syscall_cpu0, ipc_entry_syscall_cpu1,
+		ipc_entry_syscall_cpu2, ipc_entry_syscall_cpu3,
+		ipc_entry_syscall_cpu4, ipc_entry_syscall_cpu5,
+		ipc_entry_syscall_cpu6, ipc_entry_syscall_cpu7,
+	};
+
+	assert(cpu < sizeof(entry) / sizeof(entry[0]));
+	return (u32_t) entry[cpu];
+}
+
+/*
+ * Make the SYSENTER and SYSCALL instructions of the calling CPU enter the
+ * kernel on the kernel stack of 'cpu'. These MSRs are separate for each CPU:
+ * each CPU must call this function itself, after tss_init(cpu).
+ */
+void cpu_init_syscall_msrs(unsigned cpu)
+{
+	if (minix_feature_flags & MKF_I386_INTEL_SYSENTER) {
+		ia32_msr_write(INTEL_MSR_SYSENTER_CS, 0, KERN_CS_SELECTOR);
+		ia32_msr_write(INTEL_MSR_SYSENTER_ESP, 0, tss[cpu].sp0);
+		ia32_msr_write(INTEL_MSR_SYSENTER_EIP, 0,
+			(u32_t) ipc_entry_sysenter);
+	}
+
+	if (minix_feature_flags & MKF_I386_AMD_SYSCALL) {
 		u32_t msr_lo, msr_hi;
 
-		/* set SYSCALL ENABLE bit in EFER MSR */
+		/* Set the SYSCALL enable bit in EFER. */
 		ia32_msr_read(AMD_MSR_EFER, &msr_hi, &msr_lo);
 		msr_lo |= AMD_EFER_SCE;
 		ia32_msr_write(AMD_MSR_EFER, msr_hi, msr_lo);
 
-		/* set STAR register value */
-#define set_star_cpu(forcpu) if(cpu == forcpu) {				\
-		ia32_msr_write(AMD_MSR_STAR,					\
-		  ((u32_t)USER_CS_SELECTOR << 16) | (u32_t)KERN_CS_SELECTOR,	\
-		  (u32_t) ipc_entry_syscall_cpu ## forcpu); }
-		set_star_cpu(0);
-		set_star_cpu(1);
-		set_star_cpu(2);
-		set_star_cpu(3);
-		set_star_cpu(4);
-		set_star_cpu(5);
-		set_star_cpu(6);
-		set_star_cpu(7);
-		assert(CONFIG_MAX_CPUS <= 8);
-  	}
+		ia32_msr_write(AMD_MSR_STAR,
+			((u32_t)USER_CS_SELECTOR << 16) | (u32_t)KERN_CS_SELECTOR,
+			syscall_entry(cpu));
+	}
+}
 
-	return SEG_SELECTOR(index);
+/*
+ * Make sure that the SYSENTER and SYSCALL instructions of the calling CPU
+ * enter the kernel on the kernel stack of 'cpu'. If two CPUs use the same
+ * kernel stack, the kernel state becomes inconsistent.
+ */
+void cpu_check_syscall_msrs(unsigned cpu)
+{
+	u32_t hi, lo;
+
+	if (minix_feature_flags & MKF_I386_INTEL_SYSENTER) {
+		ia32_msr_read(INTEL_MSR_SYSENTER_ESP, &hi, &lo);
+		if (lo != tss[cpu].sp0)
+			panic("CPU %u: SYSENTER uses the stack 0x%x, not 0x%x",
+				cpu, lo, tss[cpu].sp0);
+	}
+	if (minix_feature_flags & MKF_I386_AMD_SYSCALL) {
+		ia32_msr_read(AMD_MSR_STAR, &hi, &lo);
+		if (hi != syscall_entry(cpu))
+			panic("CPU %u: SYSCALL enters at 0x%x, not 0x%x",
+				cpu, hi, syscall_entry(cpu));
+	}
 }
 
 phys_bytes init_segdesc(int gdt_index, void *base, int size)
@@ -325,6 +361,7 @@ void prot_load_selectors(void)
   idt_reload();
   x86_lldt(LDT_SELECTOR); 	/* Load bogus ldt */
   x86_ltr(TSS_SELECTOR(booting_cpu));
+  cpu_init_syscall_msrs(booting_cpu);
 
   x86_load_kerncs();
   x86_load_ds(KERN_DS_SELECTOR);

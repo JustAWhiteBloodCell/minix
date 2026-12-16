@@ -20,9 +20,13 @@ SRCS+=   \
 ucontextoffsets.h: ${CF} 
 ucontextoffsets.h: ${NETBSDSRCDIR}/sys/sys/ucontext.h
 ucontextoffsets.h: ${NETBSDSRCDIR}/minix/include/arch/${MACHINE_ARCH}/include/stackframe.h
+# <sys/types.h> includes <pthread_types.h>. The "includes" pass of
+# libpthread installs it, and a parallel build can make this file first:
+# take the header from the source tree.
 ucontextoffsets.h: 
 	${_MKTARGET_CREATE}
 	${TOOL_CAT} ${CF} | \
 		${TOOL_GENASSYM} -- ${CC} ${CFLAGS:N-Wa,*} \
-		${CPPFLAGS} ${PROF} ${GENASSYM_CPPFLAGS} >$TMP && \
+		${CPPFLAGS} ${PROF} ${GENASSYM_CPPFLAGS} \
+		-I${NETBSDSRCDIR}/lib/libpthread >$TMP && \
 	mv -f $TMP $@

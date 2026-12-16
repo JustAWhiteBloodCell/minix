@@ -165,6 +165,12 @@ void arch_eoi(void)
  * have at as an array until we resolve the cpulocals properly
  */
 static u32_t lapic_bus_freq[CONFIG_MAX_CPUS];
+
+/*
+ * The count of the local APIC timer of each CPU that was left when the CPU
+ * stopped the timer to become idle. 0 if the timer runs or had expired.
+ */
+static u32_t lapic_timer_left[CONFIG_MAX_CPUS];
 /* the probe period will be roughly 100ms */
 #define PROBE_TICKS	(system_hz / 10)
 
@@ -509,16 +515,12 @@ static void apic_calibrate_clocks(unsigned cpu)
 	BOOT_VERBOSE(cpu_print_freq(cpuid));
 }
 
-void lapic_set_timer_one_shot(const u32_t usec)
+/* Start the local APIC timer as a one-shot timer of 'count' timer clocks. */
+static void lapic_set_timer_count(const u32_t count)
 {
-	/* sleep in micro seconds */
 	u32_t lvtt;
-	u32_t ticks_per_us;
-	const u8_t cpu = cpuid;
 
-	ticks_per_us = (lapic_bus_freq[cpu] / 1000000) * config_apic_timer_x;
-
-	lapic_write(LAPIC_TIMER_ICR, usec * ticks_per_us);
+	lapic_write(LAPIC_TIMER_ICR, count);
 
 	lvtt = APIC_TDCR_1;
 	lapic_write(LAPIC_TIMER_DCR, lvtt);
@@ -526,6 +528,14 @@ void lapic_set_timer_one_shot(const u32_t usec)
 	/* configure timer as one-shot */
 	lvtt = APIC_TIMER_INT_VECTOR;
 	lapic_write(LAPIC_LVTTR, lvtt);
+}
+
+void lapic_set_timer_one_shot(const u32_t usec)
+{
+	u32_t ticks_per_us;
+
+	ticks_per_us = (lapic_bus_freq[cpuid] / 1000000) * config_apic_timer_x;
+	lapic_set_timer_count(usec * ticks_per_us);
 }
 
 void lapic_set_timer_periodic(const unsigned freq)
@@ -547,20 +557,34 @@ void lapic_set_timer_periodic(const unsigned freq)
 	lapic_write(LAPIC_TIMER_ICR, lapic_ticks_per_clock_tick);
 }
 
+/*
+ * Stop the local APIC timer while the CPU is idle. Keep the count that is
+ * left, so that the next tick comes after the full tick time of work on
+ * this CPU. A process that runs for less than one tick at a time and then
+ * waits must still get the tick.
+ */
 void lapic_stop_timer(void)
 {
 	u32_t lvtt;
+
 	lvtt = lapic_read(LAPIC_LVTTR);
 	lapic_write(LAPIC_LVTTR, lvtt | APIC_LVTT_MASK);
-	/* zero the current counter so it can be restarted again */
+	lapic_timer_left[cpuid] = lapic_read(LAPIC_TIMER_CCR);
+	/* A write of the initial count stops the timer. */
 	lapic_write(LAPIC_TIMER_ICR, 0);
-	lapic_write(LAPIC_TIMER_CCR, 0);
 }
 
+/* Start the timer again if it expired or if the CPU stopped it. */
 void lapic_restart_timer(void)
 {
-	/* restart the timer only if the counter reached zero, i.e. expired */
-	if (lapic_read(LAPIC_TIMER_CCR) == 0)
+	const unsigned cpu = cpuid;
+
+	if (lapic_read(LAPIC_TIMER_CCR) != 0)
+		return;
+	if (lapic_timer_left[cpu] != 0) {
+		lapic_set_timer_count(lapic_timer_left[cpu]);
+		lapic_timer_left[cpu] = 0;
+	} else
 		lapic_set_timer_one_shot(1000000/system_hz);
 }
 
@@ -722,6 +746,19 @@ int lapic_enable(unsigned cpu)
 	(void) lapic_read (LAPIC_SIVR);
 	apic_eoi();
 
+#ifdef CONFIG_SMP
+	if (!cpu_is_bsp(cpu)) {
+		/*
+		 * The CPUs share the clock of the local APIC timers and the rate
+		 * of the time stamp counters. The PIT interrupts that the
+		 * calibration uses go to the BSP, so use the values of the BSP.
+		 */
+		lapic_bus_freq[cpu] = lapic_bus_freq[bsp_cpu_id];
+		cpu_set_freq(cpu, cpu_get_freq(bsp_cpu_id));
+		cpu_info[cpu].freq = cpu_info[bsp_cpu_id].freq;
+		return 1;
+	}
+#endif
 	apic_calibrate_clocks(cpu);
 	BOOT_VERBOSE(printf("APIC timer calibrated\n"));
 

@@ -167,14 +167,18 @@ ENTRY(x86_triplefault)
 
 /*
  * void halt_cpu(void);
- * Enable interrupts and halt the CPU. The interrupt handlers return with
- * interrupts disabled (see IDLE_INT_RETURN_FIXUP in sconst.h).
+ * Enable interrupts and halt the CPU until an interrupt comes. Return with
+ * interrupts disabled. The interrupt handlers return with interrupts
+ * disabled (see IDLE_INT_RETURN_FIXUP in sconst.h). The CPU can also
+ * continue after hlt with no interrupt, for example after a system
+ * management interrupt or in a virtual machine: the cli covers that case.
  */
 ENTRY(halt_cpu)
 	sti
 .globl _C_LABEL(halt_cpu_hlt)
 _C_LABEL(halt_cpu_hlt):
 	hlt /* interrupts enabled only after this instruction is executed! */
+	cli
 	ret
 
 /*

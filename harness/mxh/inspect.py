@@ -343,8 +343,9 @@ class Capture:
         build. It has the files of the capture only if no build came after
         the build of the capture.
         """
-        arch = build.manifest(self.snapshot).get("arch", "i386")
-        path = build.obj_dir(self.cfg, arch) / f"destdir.{arch}"
+        manifest = build.manifest(self.snapshot)
+        arch = manifest.get("arch", "i386")
+        path = build.obj_dir(self.cfg, arch, manifest.get("smp", False)) / f"destdir.{arch}"
         return path if path.is_dir() else None
 
     def program_file(self, name: str) -> Path | None:

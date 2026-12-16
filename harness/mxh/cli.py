@@ -41,11 +41,15 @@ def cmd_build(cfg: Config, args) -> int:
         build.run_in_container(cfg, ["bash"], {"OBJ": str(cfg.obj)})
         return 0
     if args.arch == "amd64":
+        if args.smp:
+            # The check programs of the amd64 suites use the build without SMP.
+            build.build(cfg, image_only=args.image_only, arch="amd64", smp=True)
+            return 0
         if not args.checks_only:
             build.build(cfg, image_only=args.image_only, arch="amd64")
         amd64.build_amd64(cfg)
         return 0
-    build.build(cfg, image_only=args.image_only, x11=args.x11)
+    build.build(cfg, image_only=args.image_only, x11=args.x11, smp=args.smp)
     return 0
 
 
@@ -62,6 +66,8 @@ def cmd_up(cfg: Config, args) -> int:
             node.set_share(Path(args.share) if args.share else None)
         if args.memory is not None:
             node.set_memory_mb(args.memory or None)
+        if args.cpus is not None:
+            node.set_cpus(args.cpus or None)
         if node.machine.running():
             print(f"{node.name}: runs already")
             continue
@@ -376,6 +382,9 @@ def parser() -> argparse.ArgumentParser:
                    help="make only the disk image from the last build")
     p.add_argument("--arch", choices=["i386", "amd64"], default="i386",
                    help="amd64: build the amd64 port; its snapshots are 'latest-amd64'")
+    p.add_argument("--smp", action="store_true",
+                   help="build the kernel and the servers for SMP, in a separate object "
+                        "directory; the snapshots are 'latest-smp'")
     p.add_argument("--checks-only", action="store_true",
                    help="amd64: build only the kernel, the boot modules and the check "
                         "programs of the amd64-boot and amd64-init suites")
@@ -390,6 +399,9 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--share", metavar="DIR",
                    help="mount this host directory on /mnt/host with virtiofs "
                         "(kept for the node; use --share '' to remove it)")
+    p.add_argument("--cpus", type=int, metavar="N",
+                   help="number of CPUs of the node (kept for the node; 0: the default, "
+                        "2 for an SMP build and 1 for the other builds)")
     p.add_argument("--memory", type=int, metavar="MB",
                    help="memory of the node in MB (kept for the node; 0: the default, "
                         "MXH_MEMORY_MB or 1024)")

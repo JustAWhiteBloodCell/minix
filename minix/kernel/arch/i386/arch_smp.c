@@ -165,6 +165,7 @@ static void smp_start_aps(void)
 	outb(RTC_INDEX, 0xF);
 	outb(RTC_IO, 0);
 
+	cpu_check_syscall_msrs(bsp_cpu_id);
 	bsp_finish_booting();
 	NOT_REACHABLE;
 }
@@ -214,24 +215,26 @@ exit_shutdown_aps:
 static void ap_finish_booting(void)
 {
 	unsigned cpu = cpuid;
+	struct proc *pt;
 
 	/* inform the world of our presence. */
 	ap_cpu_ready = cpu;
 
-	/*
-	 * Finish processor initialisation.  CPUs must be excluded from running.
-	 * lapic timer calibration locks and unlocks the BKL because of the
-	 * nested interrupts used for calibration. Therefore BKL is not good
-	 * enough, the boot_lock must be held.
-	 */
+	/* Finish the initialization after the BSP has enabled paging. */
+	pt = ap_wait_for_paging();
+
+	/* Finish processor initialisation.  CPUs must be excluded from running. */
 	spinlock_lock(&boot_lock);
 	BKL_LOCK();
+
+	switch_address_space(pt);
 
 	printf("CPU %d is up\n", cpu);
 
 	cpu_identify();
 
-	lapic_enable(cpu);
+	if (!lapic_enable(cpu))
+		panic("CPU %d: cannot enable the local APIC", cpu);
 	fpu_init();
 
 	if (app_cpu_init_timer(system_hz)) {
@@ -243,6 +246,7 @@ static void ap_finish_booting(void)
 	get_cpulocal_var(proc_ptr) = get_cpulocal_var_ptr(idle_proc);
 	get_cpulocal_var(bill_ptr) = get_cpulocal_var_ptr(idle_proc);
 
+	cpu_check_syscall_msrs(cpu);
 	ap_boot_finished(cpu);
 	spinlock_unlock(&boot_lock);
 
@@ -304,6 +308,9 @@ void smp_init (void)
 	 * wasn't set yet. apicid2cpuid initialized in mps_init()
 	 */
 	bsp_cpu_id = apicid2cpuid[apicid()];
+
+	/* tss_init_all() has moved the kernel stack of the BSP. */
+	cpu_init_syscall_msrs(bsp_cpu_id);
 
 	if (!lapic_enable(bsp_cpu_id)) {
 		printf("ERROR : failed to initialize BSP Local APIC\n");
