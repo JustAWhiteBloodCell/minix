@@ -1248,6 +1248,55 @@ def audio_played(samples: list[int], expected: list[int]) -> bool:
     return False
 
 
+def _cmake(cfg: Config, node: Node, log) -> int:
+    """Cross-build the CMake project harness/guest/cmake and run its programs.
+
+    The build container runs CMake with the toolchain file
+    minix/cmake/minix-amd64.cmake and the object directory of the build of
+    the node, which has the cross tools and the sysroot. Return the number
+    of failures.
+    """
+    manifest = build.manifest(node.snapshot())
+    if manifest.get("arch", "i386") != "amd64":
+        log("FAIL  the cmake suite needs an amd64 node\n")
+        return 1
+    obj = build.obj_dir(cfg, "amd64", bool(manifest.get("smp")))
+    out = cfg.state / "cmake-build"
+    shutil.rmtree(out, ignore_errors=True)
+    out.mkdir(parents=True)
+    toolchain = cfg.repo / "minix" / "cmake" / "minix-amd64.cmake"
+    command = (f"cmake -G Ninja -S {cfg.guest_dir / 'cmake'} -B {out} "
+               f"-DCMAKE_TOOLCHAIN_FILE={toolchain} -DMINIX_OBJDIR={obj} && "
+               f"ninja -C {out}")
+    try:
+        build.run_in_container(cfg, ["sh", "-c", command], {}, log=out / "build.log")
+        built = True
+    except HarnessError:
+        built = False
+    log(f"{'PASS' if built else 'FAIL'}  CMake cross-builds a C and C++ project "
+        "for MINIX\n")
+    if not built:
+        log((out / "build.log").read_text(errors="replace")[-4000:])
+        return 1
+    programs = out / "programs"
+    programs.mkdir()
+    for name in ("hello", "threads", "libsquare.so.1"):
+        shutil.copy(out / name, programs / name)
+    node.run_checked("rm -rf /tmp/programs")
+    node.push([programs], "/tmp")
+    failures = 0
+    for title, command, expected in [
+            ("a static C program runs", "./hello", "hello from a static program"),
+            ("a C++ program with threads, a shared library ($ORIGIN) and zlib runs",
+             "./threads", "squares 4 9 16 25"),
+    ]:
+        result = node.run(f"cd /tmp/programs && {command}", timeout=60)
+        ok = result.ok and expected in result.output
+        failures += not ok
+        log(f"{'PASS' if ok else 'FAIL'}  {title}\n{result.output.rstrip()}\n")
+    return failures
+
+
 def _audio(cfg: Config, node: Node, log) -> int:
     """Check the hdaudio driver on the HD Audio controller of QEMU.
 
@@ -1379,6 +1428,8 @@ SUITES = {
     "apic": "Check the APIC: the clock, the CPUs, the vectors, level-triggered PCI "
             "interrupts, and the VM exits of a system call.",
     "himem": "Check memory above 4 GB; needs a node with more than 4.5 GB (mxh up --memory 6144).",
+    "cmake": "Cross-build harness/guest/cmake with CMake and minix/cmake, and run the "
+             "programs; needs an amd64 node.",
     "audio": "Start the node again with the HD Audio controller of QEMU and check the "
              "hdaudio driver.",
     "amd64-boot": "Boot the amd64 kernel with the boot check as the first process (no node).",
@@ -1525,6 +1576,8 @@ def run_tests(cfg: Config, node: Node, suite: str, only: str | None,
             status = _apic(cfg, node, log)
         elif suite == "himem":
             status = _guest_checks(cfg, node, log, "himem", HIMEM_CHECKS)
+        elif suite == "cmake":
+            status = _cmake(cfg, node, log)
         elif suite == "audio":
             status = _audio(cfg, node, log)
         elif suite == "posix":

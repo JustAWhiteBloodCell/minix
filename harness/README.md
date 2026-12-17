@@ -179,6 +179,23 @@ the build records `vgahw` as a dependency of these drivers (variable
 
 For an X server without a screen, use `Xvfb :1 &` and `DISPLAY=:1`.
 
+### CMake projects
+
+The build container has CMake 3.27 and Ninja. The toolchain file
+`minix/cmake/minix-amd64.cmake` cross-builds a CMake project for MINIX-CS
+on amd64. It uses the cross tools and the sysroot (`destdir.amd64`) of an
+amd64 build; give the object directory with `MINIX_OBJDIR`:
+
+    podman run --rm -v $PWD:$PWD -w $PWD localhost/mxh-build:<tag> \
+        cmake -G Ninja -S <source> -B <build> \
+        -DCMAKE_TOOLCHAIN_FILE=$PWD/minix/cmake/minix-amd64.cmake \
+        -DMINIX_OBJDIR=$PWD/.mxh/obj.amd64-smp
+
+`CMAKE_SYSTEM_NAME` is `Minix`. The platform file
+`minix/cmake/Platform/Minix.cmake` uses the rules of NetBSD. CMake finds
+libraries, headers and packages only in the sysroot. The `cmake` suite
+builds `harness/guest/cmake` in this way and runs its programs on the node.
+
 ## 5. Nodes
 
 A node is one QEMU process. The harness starts QEMU directly, without

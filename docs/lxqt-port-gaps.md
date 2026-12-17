@@ -95,7 +95,7 @@ The test programs ran on a node with the `17231890d` build.
 | Requirement | Status on MINIX |
 |---|---|
 | C++17 (`CMAKE_CXX_STANDARD 17`, required) | Gap: compiler. Clang 5 is the first version with `-std=c++17`. |
-| CMake 3.16 or later (KDE Frameworks) | Gap: no CMake for MINIX. A cross build on the host can use the host CMake. |
+| CMake 3.16 or later (KDE Frameworks) | Cross builds: CMake 3.27 in the build container, with `minix/cmake/minix-amd64.cmake`. No native CMake. |
 | Qt 5.15.2 | Gap: not ported. |
 | KWindowSystem 5.101 | Gap: not ported. Needs xcb-keysyms and xcb-res. |
 | GLib 2.50 or later (libfm-qt) | Gap: not ported. Needs libffi and PCRE (GLib can use its internal PCRE). |
@@ -147,7 +147,7 @@ The work items are in order of dependency. Each estimate is approximate.
 | 4 | Writable `MAP_SHARED` file mappings and shared anonymous mappings across `fork`. Then `shm_open` on a memory file system. **Done** for shared anonymous memory and SHMFS (memory objects of VM). Writable shared mappings of disk files are not done. | Large | — |
 | 5 | `sigaltstack` in PM and libc. **Done.** | Small | — |
 | 6 | Newer LLVM and libc++ (version 11 or later) for MINIX. Build it with the `build.sh` tool chain, then as a native compiler. | Very large | 2 for `std::thread` |
-| 7 | CMake for the host cross build. Add a MINIX platform file. | Small | — |
+| 7 | CMake for the host cross build. Add a MINIX platform file. **Done** (`minix/cmake`, the `cmake` suite). | Small | — |
 | 8 | Libraries: libffi, libxkbcommon, xcb-util 0.3.9 or later (with xcb-renderutil). | Medium | 6 |
 | 9 | Qt 5.15 qtbase, qtsvg, qtx11extras, qttools (`lrelease` only). Use `-no-opengl`. | Large | 2, 6, 8 |
 | 10 | GLib 2.50, D-Bus 1.12, menu-cache, libfm, libfm-qt, libdbusmenu-qt5. | Medium | 2, 8 |

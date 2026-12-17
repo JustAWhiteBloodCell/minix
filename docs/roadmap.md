@@ -38,7 +38,7 @@ it are complete, if it does not need them.
 | DRM and graphics (`drm.md`) | Design done | LXQt with acceleration, Wayland |
 | Device model and FreeBSD driver shim (`device-model.md`) | In work: registry events and PCI tree done | i915 and HDA on the ThinkPad T480 |
 | Sound: NetBSD HD Audio and `audio(4)` (`audio.md`) | In work: play, record, mixing and select work in QEMU (steps 1-3); the T480 (step 4) next | Sound on the T480 and in QEMU |
-| Items of `lxqt-port-gaps.md` | Open: items 1 to 4 done | LXQt |
+| Items of `lxqt-port-gaps.md` | Open: items 1 to 5 and 7 done | LXQt |
 | `kqueue` | Done (open items below) | LXQt (GLib, libevent), Debian |
 | `epoll`, on top of `kqueue` | Not started | Linux programs, Debian |
 | A C library and toolchain that Debian can use | Not started | Debian |

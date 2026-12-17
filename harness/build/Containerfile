@@ -9,6 +9,20 @@ RUN apt-get update \
       build-essential \
       ca-certificates \
       curl \
+      ninja-build \
       python3 \
       zlib1g-dev \
  && rm -rf /var/lib/apt/lists/*
+
+# CMake for the cross builds of CMake projects (harness/cmake) and for
+# LLVM. Ubuntu 18.04 has CMake 3.10; KDE Frameworks need 3.16 or later.
+# The archive of Kitware must have the SHA-256 of the release.
+ARG CMAKE_VERSION=3.27.9
+ARG CMAKE_SHA256=72b01478eeb312bf1a0136208957784fe55a7b587f8d9f9142a7fc9b0b9e9a28
+RUN curl -fsSL -o /tmp/cmake.tar.gz \
+      https://github.com/Kitware/CMake/releases/download/v${CMAKE_VERSION}/cmake-${CMAKE_VERSION}-linux-x86_64.tar.gz \
+ && echo "${CMAKE_SHA256}  /tmp/cmake.tar.gz" | sha256sum -c - \
+ && tar -xzf /tmp/cmake.tar.gz -C /opt \
+ && ln -s /opt/cmake-${CMAKE_VERSION}-linux-x86_64/bin/cmake /usr/local/bin/cmake \
+ && ln -s /opt/cmake-${CMAKE_VERSION}-linux-x86_64/bin/ctest /usr/local/bin/ctest \
+ && rm /tmp/cmake.tar.gz
