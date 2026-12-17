@@ -117,6 +117,7 @@ void unlock_proc(struct fproc *rfp);
 void lock_fdtable(struct fproc *rfp);
 void unlock_fdtable(struct fproc *rfp);
 void reply(message *m_out, endpoint_t whom, int result);
+void flush_reply(void);
 void replycode(endpoint_t whom, int result);
 void service_pm_postponed(void);
 void thread_cleanup(void);

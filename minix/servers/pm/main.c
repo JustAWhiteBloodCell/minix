@@ -76,21 +76,36 @@ do_call(unsigned int call_index)
 /*===========================================================================*
  *				main					     *
  *===========================================================================*/
+/* No reply waits for the next receive. */
+#define NO_REPLY	(-1)
+
 int
 main(void)
 {
 /* Main routine of the process manager. */
   unsigned int call_index;
-  int ipc_status, result;
+  int ipc_status, result, reply_p, reply_r;
+  struct mproc *rmp;
 
   /* SEF local startup. */
   sef_local_startup();
 
-  /* This is PM's main loop-  get work and do it, forever and forever. */
+  /* This is PM's main loop-  get work and do it, forever and forever. The
+   * reply to a call goes in the same kernel call as the receive of the next
+   * message.
+   */
+  reply_p = NO_REPLY;
   while (TRUE) {
-	/* Wait for the next message. */
-	if (sef_receive_status(ANY, &m_in, &ipc_status) != OK)
+	/* Send the reply, and wait for the next message. */
+	rmp = reply_p != NO_REPLY ? &mproc[reply_p] : NULL;
+	if (sef_reply_receive_status(rmp != NULL ? rmp->mp_endpoint : NONE,
+	    rmp != NULL ? &rmp->mp_reply : NULL, &reply_r, ANY, &m_in,
+	    &ipc_status) != OK)
 		panic("PM sef_receive_status error");
+	if (rmp != NULL && reply_r != OK)
+		printf("PM can't reply to %d (%s): %d\n", rmp->mp_endpoint,
+		    rmp->mp_name, reply_r);
+	reply_p = NO_REPLY;
 
 	/* Check for system notifications first. Special cases. */
 	if (is_ipc_notify(ipc_status)) {
@@ -137,8 +152,11 @@ main(void)
 	} else
 		result = ENOSYS;
 
-	/* Send reply. */
-	if (result != SUSPEND) reply(who_p, result);
+	/* The next receive sends the reply. */
+	if (result != SUSPEND) {
+		mproc[who_p].mp_reply.m_type = result;
+		reply_p = who_p;
+	}
   }
   return(OK);
 }

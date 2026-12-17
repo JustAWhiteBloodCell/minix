@@ -907,6 +907,7 @@ int arch_phys_map_reply(const int index, const vir_bytes addr)
 		FIXPTR(minix_kerninfo.minix_ipcvecs->sendrec);
 		FIXPTR(minix_kerninfo.minix_ipcvecs->senda);
 		FIXPTR(minix_kerninfo.minix_ipcvecs->sendnb);
+		FIXPTR(minix_kerninfo.minix_ipcvecs->replyrec);
 		FIXPTR(minix_kerninfo.minix_ipcvecs->notify);
 		FIXPTR(minix_kerninfo.minix_ipcvecs->do_kernel_call);
 		FIXPTR(minix_kerninfo.minix_ipcvecs);

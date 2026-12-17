@@ -54,6 +54,16 @@ ENTRY(_ipc_sendnb_intr)
 	popq	%rbx
 	ret
 
+ENTRY(_ipc_replyrec_intr)
+	pushq	%rbx
+	movq	%rdi, %rax	/* rax = destination */
+	movq	%rsi, %rbx	/* rbx = message pointer */
+	movl	$REPLYREC, %ecx	/* _ipc_replyrec(dest, ptr, status) */
+	int	$IPCVEC_INTR	/* trap to the kernel */
+	movl	%ebx, (%rdx)	/* *status = rbx */
+	popq	%rbx
+	ret
+
 ENTRY(_ipc_senda_intr)
 	pushq	%rbx
 	movq	%rsi, %rax	/* rax = count */

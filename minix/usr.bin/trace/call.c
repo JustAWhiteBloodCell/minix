@@ -332,6 +332,9 @@ call_prepare(struct trace_proc * proc, reg_t reg[3], int * trace_class)
 	case SENDNB:
 		return "ipc_sendnb";
 
+	case REPLYREC:
+		return "ipc_replyrec";
+
 	case RECEIVE:
 		return "ipc_receive";
 
@@ -372,6 +375,7 @@ call_out(struct trace_proc * proc, reg_t reg[3])
 
 	case SEND:
 	case SENDNB:
+	case REPLYREC:
 		put_endpoint(proc, "dest", (endpoint_t)reg[1]);
 		put_message(proc, "m_ptr", 0, (vir_bytes)reg[2]);
 

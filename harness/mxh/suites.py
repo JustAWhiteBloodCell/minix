@@ -851,6 +851,10 @@ MAX_CLOCK_ERROR = 0.01
 SYSCALL_LOOPS = 200000
 # Loops of each ipcaffinity worker.
 IPC_AFFINITY_LOOPS = 2000000
+# The calls of each operation of the tool ipcround, and the most kernel
+# entries of a call to PM or VFS (2, and a margin for the clock interrupts).
+IPC_ENTRY_CALLS = 200000
+MAX_IPC_ENTRIES = 2.2
 # The samples of the CPUs of two workers.
 AFFINITY_SAMPLES = 20
 
@@ -888,6 +892,31 @@ def _syscall_exits(cfg: Config, node: Node, log) -> int:
 
 def _cpu_affinity(cfg: Config, node: Node, log) -> int:
     """Check how the scheduler and the kernel put user processes on CPUs.
+def _ipc_entries(cfg: Config, node: Node, log) -> int:
+    """Check the kernel entries of a call to PM and of a call to VFS.
+
+    A call is a SENDREC of the caller. The server replies and receives the
+    next request in one kernel call (REPLYREC). Thus a call takes two kernel
+    entries. A third entry comes if the server replies and receives with two
+    kernel calls. More entries come from FPU traps: the kernel switches the
+    FPU state when a process uses the FPU for the first time after a process
+    switch. A service that copies a message with the SSE registers causes
+    such a trap on each call of a program that also uses them. Return the
+    number of failures.
+    """
+    tool = _guest_tool(cfg, node, "ipcround")
+    output = node.run_checked(f"{tool} {IPC_ENTRY_CALLS}", timeout=300).output
+    failures = 0
+    for name, server in (("getpid", "PM"), ("fcntl", "VFS")):
+        m = re.search(rf"^{name} .* ([0-9.]+) kernel entries", output, re.M)
+        entries = float(m.group(1)) if m else float("inf")
+        ok = entries <= MAX_IPC_ENTRIES
+        failures += not ok
+        log(f"{'PASS' if ok else 'FAIL'}  a call to {server} takes two kernel "
+            f"entries ({name}: {entries:.2f}, at most {MAX_IPC_ENTRIES})\n")
+    return failures
+
+
 
     The tool ipcaffinity runs workers that calculate with the FPU and call
     getpid(2) after each EVERY values (0: no calls).
@@ -961,6 +990,7 @@ def _apic(cfg: Config, node: Node, log) -> int:
     failures += _syscall_exits(cfg, node, log)
     if build.manifest(node.snapshot()).get("arch") == "amd64":
         failures += _global_pages(node, log)
+    failures += _ipc_entries(cfg, node, log)
         failures += _vm_fork_kcalls(node, log)
     failures += _cpu_affinity(cfg, node, log)
     failures += _bkl_wait(cfg, node, log)

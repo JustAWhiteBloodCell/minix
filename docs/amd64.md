@@ -283,46 +283,63 @@ servers calculate absolute times from the 64-bit values: the 32-bit
 
 ### D12. Direct switch and an IPC fast path
 
-Status: open.
+Status: steps 1 and 2 done. Step 3 is open.
 
 A `SENDREC` to a server that waits in `RECEIVE` goes through the general
 IPC code: the kernel puts the server in a run queue, and `pick_proc()`
 selects the next process. The reply does the same. L4 kernels switch
 directly from the caller to the server and back, without the scheduler,
 on a short path for the frequent case. The round trip is then a few
-hundred cycles. The MINIX round trip is approximately 2700 cycles (D9).
+hundred cycles.
 
-Decision: add a fast path to the kernel entry for `SENDREC` and for the
-reply `SEND`.
+Measurement before the change (amd64 SMP, KVM on an AMD Ryzen 7 7840U,
+`harness/guest/tools/ipcround.c`): a `getpid` round trip to PM took 2970
+cycles and 3 kernel entries. An `fcntl(F_GETFD)` round trip to VFS took
+5630 cycles and 5 kernel entries. One kernel entry and exit (an IPC call
+that the kernel refuses at once) takes 510 cycles. Of these, the kernel
+runs 110 cycles with the big kernel lock; the rest is the entry, the
+lock, the time accounting and the exit.
 
-* The fast path applies only if all these conditions are true: the
-  message has no grants to check, the destination waits in `RECEIVE` from
-  `ANY` or from the caller, the destination has no pending notifications
-  or asynchronous messages, the destination is on the same CPU, and the
-  destination has a priority that is equal to or higher than the priority
-  of the processes in the run queue. In all other cases, the kernel uses
-  the general path.
-* The kernel copies the message, changes the states of the two processes,
-  and switches to the destination. It does not call `enqueue()` and
-  `pick_proc()`. The caller stays blocked in `SENDREC`, as in the general
-  path.
-* The time accounting of the two processes stays correct: the server
-  uses its own quantum (D14 changes this).
-* The `amd64-init` benchmark measures each step: first the direct switch
-  in the general code, then the short path in assembly, if it gives more.
-  The `ipc` and `smoke` suites and the kernel thread suites must pass,
-  because these paths have the most interactions with the fast path.
+Decision: three steps.
 
-Measurement (amd64 SMP, KVM, 2 CPUs, with IPC affinity and global pages):
-a `getpid` round trip takes 0.90 us. An IPC call that the kernel refuses
-at once (`SENDREC` to `ANY`) takes 0.13 us: this is the cost of one kernel
-entry and exit. The round trip has three kernel entries (the `SENDREC` of
-the caller, the reply and the `RECEIVE` of PM), about 0.39 us. PM uses
-about 0.1 to 0.2 us in user mode. The IPC code, the two `%cr3` loads and
-the TLB refills use the rest, about 0.35 us. The fast path can remove a
-part of this rest: at most about 20 % of the round trip. A call that
-replies and receives in one kernel entry (as the reply-wait of L4) can
-remove one kernel entry, about 15 %.
+1. **Reply and receive in one kernel call.** The IPC call `REPLYREC`
+   sends a message without blocking, as `SENDNB`, and then receives from
+   `ANY` into the same buffer, as `RECEIVE` (the reply-wait of L4). If
+   the send fails, the call returns the error and does not receive. A
+   server uses it through `sef_reply_receive_status()` of libsys. PM
+   keeps the reply of a call until the receive of the next message. VFS
+   keeps one reply: a second reply, or a blocking send to PM, sends the
+   reply that waits first. All waits of the VFS threads end in the
+   receive of the main thread, thus a reply does not wait for a long
+   time. When a live update or a state transfer is in progress, libsys
+   sends the reply before the receive, because the update can replace
+   the process. A call then takes two kernel entries: the `SENDREC` of the
+   caller and the `REPLYREC` of the server.
+2. **No implicit use of the FPU in services.** The kernel switches the
+   FPU state lazily: the first FPU or SSE instruction of a process after a
+   process switch causes a trap, and the kernel saves and loads the FPU
+   state. The compiler used the SSE registers to copy messages in the
+   services. A program that also uses the SSE registers (the libc does)
+   thus caused one or two traps on each call to such a service (VFS: two
+   traps, about 1800 cycles each). The services and the libraries of
+   `minix/lib` are compiled with `-mno-implicit-float` on x86_64. A
+   service that calculates with floating point can still use the FPU.
+3. **Direct switch.** The kernel runs about 620 cycles with the lock for
+   the IPC of a round trip (the two IPC calls, two process switches and
+   two `%cr3` loads, without the entries). A direct switch does not call
+   `pick_proc()`, but MINIX keeps the running process in its run queue,
+   thus `enqueue()` and `dequeue()` stay. The gain is a part of these 620
+   cycles. Measure it before the change.
+
+Result (same host, 1 CPU and 4 CPUs):
+
+| Call | Before | After |
+|---|---|---|
+| `getpid` (PM) | 2970 cycles, 3 entries | 2530 cycles, 2 entries |
+| `fcntl(F_GETFD)` (VFS) | 5630 cycles, 5 entries | 3290 cycles, 2 entries |
+
+The `apic` suite checks that a call to PM and a call to VFS take two
+kernel entries.
 
 ### D13. Concurrent calls to PM
 

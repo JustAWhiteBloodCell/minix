@@ -765,6 +765,17 @@ static int do_sync_ipc(struct proc * caller_ptr, /* who made the call */
 #endif
 	break;
   case NOTIFY:
+  case REPLYREC:
+	/* The reply to a caller and the receive of the next request, in one
+	 * kernel call. If the send fails, the call does not receive: the
+	 * process then knows that the error comes from the send.
+	 */
+	caller_ptr->p_misc_flags &= ~MF_REPLY_PEND;
+	IPC_STATUS_CLEAR(caller_ptr);
+	result = mini_send(caller_ptr, src_dst_e, m_ptr, NON_BLOCKING);
+	if (result == OK)
+		result = mini_receive(caller_ptr, ANY, m_ptr, 0);
+	break;
 	result = mini_notify(caller_ptr, src_dst_e);
 	break;
   case SENDNB:
@@ -834,6 +845,7 @@ int do_ipc(reg_t r1, reg_t r2, reg_t r3)
    *   - RECEIVE: receiver blocks until an acceptable message has arrived
    *   - NOTIFY:  asynchronous call; deliver notification or mark pending
    *   - SENDA:   list of asynchronous send requests
+   *   - REPLYREC: SENDNB to a process, then RECEIVE from ANY
    */
   switch(call_nr) {
   	case SENDREC:
@@ -842,6 +854,7 @@ int do_ipc(reg_t r1, reg_t r2, reg_t r3)
   	case NOTIFY:
   	case SENDNB:
   	{
+  	case REPLYREC:
   	    /* Process accounting for scheduling */
 	    caller_ptr->p_accounting.ipc_sync++;
 

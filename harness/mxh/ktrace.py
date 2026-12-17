@@ -34,7 +34,7 @@ ENTRIES = _defines(KERNEL / "ktrace.h", "KTR_")["ENTRIES"]
 IPI_TASKS = _defines(KERNEL / "smp.c", "SCHED_IPI_")
 RTS_FLAGS = _defines(KERNEL / "proc.h", "RTS_")
 IPC_CALLS = {v: k for k, v in _defines(ROOT / "minix/include/minix/ipcconst.h", "").items()
-             if k in ("SEND", "RECEIVE", "SENDREC", "NOTIFY", "SENDNB", "MINIX_KERNINFO",
+             if k in ("SEND", "RECEIVE", "SENDREC", "NOTIFY", "SENDNB", "MINIX_KERNINFO", "REPLYREC",
                       "SENDA")}
 KERNEL_CALLS = {int(n): name for name, n in re.findall(
     r"#\s*define\s+SYS_(\w+)\s+\(KERNEL_CALL\s*\+\s*(\d+)\)",

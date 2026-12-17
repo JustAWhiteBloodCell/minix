@@ -10,6 +10,7 @@
 #define NOTIFY		   4	/* asynchronous notify */
 #define SENDNB             5    /* nonblocking send */
 #define MINIX_KERNINFO     6    /* request kernel info structure */
+#define REPLYREC	   7	/* SENDNB, then RECEIVE from ANY */
 #define SENDA		   16	/* asynchronous send */
 #define IPCNO_HIGHEST	SENDA
 /* Check at compile time that a payload type fits in the payload of a message

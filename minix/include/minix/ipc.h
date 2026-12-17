@@ -2683,6 +2683,7 @@ int _ipc_send_intr(endpoint_t dest, message *m_ptr);
 int _ipc_receive_intr(endpoint_t src, message *m_ptr, int *status_ptr);
 int _ipc_sendrec_intr(endpoint_t src_dest, message *m_ptr);
 int _ipc_sendnb_intr(endpoint_t dest, message *m_ptr);
+int _ipc_replyrec_intr(endpoint_t dest, message *m_ptr, int *st);
 int _ipc_notify_intr(endpoint_t dest);
 int _ipc_senda_intr(asynmsg_t *table, size_t count);
 
@@ -2697,6 +2698,7 @@ int ipc_minix_kerninfo(struct minix_kerninfo **);
 #define ipc_receivenb	_ipc_receivenb
 #define ipc_send	_ipc_send
 #define ipc_sendnb	_ipc_sendnb
+#define ipc_replyrec	_ipc_replyrec
 #define ipc_senda	_ipc_senda
 
 #define do_kernel_call	_do_kernel_call
@@ -2709,6 +2711,7 @@ struct minix_ipcvecs {
 	int (*notify)(endpoint_t dest);
 	int (*do_kernel_call)(message *m_ptr);
 	int (*senda)(asynmsg_t *table, size_t count);
+	int (*replyrec)(endpoint_t dest, message *m_ptr, int *st);
 };
 
 /* kernel-set IPC vectors retrieved by a constructor in
@@ -2733,6 +2736,18 @@ static inline int _ipc_sendrec(endpoint_t src_dest, message *m_ptr)
 static inline int _ipc_sendnb(endpoint_t dest, message *m_ptr)
 {
 	return _minix_ipcvecs.sendnb(dest, m_ptr);
+}
+
+/*
+ * Send the message in *m_ptr to dest without blocking, as _ipc_sendnb(), and
+ * then receive a message from ANY into *m_ptr, as _ipc_receive(), in one
+ * kernel call. A server uses it to reply to a caller and to wait for the next
+ * request. If the send fails, the call returns its error and does not
+ * receive.
+ */
+static inline int _ipc_replyrec(endpoint_t dest, message *m_ptr, int *st)
+{
+	return _minix_ipcvecs.replyrec(dest, m_ptr, st);
 }
 
 static inline int _ipc_notify(endpoint_t dest)

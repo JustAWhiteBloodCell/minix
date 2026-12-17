@@ -150,7 +150,33 @@ void sef_startup()
 int sef_receive_status(endpoint_t src, message *m_ptr, int *status_ptr)
 {
 /* SEF receive() interface for system services. */
+  return sef_reply_receive_status(NONE, NULL, NULL, src, m_ptr, status_ptr);
+}
+
+/*===========================================================================*
+ *				sef_reply_receive_status		     *
+ *===========================================================================*/
+int sef_reply_receive_status(endpoint_t dest, message *reply,
+	int *reply_r, endpoint_t src, message *m_ptr, int *status_ptr)
+{
+/* Send the reply in 'reply' to 'dest' without blocking, then receive the next
+ * message from 'src', as sef_receive_status(). *reply_r gets the result of the
+ * send. With 'dest' NONE, the function only receives.
+ *
+ * If 'src' is ANY, one kernel call (REPLYREC) sends the reply and receives
+ * the first message. A live update or a state transfer can replace the
+ * process before the receive, thus the function then sends the reply first.
+ */
   int r, status, m_type;
+
+  if (dest != NONE && (src != ANY
+#if INTERCEPT_SEF_LU_REQUESTS
+      || sef_lu_state != SEF_LU_STATE_NULL || __sef_st_before_receive_enabled
+#endif
+      )) {
+      *reply_r = ipc_sendnb(dest, reply);
+      dest = NONE;
+  }
 
   sef_self_receiving = TRUE;
 
@@ -174,7 +200,14 @@ int sef_receive_status(endpoint_t src, message *m_ptr, int *status_ptr)
 #endif
 
       /* Receive and return in case of error. */
-      r = ipc_receive(src, m_ptr, &status);
+      if (dest != NONE) {
+          /* REPLYREC returns an error only if the send fails. */
+          *m_ptr = *reply;
+          *reply_r = ipc_replyrec(dest, m_ptr, &status);
+          r = *reply_r == OK ? OK : ipc_receive(src, m_ptr, &status);
+          dest = NONE;
+      } else
+          r = ipc_receive(src, m_ptr, &status);
       if(status_ptr) *status_ptr = status;
       if(r != OK) {
           return r;

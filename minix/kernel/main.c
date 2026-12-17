@@ -289,6 +289,7 @@ void kmain(kinfo_t *local_cbi)
   IPCNAME(SENDNB);
   IPCNAME(SENDA);
 
+  IPCNAME(REPLYREC);
   /* System and processes initialization */
   memory_init();
   DEBUGEXTRA(("system_init()... "));

@@ -13,6 +13,7 @@ struct minix_ipcvecs _minix_ipcvecs = {
 	.notify		= _ipc_notify_intr,
 	.senda		= _ipc_senda_intr,
 	.sendnb		= _ipc_sendnb_intr,
+	.replyrec	= _ipc_replyrec_intr,
 	.receive	= _ipc_receive_intr,
 	.do_kernel_call	= _do_kernel_call_intr,
 };

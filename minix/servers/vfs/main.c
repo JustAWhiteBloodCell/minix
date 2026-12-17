@@ -40,11 +40,17 @@ static void do_init_root(void);
 static void handle_work(void (*func)(void));
 
 static int get_work(void);
+static void reply_failed(int r);
 static void service_pm(void);
 static int unblock(struct fproc *rfp);
 
 /* SEF functions and variables. */
 static void sef_local_startup(void);
+
+/* The reply that the next receive sends (reply_dest NONE: no reply). */
+static message reply_msg;
+static endpoint_t reply_dest = NONE;
+static int reply_r;
 static int sef_cb_init_fresh(int type, sef_init_info_t *info);
 static int sef_cb_init_lu(int type, sef_init_info_t *info);
 
@@ -637,9 +643,16 @@ static int get_work(void)
   }
 
   for(;;) {
-	/* Normal case.  No one to revive. Get a useful request. */
-	if ((r = sef_receive(ANY, &m_in)) != OK) {
+	/* Normal case.  No one to revive. Get a useful request. The kernel
+	 * call also sends the reply that waits.
+	 */
+	if ((r = sef_reply_receive_status(reply_dest, &reply_msg, &reply_r,
+	    ANY, &m_in, NULL)) != OK) {
 		panic("VFS: sef_receive error: %d", r);
+	}
+	if (reply_dest != NONE) {
+		reply_dest = NONE;
+		reply_failed(reply_r);
 	}
 
 	proc_p = _ENDPOINT_P(m_in.m_source);
@@ -673,20 +686,45 @@ static int get_work(void)
 }
 
 /*===========================================================================*
+ *				reply_failed				     *
+ *===========================================================================*/
+static void reply_failed(int r)
+{
+/* Report the error of the send of the reply in reply_msg. */
+  if (r != OK) {
+	printf("VFS: %d couldn't send reply %d to %d: %d\n", mthread_self(),
+		reply_msg.m_type, reply_dest, r);
+	util_stacktrace();
+  }
+}
+
+/*===========================================================================*
+ *				flush_reply				     *
+ *===========================================================================*/
+void flush_reply(void)
+{
+/* Send the reply that waits for the next receive, if there is one. */
+  if (reply_dest != NONE) {
+	reply_failed(ipc_sendnb(reply_dest, &reply_msg));
+	reply_dest = NONE;
+  }
+}
+
+/*===========================================================================*
  *				reply					     *
  *===========================================================================*/
 void reply(message *m_out, endpoint_t whom, int result)
 {
-/* Send a reply to a user process.  If the send fails, just ignore it. */
-  int r;
-
+/* Send a reply to a user process.  If the send fails, just ignore it.
+ *
+ * The reply waits until the main thread receives the next message: one
+ * kernel call (REPLYREC) then sends the reply and receives. Only one reply
+ * can wait. All waits of the threads end in that receive.
+ */
+  flush_reply();
   m_out->m_type = result;
-  r = ipc_sendnb(whom, m_out);
-  if (r != OK) {
-	printf("VFS: %d couldn't send reply %d to %d: %d\n", mthread_self(),
-		result, whom, r);
-	util_stacktrace();
-  }
+  reply_msg = *m_out;
+  reply_dest = whom;
 }
 
 /*===========================================================================*
@@ -801,6 +839,7 @@ void service_pm_postponed(void)
 	panic("Unhandled postponed PM call %d", job_m_in.m_type);
   }
 
+  flush_reply();
   r = ipc_send(PM_PROC_NR, &m_out);
   if (r != OK)
 	panic("service_pm_postponed: ipc_send failed: %d", r);
@@ -967,6 +1006,7 @@ static void service_pm(void)
 	return;
   }
 
+  flush_reply();
   r = ipc_send(PM_PROC_NR, &m_out);
   if (r != OK)
 	panic("service_pm: ipc_send failed: %d", r);

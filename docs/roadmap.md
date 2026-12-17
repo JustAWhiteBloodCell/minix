@@ -30,7 +30,7 @@ it are complete, if it does not need them.
 | Time without IPC: a shared time page (`amd64.md`, D11) | Done | Fast `clock_gettime()` for Qt and GLib event loops |
 | PCID (`amd64.md`, D10) | Design done, with SMP | Fewer TLB flushes on each IPC |
 | SMP without the big kernel lock | Not started; after the SMP port of amd64 | Kernel calls and IPC on all CPUs at the same time |
-| Direct switch and IPC fast path (`amd64.md`, D12) | Design done | Fast IPC for all servers |
+| Direct switch and IPC fast path (`amd64.md`, D12) | In work: reply-wait call and no implicit FPU in services done (calls to PM 15 % and to VFS 42 % faster) | Fast IPC for all servers |
 | Concurrent calls to PM (`amd64.md`, D13) | Design done | No short call waits behind fork or exec |
 | Priority donation (`amd64.md`, D14) | Design done | A responsive desktop under load |
 | DTrace (`dtrace.md`) | Design done | Tracing on running nodes, harness checks, flight recorder in captures, performance work |

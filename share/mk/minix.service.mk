@@ -7,6 +7,16 @@
 AFLAGS+= -D__ASSEMBLY__
 COPTS+= -fno-builtin
 
+# The compiler must not use the FPU or SSE registers in code that does not
+# calculate with floating point, for example to copy a message. The kernel
+# switches the FPU state when a process uses the FPU for the first time after
+# a process switch, with a trap. A service that copies a message with SSE
+# then causes one trap on each request of a process that also uses SSE. The
+# libraries in minix/lib use the same option (minix/lib/Makefile.inc).
+.if ${MACHINE_ARCH} == "x86_64"
+COPTS+= -mno-implicit-float
+.endif
+
 # Keep debug information in the kernel, the servers and the drivers. The
 # boot loader and exec load only the program segments, so the debug
 # sections do not use memory at run time. "mxh inspect" uses them to read
