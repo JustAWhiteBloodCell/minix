@@ -28,6 +28,7 @@ vir_bytes minix_get_user_sp(void);
 
 struct timespec;
 int minix_timepage_gettime(int clock_id, struct timespec *ts);
+int minix_timepage_uptime(uint64_t *ns);
 
 struct ps_strings; /* forward declaration for minix_stack_fill. */
 

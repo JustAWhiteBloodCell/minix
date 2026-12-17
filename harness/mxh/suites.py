@@ -797,7 +797,7 @@ MAX_VM_KCALL_RATIO = 0.5
 # of its uptime, as a part of the time of the host.
 IDLE_SECONDS = 20
 # The waits of each kind in the check of relative time-outs (sleeptime.c).
-SLEEP_REPEATS = 10
+SLEEP_REPEATS = 40
 # The writes in the check of file times (filetime.c).
 FILE_TIME_REPEATS = 5
 # The check of system calls on all CPUs: the getpid calls of each worker,

@@ -72,29 +72,21 @@ minix_get_user_sp(void)
 }
 
 /*
- * Read the clock 'clock_id' (CLOCK_MONOTONIC or CLOCK_REALTIME) from the time
- * page of the kernel, without a call to PM. Return 0 on success, or -1 if
- * the page does not give this clock: then the caller must ask PM.
+ * Read the time page of the kernel. Give the nanoseconds since the boot, the
+ * monotonic and the real time at the boot, and the flags of the page. Return
+ * 0 on success, or -1 if there is no valid page.
  */
-int
-minix_timepage_gettime(int clock_id, struct timespec *ts)
+static int
+timepage_read(uint64_t *up, int64_t *mono, int64_t *real, uint32_t *flags)
 {
 #if defined(__i386__) || defined(__x86_64__)
 	struct minix_kerninfo *ki;
 	volatile struct minix_timepage *tp;
-	uint32_t seq, flags, mult, lo, hi;
-	uint64_t base, delta, ns;
-	int64_t mono, real, total;
-	uint32_t need;
+	uint32_t seq, mult, lo, hi;
+	uint64_t base, delta;
 #if defined(__i386__)
 	static int has_lfence = -1;
 #endif
-
-	switch (clock_id) {
-	case CLOCK_MONOTONIC:	need = MINIX_TP_MONOTONIC;	break;
-	case CLOCK_REALTIME:	need = MINIX_TP_REALTIME;	break;
-	default:		return -1;
-	}
 
 	ki = get_minix_kerninfo();
 	if (!(ki->ki_flags & MINIX_KIF_TIMEPAGE))
@@ -106,11 +98,11 @@ minix_timepage_gettime(int clock_id, struct timespec *ts)
 		__insn_barrier();
 		if (tp->tp_version != MINIX_TIMEPAGE_VERSION)
 			return -1;
-		flags = tp->tp_flags;
+		*flags = tp->tp_flags;
 		mult = tp->tp_mult;
 		base = tp->tp_tsc_base;
-		mono = tp->tp_mono_base;
-		real = tp->tp_real_base;
+		*mono = tp->tp_mono_base;
+		*real = tp->tp_real_base;
 		/*
 		 * The TSC read must not come before the earlier loads of the
 		 * process: else the process can see a time that is older than
@@ -131,19 +123,55 @@ minix_timepage_gettime(int clock_id, struct timespec *ts)
 		if (!(seq & 1) && tp->tp_seq == seq)
 			break;
 	}
-	if (!(flags & need))
+	if (!(*flags & MINIX_TP_MONOTONIC))
 		return -1;
 
 	delta = (((uint64_t) hi << 32) | lo) - base;
 	if ((int64_t) delta < 0)
 		delta = 0;
-	ns = (delta >> 32) * mult + (((delta & 0xffffffffULL) * mult) >> 32);
-	total = (int64_t) ns + (clock_id == CLOCK_REALTIME ? real : mono);
-
-	ts->tv_sec = (time_t) (total / 1000000000LL);
-	ts->tv_nsec = (long) (total % 1000000000LL);
+	*up = (delta >> 32) * mult + (((delta & 0xffffffffULL) * mult) >> 32);
 	return 0;
 #else
 	return -1;
 #endif
+}
+
+/*
+ * Read the clock 'clock_id' (CLOCK_MONOTONIC or CLOCK_REALTIME) from the time
+ * page of the kernel, without a call to PM. Return 0 on success, or -1 if
+ * the page does not give this clock: then the caller must ask PM.
+ */
+int
+minix_timepage_gettime(int clock_id, struct timespec *ts)
+{
+	uint64_t up;
+	int64_t mono, real, total;
+	uint32_t flags;
+
+	if (clock_id != CLOCK_MONOTONIC && clock_id != CLOCK_REALTIME)
+		return -1;
+	if (timepage_read(&up, &mono, &real, &flags) != 0)
+		return -1;
+	if (clock_id == CLOCK_REALTIME && !(flags & MINIX_TP_REALTIME))
+		return -1;
+
+	total = (int64_t) up + (clock_id == CLOCK_REALTIME ? real : mono);
+	ts->tv_sec = (time_t) (total / 1000000000LL);
+	ts->tv_nsec = (long) (total % 1000000000LL);
+	return 0;
+}
+
+/*
+ * Give the nanoseconds since the boot from the time page. The kernel counts
+ * its clock ticks from the same TSC value, but some time after the TSC
+ * passes them: thus a tick from this time is the current tick. Return 0 on
+ * success, or -1 if there is no valid page.
+ */
+int
+minix_timepage_uptime(uint64_t *ns)
+{
+	int64_t mono, real;
+	uint32_t flags;
+
+	return timepage_read(ns, &mono, &real, &flags);
 }
