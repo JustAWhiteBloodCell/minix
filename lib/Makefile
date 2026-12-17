@@ -82,7 +82,7 @@ SUBDIR+=	i18n_module
 SUBDIR+=	\
 		libbz2 \
 		libcrypt \
-		libintl libkvm libm \
+		libintl libkvm libm libossaudio \
 		libpci libprop libpthread \
 		libpuffs librmt \
 		libtelnet libterminfo \

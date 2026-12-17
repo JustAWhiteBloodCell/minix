@@ -452,6 +452,8 @@ HIMEM_CHECKS = [
 ]
 
 REGRESS_CHECKS = [
+    ("madvise and posix_madvise accept the advice and keep the data",
+     "cc -o madvise madvise.c", "./madvise"),
     ("kern.cp_time gives the ticks of each CPU, and no other CPU",
      "cc -o cp_time cp_time.c", "./cp_time"),
     ("sh(1) drops privileges with PS1 in the environment",
@@ -1172,13 +1174,32 @@ def audio_qemu_args(wav: Path) -> list[str]:
             "-device", "intel-hda", "-device", "hda-duplex,audiodev=snd0,mixer=off"]
 
 
-def audio_signal(count: int) -> list[int]:
-    """The first count samples of the signal of harness/guest/audio/play.c."""
-    x, samples = 0x4d58, []
+# The seed of the signal of harness/guest/audio/play.c.
+AUDIO_SEED = 0x4d58
+# The seed of the signal in the WAV file for audioplay(1).
+AUDIOPLAY_SEED = 0x1234
+
+
+def audio_signal(count: int, seed: int = AUDIO_SEED) -> list[int]:
+    """The first count samples of the signal of harness/guest/audio/play.c.
+
+    x(0) = seed; x(n + 1) = x(n) * 1103515245 + 12345 (mod 2^32); sample n
+    is bits 16 to 31 of x(n + 1), as a signed number.
+    """
+    x, samples = seed, []
     for _ in range(count):
         x = (x * 1103515245 + 12345) & 0xffffffff
         samples.append(((x >> 16) ^ 0x8000) - 0x8000)
     return samples
+
+
+def write_wav(path: Path, samples: list[int]) -> None:
+    """Write 16-bit stereo samples at AUDIO_RATE to a WAV file."""
+    data = struct.pack(f"<{len(samples)}h", *samples)
+    path.write_bytes(b"RIFF" + struct.pack("<I", 36 + len(data)) + b"WAVE"
+                     + b"fmt " + struct.pack("<IHHIIHH", 16, 1, 2, AUDIO_RATE,
+                                             AUDIO_RATE * 4, 4, 16)
+                     + b"data" + struct.pack("<I", len(data)) + data)
 
 
 def wav_samples(wav: Path) -> list[int]:
@@ -1218,6 +1239,11 @@ def _audio(cfg: Config, node: Node, log) -> int:
     """
     wav = node.machine.run_dir / "audio.wav"
     frames = AUDIO_RATE // 2
+    # audioplay(1) plays a WAV file with another signal. The silence after
+    # the signal has the same function as in play.c.
+    signal2 = audio_signal(2 * frames, AUDIOPLAY_SEED)
+    signal_wav = node.machine.run_dir / "signal.wav"
+    write_wav(signal_wav, signal2 + [0] * 9600)
     node.machine.stop()
     wav.unlink(missing_ok=True)
     try:
@@ -1227,8 +1253,12 @@ def _audio(cfg: Config, node: Node, log) -> int:
                       timeout=60)
         node.run_checked("rm -rf /tmp/audio")
         node.push([cfg.guest_dir / "audio"], "/tmp")
+        node.push([signal_wav], "/tmp/audio")
         play = node.run("cd /tmp/audio && cc -o play play.c && "
                         f"./play /dev/sound0 {frames}", timeout=120)
+        audioplay = node.run("audioplay /tmp/audio/signal.wav", timeout=120)
+        audioctl = node.run("audioctl -a", timeout=60)
+        mixerctl = node.run("mixerctl -a", timeout=60)
         down = node.run("minix-service down hdaudio", timeout=60)
         time.sleep(1)
         with open(node.machine.console_log, "rb") as f:
@@ -1238,6 +1268,8 @@ def _audio(cfg: Config, node: Node, log) -> int:
         node.machine.stop()
         samples = wav_samples(wav) if wav.exists() else []
         node.start()
+    log("".join(f"      {line}\n" for line in
+                (audioplay.output + audioctl.output + mixerctl.output).splitlines()))
     log(f"      play: {play.output.strip()}\n"
         f"      the WAV file has {len(samples)} samples\n")
     log("".join(f"      {line}\n" for line in console.splitlines()
@@ -1257,6 +1289,17 @@ def _audio(cfg: Config, node: Node, log) -> int:
         (f"a program plays {frames} frames on /dev/sound0", play.ok),
         ("the codec output has the samples of the program",
          audio_played(samples, audio_signal(2 * frames))),
+        ("audioplay plays a WAV file", audioplay.ok),
+        ("the codec output has the samples of the WAV file",
+         audio_played(samples, signal2)),
+        # The sound device keeps the format of the last program (audioplay).
+        ("audioctl gives the properties and the format of the device",
+         audioctl.ok and "properties=full_duplex" in audioctl.output
+         and f"play.rate={AUDIO_RATE}" in audioctl.output),
+        # The codec has no amplifiers (mixer=off): the mixer has only the
+        # selection of the converters.
+        ("mixerctl gives the controls of the codec",
+         mixerctl.ok and "outputs.dacsel=DAC00" in mixerctl.output),
         ("the driver stops", down.ok),
         ("no panic", "panic" not in console),
     ]

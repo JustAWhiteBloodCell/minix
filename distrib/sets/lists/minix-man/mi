@@ -29,6 +29,9 @@
 ./usr/man/man1/atf-sh.1                                 minix-man       atf
 ./usr/man/man1/atf-test-program.1                       minix-man       atf
 ./usr/man/man1/atf2kyua.1                               minix-man       kyua
+./usr/man/man1/audioctl.1                               minix-man
+./usr/man/man1/audioplay.1                              minix-man
+./usr/man/man1/audiorecord.1                            minix-man
 ./usr/man/man1/awk.1                                    minix-man
 ./usr/man/man1/banner.1                                 minix-man
 ./usr/man/man1/basename.1                               minix-man
@@ -225,6 +228,7 @@
 ./usr/man/man1/mined.1                                  minix-man
 ./usr/man/man1/ministat.1                               minix-man
 ./usr/man/man1/mixer.1                                  minix-man       obsolete
+./usr/man/man1/mixerctl.1                               minix-man
 ./usr/man/man1/mkdep.1                                  minix-man
 ./usr/man/man1/mkdir.1                                  minix-man
 ./usr/man/man1/mkfifo.1                                 minix-man
@@ -2381,6 +2385,7 @@
 ./usr/man/man3/openssl_x509.3                           minix-man       crypto
 ./usr/man/man3/orcmd.3                                  minix-man
 ./usr/man/man3/orcmd_af.3                               minix-man
+./usr/man/man3/ossaudio.3                               minix-man
 ./usr/man/man3/overlay.3                                minix-man
 ./usr/man/man3/overwrite.3                              minix-man
 ./usr/man/man3/p_query.3                                minix-man

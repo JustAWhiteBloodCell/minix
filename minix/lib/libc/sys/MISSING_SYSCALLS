@@ -21,7 +21,6 @@ kevent
 kqueue
 ktrace
 lfs_*
-madvise
 mincore
 minherit
 mlock
@@ -35,7 +34,6 @@ mremap
 nfs_svc
 pmc_*
 posix_fadvise
-posix_madvise
 preadv
 pwritev
 quotactl

@@ -3,7 +3,7 @@
 
 .include <bsd.own.mk>
 
-SUBDIR= asa \
+SUBDIR= asa audio \
 	banner basename \
 	bzip2 bzip2recover cal calendar \
 	checknr chpass cksum cmp col colcrt colrm \
@@ -16,7 +16,7 @@ SUBDIR= asa \
 	head hexdump id indent infocmp ipcrm ipcs join jot \
 	lam last ldd leave \
 	locale lock logger login logname lorder m4 \
-	machine make man menuc mesg \
+	machine make man menuc mesg mixerctl \
 	mkcsmapper mkdep mkesdb mkfifo mklocale mkstr mktemp \
 	msgc \
 	nbperf netstat newgrp nice nl nohup \

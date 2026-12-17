@@ -329,6 +329,9 @@
 ./usr/bin/atf-sh                                        minix-base      atf
 ./usr/bin/atf2kyua                                      minix-base      kyua
 ./usr/bin/atnormalize                                   minix-base
+./usr/bin/audioctl                                      minix-base
+./usr/bin/audioplay                                     minix-base
+./usr/bin/audiorecord                                   minix-base
 ./usr/bin/autopart                                      minix-base
 ./usr/bin/awk                                           minix-base
 ./usr/bin/backup                                        minix-base
@@ -489,6 +492,7 @@
 ./usr/bin/mesg                                          minix-base
 ./usr/bin/mined                                         minix-base
 ./usr/bin/ministat                                      minix-base
+./usr/bin/mixerctl                                      minix-base
 ./usr/bin/mkcsmapper                                    minix-base
 ./usr/bin/mkdep                                         minix-base
 ./usr/bin/mkesdb                                        minix-base
@@ -978,6 +982,9 @@
 ./usr/lib/libobjc_pic.a                                 minix-base      gcc=5
 ./usr/lib/libopcodes.so.6.0                             minix-base      binutils
 ./usr/lib/libopcodes.so.6                               minix-base      binutils
+./usr/lib/libossaudio.so                                minix-base
+./usr/lib/libossaudio.so.1                              minix-base
+./usr/lib/libossaudio.so.1.1                            minix-base
 ./usr/lib/libpcap.so                                    minix-base
 ./usr/lib/libpcap.so.5                                  minix-base
 ./usr/lib/libpcap.so.5.1                                minix-base

@@ -94,10 +94,13 @@ interface and the names `/dev/audio` and `/dev/mixer`.
 
 ## Status
 
-Step 1 is done. In step 2, the audio layer and the device files are done:
-the `hdaudio` driver (`minix/drivers/audio/hdaudio`) has `audio.c`, and a
-program plays sound on `/dev/sound0` in QEMU. The import of the audio
-programs and of `libossaudio` is not done.
+Steps 1 and 2 are done. The `hdaudio` driver
+(`minix/drivers/audio/hdaudio`) has the audio layer `audio.c`, and programs
+play sound on `/dev/sound0` in QEMU. The NetBSD programs `audioplay`,
+`audiorecord`, `audioctl` and `mixerctl` (`usr.bin/audio`,
+`usr.bin/mixerctl`) and `libossaudio` are in the system. The programs open
+`/dev/sound`, `/dev/audioctl` and `/dev/mixer` first, then the files of
+unit 0.
 
 Start the driver with `minix-service up /service/hdaudio -dev /dev/audio0`.
 
