@@ -83,6 +83,7 @@ def _smoke(node: Node, log) -> int:
     failures += _smoke_no_newline(node, log)
     failures += _smoke_uptime_format(node, log)
     failures += _smoke_date_jump(node, log)
+    failures += _smoke_machine(node, log)
     failures += _smoke_sleep_time(node.cfg, node, log)
     failures += _smoke_file_time(node.cfg, node, log)
     failures += _smoke_serial_input(node, log)
@@ -188,6 +189,23 @@ def _smoke_file_time(cfg: Config, node: Node, log) -> int:
         f"writes get an earlier time)\n")
     if not ok:
         log(result.output + "\n")
+    return not ok
+
+
+def _smoke_machine(node: Node, log) -> int:
+    """Check the names of the machine for the architecture of the build.
+
+    uname -m and hw.machine_arch give the instruction set. The boot
+    variable 'arch' gives the board family: 'i386' for all PC boards, also
+    with the amd64 kernel, because the boot scripts start the PC drivers
+    for it. Return the number of failures.
+    """
+    arch = build.manifest(node.snapshot()).get("arch", "i386")
+    want = {"amd64": ["amd64", "x86_64", "i386"], "i386": ["i386", "i386", "i386"]}[arch]
+    got = node.run_checked("uname -m; sysctl -n hw.machine_arch; sysenv arch").output.split()
+    ok = got == want
+    log(f"{'PASS' if ok else 'FAIL'}  the machine names fit the {arch} build (uname -m, "
+        f"hw.machine_arch, sysenv arch: {' '.join(got)}; expected {' '.join(want)})\n")
     return not ok
 
 

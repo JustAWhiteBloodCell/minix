@@ -459,7 +459,12 @@ need a 64-bit kernel.
    of TTY, and ACPICA with `ACPI_MACHINE_WIDTH` 64. TTY writes the VGA
    memory with volatile 16-bit accesses: KVM cannot emulate SIMD
    instructions on device memory. Done: the SMP trampoline (see stage 9).
-   To do: `sysenv arch` (the kernel gives `i386` for all PC boards).
+   The boot variable `arch` names the board family, not the
+   instruction set: it is `i386` for all PC boards, also with the amd64
+   kernel, because the boot scripts (`etc/usr/rc`, the `rc` of the boot
+   RAM disk) start the PC drivers for it. A program that needs the
+   instruction set uses `uname -m` (`amd64`) or `hw.machine_arch`
+   (`x86_64`). The smoke suite checks these values.
 8. **Signals, `fork`, `exec`, ptrace and core dumps.** `do_sigsend`,
    `do_sigreturn`, `do_mcontext`, `do_trace`, `coredump.c` with `Elf64`.
    The `smoke`, `regress`, `threads` and `posix` suites pass. Done: signal
