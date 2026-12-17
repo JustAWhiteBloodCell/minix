@@ -16,7 +16,12 @@
 
 static unsigned balance_timeout;
 
-#define BALANCE_TIMEOUT	5 /* how often to balance queues in seconds */
+/*
+ * How often to balance the queues, in seconds. A process that the scheduler
+ * moved below other runnable processes can wait this long for each step
+ * back up (see balance_queues()), as with the schedcpu() period of 4BSD.
+ */
+#define BALANCE_TIMEOUT	1
 
 static int schedule_process(struct schedproc * rmp, unsigned flags);
 
@@ -77,6 +82,41 @@ static void pick_cpu(struct schedproc * proc)
 	cpu_proc[cpu]++;
 #else
 	proc->cpu = 0;
+#endif
+}
+
+/*
+ * Move a user process that uses full quanta to a CPU with fewer user
+ * processes, if there is one. The kernel does not move processes between
+ * CPUs by itself. Without this, a process that shares its CPU with a
+ * process of a higher priority waits on that CPU while another CPU is
+ * idle. Return 1 if the CPU of the process changed.
+ */
+static int move_cpu(struct schedproc * proc)
+{
+#ifdef CONFIG_SMP
+	unsigned c, cpu;
+	int load;
+
+	if (is_system_proc(proc) || !cpu_is_available(proc->cpu))
+		return 0;
+	cpu = proc->cpu;
+	load = cpu_proc[cpu] - 1;	/* without this process */
+	for (c = 0; c < machine.processors_count; c++) {
+		if (c != proc->cpu && cpu_is_available(c) &&
+		    cpu_proc[c] < load) {
+			load = cpu_proc[c];
+			cpu = c;
+		}
+	}
+	if (cpu == proc->cpu)
+		return 0;
+	cpu_proc[proc->cpu]--;
+	cpu_proc[cpu]++;
+	proc->cpu = cpu;
+	return 1;
+#else
+	return 0;
 #endif
 }
 
@@ -344,10 +384,13 @@ void init_scheduling(void)
  *				balance_queues				     *
  *===========================================================================*/
 
-/* This function in called every N ticks to rebalance the queues. The current
- * scheduler bumps processes down one priority when ever they run out of
- * quantum. This function will find all proccesses that have been bumped down,
- * and pulls them back up. This default policy will soon be changed.
+/*
+ * Raise each process that is below its maximum priority by one step. The
+ * scheduler lowers a process by one step each time that it uses a full
+ * quantum (do_noquantum()). A process that makes many system calls uses
+ * little of its own quantum, because the servers do its work, and it keeps
+ * its priority. A process below such processes runs only after this
+ * function raised it to their priority.
  */
 void balance_queues(void)
 {
@@ -358,7 +401,11 @@ void balance_queues(void)
 		if (rmp->flags & IN_USE) {
 			if (rmp->priority > rmp->max_priority) {
 				rmp->priority -= 1; /* increase priority */
-				schedule_process_local(rmp);
+				if (move_cpu(rmp))
+					schedule_process(rmp,
+					    SCHEDULE_CHANGE_ALL);
+				else
+					schedule_process_local(rmp);
 			}
 		}
 	}
