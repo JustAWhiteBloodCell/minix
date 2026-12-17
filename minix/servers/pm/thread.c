@@ -413,6 +413,13 @@ wait_ticks(int64_t sec, long nsec, int abstime, int clock_id, clock_t *ticksp)
 		}
 
 		ticks -= (int64_t) boottime * system_hz + now;
+	} else {
+		/* The timer ends at a tick, and the call came at some time
+		 * in the current tick: one more tick makes sure that the
+		 * time-out does not end early. An absolute time-out counts
+		 * from the start of the current tick, so it needs no more.
+		 */
+		ticks++;
 	}
 
 	if (ticks <= 0)

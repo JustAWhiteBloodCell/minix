@@ -294,6 +294,12 @@ set_realtimer(struct mproc *rmp, struct itimerval *value)
   /* If no timer is set, the interval must be zero. */
   if (ticks <= 0) interval = 0;
 
+  /* The timer ends at a tick, and the call came at some time in the
+   * current tick: one more tick makes sure that the first expiry does not
+   * come early. The interval counts from an expiry, which is at a tick.
+   */
+  if (ticks > 0 && ticks < TICKS_MAX) ticks++;
+
   /* Apply these values. */
   set_alarm(rmp, ticks);
   rmp->mp_interval[ITIMER_REAL] = interval;

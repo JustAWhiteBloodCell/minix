@@ -83,6 +83,7 @@ def _smoke(node: Node, log) -> int:
     failures += _smoke_no_newline(node, log)
     failures += _smoke_uptime_format(node, log)
     failures += _smoke_date_jump(node, log)
+    failures += _smoke_sleep_time(node.cfg, node, log)
     failures += _smoke_serial_input(node, log)
     failures += _smoke_input(node, log)
     failures += _smoke_framebuffer(node, log)
@@ -152,6 +153,23 @@ def _smoke_uptime_format(node: Node, log) -> int:
     ok = len(fields) == 3 and fields[0] == "reads" and fields[2] == "bad"
     log(f"{'PASS' if ok else 'FAIL'}  /proc/uptime gives two digits after the point "
         f"({' '.join(fields[:2] + fields[3:13])})\n")
+    return not ok
+
+
+def _smoke_sleep_time(cfg: Config, node: Node, log) -> int:
+    """Check that relative time-outs do not end early.
+
+    See harness/guest/tools/sleeptime.c. Return the number of failures.
+    """
+    tool = _guest_tool(cfg, node, "sleeptime")
+    result = node.run(f"{tool} {SLEEP_REPEATS}", timeout=120)
+    fields = result.output.split()
+    ok = result.status == 0 and fields[-5:-4] == ["sleeptime"]
+    log(f"{'PASS' if ok else 'FAIL'}  nanosleep, setitimer and _lwp_park do not end "
+        f"before their time ({' '.join(fields[-4:]) if fields else 'no result'}: early "
+        f"waits of each call, the worst in us)\n")
+    if not ok:
+        log(result.output + "\n")
     return not ok
 
 
@@ -742,6 +760,8 @@ MAX_VM_KCALL_RATIO = 0.5
 # second (a tick on each CPU at 60 Hz gives 60 or more), and the most error
 # of its uptime, as a part of the time of the host.
 IDLE_SECONDS = 20
+# The waits of each kind in the check of relative time-outs (sleeptime.c).
+SLEEP_REPEATS = 10
 # The check of system calls on all CPUs: the getpid calls of each worker,
 # and the most time of a call with one worker on each CPU, as a multiple of
 # the time with one worker.

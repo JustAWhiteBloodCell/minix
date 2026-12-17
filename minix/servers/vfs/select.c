@@ -350,8 +350,13 @@ int do_select(void)
 	if (timeout.tv_sec >= (TMRDIFF_MAX - 1) / system_hz) {
 		ticks = TMRDIFF_MAX; /* silently truncate */
 	} else {
+		/* The timer ends at a tick, and the call came at some
+		 * time in the current tick: one more tick makes sure that
+		 * the time-out does not end early.
+		 */
 		ticks = timeout.tv_sec * system_hz +
-		    (timeout.tv_usec * system_hz + USECPERSEC-1) / USECPERSEC;
+		    (timeout.tv_usec * system_hz + USECPERSEC-1) / USECPERSEC +
+		    1;
 	}
 	assert(ticks != 0 && ticks <= TMRDIFF_MAX);
 	se->expiry = ticks;
