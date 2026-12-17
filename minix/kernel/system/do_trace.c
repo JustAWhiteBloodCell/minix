@@ -89,6 +89,10 @@ int do_trace(struct proc * caller, message * m_ptr)
   switch (tr_request) {
   case T_STOP:			/* stop process */
 	RTS_SET(rp, RTS_P_STOP);
+#ifdef CONFIG_SMP
+	/* The tracer can read the process when the call returns. */
+	smp_schedule_leave(rp);
+#endif
 	/* clear syscall trace and single step flags */
 	rp->p_misc_flags &= ~(MF_SC_TRACE | MF_STEP);
 	return(OK);

@@ -12,8 +12,8 @@ struct cpu cpus[CONFIG_MAX_CPUS];
 
 /* info passed to another cpu along with a sched ipi */
 struct sched_ipi_data {
-	volatile u32_t	flags;
-	volatile u32_t	data;
+	volatile u32_t		flags;
+	struct proc * volatile	data;	/* the process of the request */
 };
 
 static struct sched_ipi_data  sched_ipi_data[CONFIG_MAX_CPUS];
@@ -21,6 +21,7 @@ static struct sched_ipi_data  sched_ipi_data[CONFIG_MAX_CPUS];
 #define SCHED_IPI_STOP_PROC	1
 #define SCHED_IPI_VM_INHIBIT	2
 #define SCHED_IPI_SAVE_CTX	4
+#define SCHED_IPI_LEAVE		8	/* only leave the process */
 
 static volatile unsigned ap_cpus_booted;
 
@@ -141,7 +142,7 @@ static void smp_schedule_sync(struct proc * p, unsigned task)
 		BKL_LOCK();
 	}
 
-	sched_ipi_data[cpu].data = (u32_t) p;
+	sched_ipi_data[cpu].data = p;
 	sched_ipi_data[cpu].flags |= task;
 	__insn_barrier();
 	arch_send_smp_schedule_ipi(cpu);
@@ -158,18 +159,40 @@ static void smp_schedule_sync(struct proc * p, unsigned task)
 	BKL_LOCK();
 }
 
+/*
+ * Tell if p can run on its CPU. A process that is not runnable can still be
+ * the current process of its CPU: an RTS flag that the kernel sets on one CPU
+ * does not interrupt another CPU, which continues to run the process in user
+ * mode until its next kernel entry.
+ */
+static int proc_may_run(struct proc * p)
+{
+	return proc_is_runnable(p) || get_cpu_var(p->p_cpu, proc_ptr) == p;
+}
+
 void smp_schedule_stop_proc(struct proc * p)
 {
-	if (proc_is_runnable(p))
+	if (proc_may_run(p))
 		smp_schedule_sync(p, SCHED_IPI_STOP_PROC);
 	else
 		RTS_SET(p, RTS_PROC_STOP);
 	assert(RTS_ISSET(p, RTS_PROC_STOP));
 }
 
+/*
+ * Make the CPU of p leave p, after the caller made p not runnable. On return,
+ * p does not run and its CPU does not use its context.
+ */
+void smp_schedule_leave(struct proc * p)
+{
+	assert(!proc_is_runnable(p));
+	if (p->p_cpu != cpuid && get_cpu_var(p->p_cpu, proc_ptr) == p)
+		smp_schedule_sync(p, SCHED_IPI_LEAVE);
+}
+
 void smp_schedule_vminhibit(struct proc * p)
 {
-	if (proc_is_runnable(p))
+	if (proc_may_run(p))
 		smp_schedule_sync(p, SCHED_IPI_VM_INHIBIT);
 	else
 		RTS_SET(p, RTS_VMINHIBIT);
@@ -209,7 +232,7 @@ void smp_sched_handler(void)
 
 	if (flgs) {
 		struct proc * p;
-		p = (struct proc *)sched_ipi_data[cpu].data;
+		p = sched_ipi_data[cpu].data;
 
 		if (flgs & SCHED_IPI_STOP_PROC) {
 			RTS_SET(p, RTS_PROC_STOP);

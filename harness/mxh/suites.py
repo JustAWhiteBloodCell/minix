@@ -230,6 +230,10 @@ THREAD_CHECKS = [
      "cc -o waitpid waitpid.c -lpthread", "./waitpid"),
     ("the kernel writes the CPU of each thread (lwpctl)",
      "cc -o curcpu curcpu.c -lpthread", "./curcpu"),
+    ("fork() stops the writes of the other threads (needs 3 CPUs)",
+     "cc -o forktlb forktlb.c -lpthread", "./forktlb"),
+    ("ptrace(2) stops a process on all CPUs (needs 3 CPUs)",
+     "cc -o tracestop tracestop.c", "./tracestop"),
     ("guard pages of thread stacks", "cc -o guard guard.c -lpthread",
      "./guard"),
     ("sigwait and sigtimedwait",
@@ -346,6 +350,8 @@ DTRACE_CHECKS = [
     ("the profile provider fires", "true", "sh dtrace.sh profile"),
     ("the aggregations have the records of each CPU", "true",
      "sh dtrace.sh cpus"),
+    ("the framework accepts a buffer of 512 KB for each CPU", "true",
+     "sh dtrace.sh bufsize"),
 ]
 
 # A check that deadlocks must not stop the guest agent: run the program in the
@@ -403,6 +409,21 @@ def _clock_rate(node: Node, log, seconds: int = 10) -> int:
     return not ok
 
 
+def _cpus_online(node: Node, log) -> int:
+    """Check that the kernel starts each CPU of the node.
+
+    The kernel starts the application processors with the startup IPI and
+    the trampoline. A CPU that does not start is not in hw.ncpuonline.
+    Return the number of failures.
+    """
+    ncpus = sum(1 for line in _hmp(node, "info cpus").splitlines() if "CPU #" in line)
+    online = int(node.run_checked("sysctl -n hw.ncpuonline").output.split()[-1])
+    ok = online == ncpus
+    log(f"{'PASS' if ok else 'FAIL'}  the kernel runs on each CPU of the node "
+        f"({online} of {ncpus})\n")
+    return not ok
+
+
 def _lapic_vectors(node: Node, log) -> int:
     """Check that no local APIC has an illegal vector (0 to 15) pending.
 
@@ -445,6 +466,7 @@ def _apic(node: Node, log) -> int:
                                     "masked": "masked" in fields}
     irqs = sorted({int(m) for m in re.findall(r"IRQ (\d+), pin", _hmp(node, "info pci"))})
     failures = _clock_rate(node, log)
+    failures += _cpus_online(node, log)
     failures += _lapic_vectors(node, log)
     used = [pin for pin, entry in pins.items() if entry["vector"] or not entry["masked"]]
     ok = bool(used)

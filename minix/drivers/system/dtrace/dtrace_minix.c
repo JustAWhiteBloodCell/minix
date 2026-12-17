@@ -27,7 +27,8 @@ kmutex_t cpu_lock;
 static kmutex_t dtrace_minix_proc_lock;
 kmutex_t *proc_lock = &dtrace_minix_proc_lock;
 int hz = 60;
-long physmem = 16384;
+long physmem;
+long dtrace_minix_pagesize;
 vmem_t *kmem_arena;
 const char *panicstr;
 
@@ -962,13 +963,17 @@ static dtrace_pops_t dtrace_minix_profile_pops = {
  *				Calls from the driver			     *
  *===========================================================================*/
 int
-dtmx_init(int nc, int clockhz, uint64_t tsc_freq, int nkprobes)
+dtmx_init(int nc, int clockhz, uint64_t tsc_freq, int nkprobes,
+	long physpages, long pagesize)
 {
 	dtrace_provider_id_t id;
 	int i;
 
-	if (nc < 1 || nc > MAXCPUS || nkprobes < DTK_NPROBES)
+	if (nc < 1 || nc > MAXCPUS || nkprobes < DTK_NPROBES ||
+	    physpages < 1 || pagesize < 1)
 		return EINVAL;
+	physmem = physpages;
+	dtrace_minix_pagesize = pagesize;
 	ncpu = nc;
 	hz = clockhz;
 	dtrace_minix_tsc_freq = tsc_freq > 0 ? tsc_freq : 1;

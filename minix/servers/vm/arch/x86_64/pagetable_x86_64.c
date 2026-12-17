@@ -262,8 +262,38 @@ int pt_ptalloc_in_range(pt_t *pt, vir_bytes start, vir_bytes end,
 	return OK;
 }
 
+static int pt_writemap_entries(pt_t *pt, vir_bytes v, phys_bytes physaddr,
+	size_t bytes, u32_t flags, u32_t writemapflags);
+
 int pt_writemap(struct vmproc * vmp, pt_t *pt, vir_bytes v,
 	phys_bytes physaddr, size_t bytes, u32_t flags, u32_t writemapflags)
+{
+/* Write a mapping into the page table of vmp. */
+	int r;
+#ifdef CONFIG_SMP
+	/*
+	 * With SMP, the process (or a thread of it) can run on another CPU
+	 * and use the old mapping from the TLB. The kernel stops the
+	 * processes of the address space while the page table changes, and
+	 * makes the CPUs flush their TLBs before they run them again.
+	 */
+	int inhibit = vmp && vmp->vm_endpoint != NONE &&
+	    vmp->vm_endpoint != VM_PROC_NR &&
+	    !(vmp->vm_flags & VMF_EXITING) && !(writemapflags & WMF_VERIFY);
+
+	if (inhibit)
+		sys_vmctl(vmp->vm_endpoint, VMCTL_VMINHIBIT_SET, 0);
+#endif
+	r = pt_writemap_entries(pt, v, physaddr, bytes, flags, writemapflags);
+#ifdef CONFIG_SMP
+	if (inhibit)
+		sys_vmctl(vmp->vm_endpoint, VMCTL_VMINHIBIT_CLEAR, 0);
+#endif
+	return r;
+}
+
+static int pt_writemap_entries(pt_t *pt, vir_bytes v, phys_bytes physaddr,
+	size_t bytes, u32_t flags, u32_t writemapflags)
 {
 /* Write a mapping into the page table. Make the page tables first, so that
  * a failure does not leave a part of the mapping.

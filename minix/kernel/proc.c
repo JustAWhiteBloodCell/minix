@@ -365,9 +365,6 @@ void switch_to_user(void)
 	 * to be scheduled again.
 	 */
 	struct proc * p;
-#ifdef CONFIG_SMP
-	int tlb_must_refresh = 0;
-#endif
 
 	/* The dtrace driver must read the probe records if a ring is half
 	 * full: this can make the driver runnable. */
@@ -410,10 +407,6 @@ not_runnable_pick_new:
 	/* update the global variable */
 	get_cpulocal_var(proc_ptr) = p;
 
-#ifdef CONFIG_SMP
-	if (p->p_misc_flags & MF_FLUSH_TLB && get_cpulocal_var(ptproc) == p)
-		tlb_must_refresh = 1;
-#endif
 	switch_address_space(p);
 
 check_misc_flags:
@@ -525,10 +518,9 @@ check_misc_flags:
 	assert(p->p_seg.p_ttbr != 0);
 #endif
 #ifdef CONFIG_SMP
-	if (p->p_misc_flags & MF_FLUSH_TLB) {
-		if (tlb_must_refresh)
-			refresh_tlb();
-		p->p_misc_flags &= ~MF_FLUSH_TLB;
+	if (get_cpulocal_var(tlb_flush_pending)) {
+		get_cpulocal_var(tlb_flush_pending) = 0;
+		refresh_tlb();
 	}
 #endif
 	
@@ -1739,9 +1731,13 @@ void enqueue(
   else {
 	  struct proc *p = get_cpu_var(rp->p_cpu, proc_ptr);
 
-	  if (get_cpu_var(rp->p_cpu, cpu_is_idle) ||
+	  /*
+	   * A CPU that has not finished its boot has no current process. It
+	   * takes the process from its run queue when it starts.
+	   */
+	  if (p != NULL && (get_cpu_var(rp->p_cpu, cpu_is_idle) ||
 			  (p->p_priority > rp->p_priority &&
-			   (priv(p)->s_flags & PREEMPTIBLE)))
+			   (priv(p)->s_flags & PREEMPTIBLE))))
 		  smp_schedule(rp->p_cpu);
   }
 #endif

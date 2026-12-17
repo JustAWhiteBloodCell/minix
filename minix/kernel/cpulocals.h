@@ -54,6 +54,12 @@ extern struct __cpu_local_vars {
  */
 	struct proc * ptproc;
 
+/*
+ * SMP: VM has changed the page table that this CPU has loaded. The CPU
+ * flushes its TLB before it returns to user mode.
+ */
+	int tlb_flush_pending;
+
 /* The user process that has this CPU in its lwpctl structure, or NULL. */
 	struct proc * lwpctl_proc;
 

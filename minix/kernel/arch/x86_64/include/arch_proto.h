@@ -167,6 +167,9 @@ struct x86_64_percpu {
 
 extern struct x86_64_percpu x86_64_percpu[CONFIG_MAX_CPUS];
 
+void cpu_init_syscall_msrs(unsigned cpu);
+void cpu_check_syscall_msrs(unsigned cpu);
+
 void enable_iop(struct proc *pp);
 u32_t read_cs(void);
 u32_t read_ds(void);

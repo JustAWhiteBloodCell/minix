@@ -653,6 +653,16 @@ int arch_enable_paging(struct proc * caller)
 	/* load caller's page table */
 	switch_address_space(caller);
 
+#ifdef CONFIG_SMP
+	/*
+	 * The APs wait in ap_wait_for_paging() for the page table of VM. The
+	 * kernel reaches the APICs through its direct map, thus their
+	 * addresses do not change here.
+	 */
+	barrier();
+	wait_for_APs_to_finish_booting(caller);
+#endif
+
 	return OK;
 }
 

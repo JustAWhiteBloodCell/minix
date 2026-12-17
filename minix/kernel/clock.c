@@ -19,9 +19,10 @@
 
 #include "clock.h"
 
+#include "dtrace.h"
+
 #ifdef USE_WATCHDOG
 #include "watchdog.h"
-#include "dtrace.h"
 #endif
 
 /* Function prototype for PRIVATE functions.

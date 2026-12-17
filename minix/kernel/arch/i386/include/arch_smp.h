@@ -1,15 +1,15 @@
 #ifndef __SMP_X86_H__
 #define __SMP_X86_H__
 
-#include "arch_proto.h" /* K_STACK_SIZE */
+#include <arch_proto.h> /* K_STACK_SIZE; the header of the architecture */
 
 #define MAX_NR_INTERRUPT_ENTRIES	128
 
 #ifndef __ASSEMBLY__
 
 /* returns the current cpu id */
-#define cpuid	(((reg_t *)(((vir_bytes)get_stack_frame() + (K_STACK_SIZE - 1)) \
-						& ~(K_STACK_SIZE - 1)))[-1])
+#define cpuid	((unsigned) ((reg_t *)(((vir_bytes)get_stack_frame() + \
+			(K_STACK_SIZE - 1)) & ~(K_STACK_SIZE - 1)))[-1])
 /* 
  * in case apic or smp is disabled in boot monitor, we need to finish single cpu
  * boot using the legacy PIC

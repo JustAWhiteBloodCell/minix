@@ -65,6 +65,8 @@ void smp_schedule(unsigned cpu);
 void smp_schedule_stop_proc(struct proc * p);
 /* stop a process on a different cpu because its address space is being changed */
 void smp_schedule_vminhibit(struct proc * p);
+/* make the CPU of p, a process that is not runnable, leave p */
+void smp_schedule_leave(struct proc * p);
 /* stop the process and for saving its full context */
 void smp_schedule_stop_proc_save_ctx(struct proc * p);
 /* migrate the full context of a process to the destination CPU */

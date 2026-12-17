@@ -162,6 +162,7 @@ high64:
 
 	.bss
 	.balign	I386_PAGE_SIZE
+	.globl	boot_pml4	/* the application processors also use it */
 boot_pml4:
 	.space	I386_PAGE_SIZE
 boot_pdpt_low:

@@ -386,8 +386,37 @@ ENTRY(eoi_8259_slave)
 	ret
 
 #ifdef CONFIG_SMP
-#error "SMP is not ported to x86_64 (docs/amd64.md, stage 7)"
-#endif
+/*
+ * void arch_spinlock_lock(atomic_t *lock);
+ * Set the lock word (32 bits) to 1. If it was 1, wait with an exponential
+ * backoff of pause instructions (at most 65536) and try again.
+ */
+ENTRY(arch_spinlock_lock)
+	movl	$1, %edx
+2:	movl	$1, %ecx
+	xchgl	%ecx, (%rdi)
+	testl	%ecx, %ecx
+	je	0f
+	cmpl	$(1 << 16), %edx
+	je	1f
+	shll	%edx
+1:	movl	%edx, %ecx
+3:	pause
+	subl	$1, %ecx
+	jnz	3b
+	jmp	2b
+0:	mfence
+	ret
+
+/*
+ * void arch_spinlock_unlock(atomic_t *lock);
+ */
+ENTRY(arch_spinlock_unlock)
+	xorl	%ecx, %ecx
+	xchgl	%ecx, (%rdi)
+	mfence
+	ret
+#endif /* CONFIG_SMP */
 
 ENTRY(mfence)
 	mfence

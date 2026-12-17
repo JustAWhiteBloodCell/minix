@@ -11,6 +11,7 @@
 #include <minix/chardriver.h>
 #include <minix/dtrace.h>
 #include <minix/minlib.h>
+#include <minix/vm.h>
 #include <sys/ioccom.h>
 #include <string.h>
 #include <stdio.h>
@@ -275,6 +276,7 @@ mxdrv_log(const char *msg)
 static int
 sef_cb_init(int UNUSED(type), sef_init_info_t *UNUSED(info))
 {
+	struct vm_stats_info vsi;
 	uint64_t freq;
 	int nprobes, r;
 
@@ -282,8 +284,13 @@ sef_cb_init(int UNUSED(type), sef_init_info_t *UNUSED(info))
 		printf("dtrace: the kernel has no DTrace probes (%d)\n", r);
 		return r;
 	}
+	if ((r = vm_info_stats(&vsi)) != OK) {
+		printf("dtrace: cannot get the memory size (%d)\n", r);
+		return r;
+	}
 	dt_self = sef_self();
-	if ((r = dtmx_init(dt_ncpu, dt_hz, freq, nprobes)) != 0) {
+	if ((r = dtmx_init(dt_ncpu, dt_hz, freq, nprobes, vsi.vsi_total,
+	    vsi.vsi_pagesize)) != 0) {
 		printf("dtrace: cannot start the framework (%d)\n", r);
 		return r;
 	}

@@ -172,32 +172,53 @@ int tss_init(unsigned cpu, void * kernel_stack)
 	 */
 	*((reg_t *)(t->sp0 + 1 * sizeof(reg_t))) = cpu;
 
-	/*
-	 * SYSCALL: STAR has the kernel CS and the base of the user selectors
-	 * (see archconst.h). LSTAR is the entry; FMASK clears IF, TF, DF and
-	 * AC on entry.
-	 */
-	{
-		u32_t msr_lo, msr_hi;
-		vir_bytes entry = (vir_bytes) ipc_entry_syscall;
-
-		ia32_msr_read(AMD_MSR_EFER, &msr_hi, &msr_lo);
-		msr_lo |= AMD_EFER_SCE;
-		ia32_msr_write(AMD_MSR_EFER, msr_hi, msr_lo);
-
-		ia32_msr_write(AMD_MSR_STAR,
-		  ((u32_t)USER_CS32_SELECTOR << 16) | (u32_t)KERN_CS_SELECTOR,
-		  0);
-		ia32_msr_write(AMD_MSR_LSTAR, entry >> 32, (u32_t) entry);
-		ia32_msr_write(AMD_MSR_FMASK, 0, 0x47700);
-
-		/* The per-CPU area of this CPU, for swapgs. */
-		base = (vir_bytes) &x86_64_percpu[cpu];
-		ia32_msr_write(AMD_MSR_KERNEL_GS_BASE, base >> 32, (u32_t) base);
-		ia32_msr_write(AMD_MSR_GS_BASE, 0, 0);
-	}
-
 	return SEG_SELECTOR(index);
+}
+
+/*
+ * Set the SYSCALL MSRs of the calling CPU, which is 'cpu'. STAR has the
+ * kernel CS and the base of the user selectors (see archconst.h). LSTAR is
+ * the entry; FMASK clears IF, TF, DF and AC on entry. KERNEL_GS_BASE points
+ * to the per-CPU area of 'cpu', which has the kernel stack for swapgs.
+ * Each CPU must call this function for itself: the MSRs are not shared.
+ */
+void cpu_init_syscall_msrs(unsigned cpu)
+{
+	u32_t msr_lo, msr_hi;
+	vir_bytes entry = (vir_bytes) ipc_entry_syscall;
+	vir_bytes base = (vir_bytes) &x86_64_percpu[cpu];
+
+	ia32_msr_read(AMD_MSR_EFER, &msr_hi, &msr_lo);
+	msr_lo |= AMD_EFER_SCE;
+	ia32_msr_write(AMD_MSR_EFER, msr_hi, msr_lo);
+
+	ia32_msr_write(AMD_MSR_STAR,
+	  ((u32_t)USER_CS32_SELECTOR << 16) | (u32_t)KERN_CS_SELECTOR, 0);
+	ia32_msr_write(AMD_MSR_LSTAR, entry >> 32, (u32_t) entry);
+	ia32_msr_write(AMD_MSR_FMASK, 0, 0x47700);
+
+	ia32_msr_write(AMD_MSR_KERNEL_GS_BASE, base >> 32, (u32_t) base);
+	ia32_msr_write(AMD_MSR_GS_BASE, 0, 0);
+}
+
+/*
+ * Make sure that the SYSCALL entry of the calling CPU uses the per-CPU area,
+ * and thus the kernel stack, of 'cpu'. If two CPUs use the same stack, the
+ * kernel state is corrupted.
+ */
+void cpu_check_syscall_msrs(unsigned cpu)
+{
+	u32_t hi, lo;
+	vir_bytes base = (vir_bytes) &x86_64_percpu[cpu];
+
+	ia32_msr_read(AMD_MSR_KERNEL_GS_BASE, &hi, &lo);
+	if ((((u64_t) hi << 32) | lo) != base)
+		panic("CPU %u: SYSCALL uses the per-CPU area 0x%x%08x, not %p",
+			cpu, hi, lo, (void *) base);
+	if (x86_64_percpu[cpu].kstack != tss[cpu].sp0)
+		panic("CPU %u: the per-CPU area has the stack 0x%lx, not 0x%lx",
+			cpu, (unsigned long) x86_64_percpu[cpu].kstack,
+			(unsigned long) tss[cpu].sp0);
 }
 
 void int_gate(struct gatedesc_s *tab,
@@ -283,6 +304,7 @@ void prot_load_selectors(void)
   idt_init();
   idt_reload();
   x86_ltr(TSS_SELECTOR(booting_cpu));
+  cpu_init_syscall_msrs(booting_cpu);
 
   x86_load_kerncs();
   x86_load_ds(KERN_DS_SELECTOR);

@@ -1078,16 +1078,30 @@ int apic_send_startup_ipi(unsigned cpu, phys_bytes trampoline)
 	return 0;
 }
 
-int apic_send_init_ipi(unsigned cpu, phys_bytes trampoline) 
+/*
+ * Set the warm reset vector of the BIOS (offset and segment at 0x467) to
+ * the trampoline. On x86_64, phys_copy() copies between kernel addresses;
+ * on i386, between physical addresses.
+ */
+static void set_warm_reset_vector(phys_bytes trampoline)
 {
-	u32_t ptr, errstatus = 0;
+	u16_t vector[2];
+
+	vector[0] = (u16_t) (trampoline & 0xF);
+	vector[1] = (u16_t) (trampoline >> 4);
+#ifdef __x86_64__
+	phys_copy((vir_bytes) vector, APIC_KADDR(0x467), sizeof(vector));
+#else
+	phys_copy(vir2phys(vector), 0x467, sizeof(vector));
+#endif
+}
+
+int apic_send_init_ipi(unsigned cpu, phys_bytes trampoline)
+{
+	u32_t errstatus = 0;
 	int timeout;
 
-	/* set the warm reset vector */
-	ptr = (u32_t)(trampoline & 0xF);
-	phys_copy(0x467, vir2phys(&ptr), sizeof(u16_t ));
-	ptr = (u32_t)(trampoline >> 4);
-	phys_copy(0x469, vir2phys(&ptr), sizeof(u16_t ));
+	set_warm_reset_vector(trampoline);
 
 	/* set shutdown code */
 	outb (RTC_INDEX, 0xF);

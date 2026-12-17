@@ -92,6 +92,15 @@ cpus)
 	cat /tmp/dtrace.out
 	[ "$(grep -c '^cpu ' /tmp/dtrace.out)" = "$online" ]
 	;;
+bufsize)
+	# The framework limits the buffer of each CPU to 1/128 of the physical
+	# memory, divided by the number of CPUs. The driver must give the
+	# framework the real memory size: else dtrace lowers the buffer size.
+	dtrace -b 512k -n 'BEGIN { exit(0); }' > /tmp/dtrace.out 2>&1
+	status=$?
+	cat /tmp/dtrace.out
+	[ $status = 0 ] && ! grep -q 'lowered' /tmp/dtrace.out
+	;;
 profile)
 	# The profile provider fires: the rate is at most the clock frequency.
 	dtrace -q -n 'profile-100 { @n = count(); } tick-1s { printa("ticks=%@d\n", @n); exit(0); }' \

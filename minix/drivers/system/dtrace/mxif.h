@@ -24,7 +24,8 @@ struct dtk_record;
  * compiled with _SYSTEM) uses negative errno values. dtmx_open() returns
  * the clone index, or the negated errno value.
  */
-int	dtmx_init(int ncpu, int hz, uint64_t tsc_freq, int nkprobes);
+int	dtmx_init(int ncpu, int hz, uint64_t tsc_freq, int nkprobes,
+	    long physpages, long pagesize);
 int	dtmx_open(int minor, unsigned int uid);
 int	dtmx_close(int minor);
 int	dtmx_ioctl(int minor, unsigned long cmd, void *data);

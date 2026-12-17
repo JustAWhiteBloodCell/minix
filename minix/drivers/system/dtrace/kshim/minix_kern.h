@@ -130,7 +130,14 @@ void	vmem_destroy(vmem_t *);
 int	vmem_alloc(vmem_t *, vmem_size_t, int, vmem_addr_t *);
 void	vmem_free(vmem_t *, vmem_addr_t, vmem_size_t);
 extern vmem_t *kmem_arena;
+
+/*
+ * The physical memory, in pages. The framework limits the size of the
+ * buffers of each CPU with it. dtmx_init() gets the values from VM.
+ */
 extern long physmem;
+extern long dtrace_minix_pagesize;
+#define PAGE_SIZE	dtrace_minix_pagesize
 
 /*
  * Files and vnodes. The framework keeps the state of an open of the device

@@ -434,8 +434,8 @@ need a 64-bit kernel.
    `SYS_EXEC`, the grant address limit of the kernel, the kernel output
    of TTY, and ACPICA with `ACPI_MACHINE_WIDTH` 64. TTY writes the VGA
    memory with volatile 16-bit accesses: KVM cannot emulate SIMD
-   instructions on device memory. To do: the SMP trampoline, and
-   `sysenv arch` (the kernel gives `i386` for all PC boards).
+   instructions on device memory. Done: the SMP trampoline (see stage 9).
+   To do: `sysenv arch` (the kernel gives `i386` for all PC boards).
 8. **Signals, `fork`, `exec`, ptrace and core dumps.** `do_sigsend`,
    `do_sigreturn`, `do_mcontext`, `do_trace`, `coredump.c` with `Elf64`.
    The `smoke`, `regress`, `threads` and `posix` suites pass. Done: signal
@@ -471,8 +471,41 @@ need a 64-bit kernel.
    an ISA IRQ is level triggered. The ACPI driver gets the PCI routing
    table (`_PRT`) in a buffer that ACPICA allocates. The harness nodes boot
    with the APIC and ACPI, and the `apic` suite checks the clock rate and
-   the I/O APIC entries of the PCI interrupts. To do: SMP, PCID, the
-   watchdog and the debug registers.
+   the I/O APIC entries of the PCI interrupts. Done: SMP. `mxh build
+   --arch amd64 --smp` builds the `latest-amd64-smp` snapshot. The
+   trampoline (`x86_64/trampoline.S`) goes from real mode through 32-bit
+   protected mode to long mode with the boot page table of `head.S`, which
+   maps the trampoline 1:1. Each CPU sets its own SYSCALL MSRs and its
+   `KERNEL_GS_BASE` (`cpu_init_syscall_msrs()`), and the kernel checks
+   them before the CPU runs processes. The APs wait for the page table of
+   VM in `arch_enable_paging()`. The shared SMP code (`i386/arch_smp.c`,
+   `i386/apic.c`) reaches low physical memory through the direct map on
+   x86_64. The `apic` suite checks that the kernel runs on each CPU of
+   the node.
+
+   **TLB with SMP.** When VM changes the page table of a process, the
+   kernel stops each process that uses this page table (the process and
+   its threads), also on other CPUs (`VMCTL_VMINHIBIT_SET`). Each CPU that
+   has the page table loaded flushes its TLB before it returns to user
+   mode (`tlb_flush_pending`). The `pt_writemap()` of x86_64 in VM
+   brackets each change with `VMCTL_VMINHIBIT_SET` and
+   `VMCTL_VMINHIBIT_CLEAR`. The `forktlb` check of the `threads` suite
+   (3 CPUs or more) shows that a thread of the parent of `fork()` cannot
+   write into the pages of the child. PCID (D10) can use the same
+   protocol.
+
+   **Stops with SMP.** An RTS flag that the kernel sets on one CPU does
+   not interrupt the CPU that runs the process. Thus the kernel treats
+   the current process of a CPU as running when it stops a process
+   (`smp_schedule_stop_proc()`), and `T_STOP` of `ptrace(2)` makes the
+   CPU leave the process (`smp_schedule_leave()`). The `tracestop` check
+   of the `threads` suite shows this.
+
+   On an amd64 node with 4 CPUs, the `smoke`, `apic`, `dtrace` and
+   `threads` suites pass, and the `posix` tests 1 to 78 pass. Test 79
+   fails: PM sends a signal to a process that the kernel did not stop
+   ("sigsend an unsaved process"). To do: test 79, PCID, the watchdog and
+   the debug registers.
 10. **Disk image and harness.** `mxh build --arch amd64` builds the
     release and a disk image, and keeps them as a snapshot
     (`latest-amd64`). `mxh up --build latest-amd64 NODE` starts an amd64

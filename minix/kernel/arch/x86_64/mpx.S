@@ -34,10 +34,6 @@
 
 #include "arch_proto.h" /* K_STACK_SIZE */
 
-#ifdef CONFIG_SMP
-#error "SMP is not ported to x86_64 (docs/amd64.md, stage 7)"
-#endif
-
 IMPORT(copr_not_available_handler)
 IMPORT(switch_to_user)
 
@@ -403,6 +399,26 @@ ENTRY(restore_user_context_int)
 	movq	BPREG(%rbp), %rbp
 
 	iretq	/* continue process */
+
+#ifdef CONFIG_SMP
+/*===========================================================================*/
+/*				AP start				     */
+/*===========================================================================*/
+/*
+ * An application processor comes here from the trampoline in 64-bit mode,
+ * with the boot page table of head.S and the GDT of the trampoline. Only
+ * one AP starts at a time: it uses the boot stack until smp_ap_boot()
+ * changes to the kernel stack of the AP.
+ */
+ENTRY(startup_ap_64)
+	movabsq	$_C_LABEL(k_boot_stktop), %rsp
+	xorl	%ebp, %ebp
+	pushq	$0
+	popfq
+	/* Load the GDT, the IDT, the TSS of the AP and its SYSCALL MSRs. */
+	call	_C_LABEL(prot_load_selectors)
+	jmp	_C_LABEL(smp_ap_boot)
+#endif
 
 /*===========================================================================*/
 /*				data					     */

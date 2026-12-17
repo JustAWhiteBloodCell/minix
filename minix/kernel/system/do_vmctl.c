@@ -9,6 +9,84 @@
 #include "kernel/vm.h"
 #include <assert.h>
 
+#ifdef CONFIG_SMP
+/*
+ * Stop process p for VM: VM changes its page table. If p runs on another
+ * CPU, that CPU stops it first.
+ */
+static void vminhibit_set(struct proc *p)
+{
+	if (p->p_cpu != cpuid)
+		smp_schedule_vminhibit(p);
+	else
+		RTS_SET(p, RTS_VMINHIBIT);
+}
+
+static void vminhibit_clear(struct proc *p)
+{
+	RTS_UNSET(p, RTS_VMINHIBIT);
+	if (p->p_misc_flags & MF_SENDA_VM_MISS) {
+		struct priv *privp;
+		p->p_misc_flags &= ~MF_SENDA_VM_MISS;
+		privp = priv(p);
+		try_deliver_senda(p, (asynmsg_t *) privp->s_asyntab,
+						privp->s_asynsize);
+	}
+	/*
+	 * We don't know whether kernel has the changed mapping
+	 * installed to access userspace memory. And if so, on what CPU.
+	 * More over we don't know what mapping has changed and how and
+	 * therefore we must invalidate all mappings we have anywhere.
+	 * Next time we map memory, we map it fresh.
+	 */
+	bits_fill(p->p_stale_tlb, CONFIG_MAX_CPUS);
+}
+
+/*
+ * VM changes the page table of p. The threads of p use the same page table
+ * (the same %cr3): stop them too, and make each CPU that has this page
+ * table loaded flush its TLB before it returns to user mode. Else a thread
+ * on another CPU can use a mapping that VM removed or made read-only.
+ */
+static void vminhibit_space_set(struct proc *p)
+{
+	struct proc *q;
+	unsigned cpu;
+
+	vminhibit_set(p);
+	if (p->p_seg.p_cr3 == 0)
+		return;		/* p has no page table yet */
+	for (q = BEG_PROC_ADDR; q < END_PROC_ADDR; q++) {
+		if (q == p || isemptyp(q) ||
+		    q->p_seg.p_cr3 != p->p_seg.p_cr3 ||
+		    RTS_ISSET(q, RTS_VMINHIBIT))
+			continue;
+		vminhibit_set(q);
+		q->p_misc_flags |= MF_VMINHIBIT_SPACE;
+	}
+	for (cpu = 0; cpu < ncpus; cpu++) {
+		struct proc *pt = get_cpu_var(cpu, ptproc);
+
+		if (pt != NULL && pt->p_seg.p_cr3 == p->p_seg.p_cr3)
+			get_cpu_var(cpu, tlb_flush_pending) = 1;
+	}
+}
+
+static void vminhibit_space_clear(struct proc *p)
+{
+	struct proc *q;
+
+	vminhibit_clear(p);
+	for (q = BEG_PROC_ADDR; q < END_PROC_ADDR; q++) {
+		if (!(q->p_misc_flags & MF_VMINHIBIT_SPACE) ||
+		    q->p_seg.p_cr3 != p->p_seg.p_cr3)
+			continue;
+		q->p_misc_flags &= ~MF_VMINHIBIT_SPACE;
+		vminhibit_clear(q);
+	}
+}
+#endif /* CONFIG_SMP */
+
 /*===========================================================================*
  *				do_vmctl				     *
  *===========================================================================*/
@@ -120,40 +198,19 @@ int do_vmctl(struct proc * caller, message * m_ptr)
 		return arch_phys_map_reply(m->value, (vir_bytes) m->addr);
 	}
 	case VMCTL_VMINHIBIT_SET:
-		/* check if we must stop a process on a different CPU */
-#if CONFIG_SMP
-		if (p->p_cpu != cpuid) {
-			smp_schedule_vminhibit(p);
-		} else
-#endif
-			RTS_SET(p, RTS_VMINHIBIT);
-#if CONFIG_SMP
-		p->p_misc_flags |= MF_FLUSH_TLB;
+#ifdef CONFIG_SMP
+		vminhibit_space_set(p);
+#else
+		RTS_SET(p, RTS_VMINHIBIT);
 #endif
 		return OK;
 	case VMCTL_VMINHIBIT_CLEAR:
+		/* The process does not run: its CPU need not know. */
 		assert(RTS_ISSET(p, RTS_VMINHIBIT));
-		/*
-		 * the processes is certainly not runnable, no need to tell its
-		 * cpu
-		 */
-		RTS_UNSET(p, RTS_VMINHIBIT);
 #ifdef CONFIG_SMP
-		if (p->p_misc_flags & MF_SENDA_VM_MISS) {
-			struct priv *privp;
-			p->p_misc_flags &= ~MF_SENDA_VM_MISS;
-			privp = priv(p);
-			try_deliver_senda(p, (asynmsg_t *) privp->s_asyntab,
-							privp->s_asynsize);
-		}
-		/*
-		 * We don't know whether kernel has the changed mapping
-		 * installed to access userspace memory. And if so, on what CPU.
-		 * More over we don't know what mapping has changed and how and
-		 * therefore we must invalidate all mappings we have anywhere.
-		 * Next time we map memory, we map it fresh.
-		 */
-		bits_fill(p->p_stale_tlb, CONFIG_MAX_CPUS);
+		vminhibit_space_clear(p);
+#else
+		RTS_UNSET(p, RTS_VMINHIBIT);
 #endif
 		return OK;
 	case VMCTL_CLEARMAPCACHE:

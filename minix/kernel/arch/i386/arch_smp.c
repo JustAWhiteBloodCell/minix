@@ -24,14 +24,27 @@
 void trampoline(void);
 
 /*
- * arguments for trampoline. We need to pass the logical cpu id, gdt and idt.
- * They have to be in location which is reachable using absolute addressing in
- * 16-bit mode
+ * The arguments of the trampoline (trampoline.S): the cpu id and the page
+ * table, and on i386 the GDT and the IDT. They are in the trampoline, thus
+ * the AP can read them with 16-bit addresses.
  */
 extern volatile u32_t __ap_id, __ap_pt;
+#ifndef __x86_64__
 extern volatile struct desctableptr_s __ap_gdt, __ap_idt;
 extern u32_t __ap_gdt_tab, __ap_idt_tab;
+#endif
 extern void * __trampoline_end;
+
+/*
+ * The kernel address of physical memory. On x86_64, phys_copy() copies
+ * between kernel addresses, and the kernel has all physical memory at its
+ * direct map. On i386, the kernel maps the low physical memory 1:1.
+ */
+#ifdef __x86_64__
+#define PHYS_ADDR(ph)	((vir_bytes) PHYS_TO_VIR(ph))
+#else
+#define PHYS_ADDR(ph)	((vir_bytes) (ph))
+#endif
 
 extern u32_t busclock[CONFIG_MAX_CPUS];
 extern int panicking;
@@ -56,23 +69,25 @@ extern int prot_init_done;	/* Indicates they are ready */
 
 static phys_bytes trampoline_base;
 
+#ifndef __x86_64__
 static u32_t ap_lin_addr(void *vaddr)
 {
 	assert(trampoline_base);
 	return (u32_t) vaddr - (u32_t) &trampoline + trampoline_base;
 }
+#endif
 
 /*
  * copies the 16-bit AP trampoline code to the first 1M of memory
  */
 void copy_trampoline(void)
 {
-	unsigned tramp_size, tramp_start = (unsigned)&trampoline;;
+	vir_bytes tramp_size, tramp_start = (vir_bytes)&trampoline;
 
 	/* The trampoline code/data is made to be page-aligned. */
 	assert(!(tramp_start % I386_PAGE_SIZE));
 
-	tramp_size = (unsigned) &__trampoline_end - tramp_start;
+	tramp_size = (vir_bytes) &__trampoline_end - tramp_start;
 	trampoline_base = alloc_lowest(&kinfo, tramp_size);
 
 	/* The memory allocator finds the lowest available memory.. 
@@ -80,19 +95,21 @@ void copy_trampoline(void)
 	 */
 	assert(trampoline_base + tramp_size < (1 << 20));
 
+#ifndef __x86_64__
 	/* prepare gdt and idt for the new cpus; make copies
 	 * of both the tables and the descriptors of them
 	 * in their boot addressing environment.
 	 */
 	assert(prot_init_done);
 	memcpy(&__ap_gdt_tab, gdt, sizeof(gdt));
-	memcpy(&__ap_idt_tab, gdt, sizeof(idt));
+	memcpy(&__ap_idt_tab, idt, sizeof(idt));
 	__ap_gdt.base = ap_lin_addr(&__ap_gdt_tab);
 	__ap_gdt.limit = sizeof(gdt)-1;
 	__ap_idt.base = ap_lin_addr(&__ap_idt_tab);
 	__ap_idt.limit = sizeof(idt)-1;
+#endif
 
-	phys_copy((phys_bytes) trampoline, trampoline_base, tramp_size);
+	phys_copy(tramp_start, PHYS_ADDR(trampoline_base), tramp_size);
 }
 
 extern int booting_cpu;	/* tell protect.c what to do */
@@ -106,16 +123,33 @@ static void smp_start_aps(void)
 
 	/* TODO hack around the alignment problem */
 
-	phys_copy(0x467, (phys_bytes) &biosresetvector, sizeof(u32_t));
+	phys_copy(PHYS_ADDR(0x467), (vir_bytes) &biosresetvector,
+		sizeof(u32_t));
 
 	/* set the bios shutdown code to 0xA */
 	outb(RTC_INDEX, 0xF);
 	outb(RTC_IO, 0xA);
 
+#ifdef __x86_64__
+	/*
+	 * The AP goes to long mode with the boot page table of head.S, which
+	 * maps the trampoline 1:1, and the kernel. ap_finish_booting() then
+	 * loads the page table of bootstrap_pt.
+	 */
+	{
+		extern char boot_pml4;
+		phys_bytes pml4 = vir2phys(&boot_pml4);
+
+		assert(pml4 < 0x100000000ULL);	/* %cr3 of 32-bit mode */
+		__ap_pt = (u32_t) pml4;
+	}
+	(void) bootstrap_pt;
+#else
 	assert(bootstrap_pt);
 	assert(bootstrap_pt->p_seg.p_cr3);
 	__ap_pt  = bootstrap_pt->p_seg.p_cr3;
 	assert(__ap_pt);
+#endif
 
 	copy_trampoline();
 
@@ -123,8 +157,7 @@ static void smp_start_aps(void)
 	__ap_id_phys = trampoline_base +
 		(phys_bytes) &__ap_id - (phys_bytes)&trampoline;
 
-	/* setup the warm reset vector */
-	phys_copy((phys_bytes) &trampoline_base, 0x467, sizeof(u32_t));
+	/* apic_send_init_ipi() sets the warm reset vector for each AP. */
 
 	/* okay, we're ready to go.  boot all of the ap's now.  we loop through
 	 * using the processor's apic id values.
@@ -138,7 +171,8 @@ static void smp_start_aps(void)
 		}
 
 		__ap_id = booting_cpu = cpu;
-		phys_copy((phys_bytes) &__ap_id, __ap_id_phys, sizeof(__ap_id));
+		phys_copy((vir_bytes) &__ap_id, PHYS_ADDR(__ap_id_phys),
+			sizeof(__ap_id));
 		mfence();
 		if (apic_send_init_ipi(cpu, trampoline_base) ||
 				apic_send_startup_ipi(cpu, trampoline_base)) {
@@ -160,12 +194,15 @@ static void smp_start_aps(void)
 		}
 	}
 
-	phys_copy((phys_bytes) &biosresetvector, 0x467, sizeof(u32_t));
+	phys_copy((vir_bytes) &biosresetvector, PHYS_ADDR(0x467),
+		sizeof(u32_t));
 
 	outb(RTC_INDEX, 0xF);
 	outb(RTC_IO, 0);
 
+#ifdef __x86_64__
 	cpu_check_syscall_msrs(bsp_cpu_id);
+#endif
 	bsp_finish_booting();
 	NOT_REACHABLE;
 }
@@ -246,7 +283,9 @@ static void ap_finish_booting(void)
 	get_cpulocal_var(proc_ptr) = get_cpulocal_var_ptr(idle_proc);
 	get_cpulocal_var(bill_ptr) = get_cpulocal_var_ptr(idle_proc);
 
+#ifdef __x86_64__
 	cpu_check_syscall_msrs(cpu);
+#endif
 	ap_boot_finished(cpu);
 	spinlock_unlock(&boot_lock);
 
@@ -298,7 +337,7 @@ void smp_init (void)
 		goto uniproc_fallback;
 	}
 
-	lapic_addr = LOCAL_APIC_DEF_ADDR;
+	lapic_addr = APIC_KADDR(LOCAL_APIC_DEF_ADDR);
 	ioapic_enabled = 0;
 
 	tss_init_all();
@@ -309,8 +348,10 @@ void smp_init (void)
 	 */
 	bsp_cpu_id = apicid2cpuid[apicid()];
 
+#ifdef __x86_64__
 	/* tss_init_all() has moved the kernel stack of the BSP. */
 	cpu_init_syscall_msrs(bsp_cpu_id);
+#endif
 
 	if (!lapic_enable(bsp_cpu_id)) {
 		printf("ERROR : failed to initialize BSP Local APIC\n");
