@@ -849,12 +849,12 @@ MAX_BKL_SLOWDOWN = 4
 MAX_IDLE_WAKEUPS = 40
 MAX_CLOCK_ERROR = 0.01
 SYSCALL_LOOPS = 200000
-# Loops of each ipcaffinity worker.
-IPC_AFFINITY_LOOPS = 2000000
 # The calls of each operation of the tool ipcround, and the most kernel
 # entries of a call to PM or VFS (2, and a margin for the clock interrupts).
 IPC_ENTRY_CALLS = 200000
 MAX_IPC_ENTRIES = 2.2
+# Loops of each ipcaffinity worker.
+IPC_AFFINITY_LOOPS = 2000000
 # The samples of the CPUs of two workers.
 AFFINITY_SAMPLES = 20
 
@@ -890,8 +890,6 @@ def _syscall_exits(cfg: Config, node: Node, log) -> int:
     return failures + (not ok)
 
 
-def _cpu_affinity(cfg: Config, node: Node, log) -> int:
-    """Check how the scheduler and the kernel put user processes on CPUs.
 def _ipc_entries(cfg: Config, node: Node, log) -> int:
     """Check the kernel entries of a call to PM and of a call to VFS.
 
@@ -917,6 +915,8 @@ def _ipc_entries(cfg: Config, node: Node, log) -> int:
     return failures
 
 
+def _cpu_affinity(cfg: Config, node: Node, log) -> int:
+    """Check how the scheduler and the kernel put user processes on CPUs.
 
     The tool ipcaffinity runs workers that calculate with the FPU and call
     getpid(2) after each EVERY values (0: no calls).
@@ -988,9 +988,9 @@ def _apic(cfg: Config, node: Node, log) -> int:
     failures += _cpus_online(node, log)
     failures += _lapic_vectors(node, log)
     failures += _syscall_exits(cfg, node, log)
+    failures += _ipc_entries(cfg, node, log)
     if build.manifest(node.snapshot()).get("arch") == "amd64":
         failures += _global_pages(node, log)
-    failures += _ipc_entries(cfg, node, log)
         failures += _vm_fork_kcalls(node, log)
     failures += _cpu_affinity(cfg, node, log)
     failures += _bkl_wait(cfg, node, log)
