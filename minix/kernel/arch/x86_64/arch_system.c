@@ -42,6 +42,18 @@ static void ser_dump_proc_cpu(void);
 static void ser_init(void);
 #endif
 
+/*
+ * Enable the global pages. The kernel maps its image and the direct map with
+ * the global bit (pg_utils.c), and these mappings are the same in all address
+ * spaces. With CR4.PGE, a %cr3 load does not flush their TLB entries: the
+ * kernel does not refill them after each switch between processes. The
+ * kernel does not change these mappings after the boot.
+ */
+static void global_pages_init(void)
+{
+	write_cr4(read_cr4() | I386_CR4_PGE);
+}
+
 void fpu_init(void)
 {
 	/* All x86_64 processors have an FPU with FXSAVE and SSE. Set CR0_NE
@@ -52,6 +64,9 @@ void fpu_init(void)
 	write_cr0(read_cr0() | CR0_MP_NE);
 	write_cr4(read_cr4() | I386_CR4_OSFXSR | I386_CR4_OSXMMEXCPT);
 	get_cpulocal_var(fpu_presence) = 1;
+
+	/* Each CPU calls fpu_init() once, after paging is on. */
+	global_pages_init();
 }
 
 void save_local_fpu(struct proc *pr, int retain)
