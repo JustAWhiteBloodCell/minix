@@ -449,6 +449,8 @@ void cstart(void)
 	config_no_apic = atoi(value);
   else
 	config_no_apic = 1;
+  value = env_get("no_x2apic");
+  config_no_x2apic = value ? atoi(value) : 0;
   value = env_get("apic_timer_x");
   if(value)
 	config_apic_timer_x = atoi(value);

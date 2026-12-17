@@ -59,6 +59,8 @@ int _cpufeature(int cpufeature)
 			return edx & CPUID1_EDX_APIC_ON_CHIP;
 		case _CPUF_I386_TSC:
 			return edx & CPUID1_EDX_TSC;
+		case _CPUF_I386_X2APIC:
+			return ecx & CPUID1_ECX_X2APIC;
 		case _CPUF_I386_FPU:
 			return edx & CPUID1_EDX_FPU;
 #define SSE_FULL_EDX (CPUID1_EDX_FXSR | CPUID1_EDX_SSE | CPUID1_EDX_SSE2)

@@ -18,6 +18,7 @@
 #define CPUID1_ECX_SSSE3	(1L << 9)
 #define CPUID1_ECX_SSE4_1	(1L << 19)
 #define CPUID1_ECX_SSE4_2	(1L << 20)
+#define CPUID1_ECX_X2APIC	(1L << 21)
 
 #define CPUID_EF_EDX_SYSENTER	(1L << 11)	/* Intel SYSENTER */
 

@@ -34,11 +34,11 @@ ENTRY(apic_hwint##irq)							\
 	popa								;\
 	iret								;
 
+/* The handler, then the EOI (arch_eoi(): a memory write or an MSR write). */
 #define LAPIC_INTR_HANDLER(func)	\
 	movl	$func, %eax						;\
 	call	*%eax           /* call the actual handler */		;\
-	mov	_C_LABEL(lapic_eoi_addr), %eax	/* the end of handler*/	;\
-	movl	$0, (%eax)						;
+	call	_C_LABEL(arch_eoi)					;
 
 /*===========================================================================*/
 /*			handler of the local APIC interrupts		     */

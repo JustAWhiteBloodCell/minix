@@ -96,6 +96,7 @@
 #ifndef __ASSEMBLY__
 
 #include "kernel/kernel.h"
+#include <arch_proto.h>	/* ia32_msr_read(), ia32_msr_write() */
 
 EXTERN vir_bytes lapic_addr;
 EXTERN vir_bytes lapic_eoi_addr;
@@ -175,7 +176,12 @@ void ioapic_set_irq(unsigned irq);
 void ioapic_unset_irq(unsigned irq);
 
 /* signal the end of interrupt handler to apic */
-#define apic_eoi() do { *((volatile u32_t *) lapic_eoi_addr) = 0; } while(0)
+#define apic_eoi() do {							\
+	if (x2apic_mode)						\
+		ia32_msr_write(X2APIC_MSR(LAPIC_EOI), 0, 0);		\
+	else								\
+		*((volatile u32_t *) lapic_eoi_addr) = 0;		\
+} while(0)
 
 void ioapic_eoi(int irq);
 
@@ -205,10 +211,37 @@ void apic_ipi_halt_intr(void);
 
 #define cpu_feature_apic_on_chip() _cpufeature(_CPUF_I386_APIC_ON_CHIP)
 
-#define lapic_read(what)	(*((volatile u32_t *)((what))))
-#define lapic_write(what, data)	do {			\
-	(*((volatile u32_t *)((what)))) = data;		\
-} while(0)
+/*
+ * In the x2APIC mode, the registers of the local APIC are MSRs, not memory:
+ * the MSR of the register at offset 'off' is X2APIC_MSR_BASE + off / 16. A
+ * hypervisor handles an MSR access with less work than a memory access that
+ * it must decode. The interrupt command register (ICR) is one 64-bit MSR;
+ * use lapic_write_icr() for it.
+ */
+#define X2APIC_MSR_BASE		0x800
+#define X2APIC_MSR(reg)		(X2APIC_MSR_BASE + (((reg) - lapic_addr) >> 4))
+
+extern int x2apic_mode;	/* 1: all CPUs use the x2APIC mode */
+
+static inline u32_t lapic_read(vir_bytes reg)
+{
+	u32_t hi, lo;
+
+	if (!x2apic_mode)
+		return *(volatile u32_t *) reg;
+	ia32_msr_read(X2APIC_MSR(reg), &hi, &lo);
+	return lo;
+}
+
+static inline void lapic_write(vir_bytes reg, u32_t data)
+{
+	if (!x2apic_mode)
+		*(volatile u32_t *) reg = data;
+	else
+		ia32_msr_write(X2APIC_MSR(reg), 0, data);
+}
+
+void lapic_write_icr(unsigned apicid, u32_t command);
 
 #endif /* __ASSEMBLY__ */
 

@@ -242,9 +242,12 @@ directory.
 
 The kernel of a node uses the local APIC and the I/O APIC, and the ACPI
 driver gives the PCI interrupt routing (boot options `no_apic=0` and
-`acpi=1`), as on real hardware. The `apic` suite checks that the guest clock
-keeps the host time, and that the I/O APIC entries of the PCI interrupts are
-level triggered.
+`acpi=1`), as on real hardware. If the CPU has the x2APIC mode, the kernel
+uses it: the registers of the local APIC are then MSRs, which KVM handles
+with less work than memory accesses. The boot option `no_x2apic=1` keeps the
+xAPIC mode. The `apic` suite checks that the guest clock keeps the host
+time, that the I/O APIC entries of the PCI interrupts are level triggered,
+and the VM exits of a system call.
 
 The kernel of a node starts also with the boot option `user_exceptions=1`. It
 writes each CPU exception of a user process to the console, except traps

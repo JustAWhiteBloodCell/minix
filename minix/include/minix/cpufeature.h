@@ -27,6 +27,8 @@
 
 #define _CPUF_I386_PAE		18	/* Page Address Extension */
 
+#define _CPUF_I386_X2APIC	19	/* x2APIC mode of the local APIC */
+
 int _cpufeature(int featureno);
 
 #endif

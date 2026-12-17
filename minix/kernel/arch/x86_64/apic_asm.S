@@ -50,11 +50,13 @@
 	movl	$irq, %edi						;\
 	call	_C_LABEL(irq_handle)
 
-/* A local APIC interrupt: the handler, then the EOI. */
+/*
+ * A local APIC interrupt: the handler, then the EOI (arch_eoi(): a memory
+ * write or an MSR write).
+ */
 #define LAPIC_INTR_HANDLER(func)					\
 	call	_C_LABEL(func)						;\
-	movq	_C_LABEL(lapic_eoi_addr), %rax				;\
-	movl	$0, (%rax)
+	call	_C_LABEL(arch_eoi)
 
 #define apic_hwint(irq)							\
 ENTRY(apic_hwint##irq)							\

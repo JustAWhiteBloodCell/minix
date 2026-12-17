@@ -458,12 +458,16 @@ def _lapic_vectors(node: Node, log) -> int:
     return failures
 
 
-def _vm_exits(node: Node) -> int:
-    """Return the number of VM exits of all CPUs of the node (KVM statistics)."""
+def _vm_stats(node: Node, names: list[str]) -> dict[str, int]:
+    """Return KVM statistics, the sum of all CPUs of the node."""
     with Qmp(node.machine.qmp_sock) as qmp:
         vcpus = qmp.execute("query-stats", target="vcpu",
-                            providers=[{"provider": "kvm", "names": ["exits"]}])
-    return sum(stat["value"] for vcpu in vcpus for stat in vcpu["stats"])
+                            providers=[{"provider": "kvm", "names": names}])
+    totals = dict.fromkeys(names, 0)
+    for vcpu in vcpus:
+        for stat in vcpu["stats"]:
+            totals[stat["name"]] += stat["value"]
+    return totals
 
 
 # The most VM exits for each system call. A system call is a message to a
@@ -473,30 +477,43 @@ def _vm_exits(node: Node) -> int:
 # then wakes that CPU with an IPI and the CPU halts again. Each of these
 # costs VM exits (the IPI, the EOI, the timer of the idle CPU, HLT).
 MAX_EXITS_PER_CALL = 0.5
-MAX_EXITS_PER_CALL_SMP = 18
+MAX_EXITS_PER_CALL_SMP = 14
+# In the xAPIC mode, KVM decodes and emulates each instruction that accesses
+# a register of the local APIC (insn_emulation). In the x2APIC mode, the
+# registers are MSRs, and KVM does not emulate instructions.
+MAX_EMULATIONS_PER_CALL = 0.5
 SYSCALL_LOOPS = 200000
 
 
 def _syscall_exits(cfg: Config, node: Node, log) -> int:
-    """Check that a system call causes no VM exit. Return the number of failures."""
+    """Check the VM exits of a system call. Return the number of failures."""
     if not kvm_available():
         log("SKIP  VM exits of a system call: no KVM\n")
         return 0
     tool = _guest_tool(cfg, node, "syscalls")
+    names = ["exits", "insn_emulation"]
 
-    def exits(loops: int) -> int:
-        before = _vm_exits(node)
+    def stats(loops: int) -> dict[str, int]:
+        before = _vm_stats(node, names)
         node.run_checked(f"{tool} {loops}", timeout=120)
-        return _vm_exits(node) - before
+        after = _vm_stats(node, names)
+        return {name: after[name] - before[name] for name in names}
 
     # The run with no loops measures the exits of the agent and of exec.
-    per_call = (exits(SYSCALL_LOOPS) - exits(0)) / SYSCALL_LOOPS
+    base, run = stats(0), stats(SYSCALL_LOOPS)
+    per_call = {name: (run[name] - base[name]) / SYSCALL_LOOPS for name in names}
     cpus = int(node.run_checked("sysctl -n hw.ncpu").output.split()[-1])
     limit = MAX_EXITS_PER_CALL if cpus == 1 else MAX_EXITS_PER_CALL_SMP
-    ok = per_call <= limit
+    ok = per_call["exits"] <= limit
     log(f"{'PASS' if ok else 'FAIL'}  a system call causes few VM exits "
-        f"({per_call:.2f} exits for each getpid with {cpus} CPUs, at most {limit})\n")
-    return not ok
+        f"({per_call['exits']:.2f} exits for each getpid with {cpus} CPUs, "
+        f"at most {limit})\n")
+    failures = not ok
+    ok = per_call["insn_emulation"] <= MAX_EMULATIONS_PER_CALL
+    log(f"{'PASS' if ok else 'FAIL'}  the local APIC uses the x2APIC mode "
+        f"({per_call['insn_emulation']:.2f} emulated instructions for each getpid, "
+        f"at most {MAX_EMULATIONS_PER_CALL})\n")
+    return failures + (not ok)
 
 
 def _apic(cfg: Config, node: Node, log) -> int:

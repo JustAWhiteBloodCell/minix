@@ -89,7 +89,10 @@
 #define APIC_ICR_DEST_ALL_BUT_SELF	(3 << 18)
 
 #define IA32_APIC_BASE	0x1b
+#define IA32_APIC_BASE_X2APIC_BIT	10
 #define IA32_APIC_BASE_ENABLE_BIT	11
+
+#define X2APIC_MSR_ICR	0x830	/* the 64-bit interrupt command register */
 
 /* FIXME we should spread the irqs across as many priority levels as possible
  * due to buggy hw */
@@ -130,12 +133,7 @@ static struct irq io_apic_irq[NR_IRQ_VECTORS];
 
 #include "kernel/spinlock.h"
 
-
-#define lapic_write_icr1(val)	lapic_write(LAPIC_ICR1, val)
-#define lapic_write_icr2(val)	lapic_write(LAPIC_ICR2, val)
-
 #define lapic_read_icr1(x)	lapic_read(LAPIC_ICR1)
-#define lapic_read_icr2(x)	lapic_read(LAPIC_ICR2)
 
 #define is_boot_apic(apicid)	((apicid) == bsp_lapic_id)
 
@@ -146,6 +144,13 @@ vir_bytes lapic_addr_vaddr;
 vir_bytes lapic_addr;
 vir_bytes lapic_eoi_addr;
 int bsp_lapic_id;
+
+/*
+ * 1 if the local APICs use the x2APIC mode. The BSP selects the mode when it
+ * enables its local APIC, before it starts the other CPUs; each other CPU
+ * enables the same mode before its first access to its local APIC.
+ */
+int x2apic_mode;
 
 static volatile unsigned probe_ticks;
 static	u64_t tsc0, tsc1;
@@ -413,7 +418,27 @@ void ioapic_mask_irq(unsigned irq)
 
 unsigned int apicid(void)
 {
+	/* The x2APIC mode has a 32-bit ID; the xAPIC mode has 8 bits on top. */
+	if (x2apic_mode)
+		return lapic_read(LAPIC_ID);
 	return lapic_read(LAPIC_ID) >> 24;
+}
+
+/*
+ * Write an interrupt command for the local APIC with the ID 'apicid' (the ID
+ * is not used if the command has a destination shorthand). In the x2APIC
+ * mode, one write of the 64-bit ICR sends the command. In the xAPIC mode,
+ * the write of the low half sends the command, thus write the high half
+ * first.
+ */
+void lapic_write_icr(unsigned apicid, u32_t command)
+{
+	if (x2apic_mode) {
+		ia32_msr_write(X2APIC_MSR_ICR, apicid, command);
+		return;
+	}
+	lapic_write(LAPIC_ICR2, apicid << 24);
+	lapic_write(LAPIC_ICR1, command);
 }
 
 static int calib_clk_handler(irq_hook_t * UNUSED(hook))
@@ -464,10 +489,6 @@ static void apic_calibrate_clocks(unsigned cpu)
 	 * */
 	val = 0xffffffff;
 	lapic_write (LAPIC_TIMER_ICR, val);
-
-	/* Set Current count register */
-	val = 0;
-	lapic_write (LAPIC_TIMER_CCR, val);
 
 	lvtt = lapic_read(LAPIC_TIMER_DCR) & ~0x0b;
 	 /* Set Divide configuration register to 1 */
@@ -648,7 +669,9 @@ static int lapic_disable_in_msr(void)
 
 	ia32_msr_read(IA32_APIC_BASE, &msr_hi, &msr_lo);
 
-	msr_lo &= ~(1 << IA32_APIC_BASE_ENABLE_BIT);
+	/* The x2APIC mode must end together with the enable bit. */
+	msr_lo &= ~((1 << IA32_APIC_BASE_ENABLE_BIT) |
+	    (1 << IA32_APIC_BASE_X2APIC_BIT));
 	ia32_msr_write(IA32_APIC_BASE, msr_hi, msr_lo);
 
 	return 1;
@@ -718,6 +741,17 @@ static int lapic_enable_in_msr(void)
 	msr_lo |= (1 << IA32_APIC_BASE_ENABLE_BIT);
 	ia32_msr_write(IA32_APIC_BASE, msr_hi, msr_lo);
 
+	/*
+	 * The x2APIC mode starts from the xAPIC mode: set the x2APIC bit after
+	 * the enable bit. The BSP selects the mode for all CPUs.
+	 */
+	if (cpu_is_bsp(cpuid))
+		x2apic_mode = !config_no_x2apic && _cpufeature(_CPUF_I386_X2APIC);
+	if (x2apic_mode) {
+		msr_lo |= (1 << IA32_APIC_BASE_X2APIC_BIT);
+		ia32_msr_write(IA32_APIC_BASE, msr_hi, msr_lo);
+	}
+
 	return 1;
 }
 
@@ -754,14 +788,19 @@ int lapic_enable(unsigned cpu)
 
 	apic_eoi();
 
-	/* Program Logical Destination Register. */
-	val = lapic_read(LAPIC_LDR) & ~0xFF000000;
-	val |= (cpu & 0xFF) << 24;
-	lapic_write(LAPIC_LDR, val);
+	/*
+	 * Program the logical destination (flat mode). The x2APIC mode has no
+	 * DFR, and its LDR is read-only. The kernel uses physical destinations
+	 * only.
+	 */
+	if (!x2apic_mode) {
+		val = lapic_read(LAPIC_LDR) & ~0xFF000000;
+		val |= (cpu & 0xFF) << 24;
+		lapic_write(LAPIC_LDR, val);
 
-	/* Program Destination Format Register for Flat mode. */
-	val = lapic_read(LAPIC_DFR) | 0xF0000000;
-	lapic_write (LAPIC_DFR, val);
+		val = lapic_read(LAPIC_DFR) | 0xF0000000;
+		lapic_write (LAPIC_DFR, val);
+	}
 
 	val = lapic_read (LAPIC_LVTER) & 0xFFFFFF00;
 	lapic_write (LAPIC_LVTER, val);
@@ -1046,24 +1085,24 @@ void apic_send_ipi(unsigned vector, unsigned cpu, int type)
 		/* no need of sending an IPI */
 		return;
 
-	while (lapic_read_icr1() & APIC_ICR_DELIVERY_PENDING)
+	/* The x2APIC mode has no delivery status: the write sends the IPI. */
+	while (!x2apic_mode && (lapic_read_icr1() & APIC_ICR_DELIVERY_PENDING))
 		arch_pause();
 
 	switch (type) {
 		case APIC_IPI_DEST:
 			if (!cpu_is_ready(cpu))
 				return;
-			lapic_write_icr2(cpuid2apicid[cpu] << 24);
-			lapic_write_icr1(APIC_ICR_DEST_FIELD | vector);
+			lapic_write_icr(cpuid2apicid[cpu], APIC_ICR_DEST_FIELD | vector);
 			break;
 		case APIC_IPI_SELF:
-			lapic_write_icr1(APIC_ICR_DEST_SELF | vector);
+			lapic_write_icr(0, APIC_ICR_DEST_SELF | vector);
 			break;
 		case APIC_IPI_TO_ALL_BUT_SELF:
-			lapic_write_icr1(APIC_ICR_DEST_ALL_BUT_SELF | vector);
+			lapic_write_icr(0, APIC_ICR_DEST_ALL_BUT_SELF | vector);
 			break;
 		case APIC_IPI_TO_ALL:
-			lapic_write_icr1(APIC_ICR_DEST_ALL | vector);
+			lapic_write_icr(0, APIC_ICR_DEST_ALL | vector);
 			break;
 		default:
 			printf("WARNING : unknown send ipi type request\n");
@@ -1084,16 +1123,10 @@ int apic_send_startup_ipi(unsigned cpu, phys_bytes trampoline)
 		/* clear err status */
 		lapic_errstatus();
 
-		/* set target pe */
-		val = lapic_read(LAPIC_ICR2) & 0xFFFFFF;
-		val |= cpuid2apicid[cpu] << 24;
-		lapic_write(LAPIC_ICR2, val);
-
 		/* send SIPI */
-		val = lapic_read(LAPIC_ICR1) & 0xFFF32000;
-		val |= APIC_ICR_LEVEL_ASSERT |APIC_ICR_DM_STARTUP;
+		val = APIC_ICR_LEVEL_ASSERT | APIC_ICR_DM_STARTUP;
 		val |= (((u32_t)trampoline >> 12)&0xff);
-		lapic_write(LAPIC_ICR1, val);
+		lapic_write_icr(cpuid2apicid[cpu], val);
 
 		timeout = 1000;
 
@@ -1149,10 +1182,8 @@ int apic_send_init_ipi(unsigned cpu, phys_bytes trampoline)
 	(void) lapic_errstatus();
 
 	/* assert INIT IPI , No Shorthand, destination mode : physical */
-	lapic_write(LAPIC_ICR2, (lapic_read (LAPIC_ICR2) & 0xFFFFFF) |
-					(cpuid2apicid[cpu] << 24));
-	lapic_write(LAPIC_ICR1, (lapic_read (LAPIC_ICR1) & 0xFFF32000) |
-		APIC_ICR_DM_INIT | APIC_ICR_TM_LEVEL | APIC_ICR_LEVEL_ASSERT);
+	lapic_write_icr(cpuid2apicid[cpu],
+	    APIC_ICR_DM_INIT | APIC_ICR_TM_LEVEL | APIC_ICR_LEVEL_ASSERT);
 
 	timeout = 1000;
 
@@ -1179,10 +1210,7 @@ int apic_send_init_ipi(unsigned cpu, phys_bytes trampoline)
 	 * delivery mode Fixed, the IPI puts the illegal vector 0 in the IRR of
 	 * the local APIC.
 	 */
-	lapic_write(LAPIC_ICR2, (lapic_read (LAPIC_ICR2) & 0xFFFFFF) |
-					(cpuid2apicid[cpu] << 24));
-	lapic_write(LAPIC_ICR1, (lapic_read (LAPIC_ICR1) & 0xFFF32000) |
-		APIC_ICR_DM_INIT | APIC_ICR_TM_LEVEL);
+	lapic_write_icr(cpuid2apicid[cpu], APIC_ICR_DM_INIT | APIC_ICR_TM_LEVEL);
 
 	timeout = 1000;
 	errstatus = 0;

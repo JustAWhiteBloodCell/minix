@@ -60,6 +60,7 @@ EXTERN int verboseflags;
 
 #ifdef USE_APIC
 EXTERN int config_no_apic; /* optionally turn off apic */
+EXTERN int config_no_x2apic; /* use the xAPIC mode, not the x2APIC mode */
 EXTERN int config_apic_timer_x; /* apic timer slowdown factor */
 #endif
 
