@@ -25,6 +25,10 @@ void arch_idle_timer_set(unsigned ticks);
 /* stop the local timer, with no EOI; restart_local_timer() starts a tick */
 void arch_timer_cancel(void);
 
+/* start the time page of the processes, if the TSC allows it */
+void arch_timepage_init(void);
+
+void clock_timepage_update(void);
 unsigned clock_idle_start(void);
 void clock_idle_end(void);
 int clock_tickless(void);

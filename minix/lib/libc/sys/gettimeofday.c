@@ -12,6 +12,13 @@ gettimeofday.c
 int gettimeofday(struct timeval *__restrict tp, void *__restrict tzp)
 {
   message m;
+  struct timespec ts;
+
+  if (minix_timepage_gettime(CLOCK_REALTIME, &ts) == 0) {
+	tp->tv_sec = ts.tv_sec;
+	tp->tv_usec = ts.tv_nsec / 1000;
+	return 0;
+  }
 
   memset(&m, 0, sizeof(m));
 

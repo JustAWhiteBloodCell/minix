@@ -603,6 +603,31 @@ def _vm_fork_kcalls(node: Node, log) -> int:
     return not ok
 
 
+def _time_page(cfg: Config, node: Node, log) -> int:
+    """Check the time page: libc reads the time without a call to PM.
+
+    harness/guest/tools/timepage.c checks that the page is valid, that its
+    time agrees with the time of PM, that the monotonic time does not go
+    back between processes on all CPUs, and that a call costs less than a
+    tenth of a call to PM. Return the number of failures.
+    """
+    cpus = int(node.run_checked("sysctl -n hw.ncpu").output.split()[-1])
+    tool = _guest_tool(cfg, node, "timepage")
+    result = node.run(f"{tool} {max(cpus, 2)} {TIME_PAGE_READS}", timeout=300)
+    fields = result.output.split()
+    if fields[-6:-5] != ["timepage"]:
+        log(f"FAIL  the time page: no result\n{result.output}\n")
+        return 1
+    flags, disagree, back, page_cycles, pm_cycles = (int(f) for f in fields[-5:])
+    ok = result.status == 0
+    log(f"{'PASS' if ok else 'FAIL'}  processes read the time from the time page "
+        f"(flags {flags:#x}; {disagree} reads disagree with PM; {back} reads go back; "
+        f"{page_cycles} cycles, PM {pm_cycles} cycles)\n")
+    if not ok:
+        log(result.output + "\n")
+    return not ok
+
+
 def _idle_clock(node: Node, log) -> int:
     """Check the clock of an idle node and its timer.
 
@@ -721,6 +746,9 @@ IDLE_SECONDS = 20
 # and the most time of a call with one worker on each CPU, as a multiple of
 # the time with one worker.
 BKL_CALLS = 300000
+# The reads of the monotonic time of each process in the check of the time
+# page.
+TIME_PAGE_READS = 200000
 MAX_BKL_SLOWDOWN = 4
 MAX_IDLE_WAKEUPS = 40
 MAX_CLOCK_ERROR = 0.01
@@ -840,6 +868,7 @@ def _apic(cfg: Config, node: Node, log) -> int:
         failures += _vm_fork_kcalls(node, log)
     failures += _cpu_affinity(cfg, node, log)
     failures += _bkl_wait(cfg, node, log)
+    failures += _time_page(cfg, node, log)
     used = [pin for pin, entry in pins.items() if entry["vector"] or not entry["masked"]]
     ok = bool(used)
     failures += not ok

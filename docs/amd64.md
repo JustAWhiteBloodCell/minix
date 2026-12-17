@@ -230,45 +230,50 @@ invalid on all CPUs.
 
 ### D11. Time without IPC (shared time page)
 
-Status: open.
+Status: done (x86, uniprocessor and SMP).
 
-`clock_gettime()`, `gettimeofday()` and `time()` send a message to PM. A
-round trip costs approximately 2700 cycles (D9). Graphical programs read
-the time very frequently: for example, the Qt event loop reads
+Without a time page, `clock_gettime()`, `gettimeofday()` and `time()`
+send a message to PM. A round trip costs approximately 3000 cycles. Graphical programs read the
+time very frequently: for example, the Qt event loop reads
 `CLOCK_MONOTONIC` for each event and each timer. FreeBSD (the shared page)
 and Linux (the vDSO) let a process read the time from a page that the
 kernel maps into each process.
 
-MINIX already maps kernel pages into each process: the kernel information
-page (`struct minix_kerninfo`) and the IPC routines, at
-`X86_64_KERNMAP_BASE`. `kclockinfo` gives the time in clock ticks only,
-and it is not part of the user ABI.
+The kernel gives a time page (`struct minix_timepage` in
+`<minix/type.h>`), with the other pages that it maps into each process.
+`minix_kerninfo` has a pointer to the page and the flag
+`MINIX_KIF_TIMEPAGE`. The format of the page is part of the user ABI and
+has a version number.
 
-Decision: add a time page to the pages that the kernel maps into each
-process.
+* The boot CPU counts the uptime in ticks of a fixed number of TSC
+  cycles (see the tickless idle in `harness/README.md`). Thus the TSC
+  value at uptime 0 is fixed, and the page gives it with a multiplier
+  from TSC cycles to nanoseconds. The kernel rounds the multiplier down:
+  the time from the page is never more than the uptime of the next tick.
+* The monotonic time starts at the boot time in seconds since the UNIX
+  epoch, as in PM (`do_gettime()` and `wait_ticks()`). Thus a deadline
+  that a process calculates from the page is correct for PM.
+* The page gives the offsets of the monotonic time and of the real time
+  from the time since the boot. The kernel changes them when the real
+  time changes (`settime`) and when the boot time changes. It makes the
+  sequence number odd before a change and even after it. libc reads the
+  page with `rdtsc` and reads again if the sequence number changes.
+* While `adjtime()` changes the speed of the real time, the real time of
+  the page is not valid: each step of the adjustment changes the offset
+  by a tick, and a process could see the real time go back. libc then
+  asks PM for the real time.
+* The page is valid if the TSC counts at a constant rate and the TSCs of
+  the CPUs agree. The kernel accepts the invariant TSC bit of the CPU
+  (CPUID 0x80000007, EDX bit 8), or the stable clock bit of KVM (CPUID
+  0x40000001, EAX bit 24). The QEMU CPU model of the harness nodes has no
+  invariant TSC bit, but KVM sets its stable clock bit. If the page is
+  not valid, libc sends the message to PM.
 
-* The page is read-only for processes. It contains a sequence number, the
-  TSC value and the time in nanoseconds at the last update, the scale from
-  TSC cycles to nanoseconds, the boot time, and a flag that tells if the
-  page is valid.
-* `minix_kerninfo` gets a pointer to the page and the flag
-  `MINIX_KIF_TIMEKEEP`. The format of the page is part of the user ABI and
-  has a version number.
-* The kernel updates the page at each clock tick and when the time
-  changes (PM `settime` and `adjtime`). The kernel sets the sequence number
-  to an odd value before an update and to an even value after it.
-* libc reads the page with `rdtsc` and repeats the read if the sequence
-  number changes. `CLOCK_REALTIME`, `CLOCK_MONOTONIC`, `gettimeofday()`
-  and `time()` use it. If the page is not valid, libc sends the message
-  to PM. The page is not valid if the CPU has no invariant TSC (CPUID
-  0x80000007, EDX bit 8).
-* Uniprocessor first. With SMP (stage 9), the kernel makes sure that the
-  TSCs of all CPUs agree, or the page gets an offset for each CPU (`rdtscp`
-  gives the CPU number).
-
-Expected cost: 25 to 40 cycles for each call. A test must show that the
-time from the page and the time from PM agree, and that the time from the
-page does not go back. The `amd64-init` benchmark measures the cost.
+The `timepage` check of the `apic` suite (`harness/guest/tools/
+timepage.c`) shows that the page is valid, that its time agrees with the
+time of PM, and that the monotonic time does not go back between
+processes on all CPUs. On KVM, a call costs about 75 cycles; a call to PM
+costs about 3000 cycles.
 
 ### D12. Direct switch and an IPC fast path
 
@@ -326,7 +331,7 @@ L4 servers have a set of threads that wait on the same endpoint.
 Decision: two steps.
 
 1. Remove the frequent calls that need no PM state from the PM queue.
-   D11 does this for the time calls. libc can keep the values that do not
+   D11 does this for the time calls (done). libc can keep the values that do not
    change in the process, for example the process ID after `fork()` and
    `exec()` (libc updates them in the child).
 2. Give PM worker threads (the kernel threads of `kernel-threads.md`). A

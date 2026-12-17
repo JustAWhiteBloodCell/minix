@@ -79,6 +79,8 @@ init_clock(void)
  */
 static void clock_advance(unsigned ticks)
 {
+	int adjusting = (adjtime_delta != 0);
+
 	while (ticks-- > 0) {
 		kclockinfo.uptime++;
 
@@ -93,6 +95,37 @@ static void clock_advance(unsigned ticks)
 			kclockinfo.realtime++;
 		}
 	}
+
+	/* An adjustment changes the real time against the monotonic time. */
+	if (adjusting)
+		clock_timepage_update();
+}
+
+/*
+ * Give the time page the monotonic time and the real time of the system, as
+ * offsets from the time since the boot. The time since the boot follows the
+ * TSC, as the uptime of the boot CPU does (see arch_timepage_init()). While adjtime(2)
+ * changes the speed of the real time, the page does not give the real time:
+ * the offset changes by a tick at each step, and a process could see the
+ * real time go back.
+ */
+void clock_timepage_update(void)
+{
+	long ticks;
+
+	if (!(ktimepage.tp_flags & MINIX_TP_MONOTONIC))
+		return;
+
+	ticks = (long) (kclockinfo.realtime - kclockinfo.uptime);
+	ktimepage.tp_seq++;
+	__insn_barrier();
+	ktimepage.tp_mono_base = (int64_t) kclockinfo.boottime * 1000000000LL;
+	ktimepage.tp_real_base = ktimepage.tp_mono_base +
+	    (int64_t) ticks * 1000000000LL / system_hz;
+	ktimepage.tp_flags = MINIX_TP_MONOTONIC |
+	    (adjtime_delta == 0 ? MINIX_TP_REALTIME : 0);
+	__insn_barrier();
+	ktimepage.tp_seq++;
 }
 
 #ifdef CONFIG_SMP
@@ -286,6 +319,7 @@ clock_t get_realtime(void)
 void set_realtime(clock_t newrealtime)
 {
   kclockinfo.realtime = newrealtime;
+  clock_timepage_update();
 }
 
 /*===========================================================================*
@@ -294,6 +328,7 @@ void set_realtime(clock_t newrealtime)
 void set_adjtime_delta(int32_t ticks)
 {
   adjtime_delta = ticks;
+  clock_timepage_update();
 }
 
 /*===========================================================================*
@@ -311,6 +346,7 @@ clock_t get_monotonic(void)
 void set_boottime(time_t newboottime)
 {
   kclockinfo.boottime = newboottime;
+  clock_timepage_update();
 }
 
 /*===========================================================================*

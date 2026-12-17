@@ -1,6 +1,7 @@
 /* i386-specific clock functions. */
 
 #include <machine/ports.h>
+#include <stdint.h>
 
 #include "kernel/clock.h"
 #include "arch_proto.h"
@@ -163,10 +164,76 @@ int init_local_timer(unsigned freq)
 	 */
 	kernel_int_idle_only = 1;
 
-	if (cpu_is_bsp(cpuid))
+	if (cpu_is_bsp(cpuid)) {
 		read_tsc_64(&tick_tsc);
+		arch_timepage_init();
+	}
 
 	return 0;
+}
+
+/*
+ * Return 1 if the TSC counts at a constant rate, also when the CPU halts,
+ * and the TSCs of the CPUs agree. The CPU tells this with the invariant TSC
+ * bit. KVM tells this with its stable clock bit: the TSC of the guest then
+ * follows the stable TSC of the host. The kernel does not test that the
+ * TSCs of the CPUs agree.
+ */
+static int tsc_stable(void)
+{
+	u32_t eax, ebx, ecx, edx;
+
+	eax = 0x80000000; ebx = ecx = edx = 0;
+	_cpuid(&eax, &ebx, &ecx, &edx);
+	if (eax >= 0x80000007) {
+		eax = 0x80000007; ebx = ecx = edx = 0;
+		_cpuid(&eax, &ebx, &ecx, &edx);
+		if (edx & (1U << 8))		/* invariant TSC */
+			return 1;
+	}
+
+	eax = 1; ebx = ecx = edx = 0;
+	_cpuid(&eax, &ebx, &ecx, &edx);
+	if (!(ecx & (1U << 31)))		/* no hypervisor */
+		return 0;
+
+	eax = 0x40000000; ebx = ecx = edx = 0;
+	_cpuid(&eax, &ebx, &ecx, &edx);
+	if (ebx != 0x4b4d564b || ecx != 0x564b4d56 || edx != 0x4d ||
+	    eax < 0x40000001)			/* not "KVMKVMKVM" */
+		return 0;
+
+	eax = 0x40000001; ebx = ecx = edx = 0;
+	_cpuid(&eax, &ebx, &ecx, &edx);
+	return (eax >> 24) & 1;			/* KVM_FEATURE_CLOCKSOURCE_STABLE_BIT */
+}
+
+/*
+ * Start the time page of the processes. The boot CPU counts the uptime in
+ * ticks of tsc_per_tick TSC cycles from tick_tsc (see arch_ticks_elapsed()).
+ * Thus the TSC at uptime 0 is fixed, and a process can compute the
+ * monotonic time from the TSC. The multiplier is rounded down: then the
+ * time from the page is never more than the uptime of the next tick.
+ */
+void arch_timepage_init(void)
+{
+	u64_t per_tick = tsc_per_tick[cpuid], mult;
+
+	if (per_tick == 0 || !tsc_stable())
+		return;
+	mult = (1000000000ULL << 32) / ((u64_t) system_hz * per_tick);
+	if (mult == 0 || mult > UINT32_MAX)
+		return;
+
+	ktimepage.tp_seq++;
+	__insn_barrier();
+	ktimepage.tp_version = MINIX_TIMEPAGE_VERSION;
+	ktimepage.tp_mult = (u32_t) mult;
+	ktimepage.tp_tsc_base = tick_tsc - (u64_t) kclockinfo.uptime * per_tick;
+	ktimepage.tp_flags = MINIX_TP_MONOTONIC;
+	__insn_barrier();
+	ktimepage.tp_seq++;
+	clock_timepage_update();
 }
 
 /*

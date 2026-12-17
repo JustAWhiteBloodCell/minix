@@ -13,6 +13,9 @@ int clock_gettime(clockid_t clock_id, struct timespec *res)
 {
   message m;
 
+  if (minix_timepage_gettime(clock_id, res) == 0)
+	return 0;
+
   memset(&m, 0, sizeof(m));
   m.m_lc_pm_time.clk_id = clock_id;
 

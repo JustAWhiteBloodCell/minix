@@ -16,6 +16,11 @@
 #include <lib.h>
 #include <minix/param.h>
 #include <assert.h>
+#include <stdint.h>
+#include <time.h>
+#if defined(__i386__)
+#include <minix/cpufeature.h>
+#endif
 
 extern struct minix_kerninfo *_minix_kerninfo;
 void __minix_init(void);
@@ -64,4 +69,81 @@ minix_get_user_sp(void)
 	 * kinfo structure.  This field will eventually be removed.
 	 */
 	return ki->kinfo->user_sp;
+}
+
+/*
+ * Read the clock 'clock_id' (CLOCK_MONOTONIC or CLOCK_REALTIME) from the time
+ * page of the kernel, without a call to PM. Return 0 on success, or -1 if
+ * the page does not give this clock: then the caller must ask PM.
+ */
+int
+minix_timepage_gettime(int clock_id, struct timespec *ts)
+{
+#if defined(__i386__) || defined(__x86_64__)
+	struct minix_kerninfo *ki;
+	volatile struct minix_timepage *tp;
+	uint32_t seq, flags, mult, lo, hi;
+	uint64_t base, delta, ns;
+	int64_t mono, real, total;
+	uint32_t need;
+#if defined(__i386__)
+	static int has_lfence = -1;
+#endif
+
+	switch (clock_id) {
+	case CLOCK_MONOTONIC:	need = MINIX_TP_MONOTONIC;	break;
+	case CLOCK_REALTIME:	need = MINIX_TP_REALTIME;	break;
+	default:		return -1;
+	}
+
+	ki = get_minix_kerninfo();
+	if (!(ki->ki_flags & MINIX_KIF_TIMEPAGE))
+		return -1;
+	tp = ki->timepage;
+
+	for (;;) {
+		seq = tp->tp_seq;
+		__insn_barrier();
+		if (tp->tp_version != MINIX_TIMEPAGE_VERSION)
+			return -1;
+		flags = tp->tp_flags;
+		mult = tp->tp_mult;
+		base = tp->tp_tsc_base;
+		mono = tp->tp_mono_base;
+		real = tp->tp_real_base;
+		/*
+		 * The TSC read must not come before the earlier loads of the
+		 * process: else the process can see a time that is older than
+		 * a time that it read from memory before, for example from
+		 * another process. lfence orders them; it needs SSE2.
+		 */
+#if defined(__x86_64__)
+		__asm __volatile("lfence; rdtsc" : "=a" (lo), "=d" (hi));
+#else
+		if (has_lfence < 0)
+			has_lfence = (_cpufeature(_CPUF_I386_SSE2) != 0);
+		if (has_lfence)
+			__asm __volatile("lfence; rdtsc" : "=a" (lo), "=d" (hi));
+		else
+			__asm __volatile("rdtsc" : "=a" (lo), "=d" (hi));
+#endif
+		__insn_barrier();
+		if (!(seq & 1) && tp->tp_seq == seq)
+			break;
+	}
+	if (!(flags & need))
+		return -1;
+
+	delta = (((uint64_t) hi << 32) | lo) - base;
+	if ((int64_t) delta < 0)
+		delta = 0;
+	ns = (delta >> 32) * mult + (((delta & 0xffffffffULL) * mult) >> 32);
+	total = (int64_t) ns + (clock_id == CLOCK_REALTIME ? real : mono);
+
+	ts->tv_sec = (time_t) (total / 1000000000LL);
+	ts->tv_nsec = (long) (total % 1000000000LL);
+	return 0;
+#else
+	return -1;
+#endif
 }

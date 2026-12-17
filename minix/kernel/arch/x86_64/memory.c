@@ -604,6 +604,8 @@ int arch_phys_map_reply(const int index, const vir_bytes addr)
 		ASSIGN(kuserinfo);
 		ASSIGN(arm_frclock); /* eh, why not. */
 		ASSIGN(kclockinfo);
+		minix_kerninfo.timepage = FIXEDPTR(&ktimepage);
+		minix_kerninfo.ki_flags |= MINIX_KIF_TIMEPAGE;
 		kuserinfo.kui_lwpctl = FIXEDPTR(klwpctl);
 
 		/* The IPC routines to map into processes. All x86_64

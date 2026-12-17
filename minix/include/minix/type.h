@@ -256,9 +256,39 @@ struct minix_kerninfo {
 	struct kuserinfo	*kuserinfo;		/* userland ABI */
 	struct arm_frclock	*arm_frclock;		/* NOT userland ABI */
 	volatile struct kclockinfo	*kclockinfo;	/* NOT userland ABI */
+	volatile struct minix_timepage	*timepage;	/* userland ABI */
 };
 
 #define MINIX_KIF_IPCVECS	(1L << 0)	/* minix_ipcvecs is valid */
 #define MINIX_KIF_USERINFO	(1L << 1)	/* kuserinfo is valid */
+#define MINIX_KIF_TIMEPAGE	(1L << 2)	/* timepage is valid */
+
+/*
+ * The time page lets a process read the time without a call to PM. The
+ * kernel maps it read-only into each process. The format is part of the
+ * userland ABI.
+ *
+ * The time since the boot in nanoseconds is
+ *	up = ((TSC - tp_tsc_base) * tp_mult) >> 32
+ * The monotonic time is up + tp_mono_base: as in PM, it starts at the boot
+ * time in seconds since the UNIX epoch. The real time in nanoseconds since
+ * the UNIX epoch is up + tp_real_base. Before the kernel changes the page, it makes
+ * tp_seq odd; after the change, it makes tp_seq even again. A reader reads
+ * tp_seq, the fields and tp_seq again, and reads again if tp_seq was odd or
+ * changed. If a flag is clear, the reader must ask PM for that clock.
+ */
+struct minix_timepage {
+	uint32_t tp_version;		/* MINIX_TIMEPAGE_VERSION */
+	uint32_t tp_seq;		/* odd while the kernel changes the page */
+	uint32_t tp_flags;		/* MINIX_TP_ flags */
+	uint32_t tp_mult;		/* nanoseconds per TSC cycle, times 2^32 */
+	uint64_t tp_tsc_base;		/* TSC value at the boot (uptime 0) */
+	int64_t tp_mono_base;		/* monotonic time at the boot, in ns */
+	int64_t tp_real_base;		/* real time at the boot, in ns */
+};
+
+#define MINIX_TIMEPAGE_VERSION	1
+#define MINIX_TP_MONOTONIC	0x1	/* the monotonic time is valid */
+#define MINIX_TP_REALTIME	0x2	/* the real time is valid */
 
 #endif /* _TYPE_H */
