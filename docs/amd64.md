@@ -395,6 +395,18 @@ Decision: two steps.
 A test must show that a short PM call is not blocked while a large
 process forks: the time of the short call must not change.
 
+Measurement (amd64 SMP, 4 CPUs, KVM, idle host): a process calls
+`getppid()` for 2 s while another process with 64 MB to 512 MB of
+memory forks and waits for its child again and again (about 11000 forks
+each second). The longest call takes 0.15 ms (0.05 to 0.14 ms without
+the forks). A call takes 8 to 14 us on average, against 0.9 us without
+the forks: the calls wait for the fork, exit and wait calls in PM. With
+other virtual machines on the host, the longest call takes 8 to 11 ms,
+and one time 259 ms; the host then has less CPU time for the node, and
+the measurement does not show the cause. Thus a short call does not wait
+for a long time behind a fork on this host, and step 2 is not the next
+step. The program is `harness/guest/tools/pm_block.c`.
+
 ### D14. Priority donation
 
 Status: done.
