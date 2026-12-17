@@ -25,6 +25,7 @@
 
 #include <minix/u64.h>
 #include <sys/resource.h>
+#include <minix/sysctl.h>
 
 /*===========================================================================*
  *			        update_idle_time			     *
@@ -188,6 +189,24 @@ int do_getinfo(struct proc * caller, message * m_ptr)
         length = sizeof(idl->p_cycles);
         src_vir = (vir_bytes) &idl->p_cycles;
         break;
+    }
+    case GET_LOCKTIMING: {
+	static struct minix_bkl bkl;
+	unsigned int cpu;
+	cpu = (unsigned int)m_ptr->m_lsys_krn_sys_getinfo.val_len2_e;
+	if (cpu >= CONFIG_MAX_CPUS)
+		return EINVAL;
+#ifdef CONFIG_SMP
+	if (cpu >= ncpus)
+		return EINVAL;
+#endif
+	bkl.mb_kernel_cycles = kernel_ticks[cpu];
+	bkl.mb_wait_cycles = bkl_ticks[cpu];
+	bkl.mb_acquires = bkl_tries[cpu];
+	bkl.mb_contended = bkl_tries[cpu] - bkl_succ[cpu];
+	length = sizeof(bkl);
+	src_vir = (vir_bytes)&bkl;
+	break;
     }
     case GET_CPUTICKS: {
 	uint64_t ticks[MINIX_CPUSTATES];

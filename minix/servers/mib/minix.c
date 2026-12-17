@@ -65,6 +65,34 @@ static struct mib_node mib_minix_proc_table[] = {
 				    "Process data"),
 };
 
+/*
+ * Implementation of CTL_MINIX MINIX_BKL: the use of the big kernel lock of
+ * SMP, an array with one struct minix_bkl for each CPU (hw.ncpu).
+ */
+static ssize_t
+mib_minix_bkl(struct mib_call * call __unused, struct mib_node * node __unused,
+	struct mib_oldp * oldp, struct mib_newp * newp __unused)
+{
+	struct minix_bkl bkl;
+	struct machine machine;
+	unsigned int cpu;
+	ssize_t off;
+	int r;
+
+	if ((r = sys_getmachine(&machine)) != OK)
+		return r;
+	if (oldp == NULL)
+		return sizeof(bkl) * machine.processors_count;
+	for (cpu = 0, off = 0; cpu < machine.processors_count; cpu++) {
+		if ((r = sys_getlocktiming(&bkl, cpu)) != OK)
+			return r;
+		if ((r = mib_copyout(oldp, off, &bkl, sizeof(bkl))) < 0)
+			return r;
+		off += sizeof(bkl);
+	}
+	return off;
+}
+
 static struct mib_node mib_minix_table[] = {
 #if MINIX_TEST_SUBTREE
 /* 0*/	[MINIX_TEST]		= MIB_NODE(_P | _RW | CTLFLAG_HIDDEN,
@@ -76,6 +104,9 @@ static struct mib_node mib_minix_table[] = {
 /* 2*/	[MINIX_PROC]		= MIB_NODE(_P | _RO, mib_minix_proc_table,
 				    "proc", "Process information for ProcFS"),
 /* 3*/	/* MINIX_LWIP is mounted through RMIB and thus not present here. */
+/* 4*/	[MINIX_BKL]		= MIB_FUNC(_P | _RO | CTLTYPE_STRUCT, 0,
+				    mib_minix_bkl, "bkl",
+				    "Big kernel lock use of each CPU"),
 };
 
 /*

@@ -29,6 +29,7 @@
 #define MINIX_MIB	1
 #define MINIX_PROC	2
 #define MINIX_LWIP	3
+#define MINIX_BKL	4
 
 /*
  * These identifiers, under MINIX_TEST, are used by test87 to test the MIB
@@ -86,6 +87,18 @@ struct minix_proc_data {
 #define MPDF_ZOMBIE	0x02		/* process is a zombie */
 #define MPDF_RUNNABLE	0x04		/* process is runnable */
 #define MPDF_STOPPED	0x08		/* process is stopped */
+
+/*
+ * The use of the big kernel lock of SMP by one CPU (minix.bkl gives one for
+ * each CPU). The counters start at the boot. A uniprocessor kernel has no
+ * lock: its counters stay zero.
+ */
+struct minix_bkl {
+	uint64_t mb_kernel_cycles;	/* cycles in the kernel with the lock */
+	uint64_t mb_wait_cycles;	/* cycles to wait for the lock */
+	uint32_t mb_acquires;		/* number of times the CPU took it */
+	uint32_t mb_contended;		/* ...and another CPU had it */
+};
 
 /*
  * Expose sysctl(2) to system services (ProcFS in particular), so as to avoid
