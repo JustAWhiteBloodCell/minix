@@ -269,27 +269,16 @@ int pt_writemap(struct vmproc * vmp, pt_t *pt, vir_bytes v,
 	phys_bytes physaddr, size_t bytes, u32_t flags, u32_t writemapflags)
 {
 /* Write a mapping into the page table of vmp. */
-	int r;
 #ifdef CONFIG_SMP
-	/*
-	 * With SMP, the process (or a thread of it) can run on another CPU
-	 * and use the old mapping from the TLB. The kernel stops the
-	 * processes of the address space while the page table changes, and
-	 * makes the CPUs flush their TLBs before they run them again.
+	/* Stop the processes of the address space until VM waits for the
+	 * next message (see pt_inhibit() in utility.c).
 	 */
-	int inhibit = vmp && vmp->vm_endpoint != NONE &&
+	if (vmp && vmp->vm_endpoint != NONE &&
 	    vmp->vm_endpoint != VM_PROC_NR &&
-	    !(vmp->vm_flags & VMF_EXITING) && !(writemapflags & WMF_VERIFY);
-
-	if (inhibit)
-		sys_vmctl(vmp->vm_endpoint, VMCTL_VMINHIBIT_SET, 0);
+	    !(vmp->vm_flags & VMF_EXITING) && !(writemapflags & WMF_VERIFY))
+		pt_inhibit(vmp);
 #endif
-	r = pt_writemap_entries(pt, v, physaddr, bytes, flags, writemapflags);
-#ifdef CONFIG_SMP
-	if (inhibit)
-		sys_vmctl(vmp->vm_endpoint, VMCTL_VMINHIBIT_CLEAR, 0);
-#endif
-	return r;
+	return pt_writemap_entries(pt, v, physaddr, bytes, flags, writemapflags);
 }
 
 static int pt_writemap_entries(pt_t *pt, vir_bytes v, phys_bytes physaddr,
@@ -502,6 +491,11 @@ int pt_bind(pt_t *pt, struct vmproc *who)
 	assert(who->vm_flags & VMF_INUSE);
 	assert(pt);
 	assert(!(pt->pt_dir_phys % VM_PAGE_SIZE));
+
+	/* The kernel lets the process run when it sets the page table root.
+	 * Thus end the stops of pt_writemap() first.
+	 */
+	pt_inhibit_clear();
 
 	/* Tell kernel about new page table root. */
 	return sys_vmctl_set_addrspace(who->vm_endpoint, pt->pt_dir_phys,

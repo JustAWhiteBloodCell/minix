@@ -57,9 +57,12 @@ static vir_bytes kernel_ptr(const struct proc *pr, vir_bytes addr,
 		return (vir_bytes) PHYS_TO_VIR(addr);
 	}
 
-	if (pr == get_cpulocal_var(ptproc) || iskernelp(pr)) {
+	if (iskernelp(pr) || (pr == get_cpulocal_var(ptproc) &&
+	    !RTS_ISSET(pr, RTS_VMINHIBIT))) {
 		/* The memory is in the loaded page table. A page fault in
-		 * the copy shows a page that VM must resolve.
+		 * the copy shows a page that VM must resolve. While VM changes
+		 * the page table (VMINHIBIT), the TLB can have old entries:
+		 * then read the page table in memory.
 		 */
 		return addr;
 	}
@@ -103,8 +106,6 @@ static int lin_lin_copy(struct proc *srcproc, vir_bytes srclinaddr,
 	if(srcproc) assert(!RTS_ISSET(srcproc, RTS_SLOT_FREE));
 	if(dstproc) assert(!RTS_ISSET(dstproc, RTS_SLOT_FREE));
 	assert(!RTS_ISSET(get_cpulocal_var(ptproc), RTS_SLOT_FREE));
-	if(srcproc) assert(!RTS_ISSET(srcproc, RTS_VMINHIBIT));
-	if(dstproc) assert(!RTS_ISSET(dstproc, RTS_VMINHIBIT));
 
 	while(bytes > 0) {
 		vir_bytes srcptr, dstptr;

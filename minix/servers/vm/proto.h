@@ -126,6 +126,8 @@ int pt_ptmap(struct vmproc *src_vmp, struct vmproc *dst_vmp);
 int pt_ptalloc_in_range(pt_t *pt, vir_bytes start, vir_bytes end, u32_t
 	flags, int verify);
 void pt_clearmapcache(void);
+void pt_inhibit(struct vmproc *vmp);
+void pt_inhibit_clear(void);
 int pt_writemap(struct vmproc * vmp, pt_t *pt, vir_bytes v, phys_bytes
 	physaddr, size_t bytes, u32_t flags, u32_t writemapflags);
 int pt_checkrange(pt_t *pt, vir_bytes v, size_t bytes, int write);

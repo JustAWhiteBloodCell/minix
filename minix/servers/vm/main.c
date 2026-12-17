@@ -101,6 +101,10 @@ int main(void)
 	init_vm();
 	__vm_init_fresh=1;
   }
+  /* The init can change the page tables of the boot processes. Let them
+   * run before VM waits for the init message of RS.
+   */
+  pt_inhibit_clear();
 
   /* SEF local startup. */
   sef_local_startup();
@@ -118,6 +122,7 @@ int main(void)
 	if(missing_spares > 0) {
 		alloc_cycle();	/* mem alloc code wants to be called */
 	}
+	pt_inhibit_clear();
 
   	if ((r=sef_receive_status(ANY, &msg, &rcv_sts)) != OK)
 		panic("sef_receive_status() error: %d", r);
@@ -751,6 +756,7 @@ static void sef_cb_signal_handler(int signo)
 	}
 
 	pt_clearmapcache();
+	pt_inhibit_clear();
 }
 
 /*===========================================================================*

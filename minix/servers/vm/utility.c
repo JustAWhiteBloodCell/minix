@@ -500,3 +500,49 @@ void adjust_proc_refs()
        }
 }
 
+#ifdef CONFIG_SMP
+/*
+ * On SMP, a process can run on an other CPU while VM changes its page
+ * table. Thus pt_writemap() of x86_64 stops the process
+ * (VMCTL_VMINHIBIT_SET) before the first change. The kernel then stops the
+ * other processes with the same address space and makes the TLBs of the
+ * CPUs that use it flush. One request can change many entries (a fork
+ * changes hundreds), and each stop is a kernel call. Thus VM stops a
+ * process once in a request, and pt_inhibit_clear() lets all the stopped
+ * processes run again before VM waits for the next message, and before
+ * pt_bind() (the kernel lets a process run when VM sets its page table
+ * root). VM sends only with asynchronous IPC, so it never waits for a
+ * process that it stopped. The kernel copies data to a stopped process
+ * through the page table in memory, not through the TLB.
+ */
+static struct vmproc *inhibited[NR_PROCS];
+static int ninhibited;
+
+void pt_inhibit(struct vmproc *vmp)
+{
+	if (vmp->vm_flags & VMF_INHIBITED)
+		return;
+	assert(ninhibited < NR_PROCS);
+	if (sys_vmctl(vmp->vm_endpoint, VMCTL_VMINHIBIT_SET, 0) != OK)
+		panic("VMCTL_VMINHIBIT_SET failed");
+	vmp->vm_flags |= VMF_INHIBITED;
+	inhibited[ninhibited++] = vmp;
+}
+#endif
+
+/*
+ * Let the processes that pt_inhibit() stopped run again.
+ */
+void pt_inhibit_clear(void)
+{
+#ifdef CONFIG_SMP
+	while (ninhibited > 0) {
+		struct vmproc *vmp = inhibited[--ninhibited];
+
+		assert(vmp->vm_flags & VMF_INHIBITED);
+		vmp->vm_flags &= ~VMF_INHIBITED;
+		if (sys_vmctl(vmp->vm_endpoint, VMCTL_VMINHIBIT_CLEAR, 0) != OK)
+			panic("VMCTL_VMINHIBIT_CLEAR failed");
+	}
+#endif
+}

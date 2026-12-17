@@ -38,6 +38,7 @@ struct vmproc {
 #define VMF_EXITING	0x002	/* PM is cleaning up this process */
 #define VMF_VM_INSTANCE 0x010   /* This is a VM process instance */
 #define VMF_THREAD	0x020	/* slot uses the address space of vm_leader */
+#define VMF_INHIBITED	0x040	/* VM stopped the process (VMINHIBIT) */
 
 /* A user process has the call mask of all user processes (see acl.c). */
 #define VM_USER_ACL	0

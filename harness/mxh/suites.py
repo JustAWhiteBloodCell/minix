@@ -540,6 +540,34 @@ def _global_pages(node: Node, log) -> int:
     return failures
 
 
+def _vm_fork_kcalls(node: Node, log) -> int:
+    """Check that VM makes few kernel calls when it copies an address space.
+
+    On SMP, VM stops a process (VMCTL_VMINHIBIT_SET) before it changes the
+    page table of the process. A fork changes hundreds of entries. VM must
+    stop each process once in a request, not once for each entry. The check
+    compares the cycles of the kernel calls of VM with the cycles of VM in
+    user mode in a loop of fork and exec: this ratio does not change much
+    with the speed of the host. Return the number of failures.
+    """
+    result = node.run(
+        "vm=$(grep -l '^[^ ]* [^ ]* [^ ]* vm ' /proc/[0-9]*/psinfo | head -1); "
+        "v(){ cut -d' ' -f10,12 $vm; }; set -- $(v); u=$1; k=$2; "
+        f"i=0; while [ $i -lt {FORK_LOOPS} ]; do /bin/echo >/dev/null; i=$((i+1)); done; "
+        "set -- $(v); echo vmcycles $(($1 - u)) $(($2 - k))", timeout=300)
+    fields = result.output.split()
+    if fields[-3:-2] != ["vmcycles"]:
+        log(f"FAIL  VM cycles in a fork loop: no result\n{result.output}\n")
+        return 1
+    user, kcall = int(fields[-2]), int(fields[-1])
+    ratio = kcall / max(user, 1)
+    ok = ratio <= MAX_VM_KCALL_RATIO
+    log(f"{'PASS' if ok else 'FAIL'}  VM makes few kernel calls in fork and exec "
+        f"(kernel calls {kcall // FORK_LOOPS} cycles, user mode {user // FORK_LOOPS} "
+        f"cycles per fork, ratio {ratio:.2f}, at most {MAX_VM_KCALL_RATIO})\n")
+    return not ok
+
+
 def _vm_stats(node: Node, names: list[str]) -> dict[str, int]:
     """Return KVM statistics, the sum of all CPUs of the node."""
     with Qmp(node.machine.qmp_sock) as qmp:
@@ -569,6 +597,11 @@ MAX_EXITS_PER_CALL_SMP = 0.5
 MAX_EMULATIONS_PER_CALL = 0.5
 # The global page enable bit of CR4.
 CR4_PGE = 0x80
+# The loops of fork and exec for the check of the kernel calls of VM, and the
+# most cycles of the kernel calls of VM, as a part of the cycles of VM in user
+# mode. A kernel call for each page table entry gives about 0.9.
+FORK_LOOPS = 500
+MAX_VM_KCALL_RATIO = 0.5
 SYSCALL_LOOPS = 200000
 # Loops of each ipcaffinity worker.
 IPC_AFFINITY_LOOPS = 2000000
@@ -682,6 +715,7 @@ def _apic(cfg: Config, node: Node, log) -> int:
     failures += _syscall_exits(cfg, node, log)
     if build.manifest(node.snapshot()).get("arch") == "amd64":
         failures += _global_pages(node, log)
+        failures += _vm_fork_kcalls(node, log)
     failures += _cpu_affinity(cfg, node, log)
     used = [pin for pin, entry in pins.items() if entry["vector"] or not entry["masked"]]
     ok = bool(used)
