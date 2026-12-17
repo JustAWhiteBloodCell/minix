@@ -218,10 +218,13 @@ use `mxh up --gui`, or use `mxh screenshot` to get it as an image.
 
 The nodes have no sound device. The `audio` suite starts the node again
 with the HD Audio controller of QEMU (`intel-hda` and the codec
-`hda-duplex`) and checks the `hdaudio` driver. The line output of the codec
-goes to the file `audio.wav` in the run directory of the node. The program
-`harness/guest/audio/play.c` plays a known signal on `/dev/sound0`, and the
-suite finds the samples of the signal in the WAV file. After the checks,
+`hda-duplex`) and checks the `hdaudio` driver. The audio back end of QEMU
+is `none`, which gives silence to the line input. The monitor command
+`wavcapture` writes the line output of the codec to the file `audio.wav` in
+the run directory of the node. The programs in `harness/guest/audio` play
+known signals on `/dev/sound0`, and the suite finds the samples of the
+signals in the WAV file. The suite also checks recording, two programs
+that play at the same time, and `select`. After the checks,
 the suite starts the node again without the controller.
 
 To give a boot option to the kernel, use `mxh up --boot-opt NAME=VALUE`, for

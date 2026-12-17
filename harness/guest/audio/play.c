@@ -1,7 +1,7 @@
 /*
  * Play a known signal on an audio device of the NetBSD audio layer.
  *
- * usage: play [device] [frames]
+ * usage: play [device] [frames] [value]
  *
  * The program sets the format of the device to the hardware format with
  * 16-bit signed little-endian samples, plays frames frames of a pseudo-
@@ -13,7 +13,7 @@
  *
  * The signal: x(0) = SEED; x(n + 1) = x(n) * 1103515245 + 12345 (mod
  * 2^32); sample n is bits 16 to 31 of x(n + 1). The samples of a frame
- * follow each other.
+ * follow each other. If value is given, each sample of the signal is value.
  */
 #include <sys/audioio.h>
 #include <sys/ioctl.h>
@@ -33,6 +33,8 @@ main(int argc, char **argv)
 {
 	const char *dev = argc > 1 ? argv[1] : "/dev/sound0";
 	long frames = argc > 2 ? atol(argv[2]) : 48000;
+	int constant = argc > 3;
+	int16_t value = argc > 3 ? (int16_t)atoi(argv[3]) : 0;
 	struct audio_info hw, info;
 	int16_t *buf;
 	uint32_t x = SEED;
@@ -62,7 +64,7 @@ main(int argc, char **argv)
 		err(1, "calloc");
 	for (i = 0; i < frames * info.play.channels; i++) {
 		x = x * 1103515245u + 12345u;
-		buf[i] = (int16_t)(x >> 16);
+		buf[i] = constant ? value : (int16_t)(x >> 16);
 	}
 	if ((r = write(fd, buf, n * sizeof(*buf))) != (ssize_t)(n * sizeof(*buf)))
 		err(1, "write: %zd of %zu bytes", r, (size_t)n * sizeof(*buf));

@@ -454,6 +454,8 @@ HIMEM_CHECKS = [
 REGRESS_CHECKS = [
     ("madvise and posix_madvise accept the advice and keep the data",
      "cc -o madvise madvise.c", "./madvise"),
+    ("sh: wait gives the status of a background job that ended",
+     "true", "sh sh_wait.sh"),
     ("kern.cp_time gives the ticks of each CPU, and no other CPU",
      "cc -o cp_time cp_time.c", "./cp_time"),
     ("sh(1) drops privileges with PS1 in the environment",
@@ -1160,18 +1162,29 @@ def _prio_donate_one_cpu(cfg: Config, node: Node, log) -> int:
 AUDIO_RATE = 48000
 
 
-def audio_qemu_args(wav: Path) -> list[str]:
+def audio_qemu_args() -> list[str]:
     """The QEMU arguments for an HD Audio controller with a duplex codec.
 
-    The codec has a line output and a line input. The output goes to the
-    WAV file wav with 16-bit stereo samples at AUDIO_RATE; the input gets
-    silence. The codec has no mixer (mixer=off): QEMU does not apply a
-    volume, and the WAV file has the samples that the driver gives.
+    The codec has a line output and a line input. The audio back end is
+    'none': it takes the output and gives silence to the input, at the
+    speed of the clock. (The 'wav' back end has no input, thus the codec
+    does not run its input stream.) audio_capture() writes the output to a
+    WAV file. The format is 16-bit stereo at AUDIO_RATE. The codec has no
+    mixer (mixer=off): QEMU does not apply a volume, and the WAV file has
+    the samples that the driver gives.
     """
-    return ["-audiodev",
-            f"wav,id=snd0,path={wav},out.frequency={AUDIO_RATE},"
-            "out.channels=2,out.format=s16",
+    fmt = {"frequency": AUDIO_RATE, "channels": 2, "format": "s16"}
+    dirs = ",".join(f"{d}.{k}={v}" for d in ("out", "in") for k, v in fmt.items())
+    return ["-audiodev", f"none,id=snd0,{dirs}",
             "-device", "intel-hda", "-device", "hda-duplex,audiodev=snd0,mixer=off"]
+
+
+def audio_capture(node: Node, wav: Path) -> None:
+    """Write the output of the audio back end of the node to the WAV file wav.
+
+    QEMU writes the size of the data when it stops.
+    """
+    _hmp(node, f"wavcapture {wav} snd0 {AUDIO_RATE} 16 2")
 
 
 # The seed of the signal of harness/guest/audio/play.c.
@@ -1217,6 +1230,15 @@ def wav_samples(wav: Path) -> list[int]:
     return list(struct.unpack(f"<{len(body) // 2}h", body))
 
 
+def longest_run(samples: list[int], value: int) -> int:
+    """Return the length of the longest run of value in samples."""
+    best = run = 0
+    for sample in samples:
+        run = run + 1 if sample == value else 0
+        best = max(best, run)
+    return best
+
+
 def audio_played(samples: list[int], expected: list[int]) -> bool:
     """Return True if samples has the samples of expected, one after the other."""
     head = expected[:16]
@@ -1247,7 +1269,8 @@ def _audio(cfg: Config, node: Node, log) -> int:
     node.machine.stop()
     wav.unlink(missing_ok=True)
     try:
-        node.start(extra=audio_qemu_args(wav))
+        node.start(extra=audio_qemu_args())
+        audio_capture(node, wav)
         start = node.machine.console_log.stat().st_size
         up = node.run("minix-service up /service/hdaudio -dev /dev/audio0",
                       timeout=60)
@@ -1258,6 +1281,15 @@ def _audio(cfg: Config, node: Node, log) -> int:
                         f"./play /dev/sound0 {frames}", timeout=120)
         audioplay = node.run("audioplay /tmp/audio/signal.wav", timeout=120)
         audioctl = node.run("audioctl -a", timeout=60)
+        # Two programs play at the same time: one plays 1000 in each sample,
+        # the other 2000. The audio layer adds the tracks.
+        mix = node.run(f"cd /tmp/audio && ./play /dev/sound0 {2 * AUDIO_RATE} 1000 & "
+                       f"p=$!; cd /tmp/audio && ./play /dev/sound0 {2 * AUDIO_RATE} 2000 "
+                       "&& wait $p", timeout=120)
+        record = node.run("cd /tmp/audio && cc -o record record.c && "
+                          f"./record /dev/sound0 {AUDIO_RATE}", timeout=120)
+        select = node.run("cd /tmp/audio && cc -o select select.c && "
+                          "./select /dev/sound0", timeout=120)
         mixerctl = node.run("mixerctl -a", timeout=60)
         down = node.run("minix-service down hdaudio", timeout=60)
         time.sleep(1)
@@ -1270,6 +1302,8 @@ def _audio(cfg: Config, node: Node, log) -> int:
         node.start()
     log("".join(f"      {line}\n" for line in
                 (audioplay.output + audioctl.output + mixerctl.output).splitlines()))
+    for name, result in (("mix", mix), ("record", record), ("select", select)):
+        log("".join(f"      {name}: {line}\n" for line in result.output.splitlines()))
     log(f"      play: {play.output.strip()}\n"
         f"      the WAV file has {len(samples)} samples\n")
     log("".join(f"      {line}\n" for line in console.splitlines()
@@ -1298,6 +1332,10 @@ def _audio(cfg: Config, node: Node, log) -> int:
          and f"play.rate={AUDIO_RATE}" in audioctl.output),
         # The codec has no amplifiers (mixer=off): the mixer has only the
         # selection of the converters.
+        ("two programs play at the same time, and the output is the sum",
+         mix.ok and longest_run(samples, 3000) >= AUDIO_RATE // 5),
+        ("a program records one second at the sample rate", record.ok),
+        ("select gives the file as ready to write and to read", select.ok),
         ("mixerctl gives the controls of the codec",
          mixerctl.ok and "outputs.dacsel=DAC00" in mixerctl.output),
         ("the driver stops", down.ok),

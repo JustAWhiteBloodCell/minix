@@ -1138,8 +1138,12 @@ dowait(int flags, struct job *job)
 		int mode = 0;
 		if (!rootshell || !iflag)
 			mode = SHOW_SIGNALLED;
+		/*
+		 * Keep a job that this call does not wait for: a later
+		 * wait(1) for its process ID must find its status.
+		 */
 		if ((job == thisjob && (flags & WNOFREE) == 0) ||
-		    (job != thisjob && (flags & WNOFREE) != 0))
+		    job != thisjob)
 			mode = SHOW_SIGNALLED | SHOW_NO_FREE;
 		if (mode)
 			showjob(out2, thisjob, mode);

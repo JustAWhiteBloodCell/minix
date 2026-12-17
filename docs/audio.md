@@ -88,13 +88,17 @@ interface and the names `/dev/audio` and `/dev/mixer`.
    `audiorecord`, `audioctl`, `mixerctl` and `libossaudio`. Test: a
    program plays a known signal; the harness reads the WAV file of the QEMU
    audio back end and compares the samples.
-3. Record, the mixer, more than one process at a time, `select`.
+3. Record, the mixer, more than one process at a time, `select`. The
+   volume controls are tested on the T480 (step 4).
 4. The T480: the ALC257 pin configuration and the HDMI codec, with the
    audio component of i915 (`device-model.md` D4).
 
 ## Status
 
-Steps 1 and 2 are done. The `hdaudio` driver
+Steps 1, 2 and 3 are done, except the mixer: the codec of QEMU in the
+tests has no amplifiers, thus the volume controls are not tested. Programs
+record at the sample rate, two programs can play at the same time (the
+audio layer adds the samples), and `select` works for play and record. The `hdaudio` driver
 (`minix/drivers/audio/hdaudio`) has the audio layer `audio.c`, and programs
 play sound on `/dev/sound0` in QEMU. The NetBSD programs `audioplay`,
 `audiorecord`, `audioctl` and `mixerctl` (`usr.bin/audio`,
