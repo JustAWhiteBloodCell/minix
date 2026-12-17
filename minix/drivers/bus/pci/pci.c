@@ -7,6 +7,8 @@ Created:	Jan 2000 by Philip Homburg <philip@cs.vu.nl>
 */
 #include <minix/acpi.h>
 #include <minix/chardriver.h>
+#include <minix/devman.h>
+#include <minix/ds.h>
 #include <minix/driver.h>
 #include <minix/param.h>
 #include <minix/rs.h>
@@ -59,6 +61,8 @@ static struct pcibus
 } pcibus[NR_PCIBUS];
 static int nr_pcibus= 0;
 
+static void devman_set_driver(int devind, endpoint_t proc);
+
 static struct pcidev
 {
 	u8_t pd_busnr;
@@ -75,6 +79,7 @@ static struct pcidev
 
 	u8_t pd_inuse;
 	endpoint_t pd_proc;
+	int pd_devman_id;	/* the node in the device tree of devman */
 
 	struct bar
 	{
@@ -2172,6 +2177,11 @@ sef_cb_init(int type, sef_init_info_t *info)
 		chardriver_announce();
 	}
 
+	/* Add the PCI functions to the device tree when devman runs. */
+	if ((r = ds_subscribe("^devman\\.tree$", DSF_INITIAL | DSF_OVERWRITE))
+	    != OK)
+		printf("PCI: ds_subscribe failed: %d\n", r);
+
 	/* Initialization completed successfully. */
 	return OK;
 }
@@ -2374,6 +2384,7 @@ _pci_reserve(int devind, endpoint_t proc, struct rs_pci *aclp)
 
 	pcidev[devind].pd_inuse= 1;
 	pcidev[devind].pd_proc= proc;
+	devman_set_driver(devind, proc);
 
 	return  _pci_grant_access(devind, proc);
 }
@@ -2393,6 +2404,109 @@ _pci_release(endpoint_t proc)
 		if (pcidev[i].pd_proc != proc)
 			continue;
 		pcidev[i].pd_inuse= 0;
+		devman_set_driver(i, NONE);
+	}
+}
+
+/*
+ * The device tree of devman (see docs/device-model.md): the PCI server adds
+ * a node "pci0" and a child node for each PCI function, with the PnP
+ * information as attributes, and gives devman the driver that reserved each
+ * function. devman starts after the PCI server and can restart: the PCI
+ * server watches the key DEVMAN_TREE_KEY, which devman publishes when its
+ * tree exists, and adds the nodes again for each new devman process.
+ */
+static endpoint_t devman_ep = NONE;
+
+/* Give devman the driver of a function, if the function has a node. */
+static void
+devman_set_driver(int devind, endpoint_t proc)
+{
+	int r;
+
+	if (devman_ep == NONE || pcidev[devind].pd_devman_id == 0)
+		return;
+	r = devman_node_set_driver(devman_ep, pcidev[devind].pd_devman_id,
+	    proc);
+	if (r != OK)
+		printf("PCI: devman_node_set_driver failed: %d\n", r);
+}
+
+/* Add the node of a PCI function to the device tree. */
+static int
+devman_add_function(int devind, int bus_id)
+{
+	struct pcidev *pd = &pcidev[devind];
+	struct devman_node_attr attrs[7];
+	char name[32], vendor[8], device[8], subvendor[8], subdevice[8];
+	char class[12], location[64];
+	const char *desc;
+	int n = 0;
+
+	snprintf(name, sizeof(name), "pci0:%d:%d:%d", pd->pd_busnr, pd->pd_dev,
+	    pd->pd_func);
+	snprintf(vendor, sizeof(vendor), "0x%04x", pd->pd_vid);
+	snprintf(device, sizeof(device), "0x%04x", pd->pd_did);
+	snprintf(subvendor, sizeof(subvendor), "0x%04x", pd->pd_sub_vid);
+	snprintf(subdevice, sizeof(subdevice), "0x%04x", pd->pd_sub_did);
+	snprintf(class, sizeof(class), "0x%02x%02x%02x", pd->pd_baseclass,
+	    pd->pd_subclass, pd->pd_infclass);
+	snprintf(location, sizeof(location), "slot=%d function=%d dbsf=%s",
+	    pd->pd_dev, pd->pd_func, name);
+	attrs[n].name = "vendor";	attrs[n++].value = vendor;
+	attrs[n].name = "device";	attrs[n++].value = device;
+	attrs[n].name = "subvendor";	attrs[n++].value = subvendor;
+	attrs[n].name = "subdevice";	attrs[n++].value = subdevice;
+	attrs[n].name = "class";	attrs[n++].value = class;
+	attrs[n].name = "location";	attrs[n++].value = location;
+	if ((desc = _pci_dev_name(pd->pd_vid, pd->pd_did)) != NULL) {
+		attrs[n].name = "description";
+		attrs[n++].value = desc;
+	}
+	return devman_node_add(devman_ep, bus_id, name, attrs, n,
+	    &pd->pd_devman_id);
+}
+
+/* Add all PCI functions to the device tree of the devman process EP. */
+static void
+devman_add_all(endpoint_t ep)
+{
+	int i, r, bus_id;
+
+	devman_ep = ep;
+	for (i = 0; i < nr_pcidev; i++)
+		pcidev[i].pd_devman_id = 0;
+	if ((r = devman_node_add(ep, 0, "pci0", NULL, 0, &bus_id)) != OK) {
+		printf("PCI: devman_node_add failed: %d\n", r);
+		devman_ep = NONE;
+		return;
+	}
+	for (i = 0; i < nr_pcidev; i++) {
+		if ((r = devman_add_function(i, bus_id)) != OK) {
+			printf("PCI: devman_node_add failed: %d\n", r);
+			devman_ep = NONE;
+			return;
+		}
+		if (pcidev[i].pd_inuse)
+			devman_set_driver(i, pcidev[i].pd_proc);
+	}
+}
+
+/* DS reports a change: add the nodes for a new devman process. */
+void
+pci_devman_update(void)
+{
+	char key[DS_MAX_KEYLEN];
+	endpoint_t owner, ep;
+	int type;
+
+	while (ds_check(key, &type, &owner) == OK) {
+		if (strcmp(key, DEVMAN_TREE_KEY) != 0)
+			continue;
+		if (ds_retrieve_label_endpt("devman", &ep) != OK)
+			devman_ep = NONE;
+		else if (ep != devman_ep)
+			devman_add_all(ep);
 	}
 }
 

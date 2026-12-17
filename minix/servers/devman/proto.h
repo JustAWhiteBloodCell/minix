@@ -12,6 +12,7 @@ int do_add_device(message *m);
 int do_del_device(message *m);
 int do_bind_device(message *m);
 int do_unbind_device(message *m);
+int do_set_driver(message *m);
 
 /* devctl.c */
 extern const struct chardriver devctl_tab;

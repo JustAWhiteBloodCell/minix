@@ -21,6 +21,9 @@ LDADD+=	-lchardriver
 DPADD+=	${LIBACPI}
 LDADD+=	-lacpi
 
+DPADD+=	${LIBDEVMAN}
+LDADD+=	-ldevman
+
 WARNS=	3
 
 .include <minix.service.mk>

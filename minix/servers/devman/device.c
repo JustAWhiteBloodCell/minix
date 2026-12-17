@@ -6,6 +6,8 @@ static struct devman_device*devman_dev_add_child(struct devman_device
 	*parent, struct devman_device_info *devinf);
 static struct devman_device *_find_dev(struct devman_device *dev, int
 	dev_id);
+static struct devman_static_info_inode *devman_dev_add_static_info(struct
+	devman_device *dev, char *name, char *data);
 static int devman_dev_add_info(struct devman_device *dev, struct
 	devman_device_info_entry *entry, char *buf);
 
@@ -79,6 +81,10 @@ devman_device_event(const char *what, struct devman_device *dev)
 		    res);
 	snprintf(id, sizeof(id), " 0x%08x", dev->dev_id);
 	strlcat(text, id, sizeof(text));
+	if (dev->driver != NONE) {
+		strlcat(text, " ", sizeof(text));
+		strlcat(text, dev->driver_info->data, sizeof(text));
+	}
 
 	devctl_post(text);
 }
@@ -107,6 +113,7 @@ void devman_init_devices()
 	root_dev.dev_id =    0;
 	root_dev.major  =   -1;
 	root_dev.owner  =    0;
+	root_dev.driver =  NONE;
 	root_dev.parent = NULL;
 
 	root_dev.inode.inode= 
@@ -139,6 +146,12 @@ int do_add_device(message *msg)
 	struct devman_device *dev;
 	struct devman_device *parent;
 	struct devman_device_info *devinf = NULL;
+
+	/* The tree exists after the mount of the file system. */
+	if (root_dev.inode.inode == NULL) {
+		do_reply(msg, EAGAIN);
+		return 0;
+	}
 	
 	devinf = malloc(msg->DEVMAN_GRANT_SIZE);
 
@@ -222,7 +235,7 @@ struct devman_device *devman_find_device(int dev_id)
 /*===========================================================================*
  *           devman_dev_add_static_info                                      *
  *===========================================================================*/
-static int 
+static struct devman_static_info_inode *
 devman_dev_add_static_info
 (struct devman_device *dev, char * name, char *data)
 {
@@ -231,6 +244,8 @@ devman_dev_add_static_info
 	
 	
 	st_inode          = malloc(sizeof(struct devman_static_info_inode));
+	if (st_inode == NULL)
+		panic("devman_dev_add_static_info: out of memory");
 	st_inode->dev     = dev;
 	
 	strncpy(st_inode->data, data, DEVMAN_STRING_LEN);
@@ -238,6 +253,8 @@ devman_dev_add_static_info
 	st_inode->data[DEVMAN_STRING_LEN-1] = 0;
 
 	inode          = malloc (sizeof(struct devman_inode));
+	if (inode == NULL)
+		panic("devman_dev_add_static_info: out of memory");
 	inode->data    = st_inode;
 	inode->read_fn = devman_static_info_read;
 	
@@ -247,7 +264,7 @@ devman_dev_add_static_info
 	/* add info to info_list */
 	TAILQ_INSERT_HEAD(&dev->infos, inode, inode_list);
 
-	return 0;
+	return st_inode;
 }
 
 /*===========================================================================*
@@ -301,6 +318,10 @@ devman_dev_add_child
 	snprintf(tmp_buf, DEVMAN_STRING_LEN, "%d",dev->dev_id);
 	devman_dev_add_static_info(dev, "devman_id", tmp_buf);
 
+	/* the label of the driver; empty while the device has no driver */
+	dev->driver = NONE;
+	dev->driver_info = devman_dev_add_static_info(dev, "driver", "");
+
 	TAILQ_INSERT_HEAD(&parent->children, dev, siblings);
 	
 	devman_get_device(parent);
@@ -319,8 +340,9 @@ devman_dev_add_info
 	switch(entry->type) {
 	
 	case DEVMAN_DEVINFO_STATIC:
-			return devman_dev_add_static_info(dev, 
+			devman_dev_add_static_info(dev,
 			    buf + entry->name_offset, buf + entry->data_offset);
+			return 0;
 
 	case DEVMAN_DEVINFO_DYNAMIC:
 		/* TODO */
@@ -339,7 +361,6 @@ int do_del_device(message *msg)
 	
 	int res=0;
 	
-	/* only parrent is allowed to add devices */
 	struct devman_device *dev = _find_dev(&root_dev, dev_id);
 	
 	if (dev == NULL )  {
@@ -347,13 +368,13 @@ int do_del_device(message *msg)
 		res = ENODEV;
 	}
 
-#if 0
-	if  (dev->parent->owner != ep) {
+	/* only the process that added the device can delete it */
+	if (dev != NULL && dev->owner != msg->m_source)
 		res = EPERM;
-	}
-#endif 
 
 	if (!res) {
+		if (dev->driver != NONE)
+			devman_device_event(DETACH_STRING, dev);
 		devman_device_event(REMOVE_STRING, dev);
 		if (dev->state == DEVMAN_DEVICE_BOUND) {
 			dev->state = DEVMAN_DEVICE_ZOMBIE;
@@ -428,5 +449,47 @@ static int devman_del_device(struct devman_device *dev)
 		
 	/* free device */
 	free(dev);
+	return 0;
+}
+
+/*===========================================================================*
+ *           do_set_driver                                                   *
+ *===========================================================================*/
+/*
+ * Set the driver of a device: the process that serves the device, or NONE.
+ * The bus driver that added the device sends this request when a driver
+ * takes the device or lets it go (for example the PCI server, when a driver
+ * reserves a PCI function). The registry gives the label of the driver in
+ * the "driver" file of the device, and sends an ATTACH or DETACH event.
+ */
+int do_set_driver(message *msg)
+{
+	struct devman_device *dev;
+	endpoint_t driver = msg->DEVMAN_ENDPOINT;
+	char label[DS_MAX_KEYLEN];
+	int res = OK;
+
+	dev = _find_dev(&root_dev, msg->DEVMAN_DEVICE_ID);
+	if (dev == NULL || dev == &root_dev)
+		res = ENODEV;
+	else if (dev->owner != msg->m_source)
+		res = EPERM;
+	else if (driver != dev->driver) {
+		if (dev->driver != NONE) {
+			devman_device_event(DETACH_STRING, dev);
+			dev->driver = NONE;
+			dev->driver_info->data[0] = '\0';
+		}
+		if (driver != NONE) {
+			if (ds_retrieve_label_name(label, driver) != OK)
+				snprintf(label, sizeof(label), "%d", driver);
+			strlcpy(dev->driver_info->data, label,
+			    sizeof(dev->driver_info->data));
+			dev->driver = driver;
+			devman_device_event(ATTACH_STRING, dev);
+		}
+	}
+
+	do_reply(msg, res);
 	return 0;
 }

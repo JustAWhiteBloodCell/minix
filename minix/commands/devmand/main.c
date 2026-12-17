@@ -882,8 +882,9 @@ static void handle_event(char *event)
 				usb_intf_add_event(path, dev_id);
 				return;
 			default:
-				dbg("default");
-				logmsg("WARN: ommiting event\n");
+				/* devmand starts drivers for USB only */
+				logmsg("devmand: no driver rule for %s\n",
+				    path);
 		}
 	} else if (strncmp("REMOVE ", event, 7) == 0) {
 

@@ -6,6 +6,9 @@
  *   added ID        devman added the device and gave it the ID
  *   bind EPERM      devman refused a DEVMAN_BIND request that does not
  *                   come from RS, and replied
+ *   del EPERM       devman refused to delete the device of another
+ *                   process (the ID in the second argument)
+ *   driver EPERM    devman refused to set the driver of that device
  *   FAIL ...        a request failed
  *
  * Then it waits until RS stops it. Each message that it receives after the
@@ -19,6 +22,7 @@
 #include <minix/ds.h>
 #include <fcntl.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
@@ -86,15 +90,15 @@ static int add_device(void)
 	return OK;
 }
 
-/* Send a request that only RS can send, and return the result. */
-static int rs_request(int type)
+/* Send a request about the device ID, and return the result. */
+static int request(int type, int id)
 {
 	message m;
 	int r;
 
 	memset(&m, 0, sizeof(m));
 	m.m_type = type;
-	m.DEVMAN_DEVICE_ID = dev_id;
+	m.DEVMAN_DEVICE_ID = id;
 	m.DEVMAN_ENDPOINT = sef_self();
 	if ((r = ipc_sendrec(devman_ep, &m)) != OK)
 		return r;
@@ -153,12 +157,30 @@ int main(int argc, char **argv)
 	report(line);
 
 	if (dev_id >= 0) {
-		r = rs_request(DEVMAN_BIND);
+		r = request(DEVMAN_BIND, dev_id);
 		if (r == EPERM)
 			report("bind EPERM\n");
 		else {
 			snprintf(line, sizeof(line),
 			    "FAIL DEVMAN_BIND from a service gave %d\n", r);
+			report(line);
+		}
+	}
+	if (argc > 2) {
+		r = request(DEVMAN_DEL_DEV, atoi(argv[2]));
+		if (r == EPERM)
+			report("del EPERM\n");
+		else {
+			snprintf(line, sizeof(line), "FAIL DEVMAN_DEL_DEV of "
+			    "the device of another process gave %d\n", r);
+			report(line);
+		}
+		r = request(DEVMAN_SET_DRIVER, atoi(argv[2]));
+		if (r == EPERM)
+			report("driver EPERM\n");
+		else {
+			snprintf(line, sizeof(line), "FAIL DEVMAN_SET_DRIVER of "
+			    "the device of another process gave %d\n", r);
 			report(line);
 		}
 	}

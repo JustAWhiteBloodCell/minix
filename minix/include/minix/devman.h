@@ -19,6 +19,23 @@ struct devman_device_info_entry {
 	unsigned req_nr;
 };
 
+/*
+ * devman publishes this DS key when its device tree exists. A bus driver
+ * subscribes to it and adds its devices after each change of the key.
+ */
+#define DEVMAN_TREE_KEY "devman.tree"
+
+/* An attribute of a device node: a file NAME with the text VALUE. */
+struct devman_node_attr {
+	const char *name;
+	const char *value;
+};
+
+int devman_node_add(endpoint_t devman, int parent, const char *name,
+	const struct devman_node_attr *attrs, int nattrs, int *idp);
+int devman_node_del(endpoint_t devman, int id);
+int devman_node_set_driver(endpoint_t devman, int id, endpoint_t driver);
+
 #ifndef DEVMAN_SERVER
 struct devman_usb_bind_cb_data {
 	int dev_id;

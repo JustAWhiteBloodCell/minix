@@ -34,6 +34,7 @@
 #include <minix/vtreefs.h>
 
 #include <minix/devman.h>
+#include <minix/ds.h>
 #include <sys/queue.h>
 
 #define BUF_SIZE 4097
@@ -43,6 +44,8 @@
 
 #define ADD_STRING "ADD "
 #define REMOVE_STRING "REMOVE "
+#define ATTACH_STRING "ATTACH "
+#define DETACH_STRING "DETACH "
 
 enum devman_inode_type {
 	DEVMAN_DEVINFO_STATIC,
@@ -82,7 +85,11 @@ struct devman_device {
 #define DEVMAN_DEVICE_UNBOUND 0
 	int state;
 
-	endpoint_t owner;
+	endpoint_t owner;	/* the process that added the device */
+	endpoint_t driver;	/* the driver of the device, or NONE */
+
+	/* the "driver" file: the label of the driver */
+	struct devman_static_info_inode *driver_info;
 
 	struct devman_inode inode;
 	struct devman_device *parent;

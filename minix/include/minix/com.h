@@ -889,6 +889,7 @@
 
 #define DEVMAN_BIND        (DEVMAN_BASE + 8)
 #define DEVMAN_UNBIND      (DEVMAN_BASE + 9)
+#define DEVMAN_SET_DRIVER  (DEVMAN_BASE + 10)	/* the driver of a device */
 
 #   define DEVMAN_GRANT_ID       m4_l1
 #   define DEVMAN_GRANT_SIZE     m4_l2

@@ -41,6 +41,9 @@ static void init_hook(void) {
 		devman_init_devices();
 		/* Tell VFS that the driver of /dev/devctl runs. */
 		chardriver_announce();
+		/* Tell the bus drivers that they can add devices. */
+		if (ds_publish_u32(DEVMAN_TREE_KEY, 1, DSF_OVERWRITE) != OK)
+			printf("devman: cannot publish %s\n", DEVMAN_TREE_KEY);
 		first = 0;
 	}
 }
@@ -65,6 +68,9 @@ static void message_hook(message *m, int ipc_status)
 		break;
 	case DEVMAN_UNBIND:
 		do_unbind_device(m);
+		break;
+	case DEVMAN_SET_DRIVER:
+		do_set_driver(m);
 		break;
 	}
 }

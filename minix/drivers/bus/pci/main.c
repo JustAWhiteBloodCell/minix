@@ -669,6 +669,11 @@ pci_ioctl(devminor_t minor, unsigned long request, endpoint_t endpt,
 static void
 pci_other(message *m, int ipc_status)
 {
+	if (is_ipc_notify(ipc_status) && m->m_source == DS_PROC_NR) {
+		pci_devman_update();
+		return;
+	}
+
 	switch(m->m_type)
 	{
 	case BUSC_PCI_INIT: do_init(m); break;

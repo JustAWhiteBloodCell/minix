@@ -72,6 +72,28 @@ Users of the registry:
 * A file system view in `/sys/devices`-style form through vtreefs (devman
   already uses vtreefs).
 
+Status: in work. Done:
+
+* The event channel `/dev/devctl` (major 137), which devman serves. One
+  process reads it (devmand). A read waits until an event comes. The
+  events are lines: `ADD PATH ID`, `REMOVE PATH ID`, `ATTACH PATH ID
+  LABEL` and `DETACH PATH ID LABEL`.
+* The PCI functions in the tree. devman publishes the DS key
+  `devman.tree` when its tree exists. The PCI server subscribes to it, and
+  adds the node `pci0` and a child node for each function
+  (`pci0:BUS:SLOT:FUNCTION`), with the files `vendor`, `device`,
+  `subvendor`, `subdevice`, `class`, `location` and `description`. When a
+  driver reserves a function, the PCI server sends `DEVMAN_SET_DRIVER`:
+  the file `driver` gives the label of the driver, and devman sends an
+  `ATTACH` event. When the driver stops, devman sends a `DETACH` event.
+* Only the process that added a node can delete it or set its driver.
+* libdevman has functions for bus drivers that give an error and do not
+  stop the process when devman does not answer: `devman_node_add()`,
+  `devman_node_del()` and `devman_node_set_driver()`.
+
+To do: the capabilities, the events in the format of the FreeBSD `devd`,
+`devinfo`, and RS starts the drivers from the tree.
+
 ### D2. A driver process hosts a subtree
 
 A **device host** is a driver process that owns one node of the bus (for

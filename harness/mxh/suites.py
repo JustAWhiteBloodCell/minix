@@ -517,6 +517,8 @@ REGRESS_CHECKS = [
      "true", "sh devman_add.sh"),
     ("devman gives the device events on /dev/devctl; devmand waits for them",
      "true", "sh devctl.sh"),
+    ("the PCI functions are in the device tree, with their drivers",
+     "true", "sh pci_tree.sh"),
     ("the drivers answer the pings of RS while PM is busy",
      "cc -o pm_flood pm_flood.c", "sh driver_ping.sh"),
     ("a named pipe gets a new PFS node after VFS releases its vnode",
@@ -531,10 +533,10 @@ REGRESS_CHECKS = [
      "cc -o sched_starve sched_starve.c", "./sched_starve 10"),
     ("the scheduler moves busy processes to idle CPUs",
      "cc -o sched_spread sched_spread.c", "./sched_spread"),
-    ("a process that runs less than one tick at a time gets the ticks",
-     "cc -o tick_charge tick_charge.c", "./tick_charge 3"),
     ("a sleep or time-out of 1 ms ends in a few ms",
      "cc -o sleep_resolution sleep_resolution.c", "./sleep_resolution"),
+    ("a process that runs less than one tick at a time gets the ticks",
+     "cc -o tick_charge tick_charge.c", "./tick_charge 3"),
     ("setlocale(3) loads a UTF-8 locale in a dynamic program",
      "cc -o locale_utf8 locale_utf8.c", "./locale_utf8"),
 ]
@@ -977,9 +979,9 @@ def _apic(cfg: Config, node: Node, log) -> int:
         log(f"{'PASS' if ok else 'FAIL'}  PCI IRQ {irq} is level triggered "
             f"({'level' if entry['level'] else 'edge'})\n")
     failures += _watchdog_nmis(node, log)
+    failures += _tick_wrap(cfg, node, log)
     return failures
 
-    failures += _tick_wrap(cfg, node, log)
 
 # The CPU cycles of the busy loop of the watchdog check, in seconds of the
 # boot CPU, and the least watchdog NMIs in that time. The watchdog counts
@@ -1024,8 +1026,6 @@ def _watchdog_nmis(node: Node, log) -> int:
     return not ok
 
 
-def _guest_tool(cfg: Config, node: Node, name: str, libs: str = "") -> str:
-    """Build the tool harness/guest/tools/NAME.c in the guest. Return its path.
 # The seconds from the boot to the wrap of the 32-bit tick counter in the
 # tick wrap check, and the longest wait for the wrap.
 TICK_WRAP_SECONDS = 60
@@ -1062,6 +1062,8 @@ def _tick_wrap(cfg: Config, node: Node, log) -> int:
     return not result.ok
 
 
+def _guest_tool(cfg: Config, node: Node, name: str, libs: str = "") -> str:
+    """Build the tool harness/guest/tools/NAME.c in the guest. Return its path.
 
     The guest keeps the tool and a hash of the sources: the next call builds
     the tool again only if the sources changed.
