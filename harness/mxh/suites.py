@@ -80,6 +80,7 @@ def _smoke(node: Node, log) -> int:
         + "".join(f"{line}\n" for line in errors))
 
     failures += _smoke_cancel(node, log)
+    failures += _smoke_no_newline(node, log)
     failures += _smoke_serial_input(node, log)
     failures += _smoke_input(node, log)
     failures += _smoke_framebuffer(node, log)
@@ -115,6 +116,21 @@ def _smoke_serial_input(node: Node, log) -> int:
     log(f"{'PASS' if passed else 'FAIL'}  the agent port gives all bytes to a slow "
         f"reader ({detail})\n")
     return not passed
+
+
+def _smoke_no_newline(node: Node, log) -> int:
+    """Check that the agent sees the end of a command whose output does not
+    end with a newline. The end marker then comes on the same line as the
+    last part of the output. Return the number of failures."""
+    try:
+        result = node.run("printf partial", timeout=20)
+        ok = result.status == 0 and result.output == "partial"
+        detail = repr(result.output)
+    except HarnessError as error:
+        ok, detail = False, str(error)
+    log(f"{'PASS' if ok else 'FAIL'}  the agent ends a command whose output has no "
+        f"newline at the end ({detail})\n")
+    return not ok
 
 
 def _smoke_cancel(node: Node, log) -> int:

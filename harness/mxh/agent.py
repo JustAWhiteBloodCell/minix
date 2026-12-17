@@ -106,7 +106,9 @@ class Agent:
             f"echo MXH_BEGIN_{nonce}; {launch}; rm -f {script}; echo MXH_END_{nonce} $r\n"
         )
         begin = rf"^MXH_BEGIN_{nonce}\r?\n".encode()
-        end = re.compile(rf"^MXH_END_{nonce} (\d+)\r?$".encode(), re.MULTILINE)
+        # The output of the command need not end with a newline: then the
+        # end marker comes after the last part of the output, on the same line.
+        end = re.compile(rf"MXH_END_{nonce} (\d+)\r?$".encode())
         host_limit = timeout + 30 if timeout else None
 
         with _locked(self.lock_path, timeout=host_limit or 3600), \
@@ -118,9 +120,13 @@ class Agent:
             while True:
                 while b"\n" in chan.buffer:
                     line, chan.buffer = chan.buffer.split(b"\n", 1)
-                    match = end.match(line)
+                    match = end.search(line)
                     if match:
                         status = int(match.group(1))
+                        if match.start() > 0:
+                            lines.append(line[:match.start()])
+                            if on_output:
+                                on_output(line[:match.start()].decode(errors="replace"))
                         output = b"\n".join(lines).decode(errors="replace")
                         return Result(status, output, time.monotonic() - started)
                     line = line.rstrip(b"\r")
