@@ -265,8 +265,12 @@ get_realtimer(struct mproc *rmp, struct itimerval *value)
 
   	/* If the alarm expired already, we should take into account the
   	 * interval. Return zero only if the interval is zero as well.
+  	 * Else do not count the tick that set_realtimer() adds to the
+  	 * first expiry. After an expiry, the value is then up to one tick
+  	 * short; it is never more than the time that is left.
   	 */
   	if (remaining <= 0) remaining = rmp->mp_interval[ITIMER_REAL];
+  	else if (remaining > 1) remaining--;
   } else {
   	remaining = 0;
   }

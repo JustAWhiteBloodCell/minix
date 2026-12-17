@@ -84,6 +84,7 @@ def _smoke(node: Node, log) -> int:
     failures += _smoke_uptime_format(node, log)
     failures += _smoke_date_jump(node, log)
     failures += _smoke_sleep_time(node.cfg, node, log)
+    failures += _smoke_file_time(node.cfg, node, log)
     failures += _smoke_serial_input(node, log)
     failures += _smoke_input(node, log)
     failures += _smoke_framebuffer(node, log)
@@ -168,6 +169,23 @@ def _smoke_sleep_time(cfg: Config, node: Node, log) -> int:
     log(f"{'PASS' if ok else 'FAIL'}  nanosleep, setitimer and _lwp_park do not end "
         f"before their time ({' '.join(fields[-4:]) if fields else 'no result'}: early "
         f"waits of each call, the worst in us)\n")
+    if not ok:
+        log(result.output + "\n")
+    return not ok
+
+
+def _smoke_file_time(cfg: Config, node: Node, log) -> int:
+    """Check that a file gets the real time that the processes see.
+
+    See harness/guest/tools/filetime.c. Return the number of failures.
+    """
+    tool = _guest_tool(cfg, node, "filetime")
+    result = node.run(f"{tool} /tmp/mxh_filetime {FILE_TIME_REPEATS}", timeout=60)
+    fields = result.output.split()
+    ok = result.status == 0 and fields[-2:-1] == ["filetime"]
+    log(f"{'PASS' if ok else 'FAIL'}  a file written just after the second changes gets "
+        f"that second ({fields[-1] if fields else 'no result'} of {FILE_TIME_REPEATS} "
+        f"writes get an earlier time)\n")
     if not ok:
         log(result.output + "\n")
     return not ok
@@ -762,6 +780,8 @@ MAX_VM_KCALL_RATIO = 0.5
 IDLE_SECONDS = 20
 # The waits of each kind in the check of relative time-outs (sleeptime.c).
 SLEEP_REPEATS = 10
+# The writes in the check of file times (filetime.c).
+FILE_TIME_REPEATS = 5
 # The check of system calls on all CPUs: the getpid calls of each worker,
 # and the most time of a call with one worker on each CPU, as a multiple of
 # the time with one worker.

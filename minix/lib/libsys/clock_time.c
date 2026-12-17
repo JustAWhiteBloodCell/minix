@@ -8,14 +8,26 @@
  * rate and that such things as leap seconds do not exist.  If a non-NULL
  * pointer to a timespec structure is given, that structure is filled with
  * the current time in subsecond precision.
+ *
+ * The time comes from the time page of the kernel if it is valid, as for
+ * clock_gettime(2) of the processes. The clock ticks of the kernel can be
+ * behind that time: then a file could get a time before the time that a
+ * process read before it changed the file.
  */
 time_t
 clock_time(struct timespec *tv)
 {
 	struct minix_kerninfo *minix_kerninfo;
+	struct timespec ts;
 	uint32_t system_hz;
 	clock_t realtime;
 	time_t boottime, sec;
+
+	if (minix_timepage_gettime(CLOCK_REALTIME, &ts) == 0) {
+		if (tv != NULL)
+			*tv = ts;
+		return ts.tv_sec;
+	}
 
 	minix_kerninfo = get_minix_kerninfo();
 
