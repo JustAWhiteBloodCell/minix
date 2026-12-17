@@ -6,6 +6,8 @@
 
 #include <minix/sysutil.h>
 
+kmutex_t proc_lock;
+
 void
 delay(unsigned int us)
 {
@@ -72,111 +74,30 @@ kmem_free(void *p, size_t size)
 	free(p);
 }
 
-/*
- * The process has one thread, thus a lock is never busy. The locks check
- * that the code enters and exits them in pairs, as the NetBSD kernel
- * does with LOCKDEBUG.
- */
-void
-mutex_init(kmutex_t *m, kmutex_type_t type, int ipl)
+void *
+kern_malloc(unsigned long size, int flags)
 {
-	(void)type;
-	m->mtx_where = NULL;
-	m->mtx_ipl = ipl;
-	m->mtx_held = false;
+	void *p;
+
+	if ((p = malloc(size)) == NULL && !(flags & M_NOWAIT))
+		panic("kern_malloc: no memory for %lu bytes", size);
+	if (p != NULL && (flags & M_ZERO))
+		memset(p, 0, size);
+	return p;
+}
+
+void *
+kern_realloc(void *p, unsigned long size, int flags)
+{
+	if ((p = realloc(p, size)) == NULL && !(flags & M_NOWAIT))
+		panic("kern_realloc: no memory for %lu bytes", size);
+	return p;
 }
 
 void
-mutex_destroy(kmutex_t *m)
+kern_free(void *p)
 {
-	KASSERT(!m->mtx_held);
-}
-
-void
-mutex_enter(kmutex_t *m)
-{
-	if (m->mtx_held)
-		panic("mutex_enter: lock %p is held", m);
-	m->mtx_held = true;
-}
-
-void
-mutex_exit(kmutex_t *m)
-{
-	if (!m->mtx_held)
-		panic("mutex_exit: lock %p is not held", m);
-	m->mtx_held = false;
-}
-
-int
-mutex_owned(const kmutex_t *m)
-{
-	return m->mtx_held;
-}
-
-void
-cv_init(kcondvar_t *cv, const char *wmesg)
-{
-	cv->cv_wmesg = wmesg;
-}
-
-void
-cv_destroy(kcondvar_t *cv)
-{
-	(void)cv;
-}
-
-/* With one thread, no other code can signal a condition variable. */
-void
-cv_wait(kcondvar_t *cv, kmutex_t *m)
-{
-	(void)m;
-	panic("cv_wait(%s): the process has one thread", cv->cv_wmesg);
-}
-
-int
-cv_timedwait(kcondvar_t *cv, kmutex_t *m, int ticks)
-{
-	(void)m; (void)ticks;
-	panic("cv_timedwait(%s): the process has one thread", cv->cv_wmesg);
-}
-
-void
-cv_signal(kcondvar_t *cv)
-{
-	(void)cv;
-}
-
-void
-cv_broadcast(kcondvar_t *cv)
-{
-	(void)cv;
-}
-
-/*
- * The process has one thread. A driver that cannot create its thread
- * continues without it (hdafg: without the polling of the jacks).
- */
-int
-kthread_create(int pri, int flags, void *ci, void (*func)(void *),
-    void *arg, lwp_t **lp, const char *fmt, ...)
-{
-	(void)pri; (void)flags; (void)ci; (void)func; (void)arg; (void)fmt;
-	*lp = NULL;
-	return EOPNOTSUPP;
-}
-
-void
-kthread_exit(int ecode)
-{
-	panic("kthread_exit(%d): the process has no kernel threads", ecode);
-}
-
-int
-kthread_join(lwp_t *l)
-{
-	(void)l;
-	return ESRCH;
+	free(p);
 }
 
 /* The registered modules. */

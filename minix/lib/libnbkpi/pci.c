@@ -8,6 +8,8 @@
 #include <minix/syslib.h>
 #include <minix/vm.h>
 
+#include "nbkpi_int.h"
+
 /* The memory of DMA has no tag: all devices use alloc_contig(). */
 static struct nbkpi_dma_tag {
 	int	unused;

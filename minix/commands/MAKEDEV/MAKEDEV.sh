@@ -32,6 +32,7 @@ RAMDISK_DEVICES="
 
 STD_DEVICES="
 	${RAMDISK_DEVICES}
+	audio0
 	bmp085b1s77 bmp085b2s77 bmp085b3s77
 	bpf
 	eepromb1s50 eepromb1s51 eepromb1s52 eepromb1s53
@@ -128,7 +129,8 @@ Where key is one of the following:
   ttyc1 ... ttyc7         # Virtual consoles
   tty00 ... tty03         # Make serial lines
   ttyp0 ... ttyq0 ...     # Make tty, pty pairs
-  audio mixer		  # Make audio devices
+  audio mixer		  # Make audio devices of the MINIX audio drivers
+  audio0		  # Make sound0 audio0 audioctl0 mixer0 (NetBSD audio)
   bpf                     # Make /dev/bpf
   devctl                  # Make /dev/devctl
   dtrace                  # Make /dev/dtrace/dtrace
@@ -209,9 +211,17 @@ do
 	# The following is lexicographicaly ordered
 	case ${dev} in
 	audio|mixer)
-		# Audio devices.
+		# Audio devices of the MINIX audio drivers (libaudiodriver).
 		makedev audio c 13 0 ${uname} ${gname} 666
 		makedev mixer c 13 1 ${uname} ${gname} 666
+		;;
+	audio0)
+		# Audio devices of the NetBSD audio layer (hdaudio), unit 0.
+		# The minor numbers are those of NetBSD audio(4).
+		makedev sound0 c 138 0 ${uname} ${gname} 666
+		makedev mixer0 c 138 16 ${uname} ${gname} 666
+		makedev audio0 c 138 128 ${uname} ${gname} 666
+		makedev audioctl0 c 138 192 ${uname} ${gname} 666
 		;;
 	bmp085b[1-3]s77)
 		# Weather Cape: temperature & pressure sensor

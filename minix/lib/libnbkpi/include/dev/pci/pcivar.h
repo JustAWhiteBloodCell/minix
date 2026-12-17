@@ -53,9 +53,6 @@ void	*pci_intr_establish_xname(pci_chipset_tag_t, pci_intr_handle_t, int,
 	    int (*)(void *), void *, const char *);
 void	pci_intr_disestablish(pci_chipset_tag_t, void *);
 
-/* Run the established interrupt handlers; the main loop calls this. */
-void	nbkpi_pci_intr(void);
-
 /* Attach the driver of a PCI function under the root device "pci0". */
 device_t nbkpi_pci_attach(int devind);
 

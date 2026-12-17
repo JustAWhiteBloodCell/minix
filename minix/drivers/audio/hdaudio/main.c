@@ -1,15 +1,16 @@
 /*
  * The HD Audio driver process: the NetBSD drivers hdaudio (the
  * controller), hdafg (the audio function groups of the codecs) and the
- * audio layer, on the NetBSD kernel programming interface (nbkpi.h).
+ * NetBSD audio layer, on the NetBSD kernel programming interface
+ * (nbkpi.h). The device files are those of audio(4), with the major
+ * number NBAUDIO_MAJOR.
  */
 #include <nbkpi.h>
 #include <dev/pci/pcivar.h>
 
-#include <minix/syslib.h>
-
 /* The configuration of the process, as ioconf.c in the NetBSD kernel. */
 extern struct cfattach hdaudio_pci_ca, hdafg_ca, audio_ca;
+extern const struct cdevsw audio_cdevsw;
 
 struct cfdriver hdaudio_cd = { .cd_name = "hdaudio" };
 struct cfdriver hdafg_cd = { .cd_name = "hdafg" };
@@ -24,12 +25,12 @@ struct cfdata nbkpi_cfdata[] = {
 
 /* Attach each HD Audio controller that the PCI server gives to us. */
 static int
-hdaudio_init(int type, sef_init_info_t *info)
+attach_all(void *arg)
 {
 	u16_t vid, did;
 	int devind, r, n = 0;
 
-	(void)type; (void)info;
+	(void)arg;
 	pci_init();
 	for (r = pci_first_dev(&devind, &vid, &did); r != 0;
 	    r = pci_next_dev(&devind, &vid, &did)) {
@@ -37,7 +38,21 @@ hdaudio_init(int type, sef_init_info_t *info)
 		if (nbkpi_pci_attach(devind) != NULL)
 			n++;
 	}
-	return n > 0 ? OK : ENXIO;
+	return n;
+}
+
+static int
+hdaudio_init(int type, sef_init_info_t *info)
+{
+	(void)type; (void)info;
+	return nbkpi_run(attach_all, NULL) > 0 ? OK : ENXIO;
+}
+
+static int
+detach_all(void *arg)
+{
+	(void)arg;
+	return config_detach_children(device_lookup(&pci_cd, 0), DETACH_QUIET);
 }
 
 static void
@@ -45,25 +60,16 @@ hdaudio_signal(int signo)
 {
 	if (signo != SIGTERM)
 		return;
-	(void)config_detach_children(device_lookup(&pci_cd, 0), DETACH_QUIET);
+	(void)nbkpi_run(detach_all, NULL);
 	exit(0);
 }
 
 int
 main(void)
 {
-	message m;
-	int r, ipc_status;
-
 	sef_setcb_init_fresh(hdaudio_init);
 	sef_setcb_signal_handler(hdaudio_signal);
 	sef_startup();
 
-	for (;;) {
-		if ((r = sef_receive_status(ANY, &m, &ipc_status)) != OK)
-			panic("sef_receive_status failed: %d", r);
-		if (is_ipc_notify(ipc_status) &&
-		    _ENDPOINT_P(m.m_source) == HARDWARE)
-			nbkpi_pci_intr();
-	}
+	nbkpi_task(&audio_cdevsw);
 }

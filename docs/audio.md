@@ -52,10 +52,10 @@ use, on MINIX-CS:
 | autoconf (`config_found`, `device_t`, `cfattach`) | A small device list in the process. The attachment order is the NetBSD order: PCI, controller, codecs, function groups, audio. |
 | `bus_space` (memory mapped registers) | `vm_map_phys` of the BAR from the PCI server. |
 | `bus_dma` | Contiguous memory below 4 GB (`alloc_contig`), with its physical address. |
-| PCI (`pci_conf_read`, `pci_intr_establish`) | libpci; the interrupt through `sys_irqsetpolicy`. The interrupt notification calls the handler in the main loop. |
+| PCI (`pci_conf_read`, `pci_intr_establish`) | libpci; the interrupt through `sys_irqsetpolicy`. The interrupt notification starts the interrupt thread, which calls the handler. |
 | `kmem_alloc`, `kmem_zalloc` | `malloc` of the process. |
-| `mutex`, `condvar`, `kthread` | POSIX threads. |
-| `callout`, `softint` | Timers and work of the main loop. |
+| `mutex`, `condvar`, `kthread` | libmthread threads. A thread runs until it waits; then the next thread runs. Each request of VFS gets a worker thread, thus a request can wait in `cv_wait_sig`. A cancel request stops the wait with `EINTR`. |
+| `callout`, `softint` | The soft interrupt thread. The callouts use one timer of libsys. |
 | `aprint_*` | `printf` to the log. |
 | Device files (`cdevsw`, `fd_clone`) | libchardriver. Each open of an audio device makes a new minor number (`CDEV_CLONED`), as `fd_clone` makes a new file in NetBSD. |
 | `select`, `kqueue` | The select requests of libchardriver. |
@@ -69,9 +69,13 @@ use, on MINIX-CS:
 | `/dev/audioctl0` | Control: format and device information, no data. |
 | `/dev/mixer0` | Mixer: volume and input selection. |
 
-`/dev/audio`, `/dev/sound`, `/dev/audioctl` and `/dev/mixer` are links to
-the files of unit 0. The older MINIX audio drivers (`es1370`, `es1371`,
-`sb16`) keep their interface.
+The major number is `NBAUDIO_MAJOR` (138). The minor numbers are those of
+NetBSD: `sound` 0, `mixer` 16, `audio` 128 and `audioctl` 192, plus the
+unit. `MAKEDEV audio0` makes the files. The open files get the minor
+numbers 32 to 127 (`fd_clone`).
+
+The older MINIX audio drivers (`es1370`, `es1371`, `sb16`) keep their
+interface and the names `/dev/audio` and `/dev/mixer`.
 
 ## Order of work
 
@@ -90,16 +94,18 @@ the files of unit 0. The older MINIX audio drivers (`es1370`, `es1371`,
 
 ## Status
 
-Step 1 is done. The `hdaudio` driver (`minix/drivers/audio/hdaudio`)
-attaches the controller, the function groups and the audio devices on the
-HD Audio controller of QEMU. `audio_mi.c` of the driver attaches the audio
-devices until step 2 imports `audio.c`.
+Step 1 is done. In step 2, the audio layer and the device files are done:
+the `hdaudio` driver (`minix/drivers/audio/hdaudio`) has `audio.c`, and a
+program plays sound on `/dev/sound0` in QEMU. The import of the audio
+programs and of `libossaudio` is not done.
+
+Start the driver with `minix-service up /service/hdaudio -dev /dev/audio0`.
 
 `libnbkpi` (`minix/lib/libnbkpi`) has these limits:
 
-* The driver process has one thread. `kthread_create` fails, thus `hdafg`
-  does not poll the jacks. Codecs that report jack events with unsolicited
-  responses are not affected.
+* The driver cannot send signals to processes, thus `FIOASYNC` has no
+  effect.
+* `sysctl` nodes are not available.
 * The names of the codec vendors and products are not available:
   `hdaudio_verbose.c` uses the device tables of NetBSD 10, and
   `sys/dev/dev_verbose.c` reads the older tables of `pcidevs`.

@@ -1152,32 +1152,83 @@ def _prio_donate_one_cpu(cfg: Config, node: Node, log) -> int:
     return failures
 
 
+# The sample rate of the QEMU audio output. It is the hardware rate of the
+# play check (harness/guest/audio/play.c), so that QEMU does not convert the
+# samples.
+AUDIO_RATE = 48000
+
+
 def audio_qemu_args(wav: Path) -> list[str]:
     """The QEMU arguments for an HD Audio controller with a duplex codec.
 
     The codec has a line output and a line input. The output goes to the
-    WAV file wav; the input gets silence.
+    WAV file wav with 16-bit stereo samples at AUDIO_RATE; the input gets
+    silence. The codec has no mixer (mixer=off): QEMU does not apply a
+    volume, and the WAV file has the samples that the driver gives.
     """
-    return ["-audiodev", f"wav,id=snd0,path={wav}",
-            "-device", "intel-hda", "-device", "hda-duplex,audiodev=snd0"]
+    return ["-audiodev",
+            f"wav,id=snd0,path={wav},out.frequency={AUDIO_RATE},"
+            "out.channels=2,out.format=s16",
+            "-device", "intel-hda", "-device", "hda-duplex,audiodev=snd0,mixer=off"]
 
 
-def _audio(node: Node, log) -> int:
+def audio_signal(count: int) -> list[int]:
+    """The first count samples of the signal of harness/guest/audio/play.c."""
+    x, samples = 0x4d58, []
+    for _ in range(count):
+        x = (x * 1103515245 + 12345) & 0xffffffff
+        samples.append(((x >> 16) ^ 0x8000) - 0x8000)
+    return samples
+
+
+def wav_samples(wav: Path) -> list[int]:
+    """The 16-bit samples of the data chunk of a WAV file.
+
+    The chunk goes to the end of the file: the size in the header can be
+    incorrect if QEMU did not close the file.
+    """
+    data = wav.read_bytes()
+    pos = data.find(b"data", 12)
+    if pos < 0:
+        return []
+    body = data[pos + 8:]
+    body = body[:len(body) & ~1]
+    return list(struct.unpack(f"<{len(body) // 2}h", body))
+
+
+def audio_played(samples: list[int], expected: list[int]) -> bool:
+    """Return True if samples has the samples of expected, one after the other."""
+    head = expected[:16]
+    for i in range(len(samples) - len(head) + 1):
+        if samples[i:i + len(head)] == head:
+            return samples[i:i + len(expected)] == expected
+    return False
+
+
+def _audio(cfg: Config, node: Node, log) -> int:
     """Check the hdaudio driver on the HD Audio controller of QEMU.
 
     Start the node again with the controller, start the driver, and read
     its messages on the console: the NetBSD drivers hdaudio, hdafg and
     audio attach, and hdafg finds the output and the input of the codec.
-    Then stop the driver, and start the node again without the controller.
-    Return the number of failures.
+    Play a known signal on /dev/sound0 (harness/guest/audio/play.c), stop
+    the driver, and stop the node, so that QEMU closes the WAV file. The
+    WAV file must have the samples of the signal. Then start the node again
+    without the controller. Return the number of failures.
     """
     wav = node.machine.run_dir / "audio.wav"
+    frames = AUDIO_RATE // 2
     node.machine.stop()
+    wav.unlink(missing_ok=True)
     try:
         node.start(extra=audio_qemu_args(wav))
         start = node.machine.console_log.stat().st_size
-        up = node.run("minix-service up /service/hdaudio", timeout=60)
-        time.sleep(2)
+        up = node.run("minix-service up /service/hdaudio -dev /dev/audio0",
+                      timeout=60)
+        node.run_checked("rm -rf /tmp/audio")
+        node.push([cfg.guest_dir / "audio"], "/tmp")
+        play = node.run("cd /tmp/audio && cc -o play play.c && "
+                        f"./play /dev/sound0 {frames}", timeout=120)
         down = node.run("minix-service down hdaudio", timeout=60)
         time.sleep(1)
         with open(node.machine.console_log, "rb") as f:
@@ -1185,7 +1236,10 @@ def _audio(node: Node, log) -> int:
             console = f.read().decode(errors="replace")
     finally:
         node.machine.stop()
+        samples = wav_samples(wav) if wav.exists() else []
         node.start()
+    log(f"      play: {play.output.strip()}\n"
+        f"      the WAV file has {len(samples)} samples\n")
     log("".join(f"      {line}\n" for line in console.splitlines()
                 if line.startswith(("hdaudio", "hdafg", "audio"))))
     # (title, condition)
@@ -1199,7 +1253,10 @@ def _audio(node: Node, log) -> int:
          re.search(r"hdafg0: DAC\d+ 2ch: Speaker", console) is not None
          and re.search(r"hdafg0: ADC\d+ .*Line In", console) is not None),
         ("audio attaches with playback and capture",
-         re.search(r"audio0 at hdafg0: playback capture", console) is not None),
+         re.search(r"audio0 at hdafg0: playback, capture", console) is not None),
+        (f"a program plays {frames} frames on /dev/sound0", play.ok),
+        ("the codec output has the samples of the program",
+         audio_played(samples, audio_signal(2 * frames))),
         ("the driver stops", down.ok),
         ("no panic", "panic" not in console),
     ]
@@ -1388,7 +1445,7 @@ def run_tests(cfg: Config, node: Node, suite: str, only: str | None,
         elif suite == "himem":
             status = _guest_checks(cfg, node, log, "himem", HIMEM_CHECKS)
         elif suite == "audio":
-            status = _audio(node, log)
+            status = _audio(cfg, node, log)
         elif suite == "posix":
             # Some tests need a controlling terminal (tests 3 and 36), as
             # when a user runs them from a terminal.

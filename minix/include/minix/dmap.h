@@ -81,8 +81,9 @@
 #define MQUEUE_MAJOR		 135	/* 135 = /dev/mqueue (mqueue)      */
 #define DTRACE_MAJOR		 136	/* 136 = /dev/dtrace/dtrace (dtrace) */
 #define DEVCTL_MAJOR		 137	/* 137 = /dev/devctl (devman)      */
+#define NBAUDIO_MAJOR		 138	/* 138 = /dev/audio0 (NetBSD audio) */
 
-#define NR_DEVICES   		 138	/* number of (major) devices */
+#define NR_DEVICES   		 139	/* number of (major) devices */
 
 /* Minor device numbers for memory driver. */
 #  define RAM_DEV_OLD  		   0	/* minor device for /dev/ram */

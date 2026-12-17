@@ -6,8 +6,6 @@
  */
 #include <nbkpi.h>
 
-#include <machine/vmparam.h>
-
 /* The allocations, to find the physical address of a mapping. */
 struct dma_alloc {
 	void		*va;

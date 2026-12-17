@@ -93,7 +93,6 @@ config_found(device_t parent, void *aux, cfprint_t print,
     const struct cfargs *args)
 {
 	cfdata_t cf, best = NULL;
-	device_t dev;
 	int pri, bestpri = 0;
 	const int *locs = args != NULL ? args->locators : NULL;
 
@@ -116,12 +115,44 @@ config_found(device_t parent, void *aux, cfprint_t print,
 		return NULL;
 	}
 
-	dev = device_create(best->cf_driver, best->cf_attach, parent);
+	return config_attach(parent, best, aux, print, args);
+}
+
+/* Call the search function of args for each line of the parent. */
+void
+config_search(device_t parent, void *aux, const struct cfargs *args)
+{
+	cfdata_t cf;
+
+	for (cf = nbkpi_cfdata; cf->cf_name != NULL; cf++) {
+		if (strcmp(cf->cf_pname, parent->dv_cfdriver->cd_name) != 0)
+			continue;
+		if (args != NULL && args->search != NULL)
+			(void)args->search(parent, cf, NULL, aux);
+		else if (config_probe(parent, cf, aux))
+			(void)config_attach(parent, cf, aux, NULL, CFARGS_NONE);
+	}
+}
+
+bool
+config_probe(device_t parent, cfdata_t cf, void *aux)
+{
+	return config_match(parent, cf, aux) > 0;
+}
+
+device_t
+config_attach(device_t parent, cfdata_t cf, void *aux, cfprint_t print,
+    const struct cfargs *args)
+{
+	device_t dev;
+
+	(void)args;
+	dev = device_create(cf->cf_driver, cf->cf_attach, parent);
 	aprint_normal("%s at %s", device_xname(dev), device_xname(parent));
 	if (print != NULL)
 		(void)print(aux, NULL);
 	dev->dv_active = true;
-	best->cf_attach->ca_attach(parent, dev, aux);
+	cf->cf_attach->ca_attach(parent, dev, aux);
 	return dev;
 }
 
