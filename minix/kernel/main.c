@@ -463,6 +463,8 @@ void cstart(void)
   value = env_get("user_exceptions");
   config_user_exceptions = value ? atoi(value) : 0;
 
+  ktr_init();
+
 #ifdef USE_WATCHDOG
   value = env_get("watchdog");
   if (value)

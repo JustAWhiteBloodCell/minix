@@ -173,7 +173,7 @@ class Machine:
     def launch(self, cfg: Config, snapshot: Path, disks: list[Path], index: int,
                network: bool, gui: bool, extra: list[str],
                share: Path | None = None, memory_mb: int | None = None,
-               cpus: int | None = None) -> None:
+               cpus: int | None = None, ktrace: int | None = None) -> None:
         memory_mb = memory_mb or cfg.memory_mb
         if self.running():
             raise HarnessError(f"{self.name} runs already")
@@ -191,7 +191,8 @@ class Machine:
             "-machine", "pc", "-accel", "kvm" if kvm_available() else "tcg",
             "-m", str(memory_mb), "-smp", str(cpus),
             "-kernel", str(snapshot / manifest.get("boot_kernel", "kernel")),
-            "-initrd", modules, "-append", KERNEL_ARGS,
+            "-initrd", modules,
+            "-append", KERNEL_ARGS + (f" ktrace={ktrace:#x}" if ktrace else ""),
             "-chardev", (f"socket,id=con,path={self.console_sock},server=on,wait=off,"
                          f"logfile={self.console_log},logappend=on"),
             "-serial", "chardev:con",
@@ -372,6 +373,16 @@ class Node:
         info["cpus"] = cpus
         self.info_file.write_text(json.dumps(info, indent=2) + "\n")
 
+    def ktrace(self) -> int | None:
+        """The classes of the kernel event trace of the node (None: no trace)."""
+        return self.info().get("ktrace")
+
+    def set_ktrace(self, mask: int | None) -> None:
+        """Set the classes of the kernel event trace for the next start."""
+        info = self.info()
+        info["ktrace"] = mask
+        self.info_file.write_text(json.dumps(info, indent=2) + "\n")
+
     def set_share(self, share: Path | None) -> None:
         """Set the host directory that the node mounts on /mnt/host (None: no share)."""
         info = self.info()
@@ -383,7 +394,8 @@ class Node:
         share = self.share()
         self.machine.launch(self.cfg, self.snapshot(), [self.disk, self.xfer],
                             index=self.index, network=True, gui=gui, extra=extra or [],
-                            share=share, memory_mb=self.memory_mb(), cpus=self.cpus())
+                            share=share, memory_mb=self.memory_mb(), cpus=self.cpus(),
+                            ktrace=self.ktrace())
         if not wait:
             return None
         try:

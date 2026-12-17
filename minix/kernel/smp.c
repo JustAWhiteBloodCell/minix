@@ -110,6 +110,7 @@ void smp_ipi_halt_handler(void)
 
 void smp_schedule(unsigned cpu)
 {
+	KTR(KTRC_IPI, KTR_EV_IPI_SEND, cpu, 0, 0, 0);
 	arch_send_smp_schedule_ipi(cpu);
 }
 
@@ -124,6 +125,7 @@ static void smp_schedule_sync(struct proc * p, unsigned task)
 {
 	unsigned cpu = p->p_cpu;
 	unsigned mycpu = cpuid;
+	u64_t start, end;
 
 	assert(cpu != mycpu);
 	/*
@@ -145,6 +147,8 @@ static void smp_schedule_sync(struct proc * p, unsigned task)
 	sched_ipi_data[cpu].data = p;
 	sched_ipi_data[cpu].flags |= task;
 	__insn_barrier();
+	KTR(KTRC_IPI, KTR_EV_IPI_SEND, cpu, task, p->p_endpoint, 0);
+	read_tsc_64(&start);
 	arch_send_smp_schedule_ipi(cpu);
 
 	/* wait until the destination cpu finishes its job */
@@ -157,6 +161,10 @@ static void smp_schedule_sync(struct proc * p, unsigned task)
 		}
 	}
 	BKL_LOCK();
+	if (ktr_mask & KTRC_IPI) {
+		read_tsc_64(&end);
+		ktr_log(KTR_EV_IPI_DONE, cpu, (int) (end - start), 0, 0);
+	}
 }
 
 /*
@@ -233,6 +241,7 @@ void smp_sched_handler(void)
 	if (flgs) {
 		struct proc * p;
 		p = sched_ipi_data[cpu].data;
+		KTR(KTRC_IPI, KTR_EV_IPI_TASK, flgs, p->p_endpoint, 0, 0);
 
 		if (flgs & SCHED_IPI_STOP_PROC) {
 			RTS_SET(p, RTS_PROC_STOP);
@@ -268,6 +277,8 @@ void smp_ipi_sched_handler(void)
 	int q;
 
 	ipi_ack();
+	KTR(KTRC_IPI, KTR_EV_IPI_RECV, get_cpulocal_var(proc_ptr)->p_endpoint, 0,
+		0, 0);
 
 	/*
 	 * Preempt the current process if a process with a higher priority is

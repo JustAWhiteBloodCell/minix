@@ -13,7 +13,7 @@ import time
 import tty
 from pathlib import Path
 
-from . import amd64, build, capture, config, fuse, inspect, mfs, suites
+from . import amd64, build, capture, config, fuse, inspect, ktrace, mfs, suites
 from .channel import SerialChannel
 from .config import MAX_NODES, Config, HarnessError
 from .node import FB_DISPLAY_ID, Node, run_root
@@ -68,6 +68,8 @@ def cmd_up(cfg: Config, args) -> int:
             node.set_memory_mb(args.memory or None)
         if args.cpus is not None:
             node.set_cpus(args.cpus or None)
+        if args.ktrace is not None:
+            node.set_ktrace(ktrace.parse_mask(args.ktrace) or None)
         if node.machine.running():
             print(f"{node.name}: runs already")
             continue
@@ -202,6 +204,9 @@ def cmd_capture(cfg: Config, args) -> int:
 
 def cmd_inspect(cfg: Config, args) -> int:
     cap = inspect.Capture(cfg, capture.resolve(cfg, args.capture))
+    if args.timeline:
+        print(cap.timeline(last=args.last, cpu=args.cpu, match=args.match))
+        return 0
     if args.process is None:
         print(inspect.report(cap))
         return 0
@@ -405,6 +410,10 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--memory", type=int, metavar="MB",
                    help="memory of the node in MB (kept for the node; 0: the default, "
                         "MXH_MEMORY_MB or 1024)")
+    p.add_argument("--ktrace", metavar="CLASSES",
+                   help="kernel event trace: " + ", ".join(ktrace.CLASSES) + " or all, "
+                        "with commas (kept for the node; use --ktrace '' to stop it); "
+                        "see 'mxh inspect --timeline'")
     p.add_argument("--no-wait", action="store_true", help="do not wait for the agent")
     p.add_argument("--qemu-arg", action="append", default=[], metavar="ARG",
                    help="add an argument to the QEMU command (repeat as needed)")
@@ -472,6 +481,14 @@ def parser() -> argparse.ArgumentParser:
                    help="process name or endpoint, or 'kernel': open GDB on it")
     p.add_argument("--ex", action="append", metavar="COMMAND",
                    help="run this GDB command and exit (repeat as needed)")
+    p.add_argument("--timeline", action="store_true",
+                   help="show the kernel event trace of all CPUs in time order "
+                        "(the node must run with 'mxh up --ktrace')")
+    p.add_argument("--last", type=int, default=100, metavar="N",
+                   help="with --timeline: show the last N events (default 100)")
+    p.add_argument("--cpu", type=int, metavar="N", help="with --timeline: only CPU N")
+    p.add_argument("--match", metavar="TEXT",
+                   help="with --timeline: only events whose text has TEXT")
 
     p = add("revive", cmd_revive,
             "Start a stopped machine from a capture, with a GDB server.")

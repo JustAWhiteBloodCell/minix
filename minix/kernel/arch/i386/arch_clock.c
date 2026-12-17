@@ -269,6 +269,8 @@ void context_stop(struct proc * p)
 		read_tsc_64(&tsc);
 
 		bkl_ticks[cpu] = bkl_ticks[cpu] + tsc - bkl_tsc;
+		KTR(KTRC_LOCK, KTR_EV_LOCK, (int) (tsc - bkl_tsc), p->p_endpoint,
+			0, 0);
 		bkl_tries[cpu]++;
 		bkl_succ[cpu] += !(!(succ == 0));
 
@@ -384,6 +386,7 @@ void context_stop_idle(void)
 	get_cpu_var(cpu, cpu_is_idle) = 0;
 
 	context_stop(get_cpulocal_var_ptr(idle_proc));
+	KTR(KTRC_SCHED, KTR_EV_WAKE, is_idle, 0, 0, 0);
 
 	if (is_idle)
 		restart_local_timer();

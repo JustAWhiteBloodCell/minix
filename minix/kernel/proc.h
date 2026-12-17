@@ -207,6 +207,8 @@ struct proc {
 	do {								\
 		const int rts = (rp)->p_rts_flags;			\
 		(rp)->p_rts_flags |= (f);				\
+		KTR(KTRC_RTS, KTR_EV_RTS_SET, (rp)->p_endpoint, (f),	\
+		    (rp)->p_rts_flags, 0);				\
 		if(rts_f_is_runnable(rts) && !proc_is_runnable(rp)) {	\
 			dequeue(rp);					\
 		}							\
@@ -218,6 +220,8 @@ struct proc {
 		int rts;						\
 		rts = (rp)->p_rts_flags;				\
 		(rp)->p_rts_flags &= ~(f);				\
+		KTR(KTRC_RTS, KTR_EV_RTS_UNSET, (rp)->p_endpoint, (f),	\
+		    (rp)->p_rts_flags, 0);				\
 		if(!rts_f_is_runnable(rts) && proc_is_runnable(rp)) {	\
 			enqueue(rp);					\
 		}							\

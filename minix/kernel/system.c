@@ -104,6 +104,7 @@ static int kernel_call_dispatch(struct proc * caller, message *msg)
 	hook_ipc_msgkcall(msg, caller);
 #endif
   call_nr = msg->m_type - KERNEL_CALL;
+  KTR(KTRC_CALL, KTR_EV_KCALL, call_nr, caller->p_endpoint, 0, 0);
   DTK_PROBE(DTK_IPC_KCALL, caller, caller->p_endpoint, call_nr, 0, 0, 0);
 
   /* See if the caller made a valid request and try to handle it. */

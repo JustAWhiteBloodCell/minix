@@ -24,6 +24,7 @@ from pathlib import Path
 
 from . import build
 from . import capture as capture_mod
+from . import ktrace
 from .config import Config, HarnessError
 
 PT_LOAD = 1
@@ -412,6 +413,25 @@ class Capture:
                            if not p["rts"] & RTS_FLAGS["RTS_SLOT_FREE"]]
         return self._procs
 
+    def ktrace(self) -> tuple[list["ktrace.Event"], int]:
+        """Read the kernel event trace: the events and the TSC ticks of 1 ms."""
+        out = run_gdb(self.kernel_file(), self.kernel_core(), python=KTRACE_SCRIPT)
+        match = re.search(r"^MXHJSON(.*)$", out, re.M)
+        if not match:
+            raise HarnessError(f"GDB did not read the event trace:\n{out}")
+        data = json.loads(match.group(1))
+        rings = [bytes.fromhex(r) for r in data["rings"]]
+        return ktrace.decode(rings, data["counts"]), data["tsc_per_ms"]
+
+    def timeline(self, last: int = 100, cpu: int | None = None,
+                 match: str | None = None) -> str:
+        events, tsc_per_ms = self.ktrace()
+        names = {p["endpoint"]: p["name"] for p in self.processes()}
+        names.update({-5: "asyncm", -4: "idle", -3: "clock", -2: "system", -1: "kernel"})
+        names.update({e: n.lower() for e, n in SPECIAL_ENDPOINTS.items()})
+        who = lambda ep: f"{names[ep]}({ep})" if ep in names else str(ep)
+        return ktrace.timeline(events, tsc_per_ms, who, last=last, cpu=cpu, match=match)
+
     def find(self, name: str) -> dict:
         matches = [p for p in self.processes()
                    if p["name"] == name or str(p["endpoint"]) == name]
@@ -448,6 +468,22 @@ for i in range(first, last + 1):
         "cr3": int(p["p_seg"]["p_cr3"]), "regs": regs,
     })
 print("MXHJSON" + json.dumps(out))
+"""
+
+
+KTRACE_SCRIPT = r"""
+import gdb, json
+inf = gdb.selected_inferior()
+ring = gdb.parse_and_eval("ktr_ring")
+try:
+    ncpus = int(gdb.parse_and_eval("ncpus"))
+except gdb.error:  # a kernel without SMP
+    ncpus = 1
+size = ring[0].type.sizeof
+rings = [bytes(inf.read_memory(int(ring[c].address), size)).hex() for c in range(ncpus)]
+counts = [int(gdb.parse_and_eval("ktr_next[%d]" % c)) for c in range(ncpus)]
+print("MXHJSON" + json.dumps({"rings": rings, "counts": counts,
+                              "tsc_per_ms": int(gdb.parse_and_eval("tsc_per_ms[0]"))}))
 """
 
 

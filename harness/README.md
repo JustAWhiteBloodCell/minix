@@ -72,6 +72,7 @@ Run `mxh COMMAND --help` for all options of a command.
 | `up NODE --share DIR` | Start a node with a host directory on `/mnt/host` (virtiofs). |
 | `up NODE --memory MB` | Start a node with MB of memory. The node keeps this size. |
 | `up NODE --cpus N` | Start a node with N CPUs. The node keeps this number. |
+| `up NODE --ktrace CLASSES` | Start a node with the kernel event trace. The node keeps this setting. See section 9. |
 | `down [NODE...] [-a]` | Stop nodes. |
 | `restart [NODE...]` | Stop and start nodes. |
 | `destroy [NODE...] [-a]` | Stop nodes and delete their disks. |
@@ -85,6 +86,7 @@ Run `mxh COMMAND --help` for all options of a command.
 | `test [NODE] --suite S` | Run a test suite: `smoke`, `threads`, `regress`, `posix`, `kyua`, `amd64-boot` or `amd64-init`. |
 | `capture [NODE]` | Stop a node and save its memory, registers, machine state and disks. See section 9. |
 | `inspect [CAPTURE] [PROCESS]` | Show the processes of a capture, or examine a process with GDB. |
+| `inspect --timeline [CAPTURE]` | Show the kernel event trace of a capture. See section 9. |
 | `revive [CAPTURE]` | Start a stopped machine from a capture, with a GDB server. |
 | `bench` | Run the benchmarks. |
 | `bench list`, `bench compare A B` | Show and compare benchmark results. |
@@ -402,6 +404,43 @@ the page table of the process in the physical memory dump: 32-bit paging
 pages) on amd64. It writes an ELF core file of the virtual address space
 to `CAPTURE/inspect/`.
 
+### Kernel event trace
+
+The kernel can write events into a ring for each CPU (1024 events for
+each CPU; a new event replaces the oldest event). Use the trace to see
+the order of events on all CPUs, for example a request to another CPU and
+the time until that CPU does it.
+
+1. Start the node with the classes of events. The node keeps this
+   setting; `--ktrace ''` removes it. The harness gives the kernel the
+   boot parameter `ktrace=MASK`.
+
+   ```
+   mxh up node2 --cpus 4 --ktrace all
+   ```
+
+2. Make the problem occur, then make a capture (`mxh capture node2`).
+3. Show the events of all CPUs, in the order of their time stamps. The
+   time is in microseconds before the last event.
+
+   ```
+   mxh inspect --timeline --last 200
+   mxh inspect --timeline --cpu 1 --match pm
+   ```
+
+| Class | Events |
+|---|---|
+| `sched` | A process goes on or off a run queue, the CPU returns to a process, the CPU halts or wakes. |
+| `ipi` | IPIs, requests to other CPUs (stop, save the FPU, leave a process) and the time until they are done. |
+| `lock` | The time that a CPU waits for the big kernel lock when it enters the kernel. |
+| `rts` | Each change of the RTS flags of a process. |
+| `call` | IPC calls and kernel calls. |
+
+Each event costs a few nanoseconds; a class that is not set costs one
+test. With `all`, 1024 events are a few milliseconds of a busy system: make
+the capture soon after the problem, or use fewer classes. The event types
+and their arguments are in `minix/kernel/ktrace.h`.
+
 ### Start the machine again
 
 ```
@@ -512,6 +551,7 @@ saved address past the `hlt`.
 | `mxh/suites.py` | Test suites and benchmarks. |
 | `mxh/capture.py` | Captures of nodes, and `revive`. |
 | `mxh/inspect.py` | Memory dump reader, page walk, core files for GDB, process report. |
+| `mxh/ktrace.py` | Kernel event trace: classes, decoder, timeline. |
 | `mxh/mfs.py` | Readers for MFS V3, MBR, raw and qcow2. |
 | `mxh/fuse.py` | FUSE server (kernel protocol, through `fusermount3`). |
 | `guest/rc.local` | Agent start script for the guest. |

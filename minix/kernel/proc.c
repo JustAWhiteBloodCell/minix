@@ -267,6 +267,8 @@ static void idle(void)
 		restart_local_timer();
 	}
 
+	KTR(KTRC_SCHED, KTR_EV_IDLE, 0, 0, 0, 0);
+
 	/* start accounting for the idle time */
 	context_stop(proc_addr(KERNEL));
 #if !SPROFILE
@@ -525,7 +527,9 @@ check_misc_flags:
 #endif
 	
 	restart_local_timer();
-	
+
+	KTR(KTRC_SCHED, KTR_EV_SWITCH, p->p_endpoint, 0, 0, 0);
+
 	/*
 	 * restore_user_context() carries out the actual mode switch from kernel
 	 * to userspace. This function does not return
@@ -663,6 +667,8 @@ int do_ipc(reg_t r1, reg_t r2, reg_t r3)
   int call_nr = (int) r1;
 
   assert(!RTS_ISSET(caller_ptr, RTS_SLOT_FREE));
+
+  KTR(KTRC_CALL, KTR_EV_IPC, call_nr, caller_ptr->p_endpoint, (int) r2, 0);
 
   /* bill kernel time to this process. */
   kbill_ipc = caller_ptr;
@@ -1694,6 +1700,8 @@ void enqueue(
 
   assert(q >= 0);
 
+  KTR(KTRC_SCHED, KTR_EV_ENQUEUE, rp->p_endpoint, rp->p_cpu, q, 0);
+
   rdy_head = get_cpu_var(rp->p_cpu, run_q_head);
   rdy_tail = get_cpu_var(rp->p_cpu, run_q_tail);
 
@@ -1825,6 +1833,9 @@ void dequeue(struct proc *rp)
 
   assert(proc_ptr_ok(rp));
   assert(!proc_is_runnable(rp));
+
+  KTR(KTRC_SCHED, KTR_EV_DEQUEUE, rp->p_endpoint, rp->p_cpu, rp->p_rts_flags,
+	0);
 
   /* Side-effect for kernel: check if the task's stack still is ok? */
   assert (!iskernelp(rp) || *priv(rp)->s_stack_guard == STACK_GUARD);
@@ -2046,6 +2057,7 @@ void copr_not_available_handler(void)
 	}
 
 	*local_fpu_owner = p;
+
 	context_stop(proc_addr(KERNEL));
 	restore_user_context(p);
 	NOT_REACHABLE;
