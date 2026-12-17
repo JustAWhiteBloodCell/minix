@@ -8,8 +8,6 @@ static struct devman_device *_find_dev(struct devman_device *dev, int
 	dev_id);
 static int devman_dev_add_info(struct devman_device *dev, struct
 	devman_device_info_entry *entry, char *buf);
-static ssize_t devman_event_read(char *ptr, size_t len, off_t offset, void
-	*data);
 
 static int devman_del_device(struct devman_device *dev);
 
@@ -33,10 +31,6 @@ static struct inode_stat default_file_stat = {
 
 
 static struct devman_device root_dev; 
-static struct devman_event_inode event_inode_data = {
-	 TAILQ_HEAD_INITIALIZER(event_inode_data.event_queue),
-};
-static struct devman_inode event_inode;
 
 /*===========================================================================*
  *           devman_generate_path                                            *
@@ -69,101 +63,24 @@ devman_generate_path(char* buf, int len, struct devman_device *dev)
 }
 
 /*===========================================================================*
- *          devman_device_add_event                                          *
+ *          devman_device_event                                              *
  *===========================================================================*/
-static void 
-devman_device_add_event(struct devman_device* dev)
+static void
+devman_device_event(const char *what, struct devman_device *dev)
 {
-	struct devman_event * event;
-	char buf[12]; /* this fits the device ID " 0xXXXXXXXX" */
+	char text[DEVMAN_STRING_LEN];
+	char id[12]; /* this fits the device ID " 0xXXXXXXXX" */
 	int res;
-	
-	event = malloc(sizeof(struct devman_event));
 
-	if (event == NULL) {
-		panic("devman_device_remove_event: out of memory\n");
-	}
+	strlcpy(text, what, sizeof(text));
+	res = devman_generate_path(text, sizeof(text) - sizeof(id) + 1, dev);
+	if (res)
+		panic("devman_device_event: devman_generate_path failed: %d",
+		    res);
+	snprintf(id, sizeof(id), " 0x%08x", dev->dev_id);
+	strlcat(text, id, sizeof(text));
 
-	memset(event, 0, sizeof(*event));
-
-	strncpy(event->data, ADD_STRING, DEVMAN_STRING_LEN - 1);
-
-	res = devman_generate_path(event->data, DEVMAN_STRING_LEN - 11 , dev);
-		
-	if (res) {
-		panic("devman_device_add_event: "
-		    "devman_generate_path failed: (%d)\n", res);
-	}
-
-	snprintf(buf, 12, " 0x%08x", dev->dev_id);
-	strcat(event->data,buf);
-
-	TAILQ_INSERT_HEAD(&event_inode_data.event_queue, event, events);
-}
-
-/*===========================================================================*
- *          devman_device_remove_event                                       *
- *===========================================================================*/
-static void 
-devman_device_remove_event(struct devman_device* dev)
-{
-	struct devman_event * event;
-	char buf[12]; /* this fits the device ID " 0xXXXXXXXX" */
-	int res;
-	
-	event = malloc(sizeof(struct devman_event));
-
-	if (event == NULL) {
-		panic("devman_device_remove_event: out of memory\n");
-	}
-
-	memset(event, 0, sizeof(*event));
-
-	strncpy(event->data, REMOVE_STRING, DEVMAN_STRING_LEN - 1);
-
-	res = devman_generate_path(event->data, DEVMAN_STRING_LEN-11, dev);
-	
-	if (res) {
-		panic("devman_device_remove_event: "
-		    "devman_generate_path failed: (%d)\n", res);
-	}
-
-	snprintf(buf, 12, " 0x%08x", dev->dev_id);
-	strcat(event->data,buf);
-
-
-	TAILQ_INSERT_HEAD(&event_inode_data.event_queue, event, events);
-}
-
-/*===========================================================================*
- *          devman_event_read                                                *
- *===========================================================================*/
-static ssize_t
-devman_event_read(char *ptr, size_t len, off_t offset, void *data)
-{
-	struct devman_event *ev = NULL;
-	struct devman_event_inode *n;
-	ssize_t r;
-	
-	n = (struct devman_event_inode *) data;
-	
-	if (!TAILQ_EMPTY(&n->event_queue)) {
-		ev = TAILQ_LAST(&n->event_queue, event_head);
-	}
-
-	buf_init(ptr, len, offset);
-	if (ev != NULL)
-		buf_printf("%s", ev->data);
-
-	r = buf_result();
-
-	/* read all (EOF)? */
-	if (ev != NULL && r == 0) {
-		TAILQ_REMOVE(&n->event_queue, ev, events);
-		free(ev);
-	}
-
-	return r;
+	devctl_post(text);
 }
 
 /*===========================================================================*
@@ -186,8 +103,6 @@ devman_static_info_read(char *ptr, size_t len, off_t offset, void *data)
  *===========================================================================*/
 void devman_init_devices() 
 {
-	event_inode.data   =  &event_inode_data;
-	event_inode.read_fn =  devman_event_read;
 
 	root_dev.dev_id =    0;
 	root_dev.major  =   -1;
@@ -198,9 +113,6 @@ void devman_init_devices()
 		add_inode(get_root_inode(), "devices",
 		    NO_INDEX, &default_dir_stat, 0, &root_dev.inode);
 
-	event_inode.inode= 
-		add_inode(get_root_inode(), "events",
-		    NO_INDEX, &default_file_stat, 0, &event_inode);
 
 	TAILQ_INIT(&root_dev.children);
 	TAILQ_INIT(&root_dev.infos);
@@ -269,7 +181,7 @@ int do_add_device(message *msg)
 
 	msg->DEVMAN_DEVICE_ID = dev->dev_id;
 		
-	devman_device_add_event(dev);
+	devman_device_event(ADD_STRING, dev);
 
 	do_reply(msg, res);
 	return 0;
@@ -442,7 +354,7 @@ int do_del_device(message *msg)
 #endif 
 
 	if (!res) {
-		devman_device_remove_event(dev);
+		devman_device_event(REMOVE_STRING, dev);
 		if (dev->state == DEVMAN_DEVICE_BOUND) {
 			dev->state = DEVMAN_DEVICE_ZOMBIE;
 		}

@@ -26,7 +26,7 @@ static int rs_down(char *label)
 	return system(cmd);
 }
 
-char *find_rslabel(char *args_line);
+static char *find_option(const char *args, const char *name);
 
 int minix_mount(char *special, char *name, int mountflags, int srvflags,
 	  char *type, char *args)
@@ -36,9 +36,9 @@ int minix_mount(char *special, char *name, int mountflags, int srvflags,
   struct stat statbuf;
   char label[MNT_LABEL_LEN];
   char path[PATH_MAX];
-  char cmd[200];
+  char cmd[512];
   char *p;
-  char *rslabel;
+  char *rslabel, *rsdev;
   int reuse = 0;
   int use_existing = 0;
 
@@ -75,7 +75,7 @@ int minix_mount(char *special, char *name, int mountflags, int srvflags,
 		/* check for a rslabel option in the arguments and try to use 
 		 * that. 
 		 */
-		rslabel = find_rslabel(args);
+		rslabel = find_option(args, "rslabel");
 		if (rslabel != NULL){
 			snprintf(label, MNT_LABEL_LEN, "%s", rslabel);
 			free(rslabel);
@@ -127,16 +127,21 @@ int minix_mount(char *special, char *name, int mountflags, int srvflags,
 		return(-1);
 	}
 
-	if (strlen(_PATH_MINIX_SERVICE) + strlen(path) + strlen(label) +
-	    strlen(args) + 50 >= sizeof(cmd)) {
+	/*
+	 * The option rsdev=PATH makes the file server also the driver of
+	 * the character device PATH (devman gives /dev/devctl).
+	 */
+	rsdev = find_option(args, "rsdev");
+	r = snprintf(cmd, sizeof(cmd), _PATH_MINIX_SERVICE
+		" %sup %s -label '%s'%s%s%s -args '%s %s %s%s'",
+		reuse ? "-r ": "", path, label,
+		rsdev ? " -dev '" : "", rsdev ? rsdev : "", rsdev ? "'" : "",
+		special, name, args[0] ? "-o " : "", args);
+	free(rsdev);
+	if (r < 0 || (size_t)r >= sizeof(cmd)) {
 		errno = E2BIG;
 		return -1;
 	}
-
-	sprintf(cmd, _PATH_MINIX_SERVICE
-		" %sup %s -label '%s' -args '%s %s %s%s'",
-		reuse ? "-r ": "", path, label, special, name,
-		args[0] ? "-o " : "", args);
 
 	if ((r = system(cmd)) != 0) {
 		fprintf(stderr, "mount: couldn't run %s\n", cmd);
@@ -192,44 +197,22 @@ int minix_umount(const char *name, int srvflags)
   return r;
 }
 
-char *find_rslabel(char *args_line)
+/*
+ * Find the value of the option NAME in the mount options ARGS (for example
+ * "rw,rslabel=devman,rsdev=/dev/devctl"). Return a copy that the caller must
+ * free, or NULL if the option is not there.
+ */
+static char *find_option(const char *args, const char *name)
 {
-  /**
-   * Find and return the rslabel as given as optional
-   * agument to the mount command e.g. 
-   *  mount -o rslabel=bla 
-   * or
-   *  mount -o rw,rslabel=bla 
-   * or as found in fstab
-   **/
-  char *buf, *input,*saveptr;
-  buf = input = saveptr = NULL;
+  size_t len = strlen(name);
+  const char *p, *end;
 
-  if (args_line == NULL) return NULL;
-
-  /* copy the input args_line we are going to modify it*/
-  input = strndup(args_line,20);
-  if (input == NULL) /* EOM */
-	return NULL; /* it is not that bad to not find a label */
-	
-  /* locate rslabel= in the input */
-  buf = strstr(input,"rslabel=");
-  if (buf == NULL) {
-	free(input);
-	return NULL;
+  for (p = args; p != NULL && *p != '\0'; p = end ? end + 1 : NULL) {
+	end = strchr(p, ',');
+	if (strncmp(p, name, len) == 0 && p[len] == '=')
+		return end ? strndup(p + len + 1, end - (p + len + 1)) :
+		    strdup(p + len + 1);
   }
-
-  /* tokenise on "," starting from rslabel (e.g null terminate )*/
-  buf = strtok_r(buf,",",&saveptr);
-  /* tokenise the result again using = and take the second entry */
-  buf = strtok_r(buf,"=",&saveptr);
-  buf = strtok_r(NULL,"=",&saveptr);
-  /* buf is now either NULL if there was no second token or 
-   * the value we are searchig for 
-   */
-  if (buf != NULL)
-	buf = strdup(buf); 
-  free(input);
-  return buf;
+  return NULL;
 }
 

@@ -63,15 +63,6 @@ struct devman_static_info_inode {
 	char data[DEVMAN_STRING_LEN];
 };
 
-struct devman_event {
-	char data[DEVMAN_STRING_LEN];
-	TAILQ_ENTRY(devman_event) events;
-};
-
-struct devman_event_inode {
-	TAILQ_HEAD(event_head, devman_event) event_queue;
-};
-
 struct devman_inode {
 	struct inode *inode;
 	devman_read_fn read_fn;

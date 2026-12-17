@@ -19,7 +19,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from . import amd64, build
+from . import agent, amd64, build
 from .channel import Qmp
 from .config import Config, HarnessError
 from .node import FB_DISPLAY_ID, SHARE_MOUNTPOINT, Node, kvm_available
@@ -83,6 +83,7 @@ def _smoke(node: Node, log) -> int:
     failures += _smoke_no_newline(node, log)
     failures += _smoke_uptime_format(node, log)
     failures += _smoke_date_jump(node, log)
+    failures += _smoke_check_time_limit(node, log)
     failures += _smoke_machine(node, log)
     failures += _smoke_sleep_time(node.cfg, node, log)
     failures += _smoke_file_time(node.cfg, node, log)
@@ -222,6 +223,24 @@ def _smoke_date_jump(node: Node, log) -> int:
     ok = result.status == 0 and result.output.strip().endswith("date-ok")
     log(f"{'PASS' if ok else 'FAIL'}  a command that sets the real time ahead does not "
         f"reach its time-out (status {result.status})\n")
+    return not ok
+
+
+def _smoke_check_time_limit(node: Node, log) -> int:
+    """Run a guest check that forks a busy child and does not end.
+
+    At the time limit of the check, the child must stop with its parent:
+    else it uses the CPU and VFS during the next checks. Return the number
+    of failures.
+    """
+    command = "sh -c 'while :; do :; done' & sleep 300"
+    result = _run_guest_check(node, "/tmp", command, seconds=3)
+    left = node.run("ps ax | grep -c '[w]hile :; do'", timeout=30).output.split()
+    ok = result.status == agent.TIMEOUT_STATUS and left[-1:] == ["0"]
+    if left[-1:] != ["0"]:
+        node.run("kill -9 $(ps ax | awk '/[w]hile :; do/ { print $1 }')", timeout=30)
+    log(f"{'PASS' if ok else 'FAIL'}  a guest check and its children stop at the time "
+        f"limit (status {result.status}, {left[-1:] or ['?']} children left)\n")
     return not ok
 
 
@@ -496,6 +515,8 @@ REGRESS_CHECKS = [
      "true", "sh rs_tls.sh"),
     ("devman adds a device and sends one reply (DEVMAN_ADD_DEV)",
      "true", "sh devman_add.sh"),
+    ("devman gives the device events on /dev/devctl; devmand waits for them",
+     "true", "sh devctl.sh"),
     ("the drivers answer the pings of RS while PM is busy",
      "cc -o pm_flood pm_flood.c", "sh driver_ping.sh"),
     ("a named pipe gets a new PFS node after VFS releases its vnode",
@@ -538,9 +559,18 @@ DTRACE_CHECKS = [
 GUEST_CHECK_SECONDS = 20
 
 
-def _watchdog(command: str, seconds: int) -> str:
-    return (f"{command} & p=$!; ( sleep {seconds}; kill -9 $p 2>/dev/null ) & w=$!; "
-            f"wait $p; s=$?; kill $w 2>/dev/null; exit $s")
+def _run_guest_check(node: Node, directory: str, command: str,
+                     seconds: int = GUEST_CHECK_SECONDS):
+    """Run the command of a guest check in DIRECTORY, at most SECONDS long.
+
+    At the time limit, the agent (harness/guest/tools/mxhrun.c) kills the
+    command and all the processes that it started: a check that forks
+    workers must not leave them to run during the next checks.
+    """
+    result = node.run(f"cd {directory} && {command}", timeout=seconds)
+    if result.status == agent.TIMEOUT_STATUS:
+        result.output += f"\nthe check did not end in {seconds} s"
+    return result
 
 
 def _guest_checks(cfg: Config, node: Node, log, name: str, checks) -> int:
@@ -555,9 +585,7 @@ def _guest_checks(cfg: Config, node: Node, log, name: str, checks) -> int:
     for title, build_command, run_command in checks:
         result = node.run(f"cd {guest_dir} && {build_command}", timeout=300)
         if result.ok:
-            result = node.run(f"cd {guest_dir} && "
-                              + _watchdog(run_command, GUEST_CHECK_SECONDS),
-                              timeout=GUEST_CHECK_SECONDS + 60)
+            result = _run_guest_check(node, guest_dir, run_command)
         failures += not result.ok
         log(f"{'PASS' if result.ok else 'FAIL'}  {title}\n{result.output}\n")
     return failures

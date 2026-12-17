@@ -539,7 +539,7 @@ rm /mnt/etc/issue /mnt/CD /mnt/.* 2>/dev/null
 echo >/mnt/etc/fstab "/dev/$root	/		mfs	rw			0	1
 /dev/$usr	/usr		$FSTYPE	rw			0	2
 $fshome
-none		/sys		devman	rw,rslabel=devman	0	0
+none		/sys		devman	rw,rslabel=devman,rsdev=/dev/devctl	0	0
 none		/dev/pts	ptyfs	rw,rslabel=ptyfs	0	0
 none		/dev/shm	shmfs	rw,rslabel=shmfs	0	0"
 

@@ -42,7 +42,7 @@ STD_DEVICES="
 	eepromb3s54 eepromb3s55 eepromb3s56 eepromb3s57
 	fb0 fbd filter hello
 	i2c-1 i2c-2 i2c-3
-	dtrace klog mqueue ptmx random
+	devctl dtrace klog mqueue ptmx random
 	sht21b1s40 sht21b2s40 sht21b3s40
 	tsl2550b1s39 tsl2550b2s39 tsl2550b3s39
 	ttyp0 ttyp1 ttyp2 ttyp3 ttyp4 ttyp5 ttyp6 ttyp7 ttyp8 ttyp9
@@ -130,6 +130,7 @@ Where key is one of the following:
   ttyp0 ... ttyq0 ...     # Make tty, pty pairs
   audio mixer		  # Make audio devices
   bpf                     # Make /dev/bpf
+  devctl                  # Make /dev/devctl
   dtrace                  # Make /dev/dtrace/dtrace
   klog                    # Make /dev/klog
   mqueue                  # Make /dev/mqueue
@@ -346,6 +347,10 @@ do
 	klog)
 		# Logging device.
 		makedev ${dev} c 15 0 ${uname} ${gname} ${permissions}
+		;;
+	devctl)
+		# The device events of devman. devmand reads them.
+		makedev ${dev} c 137 0 ${uname} ${gname} 600
 		;;
 	dtrace)
 		# DTrace. Each open gives a new tracing state.

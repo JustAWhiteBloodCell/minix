@@ -30,6 +30,7 @@
 
 
 #include <minix/vtreefs.h>
+#include <minix/chardriver.h>
 #include "devman.h"
 #include "proto.h"
 
@@ -38,13 +39,20 @@ static void init_hook(void) {
 	
 	if (first) {
 		devman_init_devices();
+		/* Tell VFS that the driver of /dev/devctl runs. */
+		chardriver_announce();
 		first = 0;
 	}
 }
 
 
-static void message_hook(message *m, int __unused ipc_status)
+static void message_hook(message *m, int ipc_status)
 {
+	if (IS_CDEV_RQ(m->m_type)) {
+		chardriver_process(&devctl_tab, m, ipc_status);
+		return;
+	}
+
 	switch (m->m_type) {
 	case DEVMAN_ADD_DEV:
 		do_add_device(m);

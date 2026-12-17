@@ -22,8 +22,13 @@ fsdriver_process(const struct fsdriver * __restrict fdp,
 	unsigned int call_nr;
 	int r, transid;
 
-	/* Is this a file system request at all? */
-	if (is_ipc_notify(ipc_status) || m_ptr->m_source != VFS_PROC_NR) {
+	/*
+	 * Is this a file system request at all? A file server can also be a
+	 * character driver (for example devman with /dev/devctl): VFS then
+	 * sends it character device requests too.
+	 */
+	if (is_ipc_notify(ipc_status) || m_ptr->m_source != VFS_PROC_NR ||
+	    IS_CDEV_RQ(m_ptr->m_type)) {
 		if (fdp->fdr_other != NULL)
 			fdp->fdr_other(m_ptr, ipc_status);
 

@@ -11,12 +11,14 @@
 #include <stdarg.h>
 #include <syslog.h>
 #include <unistd.h>
+#include <fcntl.h>
 #include <minix/dmap.h>
 #include <minix/paths.h>
 #include "usb_driver.h"
 #include "proto.h"
 
 #define DEVMAN_TYPE_NAME "dev_type"
+#define DEVCTL_PATH "/dev/devctl"
 #define PATH_LEN 256
 #define INVAL_MAJOR -1
 #define MAX_CONFIG_DIRS 4
@@ -466,6 +468,7 @@ int main(int argc, char *argv[])
 {
 	int opt, optindex;
 	struct devmand_usb_driver *driver;
+	struct sigaction sa;
 
 
 	/* get command line arguments */
@@ -543,7 +546,11 @@ int main(int argc, char *argv[])
 		}
 	}
 
-	signal(SIGINT, sig_int);
+	/* Without SA_RESTART, SIGINT stops the read of main_loop(). */
+	memset(&sa, 0, sizeof(sa));
+	sa.sa_handler = sig_int;
+	sigemptyset(&sa.sa_mask);
+	sigaction(SIGINT, &sa, NULL);
 
 	main_loop();
 
@@ -917,57 +924,38 @@ static void handle_event(char *event)
  *===========================================================================*/
 static void main_loop()
 {
-	char ev_path[128];
 	char buf[256];
-	int len;
-	FILE* fd;
-	len = strlen(args.path);
+	ssize_t len;
+	int fd;
 
 	/* init major numbers */
-
 	memset(&major_bitmap, 0xff, 16);
 
-	if (len > 128 - 7 /*len of "events" */) {
-		logmsg("pathname to long\n");
+	/*
+	 * devman gives one event for each read, and the read waits until an
+	 * event comes. SIGINT interrupts the read and clears _run.
+	 */
+	if ((fd = open(DEVCTL_PATH, O_RDONLY)) < 0) {
+		logmsg("devmand: could not open %s: %s\n", DEVCTL_PATH,
+		    strerror(errno));
 		cleanup();
 		exit(1);
 	}
 
-	strcpy(ev_path, args.path);
-	strcat(ev_path, "events");
-
-
 	while (_run) {
-
-		char *res;
-
-		fd = fopen(ev_path, "r");
-		if (fd == NULL) {
-			/*
-			 * ENFILE is a temporary failure, often caused by
-			 * running the test set.  Don't die from that..
-			 */
-			if (errno == ENFILE) {
-				usleep(50000);
+		len = read(fd, buf, sizeof(buf) - 1);
+		if (len < 0) {
+			if (errno == EINTR)
 				continue;
-			}
-
-			logmsg("devmand error: could not open event "
-				"file %s bailing out\n", ev_path);
-			cleanup();
-			exit(1);
+			logmsg("devmand: could not read %s: %s\n",
+			    DEVCTL_PATH, strerror(errno));
+			break;
 		}
-
-		res = fgets(buf, 256, fd);
-		fclose(fd);
-
-		if (res == NULL) {
-			usleep(50000);
-			continue;
-		}
+		buf[len] = '\0';
 		dbg("handle_event:  %s", buf);
 		handle_event(buf);
 	}
+	close(fd);
 }
 
 /*===========================================================================*

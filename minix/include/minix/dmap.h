@@ -80,8 +80,9 @@
 #define PCI_MAJOR		 134	/* 134 = /dev/pci (pci)            */
 #define MQUEUE_MAJOR		 135	/* 135 = /dev/mqueue (mqueue)      */
 #define DTRACE_MAJOR		 136	/* 136 = /dev/dtrace/dtrace (dtrace) */
+#define DEVCTL_MAJOR		 137	/* 137 = /dev/devctl (devman)      */
 
-#define NR_DEVICES   		 137	/* number of (major) devices */
+#define NR_DEVICES   		 138	/* number of (major) devices */
 
 /* Minor device numbers for memory driver. */
 #  define RAM_DEV_OLD  		   0	/* minor device for /dev/ram */
