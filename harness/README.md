@@ -211,7 +211,9 @@ mxh destroy node3
 mxh up --build latest-amd64 --memory 6144 node3
 mxh test --suite himem node3
 ```
-To add QEMU arguments, use `mxh up --qemu-arg ARG`. To see the VGA screen,
+To add QEMU arguments, use `mxh up --qemu-arg ARG`. An `-accel` argument
+replaces the default accelerator. For example, to use the emulator and not
+KVM: `mxh up --qemu-arg=-accel --qemu-arg=tcg NODE`. To see the VGA screen,
 use `mxh up --gui`, or use `mxh screenshot` to get it as an image.
 
 A node has two display devices:

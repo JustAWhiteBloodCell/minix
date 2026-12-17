@@ -185,10 +185,13 @@ class Machine:
         modules = ",".join(str(snapshot / m) for m in manifest["modules"])
         arch = manifest.get("arch", "i386")
         cpus = cpus or (2 if manifest.get("smp") else 1)
+        # QEMU uses the first accelerator that works: an "-accel" in the
+        # extra arguments replaces the default.
+        accel = [] if "-accel" in extra else ["-accel", "kvm" if kvm_available() else "tcg"]
         cmd = [
             "qemu-system-i386" if arch == "i386" else "qemu-system-x86_64",
             "-name", f"mxh-{self.name}",
-            "-machine", "pc", "-accel", "kvm" if kvm_available() else "tcg",
+            "-machine", "pc", *accel,
             "-m", str(memory_mb), "-smp", str(cpus),
             "-kernel", str(snapshot / manifest.get("boot_kernel", "kernel")),
             "-initrd", modules,

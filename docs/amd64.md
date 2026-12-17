@@ -220,6 +220,14 @@ Decision: PCID comes with SMP in stage 9. Each process gets a tag. A
 of that process before the process runs again (on each CPU). The
 `amd64-init` benchmark measures the change.
 
+Status: waits for an Intel host. AMD processors do not have PCID, thus KVM
+on the AMD development host cannot give it to a guest. The emulator of
+QEMU (TCG) does not have PCID either. The work needs a test on an Intel
+processor, for example the T480. On SMP, VM already tells the kernel about
+each change of the page table of a process (`VMCTL_VMINHIBIT_SET` in
+`pt_writemap()`): this request can make the tag of the address space
+invalid on all CPUs.
+
 ### D11. Time without IPC (shared time page)
 
 Status: open.
