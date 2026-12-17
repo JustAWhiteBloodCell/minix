@@ -2058,6 +2058,15 @@ void copr_not_available_handler(void)
 
 	*local_fpu_owner = p;
 
+	/*
+	 * The entry called context_stop(), which takes the big kernel lock and
+	 * does the requests of other CPUs. A request can have stopped p. Then
+	 * return: the entry continues in switch_to_user(), which picks another
+	 * process.
+	 */
+	if (!proc_is_runnable(p))
+		return;
+
 	context_stop(proc_addr(KERNEL));
 	restore_user_context(p);
 	NOT_REACHABLE;

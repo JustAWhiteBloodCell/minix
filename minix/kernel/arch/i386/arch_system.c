@@ -114,6 +114,14 @@ void save_fpu(struct proc *pr)
 	if (cpuid != pr->p_cpu) {
 		int stopped;
 
+		/*
+		 * The FPU state is in memory if the CPU of the process does
+		 * not have it. The other CPU changes its FPU owner only with
+		 * the big kernel lock, which this CPU holds.
+		 */
+		if (get_cpu_var(pr->p_cpu, fpu_owner) != pr)
+			return;
+
 		/* remember if the process was already stopped */
 		stopped = RTS_ISSET(pr, RTS_PROC_STOP);
 

@@ -554,7 +554,7 @@ LABEL(copr_not_available)
 	mov	$0, %ebp
 	call	_C_LABEL(context_stop)
 	call	_C_LABEL(copr_not_available_handler)
-	/* reached upon failure only */
+	/* reached when the process cannot continue */
 	jmp	_C_LABEL(switch_to_user)
 
 copr_not_available_in_kernel:

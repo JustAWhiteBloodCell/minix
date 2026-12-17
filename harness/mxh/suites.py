@@ -237,6 +237,8 @@ THREAD_CHECKS = [
     ("_lwp_create(2) sets the thread ID before the thread runs",
      "cc -o lwplid lwplid.c", "./lwplid"),
     ("guard pages of thread stacks", "cc -o guard guard.c -lpthread",
+    ("a stop in the FPU trap stops the process on all CPUs (needs 2 CPUs)",
+     "cc -o fpustop fpustop.c", "./fpustop"),
      "./guard"),
     ("sigwait and sigtimedwait",
      "cc -o sigwait sigwait.c -lpthread", "./sigwait"),

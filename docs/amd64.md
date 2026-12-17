@@ -501,11 +501,21 @@ need a 64-bit kernel.
    CPU leave the process (`smp_schedule_leave()`). The `tracestop` check
    of the `threads` suite shows this.
 
-   On an amd64 node with 4 CPUs, the `smoke`, `apic`, `dtrace` and
-   `threads` suites pass, and the `posix` tests 1 to 78 pass. Test 79
-   fails: PM sends a signal to a process that the kernel did not stop
-   ("sigsend an unsaved process"). To do: test 79, PCID, the watchdog and
-   the debug registers.
+   A process can get a stop request from another CPU while the kernel
+   does its FPU trap (`#NM`): the trap takes the big kernel lock in
+   `context_stop()`, and does the requests of the other CPUs there. The
+   trap handler then must not return to the process: it returns to
+   `switch_to_user()`, which picks a process that can run. The `fpustop`
+   check of the `threads` suite shows this. `save_fpu()` sends no IPI
+   when the CPU of the process does not have the FPU state of the
+   process.
+
+   On an amd64 node with 4 CPUs, the `smoke`, `apic`, `dtrace`,
+   `threads` and `regress` suites pass. On a node with 2 CPUs, all
+   `posix` tests pass, but test 79 takes about 30 minutes: each signal
+   is a chain of messages and IPIs between CPUs, and PM uses the CPU all
+   the time. To do: the time of test 79, PCID, the watchdog and the
+   debug registers.
 10. **Disk image and harness.** `mxh build --arch amd64` builds the
     release and a disk image, and keeps them as a snapshot
     (`latest-amd64`). `mxh up --build latest-amd64 NODE` starts an amd64
