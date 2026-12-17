@@ -532,14 +532,24 @@ def _vm_stats(node: Node, names: list[str]) -> dict[str, int]:
 # register of the local APIC is a VM exit; it must not occur on each return.
 # With more than one CPU, the server can run on an other CPU: each message
 # then wakes that CPU with an IPI and the CPU halts again. Each of these
-# costs VM exits (the IPI, the EOI, the timer of the idle CPU, HLT).
+# costs VM exits (the IPI, the EOI, the timer of the idle CPU, HLT). Thus
+# the kernel moves the caller to the CPU of the server while it waits for
+# the reply (IPC affinity, minix/kernel/proc.c), and the next calls stay on
+# that CPU.
 MAX_EXITS_PER_CALL = 0.5
-MAX_EXITS_PER_CALL_SMP = 14
+MAX_EXITS_PER_CALL_SMP = 0.5
 # In the xAPIC mode, KVM decodes and emulates each instruction that accesses
 # a register of the local APIC (insn_emulation). In the x2APIC mode, the
 # registers are MSRs, and KVM does not emulate instructions.
 MAX_EMULATIONS_PER_CALL = 0.5
 SYSCALL_LOOPS = 200000
+# Loops of each ipcaffinity worker.
+IPC_AFFINITY_LOOPS = 2000000
+# The most time of two workers that calculate much, as a multiple of the
+# time of one worker. Two workers on one CPU take two times as long.
+MAX_PARALLEL_RATIO = 1.3
+# The samples of the CPUs of two workers.
+AFFINITY_SAMPLES = 20
 
 
 def _syscall_exits(cfg: Config, node: Node, log) -> int:
@@ -573,6 +583,69 @@ def _syscall_exits(cfg: Config, node: Node, log) -> int:
     return failures + (not ok)
 
 
+def _cpu_affinity(cfg: Config, node: Node, log) -> int:
+    """Check how the scheduler and the kernel put user processes on CPUs.
+
+    The tool ipcaffinity runs workers that calculate with the FPU and call
+    getpid(2) after each EVERY values (0: no calls).
+    - The scheduler must put two workers on different CPUs: then two workers
+      take about the time of one worker.
+    - The kernel moves a user process to the CPU of a server while the
+      process waits for the reply, and back to its home CPU when an other
+      user process uses that CPU. Thus two workers that call a server must
+      also stay on different CPUs.
+    - The FPU state of a worker must move with it.
+    Return the number of failures.
+    """
+    cpus = int(node.run_checked("sysctl -n hw.ncpu").output.split()[-1])
+    if cpus < 2:
+        log("SKIP  user processes on CPUs: 1 CPU\n")
+        return 0
+    tool = _guest_tool(cfg, node, "ipcaffinity")
+
+    def run(workers: int, loops: int, every: int) -> int | None:
+        result = node.run(f"{tool} {workers} {loops} {every}", timeout=300)
+        fields = result.output.split()
+        if result.status != 0 or fields[:1] != ["ok"]:
+            log(f"FAIL  the FPU state of {workers} workers stays correct\n{result.output}\n")
+            return None
+        return int(fields[1])
+
+    # Many calls: the workers move between CPUs often.
+    if run(2, IPC_AFFINITY_LOOPS, 16) is None:
+        return 1
+    log("PASS  the FPU state of workers that move between CPUs stays correct\n")
+    failures = 0
+    one = run(1, IPC_AFFINITY_LOOPS * 100, 0)
+    two = run(2, IPC_AFFINITY_LOOPS * 100, 0)
+    if one is None or two is None:
+        return 1
+    ratio = two / max(one, 1)
+    ok = ratio <= MAX_PARALLEL_RATIO
+    failures += not ok
+    log(f"{'PASS' if ok else 'FAIL'}  the scheduler puts two workers on different CPUs "
+        f"(1 worker: {one} ms, 2 workers: {two} ms, ratio {ratio:.2f}, "
+        f"at most {MAX_PARALLEL_RATIO})\n")
+
+    # A worker on its home CPU calls PM on an other CPU, which costs more
+    # time than a call on one CPU. Thus the time does not show if the
+    # workers share a CPU: look at the CPU of each worker with ps.
+    result = node.run(
+        f"{tool} 2 {IPC_AFFINITY_LOOPS * 150} 4096 >/dev/null & p=$!; sleep 1; "
+        f"n=0; same=0; while [ $n -lt {AFFINITY_SAMPLES} ]; do "
+        f"c=$(ps -axo ppid,cpuid | awk -v p=$p '$1 == p {{ print $2 }}' | sort -u | wc -l); "
+        f"[ $c -eq 1 ] && same=$((same + 1)); n=$((n + 1)); done; "
+        f"wait $p; echo same $same", timeout=300)
+    fields = result.output.split()
+    same = int(fields[-1]) if fields[-2:-1] == ["same"] else AFFINITY_SAMPLES
+    ok = same <= AFFINITY_SAMPLES // 5
+    failures += not ok
+    log(f"{'PASS' if ok else 'FAIL'}  two workers that call a server stay on different CPUs "
+        f"(on one CPU in {same} of {AFFINITY_SAMPLES} samples, at most "
+        f"{AFFINITY_SAMPLES // 5})\n")
+    return failures
+
+
 def _apic(cfg: Config, node: Node, log) -> int:
     """Check the I/O APIC entries of the PCI interrupts.
 
@@ -594,6 +667,7 @@ def _apic(cfg: Config, node: Node, log) -> int:
     failures += _cpus_online(node, log)
     failures += _lapic_vectors(node, log)
     failures += _syscall_exits(cfg, node, log)
+    failures += _cpu_affinity(cfg, node, log)
     used = [pin for pin, entry in pins.items() if entry["vector"] or not entry["masked"]]
     ok = bool(used)
     failures += not ok

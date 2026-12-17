@@ -61,6 +61,10 @@ static int try_one(endpoint_t receive_e, struct proc *src_ptr,
 	struct proc *dst_ptr);
 static struct proc * pick_proc(void);
 static void enqueue_head(struct proc *rp);
+#ifdef CONFIG_SMP
+static void follow_server(struct proc *caller, struct proc *server);
+static void return_home(struct proc *p);
+#endif
 
 /* all idles share the same idle_priv structure */
 static struct priv idle_priv;
@@ -541,6 +545,103 @@ check_misc_flags:
 /*
  * handler for all synchronous IPC calls
  */
+#ifdef CONFIG_SMP
+/*
+ * IPC affinity.
+ *
+ * The system processes run on the boot CPU, and the scheduler puts the user
+ * processes on the other CPUs. Thus each call of a user process to a server
+ * crosses CPUs: an IPI wakes the CPU of the server, and an IPI wakes the CPU
+ * of the caller for the reply. Each wake-up of an idle CPU and each IPI is
+ * expensive, most of all in a virtual machine.
+ *
+ * Thus a user process that waits for the reply of a server on an other CPU
+ * goes to the CPU of the server, if no other user process uses that CPU.
+ * Then the reply and the next calls stay on one CPU. When the process
+ * becomes ready on a CPU that is not its home CPU (the CPU that the
+ * scheduler gave it), and an other user process uses that CPU, the process
+ * goes back to its home CPU. Thus user processes stay in parallel.
+ *
+ * The boot option no_ipc_affinity=1 disables this.
+ */
+
+static int is_user_proc(struct proc *p)
+{
+	return !(priv(p)->s_flags & SYS_PROC);
+}
+
+/* Tell if a user process other than p runs on cpu or is ready on it. */
+static int cpu_has_other_user(unsigned cpu, struct proc *p)
+{
+	struct proc *q = get_cpu_var(cpu, proc_ptr);
+	struct proc **head = get_cpu_var(cpu, run_q_head);
+	int i;
+
+	if (q != NULL && q != p && is_user_proc(q))
+		return TRUE;
+	for (i = 0; i < NR_SCHED_QUEUES; i++)
+		for (q = head[i]; q != NULL; q = q->p_nextready)
+			if (q != p && is_user_proc(q))
+				return TRUE;
+	return FALSE;
+}
+
+/*
+ * Save the FPU state of p from the FPU of the CPU of p, if that CPU has it,
+ * and release the FPU. Then p can run on an other CPU. The caller holds the
+ * big kernel lock, and p does not run.
+ */
+void leave_cpu_fpu(struct proc *p)
+{
+	if (get_cpu_var(p->p_cpu, fpu_owner) != p)
+		return;
+	if (p->p_cpu == cpuid) {
+		disable_fpu_exception();
+		save_local_fpu(p, FALSE /*retain*/);
+		release_fpu(p);
+	} else {
+		int stopped = RTS_ISSET(p, RTS_PROC_STOP);
+
+		smp_schedule_stop_proc_save_ctx(p);
+		if (!stopped)
+			RTS_UNSET(p, RTS_PROC_STOP);
+	}
+}
+
+/*
+ * The caller sent a request to server with SENDREC, and waits for the reply.
+ * The caller is the current process of this CPU.
+ */
+static void follow_server(struct proc *caller, struct proc *server)
+{
+	unsigned cpu = server->p_cpu;
+
+	if (config_no_ipc_affinity || cpu == caller->p_cpu ||
+	    proc_is_runnable(caller) || !is_user_proc(caller) ||
+	    iskernelp(server) || is_user_proc(server) ||
+	    cpu_has_other_user(cpu, caller))
+		return;
+	assert(caller->p_cpu == cpuid);
+	leave_cpu_fpu(caller);
+	caller->p_cpu = cpu;
+}
+
+/* p becomes ready on a CPU that is not its home CPU. */
+static void return_home(struct proc *p)
+{
+	unsigned cpu = p->p_cpu;
+
+	/* The CPU of p must not use the context of p. */
+	if (!is_user_proc(p) || get_cpu_var(cpu, proc_ptr) == p ||
+	    (get_cpu_var(cpu, fpu_owner) == p && cpu != cpuid))
+		return;
+	if (!cpu_has_other_user(cpu, p) || !cpu_is_ready(p->p_home_cpu))
+		return;
+	leave_cpu_fpu(p);
+	p->p_cpu = p->p_home_cpu;
+}
+#endif /* CONFIG_SMP */
+
 static int do_sync_ipc(struct proc * caller_ptr, /* who made the call */
 			int call_nr,	/* system call number and flags */
 			endpoint_t src_dst_e,	/* src or dst of the call */
@@ -646,6 +747,10 @@ static int do_sync_ipc(struct proc * caller_ptr, /* who made the call */
 		IPC_STATUS_CLEAR(caller_ptr);  /* clear IPC status code */
 	}
 	result = mini_receive(caller_ptr, src_dst_e, m_ptr, 0);
+#ifdef CONFIG_SMP
+	if (call_nr == SENDREC && result == OK)
+		follow_server(caller_ptr, proc_addr(src_dst_p));
+#endif
 	break;
   case NOTIFY:
 	result = mini_notify(caller_ptr, src_dst_e);
@@ -1693,11 +1798,16 @@ void enqueue(
  * This function can be used x-cpu as it always uses the queues of the cpu the
  * process is assigned to.
  */
-  int q = rp->p_priority;	 		/* scheduling queue to use */
+  int q;					/* scheduling queue to use */
   struct proc **rdy_head, **rdy_tail;
-  
+
   assert(proc_is_runnable(rp));
 
+#ifdef CONFIG_SMP
+  if (rp->p_cpu != rp->p_home_cpu)
+	  return_home(rp);
+#endif
+  q = rp->p_priority;
   assert(q >= 0);
 
   KTR(KTRC_SCHED, KTR_EV_ENQUEUE, rp->p_endpoint, rp->p_cpu, q, 0);

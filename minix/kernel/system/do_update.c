@@ -252,6 +252,9 @@ static void adjust_proc_slot(struct proc *rp, struct proc *from_rp)
   rp->p_scheduler = from_rp->p_scheduler;
 #ifdef CONFIG_SMP
   rp->p_cpu = from_rp->p_cpu;
+#ifdef CONFIG_SMP
+  rp->p_home_cpu = from_rp->p_home_cpu;
+#endif
   memcpy(rp->p_cpu_mask, from_rp->p_cpu_mask,
 		  sizeof(bitchunk_t) * BITMAP_CHUNKS(CONFIG_MAX_CPUS));
 #endif

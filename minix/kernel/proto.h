@@ -244,6 +244,9 @@ void release_address_space(struct proc *pr);
 void enable_fpu_exception(void);
 void disable_fpu_exception(void);
 void release_fpu(struct proc * p);
+#ifdef CONFIG_SMP
+void leave_cpu_fpu(struct proc *p);
+#endif
 void arch_pause(void);
 short cpu_load(void);
 void busy_delay_ms(int ms);

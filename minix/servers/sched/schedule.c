@@ -10,6 +10,7 @@
 #include "sched.h"
 #include "schedproc.h"
 #include <assert.h>
+#include <limits.h>
 #include <minix/com.h>
 #include <machine/archtypes.h>
 
@@ -43,32 +44,31 @@ static int schedule_process(struct schedproc * rmp, unsigned flags);
 /* processes created by RS are sysytem processes */
 #define is_system_proc(p)	((p)->parent == RS_PROC_NR)
 
-static unsigned cpu_proc[CONFIG_MAX_CPUS];
+/*
+ * The number of user processes on each CPU, or CPU_DEAD. pick_cpu() counts
+ * each user process once, when its scheduling starts, and
+ * do_stop_scheduling() subtracts it from the same CPU. The system processes
+ * are on the boot CPU, and are not in the count: they are idle most of the
+ * time.
+ */
+static int cpu_proc[CONFIG_MAX_CPUS];
 
 static void pick_cpu(struct schedproc * proc)
 {
 #ifdef CONFIG_SMP
 	unsigned cpu, c;
-	unsigned cpu_load = (unsigned) -1;
-	
-	if (machine.processors_count == 1) {
-		proc->cpu = machine.bsp_id;
-		return;
-	}
+	int cpu_load = INT_MAX;
 
-	/* schedule sysytem processes only on the boot cpu */
+	/* Schedule the system processes only on the boot CPU. Put a user
+	 * process on the CPU with the fewest user processes.
+	 */
 	if (is_system_proc(proc)) {
 		proc->cpu = machine.bsp_id;
 		return;
 	}
-
-	/* if no other cpu available, try BSP */
 	cpu = machine.bsp_id;
 	for (c = 0; c < machine.processors_count; c++) {
-		/* skip dead cpus */
-		if (!cpu_is_available(c))
-			continue;
-		if (c != machine.bsp_id && cpu_load > cpu_proc[c]) {
+		if (cpu_is_available(c) && cpu_proc[c] < cpu_load) {
 			cpu_load = cpu_proc[c];
 			cpu = c;
 		}
@@ -127,7 +127,8 @@ int do_stop_scheduling(message *m_ptr)
 
 	rmp = &schedproc[proc_nr_n];
 #ifdef CONFIG_SMP
-	cpu_proc[rmp->cpu]--;
+	if (!is_system_proc(rmp) && cpu_is_available(rmp->cpu))
+		cpu_proc[rmp->cpu]--;
 #endif
 	rmp->flags = 0; /*&= ~IN_USE;*/
 
@@ -298,8 +299,6 @@ static int schedule_process(struct schedproc * rmp, unsigned flags)
 {
 	int err;
 	int new_prio, new_quantum, new_cpu, niced;
-
-	pick_cpu(rmp);
 
 	if (flags & SCHEDULE_CHANGE_PRIO)
 		new_prio = rmp->priority;

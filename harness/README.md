@@ -245,7 +245,17 @@ driver gives the PCI interrupt routing (boot options `no_apic=0` and
 `acpi=1`), as on real hardware. If the CPU has the x2APIC mode, the kernel
 uses it: the registers of the local APIC are then MSRs, which KVM handles
 with less work than memory accesses. The boot option `no_x2apic=1` keeps the
-xAPIC mode. The `apic` suite checks that the guest clock keeps the host
+xAPIC mode.
+
+The system processes run on the boot CPU. The scheduler puts each user
+process on the CPU with the fewest user processes (its home CPU). A user
+process that waits for the reply of a server on an other CPU goes to the
+CPU of the server, if no other user process uses that CPU. It goes back to
+its home CPU when an other user process uses that CPU. Thus a system call
+does not wake an idle CPU with an IPI. The boot option `no_ipc_affinity=1`
+keeps each user process on its home CPU. The `apic` suite checks the VM
+exits of a system call, the CPUs of two workers, and the FPU state of
+workers that move between CPUs (`harness/guest/tools/ipcaffinity.c`). The `apic` suite checks that the guest clock keeps the host
 time, that the I/O APIC entries of the PCI interrupts are level triggered,
 and the VM exits of a system call.
 

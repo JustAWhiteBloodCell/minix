@@ -696,8 +696,13 @@ int sched_proc(struct proc *p, int priority, int quantum, int cpu, int niced)
 		p->p_cpu_time_left = ms_2_cpu_time(quantum);
 	}
 #ifdef CONFIG_SMP
-	if (cpu != -1)
+	if (cpu != -1) {
+		/* A process that does not run can have its FPU state on its CPU. */
+		if (!proc_is_runnable(p) && (unsigned) cpu != p->p_cpu)
+			leave_cpu_fpu(p);
 		p->p_cpu = cpu;
+		p->p_home_cpu = cpu;
+	}
 #endif
 
 	if (niced)

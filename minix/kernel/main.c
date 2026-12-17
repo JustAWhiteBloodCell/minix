@@ -451,6 +451,10 @@ void cstart(void)
 	config_no_apic = 1;
   value = env_get("no_x2apic");
   config_no_x2apic = value ? atoi(value) : 0;
+#ifdef CONFIG_SMP
+  value = env_get("no_ipc_affinity");
+  config_no_ipc_affinity = value ? atoi(value) : 0;
+#endif
   value = env_get("apic_timer_x");
   if(value)
 	config_apic_timer_x = atoi(value);
