@@ -302,6 +302,17 @@ reply `SEND`.
   The `ipc` and `smoke` suites and the kernel thread suites must pass,
   because these paths have the most interactions with the fast path.
 
+Measurement (amd64 SMP, KVM, 2 CPUs, with IPC affinity and global pages):
+a `getpid` round trip takes 0.90 us. An IPC call that the kernel refuses
+at once (`SENDREC` to `ANY`) takes 0.13 us: this is the cost of one kernel
+entry and exit. The round trip has three kernel entries (the `SENDREC` of
+the caller, the reply and the `RECEIVE` of PM), about 0.39 us. PM uses
+about 0.1 to 0.2 us in user mode. The IPC code, the two `%cr3` loads and
+the TLB refills use the rest, about 0.35 us. The fast path can remove a
+part of this rest: at most about 20 % of the round trip. A call that
+replies and receives in one kernel entry (as the reply-wait of L4) can
+remove one kernel entry, about 15 %.
+
 ### D13. Concurrent calls to PM
 
 Status: open.
