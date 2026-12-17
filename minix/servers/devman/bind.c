@@ -12,9 +12,10 @@ int do_bind_device(message *m)
 
 	/* check if msg comes from RS */
 	if (src != RS_PROC_NR) {
+		printf("[W] devman: bind request from %d, not from RS\n", src);
+		m->m_type = DEVMAN_REPLY;
 		m->DEVMAN_RESULT = EPERM;
-		printf("[W] could bind message from somebody else than RS\n");
-		
+		ipc_send(src, m);
 		return 0;
 	} else {
 		/* get the device */
@@ -61,9 +62,10 @@ int do_unbind_device(message *m)
 
 	/* check if msg comes from RS */
 	if (src != RS_PROC_NR) {
+		printf("[W] devman: unbind request from %d, not from RS\n", src);
+		m->m_type = DEVMAN_REPLY;
 		m->DEVMAN_RESULT = EPERM;
-		printf("[W] devman.do_unbind_device(): unbind message from somebody"
-		       "else than RS (%d)\n", src);
+		ipc_send(src, m);
 		return 0;
 	} else {
 		/* get the device */

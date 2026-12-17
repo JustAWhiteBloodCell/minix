@@ -494,6 +494,8 @@ REGRESS_CHECKS = [
      "true", "sh memobj_dev.sh"),
     ("RS gives a static service the aux vector for its TLS (AT_PHDR)",
      "true", "sh rs_tls.sh"),
+    ("devman adds a device and sends one reply (DEVMAN_ADD_DEV)",
+     "true", "sh devman_add.sh"),
     ("the drivers answer the pings of RS while PM is busy",
      "cc -o pm_flood pm_flood.c", "sh driver_ping.sh"),
     ("a named pipe gets a new PFS node after VFS releases its vnode",

@@ -8,6 +8,9 @@
 #include <dirent.h>
 #include <assert.h>
 #include <signal.h>
+#include <stdarg.h>
+#include <syslog.h>
+#include <unistd.h>
 #include <minix/dmap.h>
 #include <minix/paths.h>
 #include "usb_driver.h"
@@ -32,7 +35,7 @@ static struct devmand_driver_instance *find_instance(int dev_id);
 
 #define dbg(fmt, ... ) \
 	if (args.verbose) \
-	printf("%8s:%4d: %13s()| "fmt"\n", __FILE__, __LINE__, __func__,  ##__VA_ARGS__ )
+	logmsg("%8s:%4d: %13s()| "fmt"\n", __FILE__, __LINE__, __func__,  ##__VA_ARGS__ )
 
 static LIST_HEAD(usb_driver_head, devmand_usb_driver) drivers =
     LIST_HEAD_INITIALIZER(drivers);
@@ -48,7 +51,28 @@ struct global_args {
 	int major_offset;
 	int verbose;
 	int check_config;
+	int foreground;
 };
+
+/*
+ * Write a message. In the foreground, the messages go to the standard error
+ * output. A daemon has no standard error output (the output of the boot
+ * scripts is a pipe that closes when the scripts end), so its messages go to
+ * syslog.
+ */
+static int use_syslog = 0;
+
+static void logmsg(const char *fmt, ...)
+{
+	va_list ap;
+
+	va_start(ap, fmt);
+	if (use_syslog)
+		vsyslog(LOG_WARNING, fmt, ap);
+	else
+		vfprintf(stderr, fmt, ap);
+	va_end(ap);
+}
 
 enum dev_type {
 	DEV_TYPE_USB_DEVICE,
@@ -70,7 +94,8 @@ static struct option options[] =
 {
 	{"dir"   ,    required_argument, NULL, 'd'},
 	{"path",      required_argument, NULL, 'p'},
-	{"verbose",    required_argument, NULL, 'v'},
+	{"verbose",   no_argument,       NULL, 'v'},
+	{"foreground", no_argument,      NULL, 'f'},
 	{"check-config", no_argument,       NULL, 'x'},
 	{0,0,0,0} /* terminating entry */
 };
@@ -171,7 +196,7 @@ int stop_driver(struct devmand_driver_instance *inst)
 	{
 		return EINVAL;
 	}
-	printf("Stopped driver %s with label %s for device %d.\n",
+	logmsg("Stopped driver %s with label %s for device %d.\n",
 		inst->drv->binary, inst->label, inst->dev_id);
 
 	return 0;
@@ -209,7 +234,7 @@ int start_driver(struct devmand_driver_instance *inst)
 		return EINVAL;
 	}
 
-	printf("Started driver %s with label %s for device %d.\n",
+	logmsg("Started driver %s with label %s for device %d.\n",
 		inst->drv->binary, inst->label, inst->dev_id);
 
 	return 0;
@@ -423,7 +448,7 @@ void create_pid_file()
 
 	fd = fopen("/var/run/devmand.pid", "r");
 	if(fd) {
-		fprintf(stderr, "devmand: /var/run/devmand.pid exists... "
+		logmsg("devmand: /var/run/devmand.pid exists... "
 		                "another devmand running?\n");
 		fclose(fd);
 		exit(1);
@@ -444,12 +469,12 @@ int main(int argc, char *argv[])
 
 
 	/* get command line arguments */
-	while ((opt = getopt_long(argc, argv, "d:p:vxh?", options, &optindex))
+	while ((opt = getopt_long(argc, argv, "d:p:fvxh?", options, &optindex))
 			!= -1) {
 		switch (opt) {
 			case 'd':/* config directory */
 				if (args.config_dir_count >= MAX_CONFIG_DIRS){
-				 	fprintf(stderr,"Parse arguments: Maximum" 
+				 	logmsg("Parse arguments: Maximum" 
 					        " of %i configuration directories"
 						" reached skipping directory '%s'\n" 
 						, MAX_CONFIG_DIRS, optarg);
@@ -461,8 +486,12 @@ int main(int argc, char *argv[])
 			case 'p': /* sysfs path */
 				args.path = optarg;
 				break;
-			case 'v': /* verbose */
+			case 'f': /* stay in the foreground */
+				args.foreground = 1;
+				break;
+			case 'v': /* verbose, in the foreground */
 				args.verbose = 1;
+				args.foreground = 1;
 				break;
 			case 'x': /* check config */
 				args.check_config = 1;
@@ -495,9 +524,19 @@ int main(int argc, char *argv[])
 		exit(0);
 	}
 
+	parse_config();
+
+	if (!args.foreground) {
+		if (daemon(0, 0) != 0) {
+			logmsg("devmand: daemon: %s\n", strerror(errno));
+			exit(1);
+		}
+		openlog("devmand", LOG_PID, LOG_DAEMON);
+		use_syslog = 1;
+	}
+
 	create_pid_file();
 
-	parse_config();
 	LIST_FOREACH(driver, &drivers, list) {
 		if (driver->upscript) {
 			run_cleanscript(driver);
@@ -526,7 +565,7 @@ static enum dev_type determine_type (char *path)
 	mypath = (char *) calloc(1, strlen(path)+strlen(DEVMAN_TYPE_NAME)+1);
 
 	if (mypath == NULL) {
-		fprintf(stderr, "ERROR: out of mem\n");
+		logmsg("ERROR: out of mem\n");
 		cleanup();
 		exit(1);
 	}
@@ -535,10 +574,9 @@ static enum dev_type determine_type (char *path)
 	strcat(mypath, DEVMAN_TYPE_NAME);
 
 	fd = fopen(mypath, "r");
-	free(mypath);
-
 	if (fd == NULL) {
-		fprintf(stderr, "WARN: could not open %s\n", mypath);
+		logmsg("WARN: could not open %s\n", mypath);
+		free(mypath);
 		return DEV_TYPE_UNKOWN;
 	}
 
@@ -546,9 +584,11 @@ static enum dev_type determine_type (char *path)
 	fclose(fd);
 
 	if (res != 1) {
-		fprintf(stderr, "WARN: could not parse %s\n", mypath);
+		logmsg("WARN: could not parse %s\n", mypath);
+		free(mypath);
 		return DEV_TYPE_UNKOWN;
 	}
+	free(mypath);
 
 	if (strcmp(buf, "USB_DEV") == 0) {
 		return DEV_TYPE_USB_DEVICE;
@@ -575,10 +615,10 @@ static int read_hex_uint(char *base_path, char *name, unsigned int* val )
 	fd = fopen(my_path, "r");
 
 	if (fd == NULL) {
-		fprintf(stderr, "WARN: could not open %s\n", my_path);
+		logmsg("WARN: could not open %s\n", my_path);
 		return EEXIST;
 	} else	if (fscanf(fd, "0x%x\n", val ) != 1) {
-		fprintf(stderr, "WARN: could not parse %s\n", my_path);
+		logmsg("WARN: could not parse %s\n", my_path);
 		ret = EINVAL;
 	}
 	fclose(fd);
@@ -698,7 +738,7 @@ static void usb_intf_add_event(char *path, int dev_id)
 	/* generate usb_match_id */
 	id = generate_usb_device_id(path,TRUE);
 	if (id == NULL) {
-		fprintf(stderr, "WARN: could not create usb_device id...\n"
+		logmsg("WARN: could not create usb_device id...\n"
 		                "      ommiting event\n");
 		free(id);
 		return;
@@ -718,7 +758,7 @@ static void usb_intf_add_event(char *path, int dev_id)
 	    calloc(1,sizeof(struct devmand_driver_instance));
 
 	if (drv_inst == NULL) {
-		fprintf(stderr, "ERROR: out of memory");
+		logmsg("ERROR: out of memory");
 		return; /* maybe better quit here. */
 	}
 
@@ -726,7 +766,7 @@ static void usb_intf_add_event(char *path, int dev_id)
 	/* allocate inode number, if device files needed */
 	major = get_major();
 	if (major == INVAL_MAJOR) {
-		fprintf(stderr, "WARN: ran out of major numbers\n"
+		logmsg("WARN: ran out of major numbers\n"
 		                "      cannot start driver %s for %s\n",
 							   drv->name, path);
 		return;
@@ -751,7 +791,7 @@ static void usb_intf_add_event(char *path, int dev_id)
 		ret = run_upscript(drv_inst);
 		if (ret) {
 			stop_driver(drv_inst);
-			fprintf(stderr, "devmand: warning, could not run up_action\n");
+			logmsg("devmand: warning, could not run up_action\n");
 			free(drv_inst);
 			return;
 		}
@@ -782,7 +822,7 @@ static void usb_intf_remove_event(char *path, int dev_id)
 	if (drv->downscript) {
 		ret = run_downscript(inst);
 		if (ret) {
-			fprintf(stderr, "WARN: error running up_action");
+			logmsg("WARN: error running up_action");
 		}
 	}
 
@@ -815,8 +855,8 @@ static void handle_event(char *event)
 		res = sscanf(event, "ADD %s 0x%x", tmp_path, &dev_id);
 
 		if (res != 2) {
-			fprintf(stderr, "WARN: could not parse event: %s", event);
-			fprintf(stderr, "WARN: omitting event: %s", event);
+			logmsg("WARN: could not parse event: %s", event);
+			logmsg("WARN: omitting event: %s", event);
 		}
 
 		strcpy(path, args.path);
@@ -836,7 +876,7 @@ static void handle_event(char *event)
 				return;
 			default:
 				dbg("default");
-				fprintf(stderr, "WARN: ommiting event\n");
+				logmsg("WARN: ommiting event\n");
 		}
 	} else if (strncmp("REMOVE ", event, 7) == 0) {
 
@@ -844,8 +884,8 @@ static void handle_event(char *event)
 		res = sscanf(event,"REMOVE %s 0x%x", tmp_path, &dev_id);
 
 		if (res != 2) {
-			fprintf(stderr, "WARN: could not parse event: %s", event);
-			fprintf(stderr, "WARN: omitting event: %s", event);
+			logmsg("WARN: could not parse event: %s", event);
+			logmsg("WARN: omitting event: %s", event);
 		}
 
 		usb_intf_remove_event(path, dev_id);
@@ -865,7 +905,7 @@ static void handle_event(char *event)
 				usb_intf_remove_event(path, dev_id);
 				return;
 			default:
-				fprintf(stderr, "WARN: ommiting event\n");
+				logmsg("WARN: ommiting event\n");
 		}
 #endif
 
@@ -888,7 +928,7 @@ static void main_loop()
 	memset(&major_bitmap, 0xff, 16);
 
 	if (len > 128 - 7 /*len of "events" */) {
-		fprintf(stderr, "pathname to long\n");
+		logmsg("pathname to long\n");
 		cleanup();
 		exit(1);
 	}
@@ -912,7 +952,7 @@ static void main_loop()
 				continue;
 			}
 
-			fprintf(stderr,"devmand error: could not open event "
+			logmsg("devmand error: could not open event "
 				"file %s bailing out\n", ev_path);
 			cleanup();
 			exit(1);
@@ -935,8 +975,8 @@ static void main_loop()
  *===========================================================================*/
 static void display_usage(const char *name)
 {
-	printf("Usage: %s [{-p|--pathname} PATH_TO_SYS}"
-	       " [{-d|--config-dir} CONFIG_DIR] [-v|--verbose]" 
-	       " [[x||--check-config]\n", name);
+	printf("Usage: %s [{-p|--path} PATH_TO_SYS]"
+	       " [{-d|--dir} CONFIG_DIR] [-f|--foreground] [-v|--verbose]"
+	       " [-x|--check-config]\n", name);
 }
 
