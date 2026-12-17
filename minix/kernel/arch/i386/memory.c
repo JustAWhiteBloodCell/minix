@@ -980,7 +980,7 @@ int arch_enable_paging(struct proc * caller)
 	 * life
 	 */
 	if (watchdog_enabled)
-		i386_watchdog_start();
+		x86_watchdog_start();
 #endif
 
 	return OK;

@@ -286,7 +286,30 @@ LABEL(single_step_exception)
 	EXCEPTION_NO_ERR_CODE(DEBUG_VECTOR)
 
 LABEL(nmi)
+#ifndef USE_WATCHDOG
 	EXCEPTION_NO_ERR_CODE(NMI_VECTOR)
+#else
+	/*
+	 * The NMI of the watchdog can come at any instruction, also at the
+	 * first instructions of the SYSCALL entry, before the entry changes
+	 * to the kernel stack. Thus the NMI gate uses its own stack (IST 1,
+	 * see tss_init()). The cpu id is at the top of this stack, as on the
+	 * kernel stack. The handler does not use %gs.
+	 *
+	 * Save all general registers, call nmi_watchdog_handler(frame) and
+	 * continue at the interrupted instruction: in user mode the same
+	 * process continues.
+	 */
+	PUSH_ALL
+	cld
+	movq	%rsp, %rdi			/* struct nmi_frame */
+	movq	%rsp, %rbx
+	ALIGN_STACK
+	call	_C_LABEL(nmi_watchdog_handler)
+	movq	%rbx, %rsp
+	POP_ALL
+	iretq
+#endif
 
 LABEL(breakpoint_exception)
 	EXCEPTION_NO_ERR_CODE(BREAKPOINT_VECTOR)

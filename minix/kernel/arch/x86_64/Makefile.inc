@@ -18,8 +18,7 @@ CFLAGS+= -mno-avx -fno-pic -fno-pie
 AFLAGS+= -mcmodel=kernel
 LDFLAGS+= -z max-page-size=4096
 
-# These features are not ported to x86_64 yet (see docs/amd64.md).
-USE_WATCHDOG:=	no
+# The hardware breakpoint code of i386 (breakpoints.c) has no caller.
 USE_DEBUGREG:=	no
 
 SRCS+=	head.S mpx.S klib.S pre_init.c protect.c memory.c pg_utils.c \
@@ -41,6 +40,11 @@ CPPFLAGS+= -DUSE_ACPI
 .if ${USE_APIC} != "no"
 SRCS+= apic.c apic_asm.S
 CPPFLAGS+= -DUSE_APIC
+.endif
+
+.if ${USE_WATCHDOG} != "no"
+SRCS+= arch_watchdog.c
+CPPFLAGS+= -DUSE_WATCHDOG
 .endif
 
 klib.o mpx.o head.o: procoffsets.h

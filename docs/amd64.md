@@ -555,7 +555,21 @@ need a 64-bit kernel.
    `-overcommit cpu-pm=on`) give 102 s: the halts are not the main
    cause. Concurrent calls to PM (D13) are the next step.
 
-   To do: PCID, the watchdog and the debug registers.
+   **NMI watchdog.** With the boot option `watchdog=1`, a performance
+   counter of the boot CPU sends an NMI for each second of CPU cycles, and
+   the handler checks that the clock still ticks. The NMI gate uses its own
+   stack (IST 1, the lower half of the stack area of each CPU), because an
+   NMI can come in the first instructions of the `syscall` entry, before
+   the entry changes to the kernel stack. The `apic` suite starts the node
+   with `watchdog=1`, keeps the CPUs busy, and counts the NMIs that KVM
+   injects.
+
+   **Debug registers.** The breakpoint code of i386 (`breakpoints.c`) has
+   no caller, so the x86_64 kernel does not build it. Hardware watchpoints
+   for GDB need `PT_GETDBREGS` and `PT_SETDBREGS` in `ptrace(2)` and the
+   debug registers in the state of each process.
+
+   To do: PCID.
 10. **Disk image and harness.** `mxh build --arch amd64` builds the
     release and a disk image, and keeps them as a snapshot
     (`latest-amd64`). `mxh up --build latest-amd64 NODE` starts an amd64

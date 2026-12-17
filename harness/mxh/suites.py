@@ -942,7 +942,51 @@ def _apic(cfg: Config, node: Node, log) -> int:
         failures += not ok
         log(f"{'PASS' if ok else 'FAIL'}  PCI IRQ {irq} is level triggered "
             f"({'level' if entry['level'] else 'edge'})\n")
+    failures += _watchdog_nmis(node, log)
     return failures
+
+
+# The CPU cycles of the busy loop of the watchdog check, in seconds of the
+# boot CPU, and the least watchdog NMIs in that time. The watchdog counts
+# the cycles in which the CPU does not halt, and sends one NMI for each
+# second of cycles.
+WATCHDOG_BUSY_SECONDS = 4
+MIN_WATCHDOG_NMIS = 2
+
+
+def _watchdog_nmis(node: Node, log) -> int:
+    """Check the NMI watchdog of the kernel (boot option watchdog=1).
+
+    The watchdog programs a performance counter of the boot CPU to send an
+    NMI after a number of cycles, and the NMI handler checks that the
+    clock still ticks. Start the node again with watchdog=1, keep all CPUs
+    busy, and count the NMIs that KVM injects. The node must continue to
+    run: the NMI can come at any instruction, also in the system call entry
+    and in user mode. Then start the node again with its boot options.
+    Return the number of failures.
+    """
+    opts = node.boot_opts()
+    node.machine.stop()
+    node.set_boot_opts(opts + ["watchdog=1"])
+    try:
+        node.start()
+        cpus = int(node.run_checked("sysctl -n hw.ncpu").output.split()[-1])
+        before = _vm_stats(node, ["nmi_injections"])["nmi_injections"]
+        loop = ("i=0; while [ $i -lt %d ]; do (t=$(($(date +%%s) + %d)); "
+                "while [ $(date +%%s) -lt $t ]; do :; done) & i=$((i+1)); done; wait"
+                % (cpus, WATCHDOG_BUSY_SECONDS))
+        result = node.run(loop, timeout=120)
+        nmis = _vm_stats(node, ["nmi_injections"])["nmi_injections"] - before
+        alive = result.status == 0 and node.run("true", timeout=30).status == 0
+    finally:
+        node.machine.stop()
+        node.set_boot_opts(opts)
+        node.start()
+    ok = alive and nmis >= MIN_WATCHDOG_NMIS
+    log(f"{'PASS' if ok else 'FAIL'}  the NMI watchdog runs ({nmis} NMIs in "
+        f"{WATCHDOG_BUSY_SECONDS} s of busy CPUs, at least {MIN_WATCHDOG_NMIS}; "
+        f"the node {'runs' if alive else 'does not answer'})\n")
+    return not ok
 
 
 def _guest_tool(cfg: Config, node: Node, name: str, libs: str = "") -> str:

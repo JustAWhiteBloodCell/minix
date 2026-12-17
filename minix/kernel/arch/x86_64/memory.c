@@ -666,6 +666,15 @@ int arch_enable_paging(struct proc * caller)
 	wait_for_APs_to_finish_booting(caller);
 #endif
 
+#ifdef USE_WATCHDOG
+	/*
+	 * Start the watchdog when the page table of VM is in use: the NMI
+	 * handler must find the local APIC at its final address.
+	 */
+	if (watchdog_enabled)
+		x86_watchdog_start();
+#endif
+
 	return OK;
 }
 

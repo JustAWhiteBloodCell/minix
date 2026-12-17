@@ -172,6 +172,21 @@ int tss_init(unsigned cpu, void * kernel_stack)
 	 */
 	*((reg_t *)(t->sp0 + 1 * sizeof(reg_t))) = cpu;
 
+#ifdef USE_WATCHDOG
+	/*
+	 * The NMI stack (IST 1) of the CPU is the lower half of the stack
+	 * area of the CPU (get_k_stack_top()). Its top also has the cpu id,
+	 * for cpuid in the NMI handler. The boot stack has no NMI stack: the
+	 * watchdog starts after each CPU has its stack area.
+	 */
+	if (kernel_stack == get_k_stack_top(cpu)) {
+		vir_bytes nmi_top = (vir_bytes) kernel_stack - K_STACK_SIZE;
+
+		t->ist[0] = nmi_top - X86_STACK_TOP_RESERVED;
+		*((reg_t *)(t->ist[0] + 1 * sizeof(reg_t))) = cpu;
+	}
+#endif
+
 	return SEG_SELECTOR(index);
 }
 
@@ -234,6 +249,11 @@ void int_gate(struct gatedesc_s *tab,
   idp->p_dpl_type = dpl_type;
   idp->offset_middle = offset >> 16;
   idp->offset_high = offset >> 32;
+#ifdef USE_WATCHDOG
+  /* The NMI of the watchdog uses the NMI stack of the CPU (tss_init()). */
+  if (vec_nr == NMI_VECTOR)
+	idp->ist = 1;
+#endif
 }
 
 void int_gate_idt(unsigned vec_nr, vir_bytes offset, unsigned dpl_type)

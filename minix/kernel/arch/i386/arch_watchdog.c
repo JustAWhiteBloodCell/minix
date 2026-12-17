@@ -104,6 +104,24 @@ void arch_watchdog_stop(void)
 
 void arch_watchdog_lockup(const struct nmi_frame * frame)
 {
+#ifdef __x86_64__
+	printf("KERNEL LOCK UP\n"
+			"rax    0x%016lx  rbx    0x%016lx\n"
+			"rcx    0x%016lx  rdx    0x%016lx\n"
+			"rsi    0x%016lx  rdi    0x%016lx\n"
+			"rbp    0x%016lx  rsp    0x%016lx\n"
+			"r8     0x%016lx  r9     0x%016lx\n"
+			"r10    0x%016lx  r11    0x%016lx\n"
+			"r12    0x%016lx  r13    0x%016lx\n"
+			"r14    0x%016lx  r15    0x%016lx\n"
+			"pc     0x%016lx  cs     0x%lx\n"
+			"rflags 0x%016lx\n",
+			frame->rax, frame->rbx, frame->rcx, frame->rdx,
+			frame->rsi, frame->rdi, frame->rbp, frame->rsp,
+			frame->r8, frame->r9, frame->r10, frame->r11,
+			frame->r12, frame->r13, frame->r14, frame->r15,
+			frame->pc, frame->cs, frame->rflags);
+#else
 	printf("KERNEL LOCK UP\n"
 			"eax    0x%08x\n"
 			"ecx    0x%08x\n"
@@ -134,10 +152,11 @@ void arch_watchdog_lockup(const struct nmi_frame * frame)
 			frame->cs,
 			frame->eflags
 			);
+#endif
 	panic("Kernel lockup");
 }
 
-int i386_watchdog_start(void)
+int x86_watchdog_start(void)
 {
 	if (arch_watchdog_init()) {
 		printf("WARNING watchdog initialization "
