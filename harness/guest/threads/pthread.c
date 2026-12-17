@@ -301,14 +301,20 @@ static int cond_timeout(void)
 static pthread_rwlock_t rw = PTHREAD_RWLOCK_INITIALIZER;
 static volatile int readers_in, max_readers;
 
+/* The readers hold the lock together, on different CPUs: they change the
+ * counters with atomic operations.
+ */
 static void *reader(void *arg)
 {
+	int in, max;
+
 	pthread_rwlock_rdlock(&rw);
-	readers_in++;
-	if (readers_in > max_readers)
-		max_readers = readers_in;
+	in = __sync_add_and_fetch(&readers_in, 1);
+	while ((max = max_readers) < in &&
+	    !__sync_bool_compare_and_swap(&max_readers, max, in))
+		continue;
 	usleep(100000);
-	readers_in--;
+	__sync_sub_and_fetch(&readers_in, 1);
 	pthread_rwlock_unlock(&rw);
 	return NULL;
 }
