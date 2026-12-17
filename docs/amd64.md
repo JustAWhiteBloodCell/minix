@@ -283,7 +283,9 @@ servers calculate absolute times from the 64-bit values: the 32-bit
 
 ### D12. Direct switch and an IPC fast path
 
-Status: steps 1 and 2 done. Step 3 is open.
+Status: done. Steps 1 and 2 are in the kernel and the services. The
+measurement of step 3 showed no gain, thus the kernel does not have a
+direct switch.
 
 A `SENDREC` to a server that waits in `RECEIVE` goes through the general
 IPC code: the kernel puts the server in a run queue, and `pick_proc()`
@@ -324,12 +326,38 @@ Decision: three steps.
    traps, about 1800 cycles each). The services and the libraries of
    `minix/lib` are compiled with `-mno-implicit-float` on x86_64. A
    service that calculates with floating point can still use the FPU.
-3. **Direct switch.** The kernel runs about 620 cycles with the lock for
-   the IPC of a round trip (the two IPC calls, two process switches and
-   two `%cr3` loads, without the entries). A direct switch does not call
-   `pick_proc()`, but MINIX keeps the running process in its run queue,
-   thus `enqueue()` and `dequeue()` stay. The gain is a part of these 620
-   cycles. Measure it before the change.
+3. **Direct switch.** A direct switch does not call `pick_proc()`, but
+   MINIX keeps the running process in its run queue, thus `enqueue()` and
+   `dequeue()` stay. The measurement below shows that `pick_proc()` and
+   the IPC code are a small part of a round trip. Thus the kernel does
+   not have a direct switch or a separate fast path.
+
+Measurement of step 3: the kernel event trace (`sched`, `call`, `lock`)
+of a `getpid` loop on one CPU, with temporary trace points in
+`switch_to_user()`. The time stamps have a resolution of 33 cycles, and
+each trace point costs about 33 cycles. The values are for one process
+switch; a round trip has two.
+
+| Part | Cycles |
+|---|---|
+| Kernel entry to the IPC code, with the lock | 33 |
+| `mini_send()` and `mini_receive()`, with `enqueue()` and `dequeue()` | 150 to 200 |
+| `pick_proc()` | less than 33 |
+| `%cr3` load | 130 |
+| Message copy to the receiver | 50 |
+| `context_stop()` with the release of the lock | 100 |
+| CR0.TS for the lazy FPU switch | 130 |
+| Exit, user code of the process, next entry | 560 to 630 |
+
+* The `%cr3` load flushes the TLB. Only PCID can remove this cost (D10).
+  The host of the measurement has no PCID.
+* The client of the measurement uses the FPU, thus each round trip sets
+  CR0.TS for the server and clears it for the client. A per-CPU copy of
+  the bit, which removes the reads of CR0, gave no measurable gain. The
+  writes are necessary for a lazy FPU switch.
+* The entry and the exit are the largest part: stage 5 (`SYSCALL` with a
+  per-CPU area and `swapgs`, and the IPC in registers of D9) is for this
+  part.
 
 Result (same host, 1 CPU and 4 CPUs):
 
