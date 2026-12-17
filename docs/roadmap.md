@@ -74,6 +74,20 @@ libpthread is the NetBSD code without changes for MINIX.
    next `kevent` call asks the driver again. Until that call, `select` on
    the kqueue does not see the descriptor.
 
+## Open items of devman
+
+1. devmand reads the devman events file (`/sys/events`) each 50 ms, because
+   a read of a file of devman cannot wait for an event. Thus an idle node
+   wakes 20 times a second. devd of FreeBSD waits in `read(2)` on the
+   character device `/dev/devctl`. devman must also serve a character
+   device for its events (it runs as a file server under `mount`).
+2. `message_hook()` of devman has no `break` between its cases. After a
+   `DEVMAN_ADD_DEV` request, devman also runs `do_del_device()` with the new
+   device ID: it removes the device and sends a second reply, which blocks
+   devman until the caller receives. Only the USB drivers send
+   `DEVMAN_ADD_DEV`. Fix it with a test (a guest service that adds a device)
+   before the USB work for the T480.
+
 ## Notes
 
 * SMP without the big kernel lock: each run queue and each process gets a
