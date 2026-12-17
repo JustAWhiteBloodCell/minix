@@ -8,7 +8,7 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
-MAX_NODES = 3
+MAX_NODES = 16
 
 
 class HarnessError(Exception):

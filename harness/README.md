@@ -83,7 +83,8 @@ Run `mxh COMMAND --help` for all options of a command.
 | `push NODE SRC... DEST` | Copy host files to a guest directory. |
 | `pull NODE SRC... DEST` | Copy guest files to a host directory. |
 | `ssh NODE` | Connect with SSH. The guest must run `sshd`. |
-| `test [NODE] --suite S` | Run a test suite: `smoke`, `threads`, `regress`, `posix`, `kyua`, `amd64-boot` or `amd64-init`. |
+| `test [NODE] --suite S` | Run a test suite. See section 8. |
+| `check [--suites S,S] [--build B] [--cpus N]` | Run suites in parallel, each on a new node, and show the results. See "Parallel checks" in section 8. |
 | `capture [NODE]` | Stop a node and save its memory, registers, machine state and disks. See section 9. |
 | `inspect [CAPTURE] [PROCESS]` | Show the processes of a capture, or examine a process with GDB. |
 | `inspect --timeline [CAPTURE]` | Show the kernel event trace of a capture. See section 9. |
@@ -94,9 +95,9 @@ Run `mxh COMMAND --help` for all options of a command.
 | `mount TARGET DIR` | Mount a MINIX file system with FUSE (read-only). |
 | `umount DIR` | Unmount a FUSE mount. |
 
-The node names are `node1`, `node2` and `node3`. You can also use the
-numbers `1`, `2` and `3`. If you do not give a node, the harness uses
-`node1`.
+The node names are `node1` to `node16`. You can also use the numbers `1`
+to `16`. If you do not give a node, the harness uses `node1`. Use `node1`
+to `node3` for your work: `mxh check` uses the nodes from `node4`.
 
 ## 4. Builds
 
@@ -332,11 +333,39 @@ Speed on KVM (`mxh bench`, median of 3 runs, 64 MiB with `dd bs=64k`):
 | `smoke` | Harness and basic guest tools: agent, exit status, compiler, file transfer, keyboard and mouse input, framebuffer. With a shared directory, also virtiofs read, write, names and coherence. | 1 minute |
 | `threads` | TLS and thread checks. The guest compiles the C programs in `harness/guest/threads` and runs each one for at most 20 seconds. See `docs/kernel-threads.md`. | 1 minute |
 | `regress` | Regression checks. Each check shows the root cause of an issue that was found and fixed. The guest compiles the C programs in `harness/guest/regress` and runs each one for at most 20 seconds. Add a check for each issue that you fix (see `AGENTS.md`). | 1 minute |
+| `dtrace` | DTrace checks. The guest compiles and runs the programs in `harness/guest/dtrace`. | 1 minute |
+| `apic` | APIC checks: the guest clock keeps the host time, the kernel runs on each CPU, the local APIC vectors, the I/O APIC entries of the PCI interrupts are level triggered, and a system call causes few VM exits (the KVM statistics of the vCPUs, through QMP). | 1 minute |
 | `posix` | MINIX test programs in `/usr/tests/minix-posix`. Use `--only "1 2 74"` for some tests. | 30 minutes |
 | `kyua` | NetBSD ATF tests in `/usr/tests`. | Hours |
 | `amd64-boot` | Boot test of the amd64 port. It does not use a node. Build first with `mxh build --arch amd64 --checks-only`: this builds the amd64 toolchain, the libraries, the kernel, the boot modules with the boot RAM disk, `harness/guest/amd64/bootcheck.c` and `harness/guest/amd64/initcheck.c`. The kernel starts the boot check as its first process. The boot check makes kernel calls with `int` and with `syscall`, waits for clock interrupts and uses the FPU. The suite reads the serial console. See `docs/amd64.md`. | 10 seconds |
 | `amd64-init` | Boot test of the amd64 system servers. It does not use a node. Build first with `mxh build --arch amd64 --checks-only`. The suite boots the real boot modules with the init check as the init module. The init check looks for addresses above 4 GB that a 32-bit field truncates, and runs `fork`, `exec` and `wait`. The suite reads the serial console. See `docs/amd64.md`. | 15 seconds |
 | `amd64-disk` | Boot test of the amd64 system from a disk. It does not use a node. Build first with `mxh build --arch amd64`. The suite boots the latest amd64 snapshot with the disk image on an IDE disk (at_wini), through a copy-on-write overlay. It checks that the root file system is mounted, that at_wini uses DMA, and that the system comes to the login prompt with no panic. | 1 minute |
+
+### Parallel checks
+
+`mxh check` runs suites at the same time, each on its own new node. The
+command makes the disk of each node from the build, starts the node, runs
+the suite and then destroys the node. Each test of the `posix` suite is a
+job of its own. A node that passed a posix test runs the next posix test
+without a new start. When a job fails, its node stays, stopped, for an
+examination, and takes no more jobs. At the end, the command shows a table
+with the passes, the failures and the time of each suite, and the log of
+each job that failed.
+
+```
+mxh check --build latest-amd64-smp --cpus 2
+mxh check --suites smoke,threads,regress,dtrace,apic,posix
+```
+
+* With no `--suites`, the command runs `smoke`, `threads`, `regress`,
+  `dtrace` and `apic`.
+* All nodes take their jobs from one queue. The command records the time
+  of each job in `.mxh/results/check-times.json`, and starts the jobs that
+  took the most time first in the next check.
+* The command uses the nodes from `node4` that do not run (`--nodes` gives
+  other nodes). It runs at most (host CPUs / node CPUs) nodes at the same
+  time (`--jobs` gives a different number).
+* The exit status is 0 if all jobs pass.
 
 The host unit tests of the harness are in `harness/tests`. To run them:
 
@@ -532,7 +561,6 @@ saved address past the `hlt`.
 
 - The MFS reader and the FUSE mount are read-only.
 - The virtiofs server shows no symbolic links and no special files.
-- MINIX uses one CPU. The build does not enable SMP.
 - The guest network is not configured automatically.
 - The agent cannot stop a command before its timeout, except when you stop
   the node.
@@ -549,6 +577,7 @@ saved address past the `hlt`.
 | `mxh/agent.py` | Agent protocol. |
 | `mxh/channel.py` | Serial port and QMP connections. |
 | `mxh/suites.py` | Test suites and benchmarks. |
+| `mxh/check.py` | Suites in parallel on new nodes (`mxh check`). |
 | `mxh/capture.py` | Captures of nodes, and `revive`. |
 | `mxh/inspect.py` | Memory dump reader, page walk, core files for GDB, process report. |
 | `mxh/ktrace.py` | Kernel event trace: classes, decoder, timeline. |

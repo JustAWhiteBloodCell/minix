@@ -13,7 +13,7 @@ import time
 import tty
 from pathlib import Path
 
-from . import amd64, build, capture, config, fuse, inspect, ktrace, mfs, suites
+from . import amd64, build, capture, check, config, fuse, inspect, ktrace, mfs, suites
 from .channel import SerialChannel
 from .config import MAX_NODES, Config, HarnessError
 from .node import FB_DISPLAY_ID, Node, run_root
@@ -108,7 +108,8 @@ def cmd_status(cfg: Config, args) -> int:
     for i in range(1, MAX_NODES + 1):
         node = Node(cfg, f"node{i}")
         if not node.exists():
-            print(f"{node.name:6} {'-':8}")
+            if i < check.FIRST_POOL_NODE:  # show only the nodes that exist of the pool
+                print(f"{node.name:6} {'-':8}")
             continue
         running = node.machine.running()
         port = node.machine.runtime().get("ssh_port", "-") if running else "-"
@@ -251,10 +252,32 @@ def cmd_test(cfg: Config, args) -> int:
     node = Node(cfg, args.node)
     node.require_running()
     try:
-        return 0 if suites.run_tests(cfg, node, args.suite, args.only) == 0 else 1
+        return 0 if suites.run_tests(cfg, node, args.suite, args.only)[0] == 0 else 1
     except TimeoutError as err:
         # The guest does not answer: keep its state for 'mxh inspect'.
         raise HarnessError(f"{err}; {capture.capture_on_failure(node, f'test {args.suite}: {err}')}")
+
+
+def cmd_check(cfg: Config, args) -> int:
+    names = args.suites.split(",") if args.suites else check.DEFAULT_SUITES
+    jobs = check.make_jobs(cfg, names, check.load_times(cfg))
+    if args.nodes:
+        pool = [Node(cfg, name).name for name in args.nodes.split(",")]
+    else:
+        # The first nodes are for the work of the user: use the others.
+        pool = [f"node{i}" for i in range(check.FIRST_POOL_NODE, MAX_NODES + 1)]
+    pool = [name for name in pool if not Node(cfg, name).machine.running()]
+    cpus = args.cpus or 1
+    parallel = min(len(jobs), len(pool), args.jobs or max(1, cfg.jobs // cpus))
+    if parallel == 0:
+        raise HarnessError("no free node for the check: stop a node, or use --nodes")
+    print(f"mxh: {len(jobs)} jobs on {parallel} nodes ({', '.join(pool[:parallel])})",
+          flush=True)
+    start = time.monotonic()
+    check.Runner(cfg, args.build, args.cpus, args.memory, pool[:parallel]).run(jobs)
+    check.save_times(cfg, jobs)
+    print(check.report(jobs, time.monotonic() - start))
+    return 0 if all(job.status == 0 for job in jobs) else 1
 
 
 def cmd_bench(cfg: Config, args) -> int:
@@ -466,6 +489,18 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--suite", default="smoke", choices=list(suites.SUITES),
                    help="; ".join(f"{k}: {v}" for k, v in suites.SUITES.items()))
     p.add_argument("--only", help="posix suite: test numbers, for example '1 2 74'")
+
+    p = add("check", cmd_check,
+            "Run suites in parallel, each on its own new node, and show the results.")
+    p.add_argument("--build", help="the build of the nodes (default: the latest)")
+    p.add_argument("--suites", help="suites separated by commas "
+                   f"(default: {','.join(check.DEFAULT_SUITES)})")
+    p.add_argument("--cpus", type=int, help="the CPUs of each node")
+    p.add_argument("--memory", type=int, help="the memory of each node in MB")
+    p.add_argument("--jobs", type=int,
+                   help="the most nodes at the same time (default: host CPUs / node CPUs)")
+    p.add_argument("--nodes", help="the nodes to use, separated by commas "
+                   "(default: the nodes from node4 that do not run)")
 
     p = add("capture", cmd_capture,
             "Stop a node and save its memory, registers, machine state and disks.")

@@ -5,6 +5,7 @@ Each run writes a log or a JSON result below <state>/results or
 """
 
 import datetime
+import hashlib
 import json
 import os
 import platform
@@ -236,9 +237,9 @@ THREAD_CHECKS = [
      "cc -o tracestop tracestop.c", "./tracestop"),
     ("_lwp_create(2) sets the thread ID before the thread runs",
      "cc -o lwplid lwplid.c", "./lwplid"),
-    ("guard pages of thread stacks", "cc -o guard guard.c -lpthread",
     ("a stop in the FPU trap stops the process on all CPUs (needs 2 CPUs)",
      "cc -o fpustop fpustop.c", "./fpustop"),
+    ("guard pages of thread stacks", "cc -o guard guard.c -lpthread",
      "./guard"),
     ("sigwait and sigtimedwait",
      "cc -o sigwait sigwait.c -lpthread", "./sigwait"),
@@ -536,10 +537,23 @@ def _apic(cfg: Config, node: Node, log) -> int:
 
 
 def _guest_tool(cfg: Config, node: Node, name: str, libs: str = "") -> str:
-    """Build the tool harness/guest/tools/NAME.c in the guest. Return its path."""
+    """Build the tool harness/guest/tools/NAME.c in the guest. Return its path.
+
+    The guest keeps the tool and a hash of the sources: the next call builds
+    the tool again only if the sources changed.
+    """
+    digest = hashlib.sha256(libs.encode())
+    for path in sorted((cfg.guest_dir / "tools").iterdir()):
+        if path.is_file():
+            digest.update(path.name.encode() + b"\0" + path.read_bytes())
+    stamp = f"/tmp/tools/{name}.sum"
+    if node.run(f"test -x /tmp/tools/{name} && cat {stamp}", timeout=60).output.strip() \
+            == digest.hexdigest():
+        return f"/tmp/tools/{name}"
     node.run_checked("rm -rf /tmp/tools")
     node.push([cfg.guest_dir / "tools"], "/tmp")
-    node.run_checked(f"cd /tmp/tools && cc -o {name} {name}.c {libs}")
+    node.run_checked(f"cd /tmp/tools && cc -o {name} {name}.c {libs} && "
+                     f"echo {digest.hexdigest()} > {stamp}")
     return f"/tmp/tools/{name}"
 
 
@@ -668,8 +682,12 @@ def run_host_suite(cfg: Config, suite: str) -> int:
     return status
 
 
-def run_tests(cfg: Config, node: Node, suite: str, only: str | None) -> int:
-    """Run a test suite and return its exit status."""
+def run_tests(cfg: Config, node: Node, suite: str, only: str | None,
+              echo: bool = True) -> tuple[int, Path]:
+    """Run a test suite. Return its exit status and the path of its log.
+
+    echo: also write the log to the standard output.
+    """
     results = cfg.state / "results"
     results.mkdir(parents=True, exist_ok=True)
     log_path = results / f"{_stamp()}-{node.name}-{suite}.log"
@@ -677,7 +695,8 @@ def run_tests(cfg: Config, node: Node, suite: str, only: str | None) -> int:
         def log(text: str) -> None:
             log_file.write(text)
             log_file.flush()
-            print(text, end="", flush=True)
+            if echo:
+                print(text, end="", flush=True)
 
         log(f"# suite {suite} on {node.name}, build {node.info()['build']}\n")
         if suite == "smoke":
@@ -705,7 +724,7 @@ def run_tests(cfg: Config, node: Node, suite: str, only: str | None) -> int:
         else:
             raise HarnessError(f"unknown suite '{suite}': use {', '.join(SUITES)}")
         log(f"# exit status {status}, log: {log_path}\n")
-    return status
+    return status, log_path
 
 
 # --- Benchmarks -------------------------------------------------------------
