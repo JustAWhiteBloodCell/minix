@@ -10,7 +10,17 @@ document and frames the output with markers that contain a random nonce:
 
 The shell does not echo input, but the framing also works if it does: an echo
 of the command line does not match the marker patterns.
+
+The guest program mxhrun (harness/guest/tools/mxhrun.c) runs each command.
+It stops the command at its time limit, or when the line ": MXH_CANCEL"
+comes. The host sends that line before each command: only one host process
+uses the agent at a time, so a command that still runs then is from a host
+process that stopped (for example after Ctrl-C). For the shell, the line is
+a command that does nothing. Agent.install_helper() builds mxhrun in the
+guest; until then, a shell loop gives the time limit and there is no cancel.
 """
+
+import hashlib
 
 import contextlib
 import fcntl
@@ -24,6 +34,9 @@ from .channel import SerialChannel
 from .config import HarnessError
 
 HEREDOC_END = "__MXH_EOF__"
+CANCEL_LINE = ": MXH_CANCEL"
+HELPER = "/usr/etc/mxhrun"
+HELPER_SOURCE = Path(__file__).resolve().parent.parent / "guest" / "tools" / "mxhrun.c"
 TIMEOUT_STATUS = 137  # 128 + SIGKILL, from the guest watchdog
 
 
@@ -75,14 +88,18 @@ class Agent:
             # The watchdog sleeps in steps of one second and stops at most one
             # second after the command. In MINIX, sleep uses a select() slot of
             # VFS, so a long orphan sleep holds a slot for the full timeout.
-            launch = (f"sh {script} </dev/null 2>&1 & p=$!; "
-                      f"(n=0; while [ $n -lt {int(timeout)} ] && kill -0 $p; "
-                      f"do sleep 1; n=$((n+1)); done; "
-                      f"[ $n -ge {int(timeout)} ] && kill -9 $p) >/dev/null 2>&1 & "
-                      f"wait $p; r=$?")
+            fallback = (f"sh {script} </dev/null 2>&1 & p=$!; "
+                        f"(n=0; while [ $n -lt {int(timeout)} ] && kill -0 $p; "
+                        f"do sleep 1; n=$((n+1)); done; "
+                        f"[ $n -ge {int(timeout)} ] && kill -9 $p) >/dev/null 2>&1 & "
+                        f"wait $p; r=$?")
         else:
-            launch = f"sh {script} </dev/null 2>&1; r=$?"
+            fallback = f"sh {script} </dev/null 2>&1; r=$?"
+        launch = (f"if [ -x {HELPER} ]; then {HELPER} {int(timeout)} {script} 2>&1; r=$?; "
+                  f"else {fallback}; fi")
         payload = (
+            # Stop a command of a host process that stopped (see above).
+            f"{CANCEL_LINE}\n"
             # Close a here document that an earlier, interrupted command left open.
             f"{HEREDOC_END}\n"
             f"cat > {script} <<'{HEREDOC_END}'\n{command}\n{HEREDOC_END}\n"
@@ -114,12 +131,31 @@ class Agent:
                     raise HarnessError(f"the guest did not answer in {host_limit:.0f} s")
                 chan.buffer += chan.read_some(0.5)
 
+    def install_helper(self) -> None:
+        """Build mxhrun in the guest, if the guest does not have this version."""
+        source = HELPER_SOURCE.read_text()
+        digest = hashlib.sha256(source.encode()).hexdigest()
+        end = "__MXHRUN_C__"
+        self.run(f"[ -x {HELPER} ] && [ \"$(cat {HELPER}.sum 2>/dev/null)\" = {digest} ] && exit 0\n"
+                 f"cat > /tmp/mxhrun.c <<'{end}'\n{source}{end}\n"
+                 f"cc -o {HELPER}.new /tmp/mxhrun.c && mv {HELPER}.new {HELPER} && "
+                 f"echo {digest} > {HELPER}.sum", timeout=120)
+
+    def exchange(self, text: str, pattern: bytes, timeout: float) -> re.Match:
+        """Send text to the agent shell as it is, and wait for a line that matches pattern.
+
+        This is for checks of the serial line itself. Other users use run().
+        """
+        with _locked(self.lock_path, timeout), SerialChannel(self.socket_path) as chan:
+            chan.send(f"{CANCEL_LINE}\n{HEREDOC_END}\n{text}")
+            return chan.expect(pattern, timeout)
+
     def ping(self, timeout: float = 5.0) -> bool:
         """Return True if the agent runs a command in the timeout."""
         try:
             with _locked(self.lock_path, timeout), SerialChannel(self.socket_path, 1) as chan:
                 nonce = secrets.token_hex(6)
-                chan.send(f"{HEREDOC_END}\necho MXH_PING_{nonce}\n")
+                chan.send(f"{CANCEL_LINE}\n{HEREDOC_END}\necho MXH_PING_{nonce}\n")
                 chan.expect(rf"^MXH_PING_{nonce}\r?$".encode(), timeout)
                 return True
         except (TimeoutError, HarnessError, OSError):

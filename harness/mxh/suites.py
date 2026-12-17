@@ -78,11 +78,37 @@ def _smoke(node: Node, log) -> int:
     log(f"{'PASS' if passed else 'FAIL'}  the boot scripts have no I/O errors\n"
         + "".join(f"{line}\n" for line in errors))
 
+    failures += _smoke_cancel(node, log)
     failures += _smoke_input(node, log)
     failures += _smoke_framebuffer(node, log)
     if node.share() is not None:
         failures += _smoke_virtiofs(node, node.share(), log)
     return failures
+
+
+def _smoke_cancel(node: Node, log) -> int:
+    """Stop an 'mxh exec' while its guest command runs, then run a command.
+
+    The command of the stopped host process must stop, with the processes
+    that it started, and the agent must run the next command. See
+    harness/mxh/agent.py and harness/guest/tools/mxhrun.c.
+    """
+    mxh = node.cfg.repo / "harness" / "bin" / "mxh"
+    host = subprocess.Popen([str(mxh), "exec", node.name, "--", "sleep 300 & sleep 300"],
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    time.sleep(5)
+    host.kill()
+    host.wait()
+    try:
+        result = node.run("sleep 1; ps ax | grep -c '[s]leep 300'", timeout=60)
+        left = result.output.strip().splitlines()[-1] if result.output.strip() else "?"
+        passed = left == "0"
+        detail = f"{left} processes of the stopped command are left"
+    except (HarnessError, TimeoutError) as err:
+        passed, detail = False, f"the next command did not run: {err}"
+    log(f"{'PASS' if passed else 'FAIL'}  the agent stops the command of a stopped "
+        f"host process ({detail})\n")
+    return not passed
 
 
 def _smoke_input(node: Node, log) -> int:

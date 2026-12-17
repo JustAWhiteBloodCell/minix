@@ -247,6 +247,7 @@ class Machine:
                 raise HarnessError(f"{self.name} stopped while it booted; "
                                    f"see {self.console_log}")
             if agent.ping(timeout=2):
+                agent.install_helper()
                 return time.time() - started
             time.sleep(1)
         raise HarnessError(f"{self.name}: the agent did not answer in {timeout:.0f} s; "

@@ -266,7 +266,13 @@ The harness has three channels to a node:
    root shell on `tty01` at each boot, when the boot is complete (when
    `getty` runs). It also starts the driver of the transfer disk. The harness sends each
    command as a script and reads the output between two marker lines.
-   Only one command at a time can use the agent of a node.
+   Only one command at a time can use the agent of a node. The guest
+   program `mxhrun` (`harness/guest/tools/mxhrun.c`) runs each command.
+   The harness builds it in the guest when the node starts. `mxhrun` stops
+   the command at its timeout. It also stops the command, and all the
+   processes that the command started, when the host sends the next
+   command: then the host side of the command stopped (for example after
+   Ctrl-C), and nobody reads its output.
 2. **Console** (`console`). This is the system console on `tty00`. Use it
    to log in, and to see the kernel messages.
 3. **SSH** (`ssh`). The harness forwards a host port to guest port 22.
@@ -365,9 +371,11 @@ mxh check --suites smoke,threads,regress,dtrace,apic,posix
 * All nodes take their jobs from one queue. The command records the time
   of each job in `.mxh/results/check-times.json`, and starts the jobs that
   took the most time first in the next check.
-* The command uses the nodes from `node4` that do not run (`--nodes` gives
-  other nodes). It runs at most (host CPUs / node CPUs) nodes at the same
-  time (`--jobs` gives a different number).
+* The command uses the nodes from `node4` that do not exist, thus it does
+  not touch a node that a person or another session made. `--nodes` gives
+  other nodes; then the command uses each of them that does not run. It
+  runs at most (host CPUs / node CPUs) nodes at the same time (`--jobs`
+  gives a different number).
 * The exit status is 0 if all jobs pass.
 
 The host unit tests of the harness are in `harness/tests`. To run them:
@@ -548,6 +556,14 @@ QEMU.
 no virtio-serial driver. A serial port works with all MINIX versions and
 needs no network configuration.
 
+**Flow control on the serial port.** The serial port of QEMU has no flow
+control: QEMU sends a byte when the UART has room. When the input buffer
+of the TTY driver is almost full, the driver disables the receive
+interrupt of the UART (`istop()` in
+`minix/drivers/tty/tty/arch/i386/rs232.c`). The bytes then stay in QEMU
+until the driver has room again. The `smoke` suite checks that a slow
+reader gets all bytes.
+
 **A transfer disk for files.** A serial port is too slow for large files.
 A raw disk with a tar archive needs no guest driver and no network. With a
 shared directory (section 7), virtiofs is also available.
@@ -565,8 +581,6 @@ saved address past the `hlt`.
 - The MFS reader and the FUSE mount are read-only.
 - The virtiofs server shows no symbolic links and no special files.
 - The guest network is not configured automatically.
-- The agent cannot stop a command before its timeout, except when you stop
-  the node.
 
 ## 14. Source files
 

@@ -263,10 +263,13 @@ def cmd_check(cfg: Config, args) -> int:
     jobs = check.make_jobs(cfg, names, check.load_times(cfg))
     if args.nodes:
         pool = [Node(cfg, name).name for name in args.nodes.split(",")]
+        pool = [name for name in pool if not Node(cfg, name).machine.running()]
     else:
-        # The first nodes are for the work of the user: use the others.
-        pool = [f"node{i}" for i in range(check.FIRST_POOL_NODE, MAX_NODES + 1)]
-    pool = [name for name in pool if not Node(cfg, name).machine.running()]
+        # The first nodes are for the work of the user. A node that exists
+        # can be the work of a user or of another session: use only the
+        # nodes that do not exist.
+        pool = [f"node{i}" for i in range(check.FIRST_POOL_NODE, MAX_NODES + 1)
+                if not Node(cfg, f"node{i}").exists()]
     cpus = args.cpus or 1
     parallel = min(len(jobs), len(pool), args.jobs or max(1, cfg.jobs // cpus))
     if parallel == 0:
@@ -500,7 +503,7 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--jobs", type=int,
                    help="the most nodes at the same time (default: host CPUs / node CPUs)")
     p.add_argument("--nodes", help="the nodes to use, separated by commas "
-                   "(default: the nodes from node4 that do not run)")
+                   "(default: the nodes from node4 that do not exist)")
 
     p = add("capture", cmd_capture,
             "Stop a node and save its memory, registers, machine state and disks.")
