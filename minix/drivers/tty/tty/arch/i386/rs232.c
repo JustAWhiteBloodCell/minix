@@ -85,31 +85,17 @@
  * Interrupts must be off when they are used.
  * Time is critical - already the function call for outb() is annoying.
  * If outb() can be done in-line, tests to avoid it can be dropped.
- * istart() tells external device we are ready by raising RTS.
- * istop() tells external device we are not ready by dropping RTS.
  * DTR is kept high all the time (it probably should be raised by open and
  * dropped by close of the device).
  * OUT2 is also kept high all the time.
+ * istart() and istop() are below the structure of a line.
  */
 #if UART_RTSCTS_OFF
-#define istart(rs) \
-	(rs)->idevready = TRUE
-
-#define istop(rs) \
-		(rs)->idevready = FALSE
-
 /* Macro to tell if device is ready.  The rs->cts field is set to MS_CTS if
  * CLOCAL is in effect for a line without a CTS wire.
  */
 #define devready(rs) MS_CTS
 #else
-#define istart(rs) \
-	(sys_outb((rs)->modem_ctl_port, MC_OUT2 | MC_RTS | MC_DTR), \
-		(rs)->idevready = TRUE)
-#define istop(rs) \
-	(sys_outb((rs)->modem_ctl_port, MC_OUT2 | MC_DTR), \
-		(rs)->idevready = FALSE)
-
 /* Macro to tell if device is ready.  The rs->cts field is set to MS_CTS if
  * CLOCAL is in effect for a line without a CTS wire.
  */
@@ -175,6 +161,7 @@ typedef struct rs232 {
   port_t modem_ctl_port;
   port_t line_status_port;
   port_t modem_status_port;
+  u32_t int_enable;		/* the value of the interrupt enable register */
 #endif
 
   unsigned char lstatus;	/* last line status */
@@ -192,6 +179,36 @@ typedef struct rs232 {
 } rs232_t;
 
 static rs232_t rs_lines[NR_RS_LINES];
+
+/*
+ * istart() tells the external device that the line is ready for input, and
+ * istop() that it is not ready (the input buffer is almost full). RTS tells
+ * this to a device that uses hardware flow control. A device without flow
+ * control (for example the serial port of QEMU) sends while the UART has
+ * room. Thus istop() also disables the receive interrupt: the bytes stay in
+ * the UART, and the UART takes no more bytes until istart() enables the
+ * interrupt again. Else the driver reads each byte into a full buffer and
+ * discards it.
+ */
+static void istart(rs232_t *rs)
+{
+#if !UART_RTSCTS_OFF
+  sys_outb(rs->modem_ctl_port, MC_OUT2 | MC_RTS | MC_DTR);
+#endif
+  rs->int_enable |= IE_RECEIVER_READY;
+  sys_outb(rs->int_enab_port, rs->int_enable);
+  rs->idevready = TRUE;
+}
+
+static void istop(rs232_t *rs)
+{
+#if !UART_RTSCTS_OFF
+  sys_outb(rs->modem_ctl_port, MC_OUT2 | MC_DTR);
+#endif
+  rs->int_enable &= ~IE_RECEIVER_READY;
+  sys_outb(rs->int_enab_port, rs->int_enable);
+  rs->idevready = FALSE;
+}
 
 #if defined(__i386__) || defined(__x86_64__)
 /* 8250 base addresses. */
@@ -526,11 +543,12 @@ void rs_init(tty_t *tp)
 
   rs_irq_set |= (1 << irq);
 #if UART_RTSCTS_OFF
-  sys_outb(rs->int_enab_port, IE_LINE_STATUS_CHANGE | IE_RECEIVER_READY | IE_TRANSMITTER_READY);
+  rs->int_enable = IE_LINE_STATUS_CHANGE | IE_RECEIVER_READY | IE_TRANSMITTER_READY;
 #else
-  sys_outb(rs->int_enab_port, IE_LINE_STATUS_CHANGE | IE_MODEM_STATUS_CHANGE
-				| IE_RECEIVER_READY | IE_TRANSMITTER_READY);
+  rs->int_enable = IE_LINE_STATUS_CHANGE | IE_MODEM_STATUS_CHANGE
+				| IE_RECEIVER_READY | IE_TRANSMITTER_READY;
 #endif
+  sys_outb(rs->int_enab_port, rs->int_enable);
 
   /* Fill in TTY function hooks. */
   tp->tty_devread = rs_read;

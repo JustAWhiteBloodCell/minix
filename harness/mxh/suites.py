@@ -13,6 +13,7 @@ import re
 import shutil
 import statistics
 import struct
+import secrets
 import subprocess
 import tempfile
 import time
@@ -79,11 +80,41 @@ def _smoke(node: Node, log) -> int:
         + "".join(f"{line}\n" for line in errors))
 
     failures += _smoke_cancel(node, log)
+    failures += _smoke_serial_input(node, log)
     failures += _smoke_input(node, log)
     failures += _smoke_framebuffer(node, log)
     if node.share() is not None:
         failures += _smoke_virtiofs(node, node.share(), log)
     return failures
+
+
+def _smoke_serial_input(node: Node, log) -> int:
+    """Send much data to the agent while the guest does not read it.
+
+    The agent shell sleeps, then copies the data to a file. While it sleeps,
+    the buffers of the TTY driver become full. The serial port of QEMU has
+    no flow control, so the driver must stop the reception of bytes until it
+    has room again. If it reads bytes into a full buffer, it discards them.
+    """
+    nonce = secrets.token_hex(6)
+    line = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ\n"
+    data = line * 1024
+    end = "__MXH_DATA__"
+    text = (f"sleep 5\ncat > /tmp/mxh_serial <<'{end}'\n{data}{end}\n"
+            f"echo MXH_SIZE_{nonce} $(wc -c < /tmp/mxh_serial); rm /tmp/mxh_serial\n")
+    try:
+        match = node.machine.agent().exchange(
+            # The pattern ends with the newline: "$" also matches at the end
+            # of a part of the line that has arrived.
+            text, rf"^MXH_SIZE_{nonce} +(\d+)\r?\n".encode(), timeout=120)
+        size = int(match.group(1))
+        detail = f"{size} of {len(data)} bytes"
+    except (HarnessError, TimeoutError) as err:
+        size, detail = -1, f"no answer: {err}"
+    passed = size == len(data)
+    log(f"{'PASS' if passed else 'FAIL'}  the agent port gives all bytes to a slow "
+        f"reader ({detail})\n")
+    return not passed
 
 
 def _smoke_cancel(node: Node, log) -> int:
