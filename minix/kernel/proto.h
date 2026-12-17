@@ -73,6 +73,9 @@ void vm_suspend(struct proc *caller, const struct proc *target,
         const int writeflag);
 void enqueue(struct proc *rp);
 void dequeue(struct proc *rp);
+void set_base_priority(struct proc *rp, int priority);
+void end_donation(struct proc *caller);
+void clear_donors(struct proc *server);
 void switch_to_user(void);
 void lwpctl_clear(struct proc *p);
 void arch_proc_reset(struct proc *rp);

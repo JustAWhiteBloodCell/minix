@@ -28,6 +28,7 @@ struct proc {
   volatile u32_t p_misc_flags;	/* flags that do not suspend the process */
 
   char p_priority;		/* current process priority */
+  char p_base_priority;		/* priority of SCHED or of the boot image */
   u64_t p_cpu_time_left;	/* time left to use the cpu */
   unsigned p_quantum_size_ms;	/* assigned time quantum in ms
 				   FIXME remove this */
@@ -75,6 +76,14 @@ struct proc {
   struct proc *p_q_link;	/* link to next proc wishing to send */
   endpoint_t p_getfrom_e;	/* from whom does process want to receive? */
   endpoint_t p_sendto_e;	/* to whom does process want to send? */
+
+  /* Priority donation: a process in SENDREC gives its priority to the
+   * server until the reply comes. A server runs with the highest priority
+   * of its base priority and of the priorities of its callers.
+   */
+  struct proc *p_donee;		/* server that has the priority, or NULL */
+  char p_donation;		/* the priority given to p_donee */
+  u16_t p_donors[NR_SCHED_QUEUES]; /* callers that give each priority */
 
   sigset_t p_pending;		/* bit map for pending kernel signals */
 

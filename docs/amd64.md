@@ -369,7 +369,7 @@ process forks: the time of the short call must not change.
 
 ### D14. Priority donation
 
-Status: open.
+Status: the priority part is done. The time accounting is open.
 
 A server runs with its own priority and its own quantum. When a client of
 high priority calls a server, the server can wait behind processes of
@@ -382,21 +382,40 @@ Decision: while a server handles a `SENDREC`, it runs with the priority
 of its caller if that priority is higher. The time that the server uses
 counts against the quantum of the caller.
 
-* The kernel keeps the donated priority in the server process. It
-  removes the donation when the server replies to the caller, or when the
-  caller stops (for example when it gets a kill signal).
-* A server that handles more than one call (D13) runs with the highest
+* Each process has a base priority (`p_base_priority`), which SCHED or
+  the boot image sets, and the priority that `pick_proc()` uses
+  (`p_priority`). A process in `SENDREC` gives its priority to the server
+  (`p_donee`, `p_donation`) from the send until the reply. The server
+  counts its callers for each priority (`p_donors`), and runs with the
+  highest of its base priority and the priorities of its callers. Thus a
+  server that handles more than one call (VFS, D13) runs with the highest
   priority of its callers.
-* The user-space scheduler (SCHED) continues to set the base priority
-  and the quantum of each process. Donation changes the priority that
-  `pick_proc()` uses only.
-* D12 gives a simple form of donation: the direct switch runs the
-  server at once. D14 extends it to the general path and to the time
-  accounting.
+* The donation starts when the kernel delivers or queues the message of
+  the `SENDREC`. It ends when a message ends the `SENDREC` of the caller
+  (the reply, an asynchronous message or a notification), when the
+  caller or the server stops (`clear_endpoint()`), and before a live
+  update swaps the slots.
+  A child of `fork()` has no donations.
+* A process that uses all of its quantum waits for its scheduler: the
+  kernel sends a message to SCHED for it (`notify_scheduler()`). The
+  process gives its priority to SCHED until SCHED answers
+  (`sched_proc()`).
+* A server that calls another server gives its current priority, thus
+  the donation goes on. A donation that a server gets while it waits for
+  another server does not go on to that server.
+* Open: the time that the server uses counts against the server, not
+  against the quantum of the caller.
 
-A test must show the inversion and its fix: a client of high priority
-calls a server while processes of low priority use all of the CPU. The
-time of the call must not depend on the processes of low priority.
+Test: `harness/guest/regress/prio_donate.c` calls PM (queue 4) from
+queue 0, while busy processes in queue 1 use the CPU. The `apic` suite
+starts the node with one CPU for it: with more CPUs, the scheduler puts
+the busy processes on other CPUs than the system processes. Without
+donation, the longest call takes 400 to 800 ms (the busy processes go
+below PM one quantum at a time). With donation to the server only, a call
+takes 200 ms when the quantum of the caller ends, because SCHED runs in
+queue 4. With donation to SCHED, the longest call takes less than 0.1 ms.
+The donation adds about 50 cycles to a round trip (`getpid`: 2560
+cycles).
 
 ## Stages
 

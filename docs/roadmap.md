@@ -32,7 +32,7 @@ it are complete, if it does not need them.
 | SMP without the big kernel lock | Not started; after the SMP port of amd64 | Kernel calls and IPC on all CPUs at the same time |
 | Direct switch and IPC fast path (`amd64.md`, D12) | In work: reply-wait call and no implicit FPU in services done (calls to PM 15 % and to VFS 42 % faster) | Fast IPC for all servers |
 | Concurrent calls to PM (`amd64.md`, D13) | Design done | No short call waits behind fork or exec |
-| Priority donation (`amd64.md`, D14) | Design done | A responsive desktop under load |
+| Priority donation (`amd64.md`, D14) | In work: priority donation to servers and to SCHED done; time accounting open | A responsive desktop under load |
 | DTrace (`dtrace.md`) | Design done | Tracing on running nodes, harness checks, flight recorder in captures, performance work |
 | Memory objects of VM, SHMFS, `shm_open`, `memfd_create`, `CDEV_MMAP` | Done (dma-buf descriptors open) | Graphics, Wayland, Qt, zero-copy IPC |
 | DRM and graphics (`drm.md`) | Design done | LXQt with acceleration, Wayland |
@@ -108,6 +108,15 @@ libpthread is the NetBSD code without changes for MINIX.
   the child give the same numbers. The check does not fail when it runs
   alone. On a failure, the check shows the result of a read of
   `/dev/urandom` in the parent and in the child.
+* Open issue on SMP (amd64, KVM): one time, the boot stopped because MFS
+  waited for `virtio_blk`. The virtio queue had one completion that the
+  driver did not take. In the capture
+  (`.mxh/captures/20261217-161509-node13`), CPU 0 is in `hlt` with
+  interrupts enabled, and the vector of IRQ 11 (0x5b, level) is in the
+  IRR of its local APIC, but not in the ISR. The I/O APIC waits for the EOI
+  (remote IRR 1). A CPU in this state must take the interrupt, thus the
+  cause can be in the host or in the moment of the capture. The issue did
+  not occur again.
 * VFS keeps the kqueues (`minix/servers/vfs/event.c`). Each kqueue has a
   slot in the `select` table, so the replies of the drivers and the pipe
   code reach it. `epoll` can use the same code.

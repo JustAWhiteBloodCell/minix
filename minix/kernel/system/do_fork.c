@@ -66,6 +66,11 @@ int do_fork(struct proc * caller, message * m_ptr)
   if(proc_used_fpu(rpp))
 	memcpy(rpc->p_seg.fpu_state, rpp->p_seg.fpu_state, FPU_XFP_SIZE);
 #endif
+  /* The child does not take part in the calls of the parent. */
+  rpc->p_donee = NULL;
+  memset(rpc->p_donors, 0, sizeof(rpc->p_donors));
+  rpc->p_priority = rpc->p_base_priority;
+
   if(++gen >= _ENDPOINT_MAX_GENERATION)	/* increase generation */
 	gen = 1;			/* generation number wraparound */
   rpc->p_nr = m_ptr->m_lsys_krn_sys_fork.slot;	/* this was obliterated by copy */

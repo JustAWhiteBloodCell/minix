@@ -571,6 +571,10 @@ void clear_endpoint(struct proc * rc)
    */
   clear_ipc(rc);
 
+  /* End the priority donations of the process and to the process. */
+  end_donation(rc);
+  clear_donors(rc);
+
   /* Likewise, if another process was sending or receive a message to or from
    * the exiting process, it must be alerted that process no longer is alive.
    * Check all processes.
@@ -667,6 +671,12 @@ int sched_proc(struct proc *p, int priority, int quantum, int cpu, int niced)
 		return EBADCPU;
 #endif
 
+	/* The scheduler answers the out-of-quantum message of the process
+	 * (notify_scheduler()).
+	 */
+	if (p->p_donee == p->p_scheduler)
+		end_donation(p);
+
 	/* In some cases, we might be rescheduling a runnable process. In such
 	 * a case (i.e. if we are updating the priority) we set the NO_QUANTUM
 	 * flag before the generic unset to dequeue/enqueue the process
@@ -690,7 +700,7 @@ int sched_proc(struct proc *p, int priority, int quantum, int cpu, int niced)
 		RTS_SET(p, RTS_NO_QUANTUM);
 
 	if (priority != -1)
-		p->p_priority = priority;
+		set_base_priority(p, priority);
 	if (quantum != -1) {
 		p->p_quantum_size_ms = quantum;
 		p->p_cpu_time_left = ms_2_cpu_time(quantum);

@@ -61,6 +61,7 @@ static int try_one(endpoint_t receive_e, struct proc *src_ptr,
 	struct proc *dst_ptr);
 static struct proc * pick_proc(void);
 static void enqueue_head(struct proc *rp);
+static void donate(struct proc *caller, struct proc *server);
 #ifdef CONFIG_SMP
 static void follow_server(struct proc *caller, struct proc *server);
 static void return_home(struct proc *p);
@@ -1112,6 +1113,13 @@ int mini_send(
 	if (dst_ptr->p_misc_flags & MF_REPLY_PEND)
 		dst_ptr->p_misc_flags &= ~MF_REPLY_PEND;
 
+	/* The message ends a SENDREC of the destination, or starts a SENDREC
+	 * of the caller.
+	 */
+	end_donation(dst_ptr);
+	if (caller_ptr->p_misc_flags & MF_REPLY_PEND)
+		donate(caller_ptr, dst_ptr);
+
 	RTS_UNSET(dst_ptr, RTS_RECEIVING);
 
 #if DEBUG_IPC_HOOK
@@ -1154,6 +1162,12 @@ int mini_send(
 	xpp = &dst_ptr->p_caller_q;		/* find end of list */
 	while (*xpp) xpp = &(*xpp)->p_q_link;	
 	*xpp = caller_ptr;			/* add caller to end */
+
+	/* The server runs with the priority of the caller also while the
+	 * caller waits in the queue.
+	 */
+	if (caller_ptr->p_misc_flags & MF_REPLY_PEND)
+		donate(caller_ptr, dst_ptr);
 
 #if DEBUG_IPC_HOOK
 	hook_ipc_msgsend(&caller_ptr->p_sendmsg, caller_ptr, dst_ptr);
@@ -1323,6 +1337,7 @@ static int mini_receive(struct proc * caller_ptr,
 receive_done:
   if (caller_ptr->p_misc_flags & MF_REPLY_PEND)
 	  caller_ptr->p_misc_flags &= ~MF_REPLY_PEND;
+  end_donation(caller_ptr);
   return OK;
 }
 
@@ -1363,6 +1378,7 @@ int mini_notify(
       dst_ptr->p_misc_flags |= MF_DELIVERMSG;
 
       IPC_STATUS_ADD_CALL(dst_ptr, NOTIFY);
+      end_donation(dst_ptr);
       RTS_UNSET(dst_ptr, RTS_RECEIVING);
 
       return(OK);
@@ -1496,6 +1512,7 @@ int try_deliver_senda(struct proc *caller_ptr,
 		dst_ptr->p_delivermsg.m_source = caller_ptr->p_endpoint;
 		dst_ptr->p_misc_flags |= MF_DELIVERMSG;
 		IPC_STATUS_ADD_CALL(dst_ptr, SENDA);
+		end_donation(dst_ptr);
 		RTS_UNSET(dst_ptr, RTS_RECEIVING);
 #if DEBUG_IPC_HOOK
 		hook_ipc_msgrecv(&dst_ptr->p_delivermsg, caller_ptr, dst_ptr);
@@ -1806,6 +1823,111 @@ int cancel_async(struct proc *src_ptr, struct proc *dst_ptr)
 
 asyn_error:
   return(OK);
+}
+
+/*===========================================================================*
+ *				set_priority				     *
+ *===========================================================================*/
+static void set_priority(struct proc *rp, int priority)
+{
+/* Change the priority that pick_proc() uses. A runnable process moves to the
+ * queue of the new priority.
+ */
+  if (rp->p_priority == priority)
+	return;
+  if (proc_is_runnable(rp)) {
+	RTS_SET(rp, RTS_NO_QUANTUM);	/* calls dequeue() */
+	rp->p_priority = priority;
+	RTS_UNSET(rp, RTS_NO_QUANTUM);	/* calls enqueue() */
+  } else
+	rp->p_priority = priority;
+}
+
+/*===========================================================================*
+ *				update_priority				     *
+ *===========================================================================*/
+static void update_priority(struct proc *rp)
+{
+/* Give the process the highest of its base priority and of the priorities
+ * of its callers. A lower number is a higher priority.
+ */
+  int q;
+
+  for (q = 0; q < rp->p_base_priority; q++)
+	if (rp->p_donors[q] != 0)
+		break;
+  set_priority(rp, q);
+}
+
+/*===========================================================================*
+ *				set_base_priority			     *
+ *===========================================================================*/
+void set_base_priority(struct proc *rp, int priority)
+{
+/* SCHED or the boot code sets the priority of a process. */
+  rp->p_base_priority = priority;
+  update_priority(rp);
+}
+
+/*===========================================================================*
+ *				donate					     *
+ *===========================================================================*/
+static void donate(struct proc *caller, struct proc *server)
+{
+/* The caller starts a SENDREC to the server: the server runs with the
+ * priority of the caller until the reply comes (end_donation()). A kernel
+ * task does not need a priority.
+ */
+  if (caller->p_donee != NULL || iskernelp(server) || caller == server)
+	return;
+  caller->p_donee = server;
+  caller->p_donation = caller->p_priority;
+  server->p_donors[(int) caller->p_donation]++;
+  if (caller->p_donation < server->p_priority)
+	set_priority(server, caller->p_donation);
+}
+
+/*===========================================================================*
+ *				end_donation				     *
+ *===========================================================================*/
+void end_donation(struct proc *caller)
+{
+/* The SENDREC of the caller ends: the reply came, or the caller or the
+ * server stops. The server loses the priority of the caller.
+ */
+  struct proc *server = caller->p_donee;
+
+  if (server == NULL)
+	return;
+  caller->p_donee = NULL;
+  if (server->p_donors[(int) caller->p_donation] > 0)
+	server->p_donors[(int) caller->p_donation]--;
+  if (caller->p_donation == server->p_priority &&
+      server->p_donors[(int) caller->p_donation] == 0)
+	update_priority(server);
+}
+
+/*===========================================================================*
+ *				clear_donors				     *
+ *===========================================================================*/
+void clear_donors(struct proc *server)
+{
+/* The server stops or its slot changes: end the donations of all callers
+ * to it. The check of each slot runs only for a server with donations.
+ */
+  struct proc *rp;
+  int q;
+
+  for (q = 0; q < NR_SCHED_QUEUES; q++)
+	if (server->p_donors[q] != 0)
+		break;
+  if (q == NR_SCHED_QUEUES)
+	return;
+  for (rp = BEG_PROC_ADDR; rp < END_PROC_ADDR; rp++)
+	if (rp->p_donee == server)
+		end_donation(rp);
+  memset(server->p_donors, 0, sizeof(server->p_donors));
+  update_priority(server);
 }
 
 /*===========================================================================*
@@ -2127,6 +2249,11 @@ static void notify_scheduler(struct proc *p)
 					&m_no_quantum, FROM_KERNEL))) {
 		panic("WARNING: Scheduling: mini_send returned %d\n", err);
 	}
+
+	/* The process waits for the scheduler as for a server: the scheduler
+	 * runs with the priority of the process until sched_proc().
+	 */
+	donate(p, p->p_scheduler);
 }
 
 void proc_no_time(struct proc * p)

@@ -533,6 +533,8 @@ REGRESS_CHECKS = [
      "cc -o sched_starve sched_starve.c", "./sched_starve 10"),
     ("the scheduler moves busy processes to idle CPUs",
      "cc -o sched_spread sched_spread.c", "./sched_spread"),
+    ("a server runs with the priority of a caller of high priority",
+     "cc -o prio_donate prio_donate.c", "./prio_donate"),
     ("a sleep or time-out of 1 ms ends in a few ms",
      "cc -o sleep_resolution sleep_resolution.c", "./sleep_resolution"),
     ("a process that runs less than one tick at a time gets the ticks",
@@ -1010,6 +1012,7 @@ def _apic(cfg: Config, node: Node, log) -> int:
             f"({'level' if entry['level'] else 'edge'})\n")
     failures += _watchdog_nmis(node, log)
     failures += _tick_wrap(cfg, node, log)
+    failures += _prio_donate_one_cpu(cfg, node, log)
     return failures
 
 
@@ -1088,6 +1091,38 @@ def _tick_wrap(cfg: Config, node: Node, log) -> int:
         node.start()
     log(f"{'PASS' if result.ok else 'FAIL'}  the clocks are correct when "
         f"the tick counter wraps ({hz} Hz)\n")
+    log("".join("      " + line + "\n" for line in result.output.splitlines()))
+    return not result.ok
+
+
+def _prio_donate_one_cpu(cfg: Config, node: Node, log) -> int:
+    """Check the priority donation on a node with one CPU.
+
+    The scheduler puts the system processes on the boot CPU, and new user
+    processes on the CPUs with the fewest user processes. With more than
+    one CPU, the busy processes of harness/guest/regress/prio_donate.c thus
+    are not on the CPU of PM, and the check cannot show a priority
+    inversion. Start the node again with one CPU and run the check there.
+    Then start the node again with its CPUs. Return the number of failures.
+    """
+    cpus = node.cpus()
+    smp = build.manifest(node.snapshot()).get("smp")
+    if (cpus or (2 if smp else 1)) == 1:
+        return 0    # the regress suite runs the check on this node
+    node.machine.stop()
+    node.set_cpus(1)
+    try:
+        node.start()
+        node.run_checked("rm -rf /tmp/prio && mkdir /tmp/prio")
+        node.push([cfg.guest_dir / "regress" / "prio_donate.c"], "/tmp/prio")
+        result = node.run("cd /tmp/prio && cc -o prio_donate prio_donate.c "
+                          "&& ./prio_donate", timeout=120)
+    finally:
+        node.machine.stop()
+        node.set_cpus(cpus)
+        node.start()
+    log(f"{'PASS' if result.ok else 'FAIL'}  a server runs with the priority "
+        "of a caller of high priority (1 CPU)\n")
     log("".join("      " + line + "\n" for line in result.output.splitlines()))
     return not result.ok
 
