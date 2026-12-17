@@ -72,6 +72,10 @@ void stop_8253A_timer(void)
 
 void arch_timer_int_handler(void)
 {
+#ifdef USE_APIC
+	if (lapic_addr)
+		lapic_timer_expired();
+#endif
 }
 
 static int calib_cpu_handler(irq_hook_t * UNUSED(hook))

@@ -511,8 +511,8 @@ need a 64-bit kernel.
    process.
 
    On an amd64 node with 4 CPUs, the `smoke`, `apic`, `dtrace`,
-   `threads` and `regress` suites pass. On a node with 2 CPUs, all
-   `posix` tests pass, but test 79 takes about 30 minutes: each signal
+   `threads` and `regress` suites pass. On a node with 2 or 4 CPUs, all
+   `posix` tests pass, but test 79 takes about 13 minutes: each signal
    is a chain of messages and IPIs between CPUs, and PM uses the CPU all
    the time. To do: the time of test 79, PCID, the watchdog and the
    debug registers.

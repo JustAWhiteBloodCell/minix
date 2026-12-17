@@ -457,7 +457,48 @@ def _lapic_vectors(node: Node, log) -> int:
     return failures
 
 
-def _apic(node: Node, log) -> int:
+def _vm_exits(node: Node) -> int:
+    """Return the number of VM exits of all CPUs of the node (KVM statistics)."""
+    with Qmp(node.machine.qmp_sock) as qmp:
+        vcpus = qmp.execute("query-stats", target="vcpu",
+                            providers=[{"provider": "kvm", "names": ["exits"]}])
+    return sum(stat["value"] for vcpu in vcpus for stat in vcpu["stats"])
+
+
+# The most VM exits for each system call. A system call is a message to a
+# server and a reply: the kernel returns to user mode twice. An access to a
+# register of the local APIC is a VM exit; it must not occur on each return.
+# With more than one CPU, the server can run on an other CPU: each message
+# then wakes that CPU with an IPI and the CPU halts again. Each of these
+# costs VM exits (the IPI, the EOI, the timer of the idle CPU, HLT).
+MAX_EXITS_PER_CALL = 0.5
+MAX_EXITS_PER_CALL_SMP = 18
+SYSCALL_LOOPS = 200000
+
+
+def _syscall_exits(cfg: Config, node: Node, log) -> int:
+    """Check that a system call causes no VM exit. Return the number of failures."""
+    if not kvm_available():
+        log("SKIP  VM exits of a system call: no KVM\n")
+        return 0
+    tool = _guest_tool(cfg, node, "syscalls")
+
+    def exits(loops: int) -> int:
+        before = _vm_exits(node)
+        node.run_checked(f"{tool} {loops}", timeout=120)
+        return _vm_exits(node) - before
+
+    # The run with no loops measures the exits of the agent and of exec.
+    per_call = (exits(SYSCALL_LOOPS) - exits(0)) / SYSCALL_LOOPS
+    cpus = int(node.run_checked("sysctl -n hw.ncpu").output.split()[-1])
+    limit = MAX_EXITS_PER_CALL if cpus == 1 else MAX_EXITS_PER_CALL_SMP
+    ok = per_call <= limit
+    log(f"{'PASS' if ok else 'FAIL'}  a system call causes few VM exits "
+        f"({per_call:.2f} exits for each getpid with {cpus} CPUs, at most {limit})\n")
+    return not ok
+
+
+def _apic(cfg: Config, node: Node, log) -> int:
     """Check the I/O APIC entries of the PCI interrupts.
 
     A PCI interrupt is level triggered, and devices can share it. If the
@@ -477,6 +518,7 @@ def _apic(node: Node, log) -> int:
     failures = _clock_rate(node, log)
     failures += _cpus_online(node, log)
     failures += _lapic_vectors(node, log)
+    failures += _syscall_exits(cfg, node, log)
     used = [pin for pin, entry in pins.items() if entry["vector"] or not entry["masked"]]
     ok = bool(used)
     failures += not ok
@@ -508,7 +550,8 @@ SUITES = {
     "posix": "Run the MINIX test programs in /usr/tests/minix-posix (about 30 minutes).",
     "kyua": "Run the NetBSD ATF tests with kyua in /usr/tests (hours).",
     "dtrace": "Run the DTrace checks of harness/guest/dtrace.",
-    "apic": "Check that the I/O APIC entries of the PCI interrupts are level triggered.",
+    "apic": "Check the APIC: the clock, the CPUs, the vectors, level-triggered PCI "
+            "interrupts, and the VM exits of a system call.",
     "himem": "Check memory above 4 GB; needs a node with more than 4.5 GB (mxh up --memory 6144).",
     "amd64-boot": "Boot the amd64 kernel with the boot check as the first process (no node).",
     "amd64-init": "Boot amd64 with the system servers and the init check as init (no node).",
@@ -646,7 +689,7 @@ def run_tests(cfg: Config, node: Node, suite: str, only: str | None) -> int:
         elif suite == "dtrace":
             status = _guest_checks(cfg, node, log, "dtrace", DTRACE_CHECKS)
         elif suite == "apic":
-            status = _apic(node, log)
+            status = _apic(cfg, node, log)
         elif suite == "himem":
             status = _guest_checks(cfg, node, log, "himem", HIMEM_CHECKS)
         elif suite == "posix":

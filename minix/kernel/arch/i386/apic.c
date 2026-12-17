@@ -171,6 +171,25 @@ static u32_t lapic_bus_freq[CONFIG_MAX_CPUS];
  * stopped the timer to become idle. 0 if the timer runs or had expired.
  */
 static u32_t lapic_timer_left[CONFIG_MAX_CPUS];
+
+/*
+ * 1 if the timer of the CPU runs: the kernel set a count and the interrupt
+ * did not come yet. lapic_restart_timer() reads this flag on each return to
+ * user mode. A read of the count register of the timer is slow in a virtual
+ * machine (an exit to the hypervisor). If the timer expires while the kernel
+ * runs with interrupts disabled, the flag stays set until the interrupt
+ * comes at the next return to user mode; then the next return starts the
+ * timer again.
+ */
+static int lapic_timer_armed[CONFIG_MAX_CPUS];
+static int lapic_timer_periodic[CONFIG_MAX_CPUS];	/* 1: periodic mode */
+
+/*
+ * 1 if the divide register and the LVT timer register of the CPU are set
+ * for the one-shot timer. Then a write of the initial count starts the
+ * timer, with one register access instead of three.
+ */
+static int lapic_timer_one_shot_set[CONFIG_MAX_CPUS];
 /* the probe period will be roughly 100ms */
 #define PROBE_TICKS	(system_hz / 10)
 
@@ -465,6 +484,7 @@ static void apic_calibrate_clocks(unsigned cpu)
 	lvtt = lapic_read (LAPIC_LVTTR);
 	lvtt |= APIC_LVTT_MASK;
 	lapic_write (LAPIC_LVTTR, lvtt);
+	lapic_timer_one_shot_set[cpuid] = 0;
 
 	/* set the probe, we use the legacy timer, IRQ 0 */
 	put_irq_handler(&calib_clk, CLOCK_IRQ, calib_clk_handler);
@@ -518,16 +538,17 @@ static void apic_calibrate_clocks(unsigned cpu)
 /* Start the local APIC timer as a one-shot timer of 'count' timer clocks. */
 static void lapic_set_timer_count(const u32_t count)
 {
-	u32_t lvtt;
+	const unsigned cpu = cpuid;
 
+	if (!lapic_timer_one_shot_set[cpu]) {
+		lapic_write(LAPIC_TIMER_DCR, APIC_TDCR_1);
+		/* one-shot mode, not masked */
+		lapic_write(LAPIC_LVTTR, APIC_TIMER_INT_VECTOR);
+		lapic_timer_one_shot_set[cpu] = 1;
+	}
 	lapic_write(LAPIC_TIMER_ICR, count);
-
-	lvtt = APIC_TDCR_1;
-	lapic_write(LAPIC_TIMER_DCR, lvtt);
-
-	/* configure timer as one-shot */
-	lvtt = APIC_TIMER_INT_VECTOR;
-	lapic_write(LAPIC_LVTTR, lvtt);
+	lapic_timer_armed[cpu] = (count != 0);
+	lapic_timer_periodic[cpu] = 0;
 }
 
 void lapic_set_timer_one_shot(const u32_t usec)
@@ -553,6 +574,9 @@ void lapic_set_timer_periodic(const unsigned freq)
 	/* configure timer as periodic */
 	lvtt = APIC_LVTT_TM | APIC_TIMER_INT_VECTOR;
 	lapic_write(LAPIC_LVTTR, lvtt);
+	lapic_timer_armed[cpu] = 1;	/* a periodic timer does not stop */
+	lapic_timer_periodic[cpu] = 1;
+	lapic_timer_one_shot_set[cpu] = 0;
 
 	lapic_write(LAPIC_TIMER_ICR, lapic_ticks_per_clock_tick);
 }
@@ -565,13 +589,28 @@ void lapic_set_timer_periodic(const unsigned freq)
  */
 void lapic_stop_timer(void)
 {
-	u32_t lvtt;
+	const unsigned cpu = cpuid;
 
-	lvtt = lapic_read(LAPIC_LVTTR);
-	lapic_write(LAPIC_LVTTR, lvtt | APIC_LVTT_MASK);
-	lapic_timer_left[cpuid] = lapic_read(LAPIC_TIMER_CCR);
-	/* A write of the initial count stops the timer. */
+	if (!lapic_timer_armed[cpu]) {
+		/* The timer does not run: no register access is necessary. */
+		lapic_timer_left[cpu] = 0;
+		return;
+	}
+	lapic_timer_left[cpu] = lapic_read(LAPIC_TIMER_CCR);
+	/*
+	 * A write of 0 to the initial count stops the timer in both modes. If
+	 * the timer expired before the write, its interrupt comes later; the
+	 * handler then finds no running timer, which is correct.
+	 */
 	lapic_write(LAPIC_TIMER_ICR, 0);
+	lapic_timer_armed[cpu] = 0;
+}
+
+/* The timer interrupt came: a one-shot timer does not run now. */
+void lapic_timer_expired(void)
+{
+	if (!lapic_timer_periodic[cpuid])
+		lapic_timer_armed[cpuid] = 0;
 }
 
 /* Start the timer again if it expired or if the CPU stopped it. */
@@ -579,7 +618,7 @@ void lapic_restart_timer(void)
 {
 	const unsigned cpu = cpuid;
 
-	if (lapic_read(LAPIC_TIMER_CCR) != 0)
+	if (lapic_timer_armed[cpu])
 		return;
 	if (lapic_timer_left[cpu] != 0) {
 		lapic_set_timer_count(lapic_timer_left[cpu]);
@@ -593,6 +632,7 @@ void lapic_microsec_sleep(unsigned count)
 	lapic_set_timer_one_shot(count);
 	while (lapic_read(LAPIC_TIMER_CCR))
 		arch_pause();
+	lapic_timer_armed[cpuid] = 0;
 }
 
 static  u32_t lapic_errstatus(void)
@@ -995,41 +1035,39 @@ int detect_ioapics(void)
 
 void apic_send_ipi(unsigned vector, unsigned cpu, int type)
 {
-	u32_t icr1, icr2;
-
+	/*
+	 * Each access to a local APIC register is slow in a virtual machine
+	 * (an exit to the hypervisor). Thus write complete values, and do not
+	 * read the registers first: the other fields of a fixed IPI are 0
+	 * (physical destination, edge trigger). The destination register
+	 * matters only when the command has no shorthand.
+	 */
 	if (ncpus == 1)
 		/* no need of sending an IPI */
 		return;
 
-	while (lapic_read_icr1() & APIC_ICR_DELIVERY_PENDING) 
+	while (lapic_read_icr1() & APIC_ICR_DELIVERY_PENDING)
 		arch_pause();
-
-	icr1 = lapic_read_icr1() & 0xFFF0F800;
-	icr2 = lapic_read_icr2() & 0xFFFFFF;
 
 	switch (type) {
 		case APIC_IPI_DEST:
 			if (!cpu_is_ready(cpu))
 				return;
-			lapic_write_icr2(icr2 |	(cpuid2apicid[cpu] << 24));
-			lapic_write_icr1(icr1 |	APIC_ICR_DEST_FIELD | vector);
+			lapic_write_icr2(cpuid2apicid[cpu] << 24);
+			lapic_write_icr1(APIC_ICR_DEST_FIELD | vector);
 			break;
 		case APIC_IPI_SELF:
-			lapic_write_icr2(icr2);
-			lapic_write_icr1(icr1 |	APIC_ICR_DEST_SELF | vector);
+			lapic_write_icr1(APIC_ICR_DEST_SELF | vector);
 			break;
 		case APIC_IPI_TO_ALL_BUT_SELF:
-			lapic_write_icr2(icr2);
-			lapic_write_icr1(icr1 |	APIC_ICR_DEST_ALL_BUT_SELF | vector);
+			lapic_write_icr1(APIC_ICR_DEST_ALL_BUT_SELF | vector);
 			break;
 		case APIC_IPI_TO_ALL:
-			lapic_write_icr2(icr2);
-			lapic_write_icr1(icr1 |	APIC_ICR_DEST_ALL | vector);
+			lapic_write_icr1(APIC_ICR_DEST_ALL | vector);
 			break;
 		default:
 			printf("WARNING : unknown send ipi type request\n");
 	}
-
 }
 
 int apic_send_startup_ipi(unsigned cpu, phys_bytes trampoline)
