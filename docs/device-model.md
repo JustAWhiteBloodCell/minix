@@ -2,8 +2,10 @@
 
 This document gives the design of the device model of MINIX-CS, and of a
 shim that runs FreeBSD drivers (and, through the FreeBSD LinuxKPI, the Linux
-DRM drivers of drm-kmod) in MINIX-CS driver processes. The first users are
-the graphics (i915) and the sound (snd_hda) of a ThinkPad T480.
+DRM drivers of drm-kmod) in MINIX-CS driver processes. The first user is
+the graphics (i915) of a ThinkPad T480. The sound of the T480 uses the
+NetBSD drivers (`audio.md`); the device tree below shows the HDA devices
+with their FreeBSD names as an example of a tree.
 
 ## The example: FreeBSD newbus
 
