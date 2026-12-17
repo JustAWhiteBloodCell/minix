@@ -540,11 +540,22 @@ need a 64-bit kernel.
    process.
 
    On an amd64 node with 4 CPUs, the `smoke`, `apic`, `dtrace`,
-   `threads` and `regress` suites pass. On a node with 2 or 4 CPUs, all
-   `posix` tests pass, but test 79 takes about 13 minutes: each signal
-   is a chain of messages and IPIs between CPUs, and PM uses the CPU all
-   the time. To do: the time of test 79, PCID, the watchdog and the
-   debug registers.
+   `threads`, `regress` and `posix` suites pass.
+
+   **Signals with SMP (posix test 79).** Each signal is a chain of
+   messages between the signal senders, PM, VFS and the target process.
+   With the IPC affinity of the kernel and less work under the big
+   kernel lock, test 79 takes 112 s on 4 CPUs and 111 s on 2 CPUs. The
+   SMP kernel on 1 CPU takes 72 s, the UP kernel 58 s. PM is the
+   limit: on 2 or 4 CPUs it uses about 165 G TSC cycles, on 1 CPU about
+   92 G cycles. A KTR trace of PM on CPU 0 shows the same kernel calls
+   for each request and the same time in user mode for each call
+   (0.2 us) as on 1 CPU, but CPU 0 is idle 22 % of the time and PM
+   receives fewer requests each second. Fast wakes from halt (QEMU
+   `-overcommit cpu-pm=on`) give 102 s: the halts are not the main
+   cause. Concurrent calls to PM (D13) are the next step.
+
+   To do: PCID, the watchdog and the debug registers.
 10. **Disk image and harness.** `mxh build --arch amd64` builds the
     release and a disk image, and keeps them as a snapshot
     (`latest-amd64`). `mxh up --build latest-amd64 NODE` starts an amd64
