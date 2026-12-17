@@ -234,6 +234,7 @@ LIB${_lib:tu}=	${DESTDIR}/usr/lib/lib${_lib:S/xx/++/:S/atf_c/atf-c/}.a
 	minc \
 	minixfs \
 	mthread \
+	nbkpi \
 	netdriver \
 	sffs \
 	sockdriver \

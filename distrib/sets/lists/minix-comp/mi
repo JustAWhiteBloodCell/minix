@@ -1942,6 +1942,7 @@
 ./usr/lib/bc/libminlib.a                                minix-comp      bitcode,obsolete
 ./usr/lib/bc/libmj.a                                    minix-comp      bitcode
 ./usr/lib/bc/libmthread.a                               minix-comp      bitcode
+./usr/lib/bc/libnbkpi.a                                  minix-comp      bitcode
 ./usr/lib/bc/libnetdriver.a                             minix-comp      bitcode
 ./usr/lib/bc/libnetpgp.a                                minix-comp      bitcode
 ./usr/lib/bc/libnetpgpverify.a                          minix-comp      bitcode
@@ -2118,6 +2119,8 @@
 ./usr/lib/libminlib_pic.a                               minix-comp      obsolete
 ./usr/lib/libmthread.a                                  minix-comp
 ./usr/lib/libmthread_pic.a                              minix-comp
+./usr/lib/libnbkpi.a                                     minix-comp
+./usr/lib/libnbkpi_pic.a                                 minix-comp
 ./usr/lib/libnetdriver.a                                minix-comp
 ./usr/lib/libnetdriver_pic.a                            minix-comp
 ./usr/lib/libnetsock.a                                  minix-comp      obsolete

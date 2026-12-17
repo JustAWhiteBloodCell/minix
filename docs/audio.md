@@ -88,6 +88,27 @@ the files of unit 0. The older MINIX audio drivers (`es1370`, `es1371`,
 4. The T480: the ALC257 pin configuration and the HDMI codec, with the
    audio component of i915 (`device-model.md` D4).
 
+## Status
+
+Step 1 is done. The `hdaudio` driver (`minix/drivers/audio/hdaudio`)
+attaches the controller, the function groups and the audio devices on the
+HD Audio controller of QEMU. `audio_mi.c` of the driver attaches the audio
+devices until step 2 imports `audio.c`.
+
+`libnbkpi` (`minix/lib/libnbkpi`) has these limits:
+
+* The driver process has one thread. `kthread_create` fails, thus `hdafg`
+  does not poll the jacks. Codecs that report jack events with unsolicited
+  responses are not affected.
+* The names of the codec vendors and products are not available:
+  `hdaudio_verbose.c` uses the device tables of NetBSD 10, and
+  `sys/dev/dev_verbose.c` reads the older tables of `pcidevs`.
+* The control device `/dev/hdaudio0` is not available. Its `ioctl`
+  requests give property lists in other memory of the caller, and an
+  `ioctl` request of MINIX copies only the structure of the request.
+* The driver links `libprop`. `libprop` uses some functions of `libc` that
+  `libminc` does not have. The driver links `libc` after `libminc`.
+
 ## Tests
 
 * The `audio` suite starts a node with the HD Audio controller of QEMU

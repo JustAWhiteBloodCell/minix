@@ -92,6 +92,7 @@
 ./usr/lib/libminixfs_g.a                                minix-debug     debuglib
 ./usr/lib/libmj_g.a                                     minix-debug     debuglib
 ./usr/lib/libmthread_g.a                                minix-debug     debuglib
+./usr/lib/libnbkpi_g.a                                   minix-debug     debuglib
 ./usr/lib/libnetdriver_g.a                              minix-debug     debuglib
 ./usr/lib/libnetpgp_g.a                                 minix-debug     debuglib
 ./usr/lib/libnetpgpverify_g.a                           minix-debug     debuglib
