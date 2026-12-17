@@ -388,22 +388,18 @@ ENTRY(eoi_8259_slave)
 #ifdef CONFIG_SMP
 /*
  * void arch_spinlock_lock(atomic_t *lock);
- * Set the lock word (32 bits) to 1. If it was 1, wait with an exponential
- * backoff of pause instructions (at most 65536) and try again.
+ * Set the lock word (32 bits) to 1. If it was 1, read the word with pause
+ * instructions until it is 0, then try again. The read does not lock the
+ * bus, and the CPU tries again as soon as the lock is free.
  */
 ENTRY(arch_spinlock_lock)
-	movl	$1, %edx
 2:	movl	$1, %ecx
 	xchgl	%ecx, (%rdi)
 	testl	%ecx, %ecx
 	je	0f
-	cmpl	$(1 << 16), %edx
-	je	1f
-	shll	%edx
-1:	movl	%edx, %ecx
 3:	pause
-	subl	$1, %ecx
-	jnz	3b
+	cmpl	$0, (%rdi)
+	jne	3b
 	jmp	2b
 0:	mfence
 	ret

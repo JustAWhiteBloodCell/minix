@@ -136,6 +136,7 @@ mib_kern_cp_time(struct mib_call * call, struct mib_node * node __unused,
 	struct mib_oldp * oldp, struct mib_newp * newp __unused)
 {
 	uint64_t ticks[MINIX_CPUSTATES], sum[MINIX_CPUSTATES];
+	struct machine machine;
 	unsigned int cpu;
 	int i, r, do_sum;
 
@@ -144,8 +145,8 @@ mib_kern_cp_time(struct mib_call * call, struct mib_node * node __unused,
 	 * return information.  If no subnode is provided, but a size is given
 	 * that allows returning information for all CPUs, return information
 	 * for all of them in an array.  If no such size is given either,
-	 * return a summation of all CPU statistics.  Both we and the kernel
-	 * are considering the number of configured CPUs (hw.ncpu).
+	 * return a summation of all CPU statistics.  The CPUs are the CPUs
+	 * that the kernel runs on (hw.ncpu); the kernel refuses other CPUs.
 	 */
 	if (call->call_namelen > 1)
 		return EINVAL;
@@ -166,7 +167,10 @@ mib_kern_cp_time(struct mib_call * call, struct mib_node * node __unused,
 	if (do_sum)
 		memset(&sum, 0, sizeof(sum));
 
-	for (cpu = 0; cpu < CONFIG_MAX_CPUS; cpu++) {
+	if ((r = sys_getmachine(&machine)) != OK)
+		return r;
+
+	for (cpu = 0; cpu < machine.processors_count; cpu++) {
 		if ((r = sys_getcputicks(ticks, cpu)) != OK)
 			return r;
 

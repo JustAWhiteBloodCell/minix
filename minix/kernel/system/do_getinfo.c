@@ -195,6 +195,11 @@ int do_getinfo(struct proc * caller, message * m_ptr)
 	cpu = (unsigned int)m_ptr->m_lsys_krn_sys_getinfo.val_len2_e;
 	if (cpu >= CONFIG_MAX_CPUS)
 		return EINVAL;
+#ifdef CONFIG_SMP
+	/* A CPU that is not there has no clock: it has no ticks. */
+	if (cpu >= ncpus)
+		return EINVAL;
+#endif
 	get_cpu_ticks(cpu, ticks);
 	length = sizeof(ticks);
 	src_vir = (vir_bytes)ticks;

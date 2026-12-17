@@ -136,7 +136,12 @@ static int errno_per_thread(void)
 		return 3;
 	pthread_barrier_wait(&errno_barrier);
 	pthread_join(t, NULL);
-	if (errno_in_thread != 0)
+	/*
+	 * POSIX lets a call that succeeds change errno: the park of the
+	 * barrier can leave EALREADY. Only the EBADF of the main thread
+	 * shows a shared errno.
+	 */
+	if (errno_in_thread == EBADF)
 		return 4;
 	return 0;
 }

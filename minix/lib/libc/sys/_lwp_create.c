@@ -41,6 +41,12 @@ _lwp_create(const ucontext_t *ucp, unsigned long flags, lwpid_t *new_lwp)
 #endif
 	if (ucp->uc_flags & _UC_TLSBASE)
 		m.m_lc_pm_thread.tls = (vir_bytes)ucp->uc_mcontext._mc_tlsbase;
+	/*
+	 * PM writes the ID before the thread runs: on SMP the thread can run
+	 * on another CPU before this call returns, and other threads read
+	 * the ID, for example to unpark the thread.
+	 */
+	m.m_lc_pm_thread.lid = (vir_bytes)new_lwp;
 
 	if ((r = _syscall(PM_PROC_NR, PM_THREAD_CREATE, &m)) < 0)
 		return -1;

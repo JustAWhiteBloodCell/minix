@@ -742,24 +742,16 @@ ENTRY(smp_get_cores)
  */
 ENTRY(arch_spinlock_lock)
 	mov	4(%esp), %eax
-	mov	$1, %edx
 2:
 	mov	$1, %ecx
 	xchg	%ecx, (%eax)
 	test	%ecx, %ecx
 	je	0f
-
-	cmp	$(1<< 16), %edx
-	je	1f
-	shl	%edx
-1:
-	mov	%edx, %ecx
 3:
 	pause
-	sub	$1, %ecx
-	test	%ecx, %ecx
-	jz	2b
-	jmp	3b
+	cmpl	$0, (%eax)
+	jne	3b
+	jmp	2b
 0:
 	mfence
 	ret

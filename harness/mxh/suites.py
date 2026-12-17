@@ -234,6 +234,8 @@ THREAD_CHECKS = [
      "cc -o forktlb forktlb.c -lpthread", "./forktlb"),
     ("ptrace(2) stops a process on all CPUs (needs 3 CPUs)",
      "cc -o tracestop tracestop.c", "./tracestop"),
+    ("_lwp_create(2) sets the thread ID before the thread runs",
+     "cc -o lwplid lwplid.c", "./lwplid"),
     ("guard pages of thread stacks", "cc -o guard guard.c -lpthread",
      "./guard"),
     ("sigwait and sigtimedwait",
@@ -263,6 +265,8 @@ HIMEM_CHECKS = [
 ]
 
 REGRESS_CHECKS = [
+    ("kern.cp_time gives the ticks of each CPU, and no other CPU",
+     "cc -o cp_time cp_time.c", "./cp_time"),
     ("sh(1) drops privileges with PS1 in the environment",
      "cc -o sh_ps1 sh_ps1.c && chmod 4755 sh_ps1 && chmod 755 .",
      "su bin -c ./sh_ps1"),

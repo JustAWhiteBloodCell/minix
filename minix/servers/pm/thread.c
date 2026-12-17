@@ -55,10 +55,12 @@ do_thread_create(void)
 /* Make a thread in the process of the caller. The thread starts at 'entry'
  * with stack pointer 'stack' and TLS base 'tls'. The reply
  * comes when VFS knows the thread; the reply value is the endpoint of the
- * thread.
+ * thread, which is also the thread ID. If 'lid' is not 0, PM writes the ID
+ * there before the thread runs, as the NetBSD kernel does.
  */
 	struct mproc *leader, *rmc;
 	endpoint_t ep;
+	vir_bytes lid;
 	message m;
 	int slot, r;
 
@@ -71,6 +73,13 @@ do_thread_create(void)
 
 	if ((slot = get_free_slot(mp)) < 0)
 		return EAGAIN;
+
+	/* Check the ID address now: PM may not fail after vm_thread(). */
+	lid = m_in.m_lc_pm_thread.lid;
+	ep = 0;
+	if (lid != 0 && (r = sys_datacopy(SELF, (vir_bytes) &ep, who_e, lid,
+	    sizeof(ep))) != OK)
+		return r;
 
 	if ((r = vm_thread(mp->mp_endpoint, slot, &ep)) != OK)
 		return r;
@@ -105,6 +114,14 @@ do_thread_create(void)
 	init_timer(&rmc->mp_timer);
 	init_timer(&rmc->mp_wait_timer);
 	leader->mp_threads++;
+
+	/* The thread can read its ID as soon as it runs. Another thread of
+	 * the process can unmap the page meanwhile: then the caller writes
+	 * the ID when the call returns.
+	 */
+	if (lid != 0)
+		(void) sys_datacopy(SELF, (vir_bytes) &ep, who_e, lid,
+		    sizeof(ep));
 
 	/* Set the registers and the TLS base of the thread. sys_exec() also
 	 * makes the thread runnable when its scheduling starts. Its ps_str
