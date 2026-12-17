@@ -58,6 +58,7 @@ EXTERN int config_user_exceptions;	/* report exceptions of user processes */
 EXTERN int verboseflags;
 #endif
 
+EXTERN int config_no_tickless;	/* the boot CPU takes each tick when idle */
 #ifdef USE_APIC
 EXTERN int config_no_apic; /* optionally turn off apic */
 EXTERN int config_no_x2apic; /* use the xAPIC mode, not the x2APIC mode */

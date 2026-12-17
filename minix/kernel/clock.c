@@ -28,6 +28,7 @@
 /* Function prototype for PRIVATE functions.
  */
 static void load_update(void);
+static void clock_advance(unsigned ticks);
 
 /* The CLOCK's timers queue. The functions in <minix/timers.h> operate on this.
  * Each system process possesses a single synchronous alarm timer. If other
@@ -42,6 +43,12 @@ static minix_timer_t *clock_timers;	/* queue of CLOCK timers */
  * down realtime, a positive value implies speeding it up.
  */
 static int32_t adjtime_delta = 0;
+
+/* Set while the boot CPU is idle with the timer set for more than a tick. */
+static int idle_tickless;
+
+/* The longest time that the boot CPU is idle with no interrupt. */
+#define IDLE_MAX_TICKS	system_hz
 
 /*
  * Initialize the clock variables.
@@ -63,6 +70,104 @@ init_clock(void)
 
 	/* Load average data initialization. */
 	memset(&kloadinfo, 0, sizeof(kloadinfo));
+}
+
+/*
+ * Advance the time of the system by 'ticks' ticks. The boot CPU counts the
+ * ticks with the TSC: thus the time stays correct when a timer interrupt
+ * comes late, and when the CPU skips ticks while it is idle.
+ */
+static void clock_advance(unsigned ticks)
+{
+	while (ticks-- > 0) {
+		kclockinfo.uptime++;
+
+		/* if adjtime_delta has ticks remaining, apply one to realtime.
+		 * limit changes to every other tick.
+		 */
+		if (adjtime_delta != 0 && kclockinfo.uptime & 0x1) {
+			/* go forward or stay behind */
+			kclockinfo.realtime += (adjtime_delta > 0) ? 2 : 0;
+			adjtime_delta += (adjtime_delta > 0) ? -1 : +1;
+		} else {
+			kclockinfo.realtime++;
+		}
+	}
+}
+
+#ifdef CONFIG_SMP
+/* Return 1 if all the CPUs other than this CPU are idle. */
+static int others_idle(void)
+{
+	unsigned cpu;
+
+	for (cpu = 0; cpu < ncpus; cpu++)
+		if (cpu != cpuid && !get_cpu_var(cpu, cpu_is_idle))
+			return 0;
+	return 1;
+}
+#endif
+
+/*
+ * The boot CPU keeps the time of the system. When it is idle and no other
+ * CPU runs a process, it need not take an interrupt at each tick: it sets
+ * its timer to the expiry of the first kernel timer, at most IDLE_MAX_TICKS
+ * ahead, and clock_idle_end() counts the ticks that it skipped. This is
+ * the idle of FreeBSD with one-shot event timers (kern_clocksource.c). An
+ * other CPU that stops to be idle wakes the boot CPU (see
+ * context_stop_idle()), so that the time advances while a process runs.
+ * Return 1 if the timer is set, 0 if the caller must start the timer
+ * for the next tick.
+ */
+int clock_idle_start(void)
+{
+	int ticks = IDLE_MAX_TICKS;
+
+	assert(cpu_is_bsp(cpuid));
+	if (config_no_tickless)
+		return 0;
+#ifdef USE_WATCHDOG
+	if (watchdog_enabled)
+		return 0;	/* the watchdog counts the timer interrupts */
+#endif
+#ifdef CONFIG_SMP
+	if (!others_idle())
+		return 0;
+#endif
+	if (clock_timers != NULL) {
+		int left = (int) (tmr_exp_time(clock_timers) -
+		    kclockinfo.uptime);
+		if (left < ticks)
+			ticks = left;
+	}
+	if (ticks <= 1 || !arch_idle_timer_set(ticks))
+		return 0;
+	idle_tickless = 1;
+	return 1;
+}
+
+/*
+ * The boot CPU stops to be idle. If it skipped ticks, count them, run the
+ * kernel timers that expired, and start the timer for the next tick. The
+ * kernel calls this before it handles the interrupt that woke the CPU.
+ */
+void clock_idle_end(void)
+{
+	if (!idle_tickless)
+		return;
+	idle_tickless = 0;
+	arch_idle_timer_end();
+	clock_advance(arch_ticks_elapsed());
+	if (clock_timers != NULL &&
+	    tmr_has_expired(clock_timers, kclockinfo.uptime))
+		tmrs_exptimers(&clock_timers, kclockinfo.uptime, NULL);
+	restart_local_timer();
+}
+
+/* Return 1 if the boot CPU is idle with no timer interrupt at each tick. */
+int clock_tickless(void)
+{
+	return idle_tickless;
 }
 
 /*
@@ -90,20 +195,8 @@ int timer_int_handler(void)
 	watchdog_local_timer_ticks++;
 #endif
 
-	if (cpu_is_bsp(cpuid)) {
-		kclockinfo.uptime++;
-
-		/* if adjtime_delta has ticks remaining, apply one to realtime.
-		 * limit changes to every other interrupt.
-		 */
-		if (adjtime_delta != 0 && kclockinfo.uptime & 0x1) {
-			/* go forward or stay behind */
-			kclockinfo.realtime += (adjtime_delta > 0) ? 2 : 0;
-			adjtime_delta += (adjtime_delta > 0) ? -1 : +1;
-		} else {
-			kclockinfo.realtime++;
-		}
-	}
+	if (cpu_is_bsp(cpuid))
+		clock_advance(arch_ticks_elapsed());
 
 	/* Update user and system accounting times. Charge the current process
 	 * for user time. If the current process is not billable, that is, if a
@@ -277,9 +370,13 @@ static void load_update(void)
 	 */
 	slot = (kclockinfo.uptime / system_hz / _LOAD_UNIT_SECS) %
 	    _LOAD_HISTORY;
-	if(slot != kloadinfo.proc_last_slot) {
-		kloadinfo.proc_load_history[slot] = 0;
-		kloadinfo.proc_last_slot = slot;
+	/* Clear each slot from the last slot to this slot: the boot CPU can
+	 * skip ticks while it is idle (see clock_idle_start()).
+	 */
+	while (slot != kloadinfo.proc_last_slot) {
+		kloadinfo.proc_last_slot =
+		    (kloadinfo.proc_last_slot + 1) % _LOAD_HISTORY;
+		kloadinfo.proc_load_history[kloadinfo.proc_last_slot] = 0;
 	}
 
 	rdy_head = get_cpulocal_var(run_q_head);

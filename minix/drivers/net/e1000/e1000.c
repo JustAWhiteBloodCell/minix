@@ -92,7 +92,7 @@ e1000_init(unsigned int instance, netdriver_addr_t * addr, uint32_t * caps,
 	e1000_init_hw(e, addr);
 
 	*caps = NDEV_CAP_MCAST | NDEV_CAP_BCAST | NDEV_CAP_HWADDR;
-	*ticks = sys_hz() / 10; /* update statistics 10x/sec */
+	*ticks = sys_hz(); /* read the statistics registers once a second */
 	return OK;
 }
 

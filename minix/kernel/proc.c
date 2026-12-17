@@ -265,10 +265,12 @@ static void idle(void)
 #endif
 	{
 		/*
-		 * If the timer has expired while in kernel we must
-		 * rearm it before we go to sleep
+		 * Set the timer for the next kernel timer if possible. Else,
+		 * if the timer has expired while in kernel we must rearm it
+		 * before we go to sleep.
 		 */
-		restart_local_timer();
+		if (!clock_idle_start())
+			restart_local_timer();
 	}
 
 	KTR(KTRC_SCHED, KTR_EV_IDLE, 0, 0, 0, 0);

@@ -41,6 +41,7 @@ static u64_t tsc0, tsc1;
 
 static unsigned tsc_per_ms[CONFIG_MAX_CPUS];
 static unsigned tsc_per_tick[CONFIG_MAX_CPUS];
+static u64_t tick_tsc;		/* the TSC at the last tick of the boot CPU */
 static uint64_t tsc_per_state[CONFIG_MAX_CPUS][CPUSTATES];
 
 /*===========================================================================*
@@ -162,6 +163,9 @@ int init_local_timer(unsigned freq)
 	 */
 	kernel_int_idle_only = 1;
 
+	if (cpu_is_bsp(cpuid))
+		read_tsc_64(&tick_tsc);
+
 	return 0;
 }
 
@@ -179,6 +183,38 @@ void kernel_int_check(vir_bytes pc)
 			pc != (vir_bytes) halt_cpu_hlt + 1)
 		panic("interrupt in kernel mode at 0x%lx, outside halt_cpu()",
 			(unsigned long) pc);
+}
+
+unsigned arch_ticks_elapsed(void)
+{
+	u64_t tsc, per_tick = tsc_per_tick[cpuid];
+	unsigned ticks;
+
+	if (per_tick == 0)
+		return 1;
+	read_tsc_64(&tsc);
+	ticks = (unsigned) ((tsc - tick_tsc) / per_tick);
+	tick_tsc += ticks * per_tick;
+	return ticks;
+}
+
+int arch_idle_timer_set(unsigned ticks)
+{
+#ifdef USE_APIC
+	if (lapic_addr) {
+		lapic_set_timer_one_shot(ticks * (1000000 / system_hz));
+		return 1;
+	}
+#endif
+	return 0;	/* the i8253 timer runs in periodic mode */
+}
+
+void arch_idle_timer_end(void)
+{
+#ifdef USE_APIC
+	if (lapic_addr)
+		lapic_cancel_timer();
+#endif
 }
 
 void stop_local_timer(void)
@@ -391,6 +427,13 @@ void context_stop_idle(void)
 
 	context_stop(get_cpulocal_var_ptr(idle_proc));
 	KTR(KTRC_SCHED, KTR_EV_WAKE, is_idle, 0, 0, 0);
+
+	if (cpu_is_bsp(cpu))
+		clock_idle_end();
+#ifdef CONFIG_SMP
+	else if (clock_tickless())
+		smp_schedule(bsp_cpu_id);	/* the time must advance */
+#endif
 
 	if (is_idle)
 		restart_local_timer();

@@ -475,25 +475,6 @@ def _hmp(node: Node, command: str) -> str:
         return qmp.execute("human-monitor-command", **{"command-line": command})
 
 
-def _clock_rate(node: Node, log, seconds: int = 10) -> int:
-    """Check that the clock of the guest keeps the time of the host.
-
-    The kernel sets its timer from a calibration of the local APIC timer
-    against the PIT. If the calibration is wrong, the clock ticks too fast
-    or too slow. Return the number of failures.
-    """
-    def guest_time() -> int:
-        return int(node.run_checked("date +%s").output.split()[-1])
-
-    start = guest_time()
-    time.sleep(seconds)
-    elapsed = guest_time() - start
-    ok = abs(elapsed - seconds) <= 2
-    log(f"{'PASS' if ok else 'FAIL'}  the guest clock keeps the host time "
-        f"({elapsed} s in {seconds} s)\n")
-    return not ok
-
-
 def _cpus_online(node: Node, log) -> int:
     """Check that the kernel starts each CPU of the node.
 
@@ -584,6 +565,44 @@ def _vm_fork_kcalls(node: Node, log) -> int:
     return not ok
 
 
+def _idle_clock(node: Node, log) -> int:
+    """Check the clock of an idle node and its timer.
+
+    The uptime of the guest comes from the TSC, with the frequency that the
+    kernel calibrates against the PIT. The uptime must advance as the time
+    of the host, also over the ticks that an idle CPU skips. When no
+    process runs, the boot CPU sets its timer to the first kernel timer and
+    skips the ticks between (tickless idle). Thus the vCPUs must wake less
+    often than at each tick. Return the number of failures.
+    """
+    failures = 0
+    node.run_checked("sleep 2")	# let the commands of the check end
+    uptime0 = float(node.run_checked("cat /proc/uptime").output.split()[-1])
+    host0 = time.monotonic()
+    kvm = kvm_available()
+    before = _vm_stats(node, ["halt_wakeup"]) if kvm else {}
+    time.sleep(IDLE_SECONDS)
+    after = _vm_stats(node, ["halt_wakeup"]) if kvm else {}
+    uptime1 = float(node.run_checked("cat /proc/uptime").output.split()[-1])
+    host1 = time.monotonic()
+
+    if kvm:
+        wakeups = (after["halt_wakeup"] - before["halt_wakeup"]) / IDLE_SECONDS
+        ok = wakeups <= MAX_IDLE_WAKEUPS
+        failures += not ok
+        log(f"{'PASS' if ok else 'FAIL'}  an idle node does not take each tick "
+            f"({wakeups:.1f} wakeups/s, at most {MAX_IDLE_WAKEUPS})\n")
+    else:
+        log("SKIP  wakeups of an idle node: no KVM\n")
+
+    ratio = (uptime1 - uptime0) / (host1 - host0)
+    ok = abs(ratio - 1) <= MAX_CLOCK_ERROR
+    failures += not ok
+    log(f"{'PASS' if ok else 'FAIL'}  the uptime of an idle node advances as the "
+        f"time of the host (ratio {ratio:.4f}, error at most {MAX_CLOCK_ERROR})\n")
+    return failures
+
+
 def _vm_stats(node: Node, names: list[str]) -> dict[str, int]:
     """Return KVM statistics, the sum of all CPUs of the node."""
     with Qmp(node.machine.qmp_sock) as qmp:
@@ -618,6 +637,12 @@ CR4_PGE = 0x80
 # mode. A kernel call for each page table entry gives about 0.9.
 FORK_LOOPS = 500
 MAX_VM_KCALL_RATIO = 0.5
+# The check of an idle node: its time, the most wakeups of all its vCPUs in a
+# second (a tick on each CPU at 60 Hz gives 60 or more), and the most error
+# of its uptime, as a part of the time of the host.
+IDLE_SECONDS = 20
+MAX_IDLE_WAKEUPS = 40
+MAX_CLOCK_ERROR = 0.01
 SYSCALL_LOOPS = 200000
 # Loops of each ipcaffinity worker.
 IPC_AFFINITY_LOOPS = 2000000
@@ -725,7 +750,7 @@ def _apic(cfg: Config, node: Node, log) -> int:
                                     "level": "level" in fields,
                                     "masked": "masked" in fields}
     irqs = sorted({int(m) for m in re.findall(r"IRQ (\d+), pin", _hmp(node, "info pci"))})
-    failures = _clock_rate(node, log)
+    failures = _idle_clock(node, log)
     failures += _cpus_online(node, log)
     failures += _lapic_vectors(node, log)
     failures += _syscall_exits(cfg, node, log)

@@ -2,6 +2,7 @@
  * APIC handling routines. APIC is a requirement for SMP
  */
 #include <assert.h>
+#include <stdint.h>
 
 #include <unistd.h>
 #include <minix/portio.h>
@@ -574,10 +575,11 @@ static void lapic_set_timer_count(const u32_t count)
 
 void lapic_set_timer_one_shot(const u32_t usec)
 {
-	u32_t ticks_per_us;
+	u64_t count;
 
-	ticks_per_us = (lapic_bus_freq[cpuid] / 1000000) * config_apic_timer_x;
-	lapic_set_timer_count(usec * ticks_per_us);
+	count = (u64_t) usec * (lapic_bus_freq[cpuid] / 1000000) *
+	    config_apic_timer_x;
+	lapic_set_timer_count(count > UINT32_MAX ? UINT32_MAX : (u32_t) count);
 }
 
 void lapic_set_timer_periodic(const unsigned freq)
@@ -625,6 +627,13 @@ void lapic_stop_timer(void)
 	 */
 	lapic_write(LAPIC_TIMER_ICR, 0);
 	lapic_timer_armed[cpu] = 0;
+}
+
+/* Stop the timer. lapic_restart_timer() then starts a new tick. */
+void lapic_cancel_timer(void)
+{
+	lapic_stop_timer();
+	lapic_timer_left[cpuid] = 0;
 }
 
 /* The timer interrupt came: a one-shot timer does not run now. */

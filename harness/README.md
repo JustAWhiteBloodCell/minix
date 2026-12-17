@@ -257,9 +257,17 @@ its home CPU when an other user process uses that CPU. Thus a system call
 does not wake an idle CPU with an IPI. The boot option `no_ipc_affinity=1`
 keeps each user process on its home CPU. The `apic` suite checks the VM
 exits of a system call, the CPUs of two workers, and the FPU state of
-workers that move between CPUs (`harness/guest/tools/ipcaffinity.c`). The `apic` suite checks that the guest clock keeps the host
-time, that the I/O APIC entries of the PCI interrupts are level triggered,
-and the VM exits of a system call.
+workers that move between CPUs (`harness/guest/tools/ipcaffinity.c`).
+
+The boot CPU keeps the time. It counts the ticks with the TSC, so the
+uptime stays correct when a timer interrupt comes late. When no CPU runs a
+process, the boot CPU sets its timer to the first kernel timer (at most one
+second ahead) and skips the ticks between: an idle node does not take an
+interrupt at each tick. The boot option `no_tickless=1` keeps a timer
+interrupt at each tick. The `apic` suite checks that the uptime of an idle
+node advances as the time of the host, the wakeups of an idle node, that
+the I/O APIC entries of the PCI interrupts are level triggered, and the VM
+exits of a system call.
 
 The kernel of a node starts also with the boot option `user_exceptions=1`. It
 writes each CPU exception of a user process to the console, except traps
