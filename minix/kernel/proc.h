@@ -19,6 +19,17 @@
 #include "const.h"
 #include "priv.h"
 
+/* A priority donation: the process d_from gives its priority to the process
+ * d_to (docs/amd64.md, D14).
+ */
+struct donation {
+  struct proc *d_from;		/* process that gives its priority */
+  struct proc *d_to;		/* process that gets it, or NULL */
+  struct donation *d_next;	/* next donation to d_to */
+  char d_prio;			/* the priority that d_from gives */
+  char d_request;		/* an asynchronous request (AMF_REQUEST) */
+};
+
 struct proc {
   struct stackframe_s p_reg;	/* process' registers saved in stack frame */
   struct segframe p_seg;	/* segment descriptors */
@@ -78,12 +89,15 @@ struct proc {
   endpoint_t p_sendto_e;	/* to whom does process want to send? */
 
   /* Priority donation: a process in SENDREC gives its priority to the
-   * server until the reply comes. A server runs with the highest priority
-   * of its base priority and of the priorities of its callers.
+   * server until the reply comes, and a process gives its priority with
+   * each asynchronous request until the receiver sends a message back. A
+   * process runs with the highest of its base priority and of the
+   * priorities that it gets.
    */
-  struct proc *p_donee;		/* server that has the priority, or NULL */
-  char p_donation;		/* the priority given to p_donee */
-  u16_t p_donors[NR_SCHED_QUEUES]; /* callers that give each priority */
+  struct donation p_call;	/* the donation of the SENDREC */
+  struct donation *p_donations;	/* the donations to the process */
+  u16_t p_donors[NR_SCHED_QUEUES]; /* donations to it for each priority */
+  u16_t p_requests;		/* donations of its asynchronous requests */
 
   sigset_t p_pending;		/* bit map for pending kernel signals */
 

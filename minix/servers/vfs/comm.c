@@ -20,7 +20,8 @@ static int sendmsg(struct vmnt *vmp, endpoint_t dst, struct worker_thread *wp)
   transid = wp->w_tid + VFS_TRANSID;
   wp->w_sendrec->m_type = TRNS_ADD_ID(wp->w_sendrec->m_type, transid);
   wp->w_task = dst;
-  if ((r = asynsend3(dst, wp->w_sendrec, AMF_NOREPLY)) != OK) {
+  if ((r = asynsend3(dst, wp->w_sendrec,
+      AMF_NOREPLY | AMF_REQUEST)) != OK) {
 	printf("VFS: sendmsg: error sending message. "
 		"dest: %d req_nr: %d err: %d\n", dst,
 			wp->w_sendrec->m_type, r);
@@ -111,7 +112,8 @@ int drv_sendrec(endpoint_t drv_e, message *reqmp)
 	self->w_task = drv_e;
 	self->w_drv_sendrec = reqmp;
 
-	if ((r = asynsend3(drv_e, self->w_drv_sendrec, AMF_NOREPLY)) == OK) {
+	if ((r = asynsend3(drv_e, self->w_drv_sendrec,
+	    AMF_NOREPLY | AMF_REQUEST)) == OK) {
 		/* Yield execution until we've received the reply */
 		worker_wait();
 

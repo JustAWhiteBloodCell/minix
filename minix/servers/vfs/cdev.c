@@ -205,7 +205,8 @@ cdev_opcl(int op, dev_t dev, int fd, int flags)
 	}
 
 	/* Send the request to the driver. */
-	if ((r = asynsend3(dp->dmap_driver, &dev_mess, AMF_NOREPLY)) != OK)
+	if ((r = asynsend3(dp->dmap_driver, &dev_mess,
+	    AMF_NOREPLY | AMF_REQUEST)) != OK)
 		panic("VFS: asynsend in cdev_opcl failed: %d", r);
 
 	/* Block the thread waiting for a reply. */
@@ -329,7 +330,8 @@ cdev_io(int op, dev_t dev, endpoint_t proc_e, vir_bytes buf, off_t pos,
 		  dev_mess.m_vfs_lchardriver_readwrite.flags |= CDEV_NONBLOCK;
 
 	/* Send the request to the driver. */
-	if ((r = asynsend3(dp->dmap_driver, &dev_mess, AMF_NOREPLY)) != OK)
+	if ((r = asynsend3(dp->dmap_driver, &dev_mess,
+	    AMF_NOREPLY | AMF_REQUEST)) != OK)
 		panic("VFS: asynsend in cdev_io failed: %d", r);
 
 	/* Suspend the calling process until a reply arrives. */
@@ -368,7 +370,8 @@ cdev_select(dev_t dev, int ops)
 	dev_mess.m_vfs_lchardriver_select.ops = ops;
 
 	/* Send the request to the driver. */
-	if ((r = asynsend3(dp->dmap_driver, &dev_mess, AMF_NOREPLY)) != OK)
+	if ((r = asynsend3(dp->dmap_driver, &dev_mess,
+	    AMF_NOREPLY | AMF_REQUEST)) != OK)
 		panic("VFS: asynsend in cdev_select failed: %d", r);
 
 	return OK;
@@ -405,7 +408,8 @@ cdev_mmap(dev_t dev, endpoint_t user_e, u64_t offset, size_t len,
 	dev_mess.m_vfs_lchardriver_mmap.offset = offset;
 	dev_mess.m_vfs_lchardriver_mmap.len = len;
 
-	if ((r = asynsend3(dp->dmap_driver, &dev_mess, AMF_NOREPLY)) != OK)
+	if ((r = asynsend3(dp->dmap_driver, &dev_mess,
+	    AMF_NOREPLY | AMF_REQUEST)) != OK)
 		panic("VFS: asynsend in cdev_mmap failed: %d", r);
 
 	/* Block the thread until the reply comes. */
@@ -451,7 +455,8 @@ cdev_cancel(dev_t dev, endpoint_t endpt __unused, cp_grant_id_t grant)
 	dev_mess.m_vfs_lchardriver_cancel.id = fp->fp_endpoint;
 
 	/* Send the request to the driver. */
-	if ((r = asynsend3(dp->dmap_driver, &dev_mess, AMF_NOREPLY)) != OK)
+	if ((r = asynsend3(dp->dmap_driver, &dev_mess,
+	    AMF_NOREPLY | AMF_REQUEST)) != OK)
 		panic("VFS: asynsend in cdev_cancel failed: %d", r);
 
 	/* Suspend this thread until we have received the response. */

@@ -32,7 +32,7 @@ it are complete, if it does not need them.
 | SMP without the big kernel lock | Not started; after the SMP port of amd64 | Kernel calls and IPC on all CPUs at the same time |
 | Direct switch and IPC fast path (`amd64.md`, D12) | In work: reply-wait call and no implicit FPU in services done (calls to PM 15 % and to VFS 42 % faster) | Fast IPC for all servers |
 | Concurrent calls to PM (`amd64.md`, D13) | Design done | No short call waits behind fork or exec |
-| Priority donation (`amd64.md`, D14) | In work: priority donation to servers and to SCHED done; time accounting open | A responsive desktop under load |
+| Priority donation (`amd64.md`, D14) | Done | A responsive desktop under load |
 | DTrace (`dtrace.md`) | Design done | Tracing on running nodes, harness checks, flight recorder in captures, performance work |
 | Memory objects of VM, SHMFS, `shm_open`, `memfd_create`, `CDEV_MMAP` | Done (dma-buf descriptors open) | Graphics, Wayland, Qt, zero-copy IPC |
 | DRM and graphics (`drm.md`) | Design done | LXQt with acceleration, Wayland |

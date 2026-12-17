@@ -463,10 +463,15 @@ void context_stop(struct proc * p)
 #if DEBUG_RACE
 		p->p_cpu_time_left = 0;
 #else
-		if (tsc_delta < p->p_cpu_time_left) {
-			p->p_cpu_time_left -= tsc_delta;
+		/* A process that works with the priority of another
+		 * process uses the quantum of that process (D14).
+		 */
+		struct proc *payer = charged_proc(p);
+
+		if (tsc_delta < payer->p_cpu_time_left) {
+			payer->p_cpu_time_left -= tsc_delta;
 		} else {
-			p->p_cpu_time_left = 0;
+			payer->p_cpu_time_left = 0;
 		}
 #endif
 	} else {

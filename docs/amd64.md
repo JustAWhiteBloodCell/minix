@@ -369,7 +369,7 @@ process forks: the time of the short call must not change.
 
 ### D14. Priority donation
 
-Status: the priority part is done. The time accounting is open.
+Status: done.
 
 A server runs with its own priority and its own quantum. When a client of
 high priority calls a server, the server can wait behind processes of
@@ -378,44 +378,64 @@ against the server, not against the client. With the scheduling contexts
 of seL4 (MCS), a passive server runs on the scheduling context of its
 caller: the priority and the time budget of the caller.
 
-Decision: while a server handles a `SENDREC`, it runs with the priority
-of its caller if that priority is higher. The time that the server uses
-counts against the quantum of the caller.
+Decision: while a server does the work of a client, it runs with the
+priority of the client if that priority is higher. The time that the
+server uses counts against the quantum of the client.
 
 * Each process has a base priority (`p_base_priority`), which SCHED or
   the boot image sets, and the priority that `pick_proc()` uses
-  (`p_priority`). A process in `SENDREC` gives its priority to the server
-  (`p_donee`, `p_donation`) from the send until the reply. The server
-  counts its callers for each priority (`p_donors`), and runs with the
-  highest of its base priority and the priorities of its callers. Thus a
-  server that handles more than one call (VFS, D13) runs with the highest
-  priority of its callers.
-* The donation starts when the kernel delivers or queues the message of
-  the `SENDREC`. It ends when a message ends the `SENDREC` of the caller
-  (the reply, an asynchronous message or a notification), when the
-  caller or the server stops (`clear_endpoint()`), and before a live
-  update swaps the slots.
-  A child of `fork()` has no donations.
+  (`p_priority`). A donation (`struct donation`) gives the priority of
+  one process to another process. Each process has a list of the
+  donations that it gets (`p_donations`) and counts them for each
+  priority (`p_donors`). It runs with the highest of its base priority and
+  the priorities of its donations. Thus a server that handles more than
+  one call (VFS, D13) runs with the highest priority of its clients.
+* `SENDREC`: the caller gives its priority to the server (`p_call`). The
+  donation starts when the kernel delivers or queues the message. It ends
+  when a message ends the `SENDREC` of the caller (the reply, an
+  asynchronous message or a notification).
+* Asynchronous requests: VFS sends its requests to the file systems and
+  to the drivers with `SENDA` and the flag `AMF_REQUEST`. The sender gives
+  its priority to the receiver when it sends the request, also when the
+  receiver cannot receive it yet: the receiver then gets the CPU to
+  receive it. The donation ends when the receiver sends a message to the
+  sender. There is one donation for each sender and receiver; the kernel
+  takes it from a pool of `2 * (NR_TASKS + NR_PROCS)` donations. When the
+  pool is empty, a request gives no priority.
 * A process that uses all of its quantum waits for its scheduler: the
   kernel sends a message to SCHED for it (`notify_scheduler()`). The
   process gives its priority to SCHED until SCHED answers
   (`sched_proc()`).
 * A server that calls another server gives its current priority, thus
-  the donation goes on. A donation that a server gets while it waits for
-  another server does not go on to that server.
-* Open: the time that the server uses counts against the server, not
-  against the quantum of the caller.
+  the donation goes on: a client calls VFS, VFS sends a request to MFS,
+  MFS calls the disk driver.
+* Time: `context_stop()` counts the CPU time of a process against the
+  quantum of the process that gave it its current priority
+  (`charged_proc()`). If that process also runs with a donation, its
+  donor pays, and so on. Thus a client that keeps servers busy uses its
+  own quantum, and SCHED moves it to a lower queue as a busy process.
+* All donations of a process and to a process end when it stops
+  (`clear_endpoint()`) and before a live update swaps the slots. A child
+  of `fork()` has no donations.
+* Limits: a request that the receiver does not answer keeps the donation
+  until the receiver sends a message to the sender, for example a read of
+  a terminal that waits for input. The CPU time of the process
+  accounting (`times(2)`, `ITIMER_PROF`) stays with the server (see the
+  roadmap).
 
-Test: `harness/guest/regress/prio_donate.c` calls PM (queue 4) from
-queue 0, while busy processes in queue 1 use the CPU. The `apic` suite
-starts the node with one CPU for it: with more CPUs, the scheduler puts
-the busy processes on other CPUs than the system processes. Without
-donation, the longest call takes 400 to 800 ms (the busy processes go
-below PM one quantum at a time). With donation to the server only, a call
-takes 200 ms when the quantum of the caller ends, because SCHED runs in
-queue 4. With donation to SCHED, the longest call takes less than 0.1 ms.
-The donation adds about 50 cycles to a round trip (`getpid`: 2560
-cycles).
+Tests (`harness/guest/regress`). The `apic` suite starts the node with one
+CPU for them: with more CPUs, the scheduler puts the busy processes on
+other CPUs than the system processes. The `regress` suite also runs them.
+
+| Test | Without the change | With the change |
+|---|---|---|
+| `prio_donate`: `getpid` from queue 0, with a sleep of 1 ms after each call, while busy processes in queue 1 use the CPU | longest call 400 to 800 ms | less than 0.1 ms |
+| `prio_donate read`: `read` of a small file, the same way | 400 to 600 ms, without the request donation | less than 0.1 ms |
+| `prio_charge`: busy processes in queue 1 while a process in queue 0 reads 1 MiB again and again | the busy processes get 10 % of the CPU, without the time accounting | 30 to 38 % |
+
+Without the donation to SCHED, a call takes 200 ms when the quantum of
+the caller ends, because SCHED runs in queue 4. The donation adds about
+50 cycles to a round trip (`getpid`: 2560 cycles).
 
 ## Stages
 

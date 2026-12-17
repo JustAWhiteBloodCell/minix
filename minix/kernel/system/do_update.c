@@ -115,10 +115,8 @@ int do_update(struct proc * caller, message * m_ptr)
   /* The priority donations point to process slots: end them before the
    * slots change.
    */
-  end_donation(src_rp);
-  end_donation(dst_rp);
-  clear_donors(src_rp);
-  clear_donors(dst_rp);
+  end_all_donations(src_rp);
+  end_all_donations(dst_rp);
 
   orig_src_proc = *src_rp;
   orig_src_priv = *(priv(src_rp));

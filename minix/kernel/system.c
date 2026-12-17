@@ -572,8 +572,7 @@ void clear_endpoint(struct proc * rc)
   clear_ipc(rc);
 
   /* End the priority donations of the process and to the process. */
-  end_donation(rc);
-  clear_donors(rc);
+  end_all_donations(rc);
 
   /* Likewise, if another process was sending or receive a message to or from
    * the exiting process, it must be alerted that process no longer is alive.
@@ -674,7 +673,7 @@ int sched_proc(struct proc *p, int priority, int quantum, int cpu, int niced)
 	/* The scheduler answers the out-of-quantum message of the process
 	 * (notify_scheduler()).
 	 */
-	if (p->p_donee == p->p_scheduler)
+	if (p->p_call.d_to == p->p_scheduler)
 		end_donation(p);
 
 	/* In some cases, we might be rescheduling a runnable process. In such

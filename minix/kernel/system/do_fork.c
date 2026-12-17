@@ -67,7 +67,9 @@ int do_fork(struct proc * caller, message * m_ptr)
 	memcpy(rpc->p_seg.fpu_state, rpp->p_seg.fpu_state, FPU_XFP_SIZE);
 #endif
   /* The child does not take part in the calls of the parent. */
-  rpc->p_donee = NULL;
+  rpc->p_call.d_to = NULL;
+  rpc->p_donations = NULL;
+  rpc->p_requests = 0;
   memset(rpc->p_donors, 0, sizeof(rpc->p_donors));
   rpc->p_priority = rpc->p_base_priority;
 

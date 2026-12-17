@@ -2678,6 +2678,9 @@ typedef struct asynmsg
 #define AMF_NOREPLY	010	/* Not a reply message for a SENDREC */
 #define AMF_NOTIFY_ERR	020	/* Send a notification when AMF_DONE is set and
 				 * delivery of the message failed */
+#define AMF_REQUEST	040	/* A request: the receiver runs with the
+				 * priority of the sender until it sends a
+				 * message to the sender */
 
 int _ipc_send_intr(endpoint_t dest, message *m_ptr);
 int _ipc_receive_intr(endpoint_t src, message *m_ptr, int *status_ptr);

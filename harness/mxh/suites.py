@@ -535,6 +535,10 @@ REGRESS_CHECKS = [
      "cc -o sched_spread sched_spread.c", "./sched_spread"),
     ("a server runs with the priority of a caller of high priority",
      "cc -o prio_donate prio_donate.c", "./prio_donate"),
+    ("a file system runs with the priority of a reader of high priority",
+     "cc -o prio_donate prio_donate.c", "./prio_donate read"),
+    ("the time of a server counts against the quantum of its caller",
+     "cc -o prio_charge prio_charge.c", "./prio_charge"),
     ("a sleep or time-out of 1 ms ends in a few ms",
      "cc -o sleep_resolution sleep_resolution.c", "./sleep_resolution"),
     ("a process that runs less than one tick at a time gets the ticks",
@@ -1095,15 +1099,28 @@ def _tick_wrap(cfg: Config, node: Node, log) -> int:
     return not result.ok
 
 
+# The checks of the priority donation that _prio_donate_one_cpu runs:
+# (description, program, arguments).
+PRIO_DONATE_CHECKS = [
+    ("a server runs with the priority of a caller of high priority",
+     "prio_donate", ""),
+    ("a file system runs with the priority of a reader of high priority",
+     "prio_donate", "read"),
+    ("the time of a server counts against the quantum of its caller",
+     "prio_charge", ""),
+]
+
+
 def _prio_donate_one_cpu(cfg: Config, node: Node, log) -> int:
     """Check the priority donation on a node with one CPU.
 
     The scheduler puts the system processes on the boot CPU, and new user
     processes on the CPUs with the fewest user processes. With more than
-    one CPU, the busy processes of harness/guest/regress/prio_donate.c thus
-    are not on the CPU of PM, and the check cannot show a priority
-    inversion. Start the node again with one CPU and run the check there.
-    Then start the node again with its CPUs. Return the number of failures.
+    one CPU, the busy processes of harness/guest/regress/prio_donate.c and
+    prio_charge.c thus are not on the CPU of the servers, and the checks
+    cannot show a priority inversion. Start the node again with one CPU and
+    run the checks there. Then start the node again with its CPUs. Return
+    the number of failures.
     """
     cpus = node.cpus()
     smp = build.manifest(node.snapshot()).get("smp")
@@ -1114,17 +1131,25 @@ def _prio_donate_one_cpu(cfg: Config, node: Node, log) -> int:
     try:
         node.start()
         node.run_checked("rm -rf /tmp/prio && mkdir /tmp/prio")
-        node.push([cfg.guest_dir / "regress" / "prio_donate.c"], "/tmp/prio")
-        result = node.run("cd /tmp/prio && cc -o prio_donate prio_donate.c "
-                          "&& ./prio_donate", timeout=120)
+        programs = sorted({prog for _, prog, _ in PRIO_DONATE_CHECKS})
+        node.push([cfg.guest_dir / "regress" / f"{prog}.c"
+                   for prog in programs], "/tmp/prio")
+        node.run_checked("cd /tmp/prio && " + " && ".join(
+            f"cc -o {prog} {prog}.c" for prog in programs))
+        results = [(desc, node.run(f"cd /tmp/prio && ./{prog} {args}",
+                                   timeout=120))
+                   for desc, prog, args in PRIO_DONATE_CHECKS]
     finally:
         node.machine.stop()
         node.set_cpus(cpus)
         node.start()
-    log(f"{'PASS' if result.ok else 'FAIL'}  a server runs with the priority "
-        "of a caller of high priority (1 CPU)\n")
-    log("".join("      " + line + "\n" for line in result.output.splitlines()))
-    return not result.ok
+    failures = 0
+    for desc, result in results:
+        failures += not result.ok
+        log(f"{'PASS' if result.ok else 'FAIL'}  {desc} (1 CPU)\n")
+        log("".join("      " + line + "\n"
+                    for line in result.output.splitlines()))
+    return failures
 
 
 def _guest_tool(cfg: Config, node: Node, name: str, libs: str = "") -> str:

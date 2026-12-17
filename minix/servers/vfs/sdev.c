@@ -61,7 +61,8 @@ sdev_sendrec(struct smap * sp, message * m_ptr)
 	int r;
 
 	/* Send the request to the driver. */
-	if ((r = asynsend3(sp->smap_endpt, m_ptr, AMF_NOREPLY)) != OK)
+	if ((r = asynsend3(sp->smap_endpt, m_ptr,
+	    AMF_NOREPLY | AMF_REQUEST)) != OK)
 		panic("VFS: asynsend in sdev_sendrec failed: %d", r);
 
 	/* Suspend this thread until we have received the response. */

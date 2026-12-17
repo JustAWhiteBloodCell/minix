@@ -62,6 +62,9 @@ static int try_one(endpoint_t receive_e, struct proc *src_ptr,
 static struct proc * pick_proc(void);
 static void enqueue_head(struct proc *rp);
 static void donate(struct proc *caller, struct proc *server);
+static void end_requests(struct proc *server, struct proc *client);
+static void donate_request(struct proc *sender, struct proc *receiver);
+static void end_request(struct donation *d);
 #ifdef CONFIG_SMP
 static void follow_server(struct proc *caller, struct proc *server);
 static void return_home(struct proc *p);
@@ -1087,6 +1090,9 @@ int mini_send(
 	return EDEADSRCDST;
   }
 
+  /* The message answers the requests of the destination. */
+  end_requests(caller_ptr, dst_ptr);
+
   /* Check if 'dst' is blocked waiting for this message. The destination's 
    * RTS_SENDING flag may be set when its SENDREC call blocked while sending.  
    */
@@ -1475,7 +1481,8 @@ int try_deliver_senda(struct proc *caller_ptr,
 	if (flags == 0) continue; /* Skip empty entries */
 
 	/* 'flags' field must contain only valid bits */
-	if(flags & ~(AMF_VALID|AMF_DONE|AMF_NOTIFY|AMF_NOREPLY|AMF_NOTIFY_ERR)) {
+	if(flags & ~(AMF_VALID|AMF_DONE|AMF_NOTIFY|AMF_NOREPLY|AMF_NOTIFY_ERR|
+	    AMF_REQUEST)) {
 		r = EINVAL;
 		goto asyn_error;
 	}
@@ -1513,6 +1520,9 @@ int try_deliver_senda(struct proc *caller_ptr,
 		dst_ptr->p_misc_flags |= MF_DELIVERMSG;
 		IPC_STATUS_ADD_CALL(dst_ptr, SENDA);
 		end_donation(dst_ptr);
+		end_requests(caller_ptr, dst_ptr);
+		if (flags & AMF_REQUEST)
+			donate_request(caller_ptr, dst_ptr);
 		RTS_UNSET(dst_ptr, RTS_RECEIVING);
 #if DEBUG_IPC_HOOK
 		hook_ipc_msgrecv(&dst_ptr->p_delivermsg, caller_ptr, dst_ptr);
@@ -1527,6 +1537,8 @@ int try_deliver_senda(struct proc *caller_ptr,
 		/* Inform receiver that something is pending */
 		set_sys_bit(priv(dst_ptr)->s_asyn_pending, 
 			    priv(caller_ptr)->s_id); 
+		if (flags & AMF_REQUEST)
+			donate_request(caller_ptr, dst_ptr);
 		done = FALSE;
 		continue;
 	} 
@@ -1668,7 +1680,8 @@ static int try_one(endpoint_t receive_e, struct proc *src_ptr,
 	if (flags == 0) continue;	/* Skip empty entries */
 
 	/* 'flags' field must contain only valid bits */
-	if(flags & ~(AMF_VALID|AMF_DONE|AMF_NOTIFY|AMF_NOREPLY|AMF_NOTIFY_ERR))
+	if(flags & ~(AMF_VALID|AMF_DONE|AMF_NOTIFY|AMF_NOREPLY|AMF_NOTIFY_ERR|
+	    AMF_REQUEST))
 		r = EINVAL;
 	else if (!(flags & AMF_VALID)) /* Must contain message */
 		r = EINVAL; 
@@ -1706,6 +1719,9 @@ static int try_one(endpoint_t receive_e, struct proc *src_ptr,
 	dst_ptr->p_delivermsg = tabent.msg;
 	dst_ptr->p_delivermsg.m_source = src_ptr->p_endpoint;
 	dst_ptr->p_misc_flags |= MF_DELIVERMSG;
+	end_requests(src_ptr, dst_ptr);
+	if (flags & AMF_REQUEST)
+		donate_request(src_ptr, dst_ptr);
 #if DEBUG_IPC_HOOK
 	hook_ipc_msgrecv(&dst_ptr->p_delivermsg, src_ptr, dst_ptr);
 #endif
@@ -1793,7 +1809,8 @@ int cancel_async(struct proc *src_ptr, struct proc *dst_ptr)
 	if (flags == 0) continue;	/* Skip empty entries */
 
 	/* 'flags' field must contain only valid bits */
-	if(flags & ~(AMF_VALID|AMF_DONE|AMF_NOTIFY|AMF_NOREPLY|AMF_NOTIFY_ERR))
+	if(flags & ~(AMF_VALID|AMF_DONE|AMF_NOTIFY|AMF_NOREPLY|AMF_NOTIFY_ERR|
+	    AMF_REQUEST))
 		r = EINVAL;
 	else if (!(flags & AMF_VALID)) /* Must contain message */
 		r = EINVAL; 
@@ -1870,6 +1887,42 @@ void set_base_priority(struct proc *rp, int priority)
 }
 
 /*===========================================================================*
+ *				add_donation				     *
+ *===========================================================================*/
+static void add_donation(struct donation *d, struct proc *from,
+	struct proc *to, int request)
+{
+/* The process 'from' gives its priority to the process 'to'. */
+  d->d_from = from;
+  d->d_to = to;
+  d->d_prio = from->p_priority;
+  d->d_request = request;
+  d->d_next = to->p_donations;
+  to->p_donations = d;
+  to->p_donors[(int) d->d_prio]++;
+  if (d->d_prio < to->p_priority)
+	set_priority(to, d->d_prio);
+}
+
+/*===========================================================================*
+ *				remove_donation				     *
+ *===========================================================================*/
+static void remove_donation(struct donation *d)
+{
+/* End the donation: the receiver loses the priority of the donation. */
+  struct proc *to = d->d_to;
+  struct donation **dp;
+
+  for (dp = &to->p_donations; *dp != d; dp = &(*dp)->d_next)
+	assert(*dp != NULL);
+  *dp = d->d_next;
+  d->d_to = NULL;
+  to->p_donors[(int) d->d_prio]--;
+  if (d->d_prio == to->p_priority && to->p_donors[(int) d->d_prio] == 0)
+	update_priority(to);
+}
+
+/*===========================================================================*
  *				donate					     *
  *===========================================================================*/
 static void donate(struct proc *caller, struct proc *server)
@@ -1878,13 +1931,9 @@ static void donate(struct proc *caller, struct proc *server)
  * priority of the caller until the reply comes (end_donation()). A kernel
  * task does not need a priority.
  */
-  if (caller->p_donee != NULL || iskernelp(server) || caller == server)
+  if (caller->p_call.d_to != NULL || iskernelp(server) || caller == server)
 	return;
-  caller->p_donee = server;
-  caller->p_donation = caller->p_priority;
-  server->p_donors[(int) caller->p_donation]++;
-  if (caller->p_donation < server->p_priority)
-	set_priority(server, caller->p_donation);
+  add_donation(&caller->p_call, caller, server, FALSE);
 }
 
 /*===========================================================================*
@@ -1895,39 +1944,136 @@ void end_donation(struct proc *caller)
 /* The SENDREC of the caller ends: the reply came, or the caller or the
  * server stops. The server loses the priority of the caller.
  */
-  struct proc *server = caller->p_donee;
+  if (caller->p_call.d_to != NULL)
+	remove_donation(&caller->p_call);
+}
 
-  if (server == NULL)
+/* The donations of the asynchronous requests. A process can have requests
+ * to more than one process at a time, thus these donations come from a
+ * pool. There is at most one donation for each sender and receiver. When
+ * the pool is empty, a request gives no priority.
+ */
+#define NR_REQUEST_DONATIONS	(2 * (NR_TASKS + NR_PROCS))
+static struct donation request_donations[NR_REQUEST_DONATIONS];
+static struct donation *free_request_donations;
+
+/*===========================================================================*
+ *				donate_request				     *
+ *===========================================================================*/
+static void donate_request(struct proc *sender, struct proc *receiver)
+{
+/* The sender sends an asynchronous request (AMF_REQUEST): the receiver runs
+ * with the priority of the sender until it sends a message to the sender
+ * (end_requests()). The donation starts also if the message cannot be
+ * delivered yet: then the receiver gets the CPU to receive it.
+ */
+  static int initialized;
+  struct donation *d;
+  int i;
+
+  if (iskernelp(receiver) || sender == receiver)
 	return;
-  caller->p_donee = NULL;
-  if (server->p_donors[(int) caller->p_donation] > 0)
-	server->p_donors[(int) caller->p_donation]--;
-  if (caller->p_donation == server->p_priority &&
-      server->p_donors[(int) caller->p_donation] == 0)
-	update_priority(server);
+  if (sender->p_requests != 0) {
+	for (d = receiver->p_donations; d != NULL; d = d->d_next)
+		if (d->d_request && d->d_from == sender)
+			break;
+	if (d != NULL && d->d_prio <= sender->p_priority)
+		return;
+	if (d != NULL)
+		end_request(d);
+  }
+  if (!initialized) {
+	for (i = 0; i < NR_REQUEST_DONATIONS; i++) {
+		request_donations[i].d_to = NULL;
+		request_donations[i].d_next = free_request_donations;
+		free_request_donations = &request_donations[i];
+	}
+	initialized = TRUE;
+  }
+  if ((d = free_request_donations) == NULL)
+	return;
+  free_request_donations = d->d_next;
+  add_donation(d, sender, receiver, TRUE);
+  sender->p_requests++;
 }
 
 /*===========================================================================*
- *				clear_donors				     *
+ *				end_request				     *
  *===========================================================================*/
-void clear_donors(struct proc *server)
+static void end_request(struct donation *d)
 {
-/* The server stops or its slot changes: end the donations of all callers
- * to it. The check of each slot runs only for a server with donations.
- */
-  struct proc *rp;
-  int q;
+  d->d_from->p_requests--;
+  remove_donation(d);
+  d->d_next = free_request_donations;
+  free_request_donations = d;
+}
 
-  for (q = 0; q < NR_SCHED_QUEUES; q++)
-	if (server->p_donors[q] != 0)
-		break;
-  if (q == NR_SCHED_QUEUES)
+/*===========================================================================*
+ *				end_requests				     *
+ *===========================================================================*/
+static void end_requests(struct proc *server, struct proc *client)
+{
+/* The server sends a message to the client: the requests of the client to
+ * the server end. A reply ends all of them: a request without a reply then
+ * cannot keep the priority.
+ */
+  struct donation *d, *next;
+
+  if (client->p_requests == 0)
 	return;
-  for (rp = BEG_PROC_ADDR; rp < END_PROC_ADDR; rp++)
-	if (rp->p_donee == server)
-		end_donation(rp);
-  memset(server->p_donors, 0, sizeof(server->p_donors));
-  update_priority(server);
+  for (d = server->p_donations; d != NULL; d = next) {
+	next = d->d_next;
+	if (d->d_request && d->d_from == client)
+		end_request(d);
+  }
+}
+
+/*===========================================================================*
+ *				end_all_donations			     *
+ *===========================================================================*/
+void end_all_donations(struct proc *rp)
+{
+/* The process stops or its slot changes: end all donations of the process
+ * and to the process.
+ */
+  struct proc *xp;
+  struct donation *d;
+
+  end_donation(rp);
+  if (rp->p_requests != 0)
+	for (xp = BEG_PROC_ADDR; xp < END_PROC_ADDR; xp++)
+		end_requests(xp, rp);
+  while ((d = rp->p_donations) != NULL) {
+	if (d->d_request)
+		end_request(d);
+	else
+		remove_donation(d);
+  }
+}
+
+/*===========================================================================*
+ *				charged_proc				     *
+ *===========================================================================*/
+struct proc *charged_proc(struct proc *rp)
+{
+/* Find the process that pays for the CPU time of a process. A process that
+ * runs with the priority of a donation does the work of the process that
+ * gave it: the time counts against the quantum of that process. If the
+ * donor also runs with a donation, its donor pays, and so on.
+ */
+  struct donation *d;
+  int depth;
+
+  for (depth = 0; depth < NR_SCHED_QUEUES &&
+	rp->p_priority < rp->p_base_priority; depth++) {
+	for (d = rp->p_donations; d != NULL; d = d->d_next)
+		if (d->d_prio == rp->p_priority)
+			break;
+	if (d == NULL)
+		break;
+	rp = d->d_from;
+  }
+  return rp;
 }
 
 /*===========================================================================*
