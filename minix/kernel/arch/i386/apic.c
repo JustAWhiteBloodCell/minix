@@ -629,11 +629,19 @@ void lapic_stop_timer(void)
 	lapic_timer_armed[cpu] = 0;
 }
 
-/* Stop the timer. lapic_restart_timer() then starts a new tick. */
+/*
+ * Stop the timer and forget the rest of its count: lapic_restart_timer()
+ * then starts a new tick. lapic_stop_timer() keeps the rest of the count,
+ * which needs a read of the count register.
+ */
 void lapic_cancel_timer(void)
 {
-	lapic_stop_timer();
-	lapic_timer_left[cpuid] = 0;
+	const unsigned cpu = cpuid;
+
+	if (lapic_timer_armed[cpu])
+		lapic_write(LAPIC_TIMER_ICR, 0);
+	lapic_timer_armed[cpu] = 0;
+	lapic_timer_left[cpu] = 0;
 }
 
 /* The timer interrupt came: a one-shot timer does not run now. */

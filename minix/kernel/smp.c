@@ -34,6 +34,13 @@ static struct proc * volatile ap_page_table;
 SPINLOCK_DEFINE(big_kernel_lock)
 SPINLOCK_DEFINE(boot_lock)
 
+/* ipi_pending has one bit for each CPU. */
+#if CONFIG_MAX_CPUS > 32
+#error "ipi_pending needs one bit for each CPU"
+#endif
+
+static void send_pending_ipis(void);
+
 /* The number of the CPU that holds the big kernel lock plus one, or 0. */
 static volatile unsigned bkl_holder;
 
@@ -57,6 +64,7 @@ void bkl_unlock(void)
 			cpuid, holder - 1);
 	bkl_holder = 0;
 	spinlock_unlock(&big_kernel_lock);
+	send_pending_ipis();
 }
 
 void wait_for_APs_to_finish_booting(struct proc *pt)
@@ -108,10 +116,27 @@ void smp_ipi_halt_handler(void)
 	arch_smp_halt_cpu();
 }
 
+/*
+ * Tell 'cpu' to look at its run queue. The IPI goes when this CPU releases
+ * the big kernel lock: the target CPU must take the lock anyway, and the
+ * send can be slow (a VM exit in a virtual machine). Thus this CPU does not
+ * hold the lock while it sends.
+ */
 void smp_schedule(unsigned cpu)
 {
 	KTR(KTRC_IPI, KTR_EV_IPI_SEND, cpu, 0, 0, 0);
-	arch_send_smp_schedule_ipi(cpu);
+	get_cpulocal_var(ipi_pending) |= 1U << cpu;
+}
+
+static void send_pending_ipis(void)
+{
+	unsigned pending = get_cpulocal_var(ipi_pending);
+	unsigned cpu;
+
+	get_cpulocal_var(ipi_pending) = 0;
+	for (cpu = 0; pending != 0; cpu++, pending >>= 1)
+		if (pending & 1)
+			arch_send_smp_schedule_ipi(cpu);
 }
 
 void smp_sched_handler(void);
@@ -276,7 +301,7 @@ void smp_ipi_sched_handler(void)
 	struct proc ** rdy_head;
 	int q;
 
-	ipi_ack();
+	/* The interrupt entry sends the EOI after this handler. */
 	KTR(KTRC_IPI, KTR_EV_IPI_RECV, get_cpulocal_var(proc_ptr)->p_endpoint, 0,
 		0, 0);
 

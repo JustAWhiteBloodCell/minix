@@ -20,30 +20,36 @@
 #define ALIGN_STACK	andq	$-16, %rsp
 
 /*
- * Run 'handler' with the process context saved (from user mode) or with all
- * registers saved (in halt_cpu()).
+ * Run the handler (the arguments after 'first') with the process context
+ * saved (from user mode) or with all registers saved (in halt_cpu()).
+ * 'first' runs before the kernel takes the big kernel lock (in
+ * context_stop() or context_stop_idle()).
  */
-#define APIC_ENTRY(handler)						\
+#define APIC_ENTRY_FIRST(first, ...)					\
 	TEST_INT_IN_KERNEL(0, 0f)					;\
 									\
 	SAVE_PROCESS_CTX(0, KTS_INT_HARD)				;\
 	ALIGN_STACK							;\
+	first								;\
 	movq	%rbp, %rdi						;\
 	xorl	%ebp, %ebp	/* for stack trace */			;\
 	call	_C_LABEL(context_stop)					;\
-	handler							;\
+	__VA_ARGS__						;\
 	jmp	_C_LABEL(switch_to_user)				;\
 									\
 0:									\
 	PUSH_ALL							;\
 	movq	%rsp, %rbx						;\
 	ALIGN_STACK							;\
+	first								;\
 	IDLE_INT_ENTRY							\
-	handler							;\
+	__VA_ARGS__						;\
 	movq	%rbx, %rsp						;\
 	IDLE_INT_RETURN_FIXUP						;\
 	POP_ALL								;\
 	iretq
+
+#define APIC_ENTRY(...)	APIC_ENTRY_FIRST(, __VA_ARGS__)
 
 /* irq_handle() sends the EOI (hw_intr_ack()). */
 #define APIC_IRQ_HANDLER(irq)						\
@@ -75,8 +81,14 @@ ENTRY(apic_error_intr)
 
 #ifdef CONFIG_SMP
 
+/*
+ * The schedule IPI only asks the CPU to look at its run queue: send its EOI
+ * before the kernel takes the big kernel lock, because the EOI can be slow
+ * (a VM exit in a virtual machine). The kernel runs with interrupts
+ * disabled, so the next IPI waits until the CPU leaves the kernel.
+ */
 ENTRY(apic_ipi_sched_intr)
-	APIC_ENTRY(LAPIC_INTR_HANDLER(smp_ipi_sched_handler))
+	APIC_ENTRY_FIRST(call _C_LABEL(arch_eoi), call _C_LABEL(smp_ipi_sched_handler))
 
 ENTRY(apic_ipi_halt_intr)
 	APIC_ENTRY(LAPIC_INTR_HANDLER(smp_ipi_halt_handler))

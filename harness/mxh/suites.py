@@ -624,6 +624,44 @@ def _idle_clock(node: Node, log) -> int:
     return failures
 
 
+def _bkl_wait(cfg: Config, node: Node, log) -> int:
+    """Check system calls on all CPUs against system calls on one CPU.
+
+    Workers call getpid(2): one worker, then one worker for each CPU. The
+    kernel holds the big kernel lock while it runs, so the CPUs wait for
+    each other. The kernel must not hold the lock while it does slow work
+    that needs no lock: the timer, the EOI and the IPIs of the local APIC
+    (each a VM exit in a virtual machine). Then a call on all CPUs costs
+    little more than a call on one CPU. The log gives the cycles that the
+    CPUs wait for the lock as a part of the cycles that they hold it (sysctl
+    minix.bkl, harness/guest/tools/bklwait.c). Return the number of
+    failures.
+    """
+    cpus = int(node.run_checked("sysctl -n hw.ncpu").output.split()[-1])
+    if cpus < 2:
+        log("SKIP  system calls on all CPUs: 1 CPU\n")
+        return 0
+    tool = _guest_tool(cfg, node, "bklwait")
+    runs = {}
+    for workers in (1, cpus):
+        result = node.run(f"{tool} {workers} {BKL_CALLS}", timeout=300)
+        fields = result.output.split()
+        if result.status != 0 or fields[-6:-5] != ["bkl"]:
+            log(f"FAIL  system calls on all CPUs: no result\n{result.output}\n")
+            return 1
+        runs[workers] = [int(f) for f in fields[-5:]]
+    wait, kernel, contended, acquires, ms = runs[cpus]
+    one_ms = max(runs[1][4], 1)
+    slowdown = ms / cpus / one_ms
+    ok = slowdown <= MAX_BKL_SLOWDOWN
+    log(f"{'PASS' if ok else 'FAIL'}  a system call on {cpus} CPUs costs little more "
+        f"than on 1 CPU ({slowdown:.1f} times, at most {MAX_BKL_SLOWDOWN}; "
+        f"{cpus} workers {ms} ms, 1 worker {one_ms} ms; the CPUs wait "
+        f"{wait / max(kernel, 1):.2f} of the time in the big kernel lock, "
+        f"{contended} of {acquires} acquisitions wait)\n")
+    return not ok
+
+
 def _vm_stats(node: Node, names: list[str]) -> dict[str, int]:
     """Return KVM statistics, the sum of all CPUs of the node."""
     with Qmp(node.machine.qmp_sock) as qmp:
@@ -662,6 +700,11 @@ MAX_VM_KCALL_RATIO = 0.5
 # second (a tick on each CPU at 60 Hz gives 60 or more), and the most error
 # of its uptime, as a part of the time of the host.
 IDLE_SECONDS = 20
+# The check of system calls on all CPUs: the getpid calls of each worker,
+# and the most time of a call with one worker on each CPU, as a multiple of
+# the time with one worker.
+BKL_CALLS = 300000
+MAX_BKL_SLOWDOWN = 4
 MAX_IDLE_WAKEUPS = 40
 MAX_CLOCK_ERROR = 0.01
 SYSCALL_LOOPS = 200000
@@ -779,6 +822,7 @@ def _apic(cfg: Config, node: Node, log) -> int:
         failures += _global_pages(node, log)
         failures += _vm_fork_kcalls(node, log)
     failures += _cpu_affinity(cfg, node, log)
+    failures += _bkl_wait(cfg, node, log)
     used = [pin for pin, entry in pins.items() if entry["vector"] or not entry["masked"]]
     ok = bool(used)
     failures += not ok

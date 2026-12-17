@@ -243,6 +243,7 @@ static void idle_halt(void)
 static void idle(void)
 {
 	struct proc * p;
+	unsigned idle_ticks = 0;
 
 	/* This function is called whenever there is no work to do.
 	 * Halt the CPU, and measure how many timestamp counter ticks are
@@ -258,25 +259,34 @@ static void idle(void)
 
 #ifdef CONFIG_SMP
 	get_cpulocal_var(cpu_is_idle) = 1;
-	/* we don't need to keep time on APs as it is handled on the BSP */
-	if (cpuid != bsp_cpu_id)
-		stop_local_timer();
-	else
+	if (cpuid == bsp_cpu_id)
 #endif
-	{
-		/*
-		 * Set the timer for the next kernel timer if possible. Else,
-		 * if the timer has expired while in kernel we must rearm it
-		 * before we go to sleep.
-		 */
-		if (!clock_idle_start())
-			restart_local_timer();
-	}
+		idle_ticks = clock_idle_start();
 
 	KTR(KTRC_SCHED, KTR_EV_IDLE, 0, 0, 0, 0);
 
-	/* start accounting for the idle time */
+	/* start accounting for the idle time; release the big kernel lock */
 	context_stop(proc_addr(KERNEL));
+
+	/*
+	 * The timer is a register of this CPU: set it without the big kernel
+	 * lock, because the access can be slow (a VM exit in a virtual
+	 * machine). Interrupts stay disabled until the CPU halts.
+	 */
+#ifdef CONFIG_SMP
+	/* we don't need to keep time on APs as it is handled on the BSP */
+	if (cpuid != bsp_cpu_id)
+		arch_timer_cancel();
+	else
+#endif
+	if (idle_ticks != 0)
+		arch_idle_timer_set(idle_ticks);
+	else {
+		/* If the timer has expired while in kernel we must rearm it
+		 * before we go to sleep.
+		 */
+		restart_local_timer();
+	}
 #if !SPROFILE
 	idle_halt();
 #else

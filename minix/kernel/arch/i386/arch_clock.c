@@ -198,18 +198,24 @@ unsigned arch_ticks_elapsed(void)
 	return ticks;
 }
 
-int arch_idle_timer_set(unsigned ticks)
+int arch_idle_timer_ok(void)
 {
 #ifdef USE_APIC
-	if (lapic_addr) {
-		lapic_set_timer_one_shot(ticks * (1000000 / system_hz));
+	if (lapic_addr)
 		return 1;
-	}
 #endif
 	return 0;	/* the i8253 timer runs in periodic mode */
 }
 
-void arch_idle_timer_end(void)
+void arch_idle_timer_set(unsigned ticks)
+{
+#ifdef USE_APIC
+	if (lapic_addr)
+		lapic_set_timer_one_shot(ticks * (1000000 / system_hz));
+#endif
+}
+
+void arch_timer_cancel(void)
 {
 #ifdef USE_APIC
 	if (lapic_addr)
@@ -425,6 +431,18 @@ void context_stop_idle(void)
 	is_idle = get_cpu_var(cpu, cpu_is_idle);
 	get_cpu_var(cpu, cpu_is_idle) = 0;
 
+	/*
+	 * Start the timer for the next tick before this CPU takes the big
+	 * kernel lock: the timer is a register of this CPU, and the access can
+	 * be slow (a VM exit in a virtual machine). Only the boot CPU changes
+	 * its tickless state.
+	 */
+	if (cpu_is_bsp(cpu) && clock_tickless()) {
+		arch_timer_cancel();
+		restart_local_timer();
+	} else if (is_idle)
+		restart_local_timer();
+
 	context_stop(get_cpulocal_var_ptr(idle_proc));
 	KTR(KTRC_SCHED, KTR_EV_WAKE, is_idle, 0, 0, 0);
 
@@ -434,9 +452,6 @@ void context_stop_idle(void)
 	else if (clock_tickless())
 		smp_schedule(bsp_cpu_id);	/* the time must advance */
 #endif
-
-	if (is_idle)
-		restart_local_timer();
 #if SPROFILE
 	if (sprofiling)
 		get_cpulocal_var(idle_interrupted) = 1;

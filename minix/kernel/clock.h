@@ -18,12 +18,14 @@ int register_local_timer_handler(irq_handler_t handler);
 
 /* the ticks of the boot CPU since the last call, from the TSC */
 unsigned arch_ticks_elapsed(void);
-/* set the local timer to expire after 'ticks' ticks; 0 if not possible */
-int arch_idle_timer_set(unsigned ticks);
-/* stop the timer that arch_idle_timer_set() started */
-void arch_idle_timer_end(void);
+/* 1 if the local timer can expire after more than a tick */
+int arch_idle_timer_ok(void);
+/* set the local timer to expire after 'ticks' ticks */
+void arch_idle_timer_set(unsigned ticks);
+/* stop the local timer, with no EOI; restart_local_timer() starts a tick */
+void arch_timer_cancel(void);
 
-int clock_idle_start(void);
+unsigned clock_idle_start(void);
 void clock_idle_end(void);
 int clock_tickless(void);
 

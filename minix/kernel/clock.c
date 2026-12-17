@@ -116,10 +116,12 @@ static int others_idle(void)
  * the idle of FreeBSD with one-shot event timers (kern_clocksource.c). An
  * other CPU that stops to be idle wakes the boot CPU (see
  * context_stop_idle()), so that the time advances while a process runs.
- * Return 1 if the timer is set, 0 if the caller must start the timer
- * for the next tick.
+ * Return the ticks for arch_idle_timer_set(), or 0: then the caller must
+ * start the timer for the next tick. The caller sets the timer after it
+ * releases the big kernel lock: the timer is a register of this CPU, and
+ * the access can be slow (a VM exit in a virtual machine).
  */
-int clock_idle_start(void)
+unsigned clock_idle_start(void)
 {
 	int ticks = IDLE_MAX_TICKS;
 
@@ -140,28 +142,27 @@ int clock_idle_start(void)
 		if (left < ticks)
 			ticks = left;
 	}
-	if (ticks <= 1 || !arch_idle_timer_set(ticks))
+	if (ticks <= 1 || !arch_idle_timer_ok())
 		return 0;
 	idle_tickless = 1;
-	return 1;
+	return ticks;
 }
 
 /*
- * The boot CPU stops to be idle. If it skipped ticks, count them, run the
- * kernel timers that expired, and start the timer for the next tick. The
- * kernel calls this before it handles the interrupt that woke the CPU.
+ * The boot CPU stops to be idle. If it skipped ticks, count them and run the
+ * kernel timers that expired. The kernel calls this before it handles the
+ * interrupt that woke the CPU, after it started the timer for the next tick
+ * (see context_stop_idle()).
  */
 void clock_idle_end(void)
 {
 	if (!idle_tickless)
 		return;
 	idle_tickless = 0;
-	arch_idle_timer_end();
 	clock_advance(arch_ticks_elapsed());
 	if (clock_timers != NULL &&
 	    tmr_has_expired(clock_timers, kclockinfo.uptime))
 		tmrs_exptimers(&clock_timers, kclockinfo.uptime, NULL);
-	restart_local_timer();
 }
 
 /* Return 1 if the boot CPU is idle with no timer interrupt at each tick. */

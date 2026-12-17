@@ -44,24 +44,32 @@ ENTRY(apic_hwint##irq)							\
 /*			handler of the local APIC interrupts		     */
 /*===========================================================================*/
 
-#define lapic_intr(func) \
+/*
+ * The handler is the arguments after 'first'. 'first' runs before the kernel
+ * takes the big kernel lock.
+ */
+#define lapic_intr_first(first, ...) \
 	TEST_INT_IN_KERNEL(4, 0f)					;\
 									\
 	SAVE_PROCESS_CTX(0, KTS_INT_HARD)				;\
+	first								;\
 	push	%ebp							;\
 	call	_C_LABEL(context_stop)					;\
 	add	$4, %esp						;\
 	movl	$0, %ebp		/* for stack trace */		;\
-	LAPIC_INTR_HANDLER(func)					;\
+	__VA_ARGS__							;\
 	jmp	_C_LABEL(switch_to_user)				;\
 	\
 0:	\
 	pusha								;\
+	first								;\
 	IDLE_INT_ENTRY							\
-	LAPIC_INTR_HANDLER(func)					;\
+	__VA_ARGS__							;\
 	IDLE_INT_RETURN_FIXUP						;\
 	popa								;\
 	iret								;
+
+#define lapic_intr(func)	lapic_intr_first(, LAPIC_INTR_HANDLER(func))
 
 /* apic timer tick handlers */
 ENTRY(lapic_timer_int_handler)
@@ -75,8 +83,14 @@ ENTRY(apic_error_intr)
 
 #ifdef CONFIG_SMP
 
+/*
+ * The schedule IPI only asks the CPU to look at its run queue: send its EOI
+ * before the kernel takes the big kernel lock, because the EOI can be slow
+ * (a VM exit in a virtual machine). The kernel runs with interrupts
+ * disabled, so the next IPI waits until the CPU leaves the kernel.
+ */
 ENTRY(apic_ipi_sched_intr)
-	lapic_intr(_C_LABEL(smp_ipi_sched_handler))
+	lapic_intr_first(call _C_LABEL(arch_eoi), call _C_LABEL(smp_ipi_sched_handler))
 
 ENTRY(apic_ipi_halt_intr)
 	lapic_intr(_C_LABEL(smp_ipi_halt_handler))
