@@ -82,6 +82,7 @@ def _smoke(node: Node, log) -> int:
     failures += _smoke_cancel(node, log)
     failures += _smoke_no_newline(node, log)
     failures += _smoke_uptime_format(node, log)
+    failures += _smoke_date_jump(node, log)
     failures += _smoke_serial_input(node, log)
     failures += _smoke_input(node, log)
     failures += _smoke_framebuffer(node, log)
@@ -151,6 +152,22 @@ def _smoke_uptime_format(node: Node, log) -> int:
     ok = len(fields) == 3 and fields[0] == "reads" and fields[2] == "bad"
     log(f"{'PASS' if ok else 'FAIL'}  /proc/uptime gives two digits after the point "
         f"({' '.join(fields[:2] + fields[3:13])})\n")
+    return not ok
+
+
+def _smoke_date_jump(node: Node, log) -> int:
+    """Set the real time one hour ahead in a command, then back.
+
+    The agent (harness/guest/tools/mxhrun.c) must measure the time-out of
+    the command with the monotonic time: a change of the real time must not
+    stop the command. Return the number of failures.
+    """
+    script = ("set_date() { date $(date -r $(($(date +%s) + $1)) +%Y%m%d%H%M.%S) "
+              ">/dev/null; }; set_date 3600 && sleep 3; set_date -3597; echo date-ok")
+    result = node.run(script, timeout=10)
+    ok = result.status == 0 and result.output.strip().endswith("date-ok")
+    log(f"{'PASS' if ok else 'FAIL'}  a command that sets the real time ahead does not "
+        f"reach its time-out (status {result.status})\n")
     return not ok
 
 

@@ -88,6 +88,19 @@ kill_tree(pid_t root)
 		kill(tree[i], SIGKILL);
 }
 
+/*
+ * Return the monotonic time in seconds. The time-out must not change when
+ * a command sets the real time, for example with date(1).
+ */
+static time_t
+now(void)
+{
+	struct timespec ts;
+
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return ts.tv_sec;
+}
+
 int
 main(int argc, char **argv)
 {
@@ -103,7 +116,7 @@ main(int argc, char **argv)
 		return 2;
 	}
 	seconds = atol(argv[1]);
-	deadline = seconds > 0 ? time(NULL) + seconds : 0;
+	deadline = seconds > 0 ? now() + seconds : 0;
 
 	if (pipe(sigchld_pipe) != 0)
 		return 2;
@@ -132,7 +145,7 @@ main(int argc, char **argv)
 
 		if (waitpid(pid, &status, WNOHANG) == pid)
 			break;
-		if (deadline && time(NULL) >= deadline) {
+		if (deadline && now() >= deadline) {
 			kill_tree(pid);
 			waitpid(pid, &status, 0);
 			return KILLED_STATUS;
