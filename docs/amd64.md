@@ -409,9 +409,11 @@ need a 64-bit kernel.
    `makecontext`, `__sigreturn.S`), TLS in libc, libminc, libsys and the
    other MINIX libraries, and LP64 fixes (exec stack frame, `ioctl`,
    `getdents`, format strings). The `lib` tree compiles with
-   `nbmake-amd64`. To do: rtld TLS for x86_64, the set lists, the
-   VMware backdoor code of libhgfs and libvassert, and the drivers and
-   servers (stages 4 to 9).
+   `nbmake-amd64`. The TLS code of rtld for x86_64 is in use: the
+   `threads` suite checks TLS in dynamic programs and in shared objects on
+   amd64. Stage 10 adds the set lists. libhgfs and libvassert (the VMware
+   backdoor, 32-bit assembly) build only on i386: QEMU and KVM do not
+   give the VMware shared folders, so the harness cannot test a port.
 4. **Kernel boot.** The 32-bit stub, the long mode page table, the GDT, the
    IDT with 16-byte gates, the TSS, the serial console. The kernel prints its
    banner on QEMU and stops. Done: `minix/kernel/arch/x86_64`. The stub in
@@ -425,10 +427,9 @@ need a 64-bit kernel.
    is in the top 2 GB. The `amd64-boot` suite boots the kernel with a boot
    check (`harness/guest/amd64/bootcheck.c`) as the VM module: kernel calls
    with `int` and `syscall`, clock interrupts in user mode, the first FPU
-   use, and the shutdown pass. To do: `swapgs` and the per-CPU area of D4
-   (the `syscall` entry uses the stack of CPU 0), the APIC, ACPI, the
-   watchdog, the debug registers, SMP, physical memory above 4 GB, and the
-   power-off without ACPI (the kernel halts).
+   use, and the shutdown pass. Stage 5 adds the per-CPU area of D4 and
+   `swapgs`; stage 9 adds the APIC, ACPI, SMP, the watchdog and physical
+   memory above 4 GB.
 5. **Kernel traps and context switch.** `mpx.S`, `sconst.h`, the stack frame
    with `r8` to `r15`, `iretq`, `syscall` and `sysretq`, `apic_asm.S`, the
    timer. The kernel runs the boot processes until VM starts. Done: the
