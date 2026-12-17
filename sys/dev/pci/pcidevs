@@ -2617,6 +2617,7 @@ product INTEL 82426EX		0x0486	82426EX PCI-ISA Bridge
 product INTEL PCMC		0x04a3	82434LX/NX PCI, Cache and Memory Controller (PCMC)
 product INTEL GDT_RAID1		0x0600	GDT RAID
 product INTEL GDT_RAID2		0x061f	GDT RAID
+product INTEL 4HS_H_CAVS	0x06c8	400 Series cAVS 1.8
 product INTEL WIFI_LINK_6150_1	0x0885	Centrino Wireless-N 6150
 product INTEL WIFI_LINK_6150_2	0x0886	Centrino Wireless-N 6150
 product INTEL WIFI_LINK_2230_1	0x0887	Centrino Wireless-N 2230
@@ -4013,6 +4014,8 @@ product INTEL C610_SSATA_RAID_2	0x2827	C61x/X99 sSATA Controller (RAID)
 product INTEL C610_PCIE_1_1	0x8d10	C61x/X99 PCIE
 product INTEL C610_PCIE_1_2	0x8d11	C61x/X99 PCIE
 product INTEL C610_PCIE_1_3	0x244e	C61x/X99 PCIE
+product INTEL JSL_CAVS	0x4dc8	Jasper Lake cAVS
+product INTEL 6HS_LP_HDA	0x51c8	600 Series PCH-LP HD Audio
 product INTEL C610_PCIE_2_1	0x8d12	C61x/X99 PCIE
 product INTEL C610_PCIE_2_2	0x8d13	C61x/X99 PCIE
 product INTEL C610_PCIE_3_1	0x8d14	C61x/X99 PCIE
@@ -4111,11 +4114,14 @@ product INTEL CORE5G_M_S_UART_0	0x9ce3	Core 5G (mobile) Serial I/O UART
 product INTEL CORE5G_M_S_UART_1	0x9ce4	Core 5G (mobile) Serial I/O UART
 product INTEL CORE5G_M_S_GSPI_0	0x9ce5	Core 5G (mobile) Serial I/O GSPI
 product INTEL CORE5G_M_S_GSPI_1	0x9ce6	Core 5G (mobile) Serial I/O GSPI
+product INTEL 2HS_U_HDA	0x9d71	200 Series HD Audio
+product INTEL 3HS_U_HDA	0x9dc8	300 Series HD Audio
 product INTEL PINEVIEW_HB	0xa000	Pineview Host Bridge
 product INTEL PINEVIEW_IGD	0xa001	Pineview Integrated Graphics Device
 product INTEL PINEVIEW_IGD_1	0xa002	Pineview Integrated Graphics Device
 product INTEL PINEVIEW_M_HB	0xa010	Pineview Host Bridge
 product INTEL PINEVIEW_M_IGD	0xa011	Pineview Integrated Graphics Device
+product INTEL 5HS_LP_HDA	0xa0c8	500 Series HD Audio
 product INTEL 21152		0xb152	S21152BB PCI-PCI Bridge
 product INTEL 21154		0xb154	S21152BA,S21154AE/BE PCI-PCI Bridge
 product INTEL 21555		0xb555	21555 Non-Transparent PCI-PCI Bridge
