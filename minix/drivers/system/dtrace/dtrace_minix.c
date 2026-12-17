@@ -624,9 +624,12 @@ dtrace_gethrestime(void)
 }
 
 /*
- * Stacks and registers. The records of the kernel have no stacks. The user
- * stack of a profile record has the program counter of the process.
+ * Stacks and registers. The kernel writes the stacks into a record when the
+ * probe fires (DTKE_KSTACK, DTKE_USTACK), and stack() and ustack() read
+ * them from the record. Without a recorded user stack, the user stack of a
+ * profile record has the program counter of the process.
  */
+static const struct dtk_record *dtrace_minix_rec;
 static uint64_t dtrace_minix_rec_upc;
 
 uint64_t
@@ -650,26 +653,34 @@ dtrace_getreg(struct trapframe *tf, uint_t reg)
 void
 dtrace_getpcstack(pc_t *pcstack, int limit, int aframes, uint32_t *intrpc)
 {
-	int i;
+	const struct dtk_record *rec = dtrace_minix_rec;
+	int i = 0;
 
-	for (i = 0; i < limit; i++)
+	if (rec != NULL)
+		for (; i < limit && i < (int)rec->dr_nkstack; i++)
+			pcstack[i] = rec->dr_kstack[i];
+	for (; i < limit; i++)
 		pcstack[i] = 0;
 }
 
 int
 dtrace_getstackdepth(int aframes)
 {
-	return 0;
+	return dtrace_minix_rec != NULL ? dtrace_minix_rec->dr_nkstack : 0;
 }
 
 void
 dtrace_getupcstack(uint64_t *pcstack, int limit)
 {
-	int i = 0;
+	const struct dtk_record *rec = dtrace_minix_rec;
+	int i = 0, j;
 
 	if (limit > i)
 		pcstack[i++] = (uint64_t)curproc->p_pid;
-	if (limit > i && dtrace_minix_rec_upc != 0)
+	if (rec != NULL && rec->dr_nustack > 0) {
+		for (j = 0; i < limit && j < (int)rec->dr_nustack; j++)
+			pcstack[i++] = rec->dr_ustack[j];
+	} else if (limit > i && dtrace_minix_rec_upc != 0)
 		pcstack[i++] = dtrace_minix_rec_upc;
 	for (; i < limit; i++)
 		pcstack[i] = 0;
@@ -688,6 +699,8 @@ dtrace_getufpstack(uint64_t *pcstack, uint64_t *fpstack, int limit)
 int
 dtrace_getustackdepth(void)
 {
+	if (dtrace_minix_rec != NULL && dtrace_minix_rec->dr_nustack > 0)
+		return dtrace_minix_rec->dr_nustack;
 	return dtrace_minix_rec_upc != 0 ? 1 : 0;
 }
 
@@ -752,15 +765,43 @@ static dtrace_pattr_t dtrace_minix_attr = {
 
 /* The number of enabled probes that use each kernel probe. */
 static int dtrace_minix_kref[DTK_NPROBES];
+static int dtrace_minix_kflags[DTK_NPROBES];	/* DTKE_ flags of the kernel */
+static int dtrace_minix_kstacks[DTK_NPROBES];	/* DTKE_ stack flags */
 
+static void
+dtrace_minix_kprobe_set(int kprobe)
+{
+	int flags = 0;
+
+	if (dtrace_minix_kref[kprobe] != 0)
+		flags = DTKE_ON | dtrace_minix_kstacks[kprobe];
+	if (flags != dtrace_minix_kflags[kprobe] &&
+	    mxdrv_kprobe_enable(kprobe, flags) == 0)
+		dtrace_minix_kflags[kprobe] = flags;
+}
+
+/* The framework calls this with dtrace_lock: only switch the probe. */
 static void
 dtrace_minix_kref_add(int kprobe, int n)
 {
-	int was = dtrace_minix_kref[kprobe];
-
 	dtrace_minix_kref[kprobe] += n;
-	if ((was == 0) != (dtrace_minix_kref[kprobe] == 0))
-		mxdrv_kprobe_enable(kprobe, dtrace_minix_kref[kprobe] != 0);
+	dtrace_minix_kprobe_set(kprobe);
+}
+
+/* The DTKE_ stack flags that the enabled ECBs of probe id need. */
+static int
+dtrace_minix_stack_flags(dtrace_id_t id)
+{
+	int flags = 0;
+
+	if (id == 0)
+		return 0;
+	if (dtrace_probe_has_action(id, DTRACEACT_STACK))
+		flags |= DTKE_KSTACK;
+	if (dtrace_probe_has_action(id, DTRACEACT_USTACK) ||
+	    dtrace_probe_has_action(id, DTRACEACT_JSTACK))
+		flags |= DTKE_USTACK;
+	return flags;
 }
 
 /*
@@ -1074,6 +1115,31 @@ dtmx_close(int minor)
 	return r;
 }
 
+/*
+ * Give the kernel the stack flags of each kernel probe. The kernel records
+ * the stacks only for probes with stack() or ustack() actions. The driver
+ * calls this after each ioctl of a consumer, without dtrace_lock.
+ */
+static void
+dtrace_minix_sync_stacks(void)
+{
+	int i, kprobe;
+
+	for (kprobe = 0; kprobe < DTK_NPROBES; kprobe++)
+		dtrace_minix_kstacks[kprobe] = 0;
+	for (kprobe = 0; kprobe < (int)__arraycount(dtrace_minix_ipc_name);
+	    kprobe++)
+		dtrace_minix_kstacks[kprobe] |=
+		    dtrace_minix_stack_flags(dtrace_minix_ipc_probe[kprobe]);
+	for (i = 0; i < DTMX_NPROFILE; i++)
+		if (dtrace_minix_profiles[i].dp_enabled)
+			dtrace_minix_kstacks[DTK_PROFILE_TICK] |=
+			    dtrace_minix_stack_flags(
+			    dtrace_minix_profiles[i].dp_id);
+	for (kprobe = 0; kprobe < DTK_NPROBES; kprobe++)
+		dtrace_minix_kprobe_set(kprobe);
+}
+
 int
 dtmx_ioctl(int minor, unsigned long cmd, void *data)
 {
@@ -1087,6 +1153,7 @@ dtmx_ioctl(int minor, unsigned long cmd, void *data)
 	dtrace_minix_curcpu = 0;
 	r = dtrace_ioctl(fp, cmd, data);
 	dtrace_minix_taskq_run();
+	dtrace_minix_sync_stacks();
 	return r;
 }
 
@@ -1115,6 +1182,7 @@ dtmx_record(const struct dtk_record *rec)
 	dtrace_minix_curlwp = &dtrace_minix_rec_lwp;
 	dtrace_minix_curcpu = cpu;
 	dtrace_minix_rec_tsc = rec->dr_tsc;
+	dtrace_minix_rec = rec;
 	dtrace_minix_rec_upc = 0;
 
 	if (rec->dr_probe == DTK_PROFILE_TICK) {
@@ -1135,6 +1203,7 @@ dtmx_record(const struct dtk_record *rec)
 	}
 
 	dtrace_minix_rec_tsc = 0;
+	dtrace_minix_rec = NULL;
 	dtrace_minix_rec_upc = 0;
 	dtrace_minix_curcpu = 0;
 	dtrace_minix_curlwp = &lwp0;

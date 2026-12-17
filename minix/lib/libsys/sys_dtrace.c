@@ -20,15 +20,15 @@ int sys_dtrace_info(uint64_t *freq, int *ncpu, int *nprobes, int *hz)
 	return OK;
 }
 
-/* Enable or disable a kernel probe. */
-int sys_dtrace_enable(int probe, int enable)
+/* Set the DTKE_ flags of a kernel probe; 0 disables it. */
+int sys_dtrace_enable(int probe, int flags)
 {
 	message m;
 
 	memset(&m, 0, sizeof(m));
 	m.m_lsys_krn_sys_dtrace.request = DTRACE_ENABLE;
 	m.m_lsys_krn_sys_dtrace.probe = probe;
-	m.m_lsys_krn_sys_dtrace.enable = enable;
+	m.m_lsys_krn_sys_dtrace.enable = flags;
 	return _kernel_call(SYS_DTRACE, &m);
 }
 

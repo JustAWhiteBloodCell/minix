@@ -4,7 +4,7 @@
  * The parameters for this kernel call are:
  *   m_lsys_krn_sys_dtrace.request	(DTRACE_INFO, DTRACE_ENABLE, DTRACE_READ)
  *   m_lsys_krn_sys_dtrace.probe	(DTRACE_ENABLE: the DTK_ probe)
- *   m_lsys_krn_sys_dtrace.enable	(DTRACE_ENABLE: 1 or 0)
+ *   m_lsys_krn_sys_dtrace.enable	(DTRACE_ENABLE: the DTKE_ flags)
  *   m_lsys_krn_sys_dtrace.cpu		(DTRACE_READ: the CPU)
  *   m_lsys_krn_sys_dtrace.addr		(DTRACE_READ: the buffer of the caller)
  *   m_lsys_krn_sys_dtrace.count	(DTRACE_READ: the buffer size in records)
@@ -14,6 +14,7 @@
 
 #include "kernel/system.h"
 #include "kernel/dtrace.h"
+#include "arch_proto.h"	/* K_STACK_SIZE */
 #include <minix/minlib.h>
 #include <string.h>
 
@@ -52,6 +53,70 @@ dtk_ncpus(void)
 }
 
 /*===========================================================================*
+ *				Stacks					     *
+ *===========================================================================*/
+/*
+ * The kernel stack: the return addresses of the frames above dtk_fire().
+ * The walk follows the frame pointers and stays in the kernel stack of the
+ * first frame (the kernel stacks are aligned to K_STACK_SIZE).
+ */
+static unsigned
+dtk_kstack(uint64_t *pcs, unsigned max)
+{
+	vir_bytes fp = (vir_bytes) __builtin_frame_address(0);
+	vir_bytes base = fp & ~((vir_bytes) K_STACK_SIZE - 1);
+	vir_bytes top = base + K_STACK_SIZE;
+	unsigned n = 0;
+
+	while (n < max && fp >= base && fp + 2 * sizeof(reg_t) <= top &&
+	    fp % sizeof(reg_t) == 0) {
+		reg_t *frame = (reg_t *) fp;
+
+		if (frame[1] == 0)
+			break;
+		pcs[n++] = frame[1];
+		if (frame[0] <= fp)	/* the stack grows down */
+			break;
+		fp = frame[0];
+	}
+	return n;
+}
+
+/*
+ * The user stack of p: the program counter, then the return addresses of
+ * the frames. The walk follows the frame pointers of the saved user
+ * context; code without frame pointers ends the walk early. The kernel
+ * reads each frame with the page table of p: a page that is not present
+ * ends the walk (DTKF_UFAULT), and the kernel does not ask VM for it.
+ */
+static unsigned
+dtk_ustack(const struct proc *p, uint64_t *pcs, unsigned max, u32_t *flags)
+{
+	vir_bytes fp = p->p_reg.fp;
+	reg_t frame[2];
+	unsigned n = 0;
+
+	if (iskernelp(p) || max == 0)
+		return 0;
+	pcs[n++] = p->p_reg.pc;
+	while (n < max && fp != 0) {
+		if (fp % sizeof(reg_t) != 0 ||
+		    data_copy(p->p_endpoint, fp, KERNEL, (vir_bytes) frame,
+		    sizeof(frame)) != OK) {
+			*flags |= DTKF_UFAULT;
+			break;
+		}
+		if (frame[1] == 0)
+			break;
+		pcs[n++] = frame[1];
+		if (frame[0] <= fp)	/* the stack grows down */
+			break;
+		fp = frame[0];
+	}
+	return n;
+}
+
+/*===========================================================================*
  *				dtk_fire				     *
  *===========================================================================*/
 void
@@ -78,6 +143,10 @@ dtk_fire(int id, const struct proc *p, u32_t flags, u64_t a0, u64_t a1,
 	rec->dr_arg[4] = a4;
 	memcpy(rec->dr_name, p->p_name, DTK_NAMELEN);
 	rec->dr_name[DTK_NAMELEN - 1] = '\0';
+	rec->dr_nkstack = (dtk_enabled[id] & DTKE_KSTACK) ?
+	    dtk_kstack(rec->dr_kstack, DTK_KSTACK) : 0;
+	rec->dr_nustack = (dtk_enabled[id] & DTKE_USTACK) ?
+	    dtk_ustack(p, rec->dr_ustack, DTK_USTACK, &rec->dr_flags) : 0;
 	ring->head++;
 	if (ring->head - ring->tail == DTK_RING_SIZE / 2)
 		dtk_wakeup = 1;
@@ -159,7 +228,10 @@ do_dtrace(struct proc *caller, message *m_ptr)
 	case DTRACE_ENABLE:
 		if (req.probe < 0 || req.probe >= DTK_NPROBES)
 			return EINVAL;
-		dtk_enabled[req.probe] = !!req.enable;
+		dtk_enabled[req.probe] = req.enable &
+		    (DTKE_ON | DTKE_KSTACK | DTKE_USTACK);
+		if (dtk_enabled[req.probe] != 0)
+			dtk_enabled[req.probe] |= DTKE_ON;
 		dtk_consumer = caller->p_endpoint;
 		return OK;
 

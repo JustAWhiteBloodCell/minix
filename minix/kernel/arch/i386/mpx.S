@@ -645,8 +645,10 @@ k_initial_stack:
 LABEL(__k_unpaged_k_initial_stktop)
 
 /*
- * the kernel stack
+ * the kernel stack. It is aligned to K_STACK_SIZE, as the stacks of the
+ * CPUs: the stack walk of DTrace stays in the aligned block of a frame.
  */
+.balign K_STACK_SIZE
 k_boot_stack:
 .space	K_STACK_SIZE	/* kernel stack */ /* FIXME use macro here */
 LABEL(k_boot_stktop)	/* top of kernel stack */

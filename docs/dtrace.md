@@ -73,6 +73,9 @@ only writes probe records.
 3. For each record, the driver calls `dtrace_probe()` of the framework, with
    the context of the record: `execname`, `pid`, `cpu` and `timestamp` are
    the values of the record.
+4. The probe is synchronous and the delivery is asynchronous. The record
+   has the state at the event, thus the actions that run later get the
+   values of the event. Stacks are an example (see "Stacks").
 
 The framework is `dtrace.c` of NetBSD without changes to its logic. The
 driver gives it the kernel interfaces that it uses
@@ -91,9 +94,8 @@ Limits:
 * An enabled probe writes a record for each event. A predicate does not
   make the event cheaper, because the predicate runs in the driver.
 * The probe actions run later than the event: at the next clock tick or
-  ioctl call. Thus an action cannot stop the process at the event, and
-  `stack()` and `ustack()` have no frames. `ustack()` of a `profile` probe
-  has the program counter.
+  ioctl call. Thus an action cannot stop the process at the event, and an
+  action gets only the state that the record has.
 * If a ring buffer is full, the kernel loses records. The driver writes the
   number of lost records to the console when the last tracing state closes.
 * The `profile` provider counts clock ticks. Its rate is at most the clock
@@ -103,6 +105,27 @@ Limits:
   record when the action runs. The memory can have changed after the event.
   The driver does not write into processes in probe context
   (`copyout()` gives an error).
+
+Stacks:
+
+* The kernel records the stacks when the probe fires, and `stack()` and
+  `ustack()` read them from the record later. The kernel stack has at most
+  8 frames (`DTK_KSTACK`), and the user stack at most 16 frames
+  (`DTK_USTACK`). The driver symbolizes nothing: `dtrace(1)` does that.
+* Only probes with a `stack()` or `ustack()` action record stacks. After
+  each ioctl call of a consumer, the driver examines the actions of the
+  enabled probes (`dtrace_probe_has_action()`) and sets the flags
+  `DTKE_KSTACK` and `DTKE_USTACK` of each kernel probe. Other consumers do
+  not pay for the stacks.
+* The kernel stack walk follows the frame pointers in the kernel stack of
+  the CPU. It stops at the end of the aligned stack block.
+* The user stack walk starts at the program counter of the saved user
+  context, and follows the frame pointers of the process. Code without
+  frame pointers gives fewer frames. The kernel reads each frame with
+  `data_copy()`, which does not ask VM for a page: a frame that is not
+  readable ends the walk, and the record gets the flag `DTKF_UFAULT`.
+* Without a recorded user stack, `ustack()` of a `profile` probe has the
+  program counter.
 
 Probes that need the state of the process at the event (`fbt`, `pid`,
 `sdt` in servers) need a different method: the kernel stops the process at
@@ -185,8 +208,8 @@ and the kernel framework. MINIX-CS has it, without the ZFS parts.
 * Stage 1: done for i386 and amd64 tools. `ctfconvert` and `ctfmerge` are
   in the tools; the i386 userland has `libctf`, `libdtrace`, `libproc`,
   `librtld_db` and `dtrace(1)`.
-* Stages 2 and 3: the `profile` and `ipc` providers work on i386 (T1). The
-  `sched` provider is not done.
+* Stages 2 and 3: the `profile` and `ipc` providers work on i386 and on
+  amd64 (T1), with stacks at the event. The `sched` provider is not done.
 * i386 comes first because amd64 nodes do not boot a disk userland yet.
 * `/usr/lib/dtrace` has no `psinfo.d`. Its translator reads the NetBSD
   kernel `struct proc`, and the MINIX kernel has no such structure. Thus

@@ -23,6 +23,18 @@
 
 #define DTK_NARGS		5	/* arguments of a record */
 #define DTK_NAMELEN		16	/* length of the process name */
+#define DTK_KSTACK		8	/* kernel frames of a record */
+#define DTK_USTACK		16	/* user frames of a record */
+
+/*
+ * The flags of an enabled probe (DTRACE_ENABLE). With DTKE_KSTACK and
+ * DTKE_USTACK, the kernel also writes the stacks into the record when the
+ * probe fires: the D actions stack() and ustack() run later, in the
+ * driver, when the stacks have changed.
+ */
+#define DTKE_ON			0x01	/* write records */
+#define DTKE_KSTACK		0x02	/* with the kernel stack */
+#define DTKE_USTACK		0x04	/* with the user stack */
 
 /*
  * A probe record. dr_endpt and dr_name tell the process of the probe: for
@@ -38,17 +50,22 @@ struct dtk_record {
 	uint32_t	dr_flags;		/* DTKF_ flags */
 	uint64_t	dr_arg[DTK_NARGS];
 	char		dr_name[DTK_NAMELEN];
+	uint32_t	dr_nkstack;		/* frames in dr_kstack */
+	uint32_t	dr_nustack;		/* frames in dr_ustack */
+	uint64_t	dr_kstack[DTK_KSTACK];	/* kernel return addresses */
+	uint64_t	dr_ustack[DTK_USTACK];	/* user PC, return addresses */
 };
 
 /* dr_flags */
 #define DTKF_KERNEL		0x01	/* the tick stopped the kernel */
+#define DTKF_UFAULT		0x02	/* a user frame was not readable */
 
 /* The number of records in the ring buffer of each CPU. */
 #define DTK_RING_SIZE		1024
 
 /* Requests of SYS_DTRACE. */
 #define DTRACE_INFO		1	/* give the CPUs and the TSC frequency */
-#define DTRACE_ENABLE		2	/* enable or disable a probe */
+#define DTRACE_ENABLE		2	/* set the DTKE_ flags of a probe */
 #define DTRACE_READ		3	/* copy the records of a CPU */
 
 #endif /* _MINIX_DTRACE_H */

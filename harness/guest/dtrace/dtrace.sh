@@ -95,11 +95,58 @@ cpus)
 bufsize)
 	# The framework limits the buffer of each CPU to 1/128 of the physical
 	# memory, divided by the number of CPUs. The driver must give the
-	# framework the real memory size: else dtrace lowers the buffer size.
-	dtrace -b 512k -n 'BEGIN { exit(0); }' > /tmp/dtrace.out 2>&1
+	# framework the real memory size and the number of CPUs: else dtrace
+	# lowers a buffer of 80 % of the limit.
+	mem=$(sysctl -n hw.physmem64)
+	ncpu=$(sysctl -n hw.ncpu)
+	kb=$((mem / 128 / ncpu / 1024 * 8 / 10))
+	echo "memory $mem, $ncpu CPUs, buffer ${kb}k"
+	dtrace -b ${kb}k -n 'BEGIN { exit(0); }' > /tmp/dtrace.out 2>&1
 	status=$?
 	cat /tmp/dtrace.out
 	[ $status = 0 ] && ! grep -q 'lowered' /tmp/dtrace.out
+	;;
+stacks)
+	# The kernel writes the stacks when ipc:::send fires. dtustack makes
+	# one getpid(2) from main, level1, level2 and level3, and exits before
+	# the driver reads the record. ustack() must have the return addresses
+	# in level2, level1 and main, in this order, and stack() kernel frames.
+	start "ipc:::send /execname == \"dtustack\" && arg1 == 0 && arg2 == $PM_GETPID/
+	    { printf(\"kstack\\n\"); stack(); printf(\"ustack\\n\"); ustack(); }" || exit 1
+	./dtustack
+	stop
+	nm -n dtustack | awk '$2 ~ /^[tT]$/ { print $1, $3 }' > /tmp/dtustack.syms
+	awk '
+	function hex(s,   i, c, v) {
+		sub(/^0x/, "", s); v = 0
+		for (i = 1; i <= length(s); i++) {
+			c = index("0123456789abcdef", tolower(substr(s, i, 1)))
+			if (c == 0) return -1
+			v = v * 16 + c - 1
+		}
+		return v
+	}
+	NR == FNR { addr[n] = hex($1); name[n++] = $2; next }
+	/^kstack/ { part = "k"; next }
+	/^ustack/ { part = "u"; next }
+	part == "k" && NF > 0 { kframes++ }
+	part == "u" && NF > 0 {
+		f = ""
+		if ($1 ~ /`/) {
+			f = $1; sub(/.*`/, "", f); sub(/\+.*/, "", f)
+		} else if ((a = hex($1)) >= 0) {
+			for (i = 0; i < n; i++)
+				if (addr[i] <= a) f = name[i]
+		}
+		gsub(/^_/, "", f)
+		if (f != "") ufuncs = ufuncs " " f
+	}
+	END {
+		print "kernel frames:", kframes + 0
+		print "user functions:" ufuncs
+		ok = (kframes > 0) && (ufuncs ~ / level2 level1 main/)
+		exit !ok
+	}' /tmp/dtustack.syms $out
 	;;
 profile)
 	# The profile provider fires: the rate is at most the clock frequency.

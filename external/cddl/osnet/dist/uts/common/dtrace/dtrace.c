@@ -9452,6 +9452,38 @@ dtrace_probe_lookup_id(dtrace_id_t id)
 	return (dtrace_probes[id - 1]);
 }
 
+#if defined(__minix)
+/*
+ * Tell if an enabled ECB of probe id has an action of the given kind, for
+ * example DTRACEACT_STACK. The MINIX kernel records the stacks when a probe
+ * fires only if a consumer uses them; stack() and ustack() run later.
+ */
+int
+dtrace_probe_has_action(dtrace_id_t id, dtrace_actkind_t kind)
+{
+	dtrace_probe_t *probe;
+	dtrace_ecb_t *ecb;
+	dtrace_action_t *act;
+	int found = 0;
+
+	mutex_enter(&dtrace_lock);
+	if ((probe = dtrace_probe_lookup_id(id)) != NULL) {
+		for (ecb = probe->dtpr_ecb; ecb != NULL && !found;
+		    ecb = ecb->dte_next) {
+			for (act = ecb->dte_action; act != NULL;
+			    act = act->dta_next) {
+				if (act->dta_kind == kind) {
+					found = 1;
+					break;
+				}
+			}
+		}
+	}
+	mutex_exit(&dtrace_lock);
+	return (found);
+}
+#endif
+
 static int
 dtrace_probe_lookup_match(dtrace_probe_t *probe, void *arg)
 {

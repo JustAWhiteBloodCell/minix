@@ -2154,6 +2154,9 @@ extern dtrace_id_t dtrace_probe_lookup(dtrace_provider_id_t, char *,
 extern dtrace_id_t dtrace_probe_create(dtrace_provider_id_t, const char *,
     const char *, const char *, int, void *);
 extern void *dtrace_probe_arg(dtrace_provider_id_t, dtrace_id_t);
+#if defined(__minix)
+extern int dtrace_probe_has_action(dtrace_id_t, dtrace_actkind_t);
+#endif
 extern void dtrace_probe(dtrace_id_t, uintptr_t arg0, uintptr_t arg1,
     uintptr_t arg2, uintptr_t arg3, uintptr_t arg4);
 

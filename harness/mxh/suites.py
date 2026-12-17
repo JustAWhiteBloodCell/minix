@@ -354,8 +354,11 @@ DTRACE_CHECKS = [
     ("the profile provider fires", "true", "sh dtrace.sh profile"),
     ("the aggregations have the records of each CPU", "true",
      "sh dtrace.sh cpus"),
-    ("the framework accepts a buffer of 512 KB for each CPU", "true",
+    ("the framework accepts a buffer of 80 % of its limit", "true",
      "sh dtrace.sh bufsize"),
+    ("stack() and ustack() have the stacks of the time of the probe",
+     "cc -O1 -fno-omit-frame-pointer -o dtustack dtustack.c",
+     "sh dtrace.sh stacks"),
 ]
 
 # A check that deadlocks must not stop the guest agent: run the program in the

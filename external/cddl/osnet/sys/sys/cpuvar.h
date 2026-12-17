@@ -154,7 +154,12 @@ typedef enum {
 } cpu_setup_t;
 
 typedef int cpu_setup_func_t(cpu_setup_t, int, void *);
+#if defined(__minix)
+/* The highest CPU id, as on FreeBSD: the CPUs are 0 to mp_maxid. */
+#define mp_maxid (ncpu - 1)
+#else
 #define mp_maxid ncpu
+#endif
 
 
 #endif /* _COMPAT_OPENSOLARIS_SYS_CPUVAR_H */
