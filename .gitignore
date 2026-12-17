@@ -16,6 +16,7 @@ lib*.so*
 *.so.*
 *.d
 !etc/*.d
+!external/cddl/osnet/lib/libdtrace/*.d
 .depend
 *.gcno
 *.gcda
