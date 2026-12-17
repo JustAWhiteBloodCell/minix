@@ -56,7 +56,7 @@
 #endif
 
 #ifdef LIBSA_PRINTF_WIDTH_SUPPORT
-static void kprintn(void (*)(int), UINTMAX_T, int, int, int);
+static void kprintn(void (*)(int), UINTMAX_T, int, int, int, int);
 #else
 static void kprintn(void (*)(int), UINTMAX_T, int);
 #endif
@@ -88,7 +88,11 @@ const char hexdigits[16] = "0123456789abcdef";
 #define SIGN		0x20
 #define ZEROPAD		0x40
 #define NEGATIVE	0x80
-#define KPRINTN(base)	kprintn(put, ul, base, lflag, width)
+#if defined(__minix)
+#define KPRINTN(base)	kprintn(put, ul, base, lflag, width, max)
+#else /* !defined(__minix) */
+#define KPRINTN(base)	kprintn(put, ul, base, lflag, width, -1)
+#endif /* !defined(__minix) */
 #define RADJUSTZEROPAD()					\
 do {								\
 	if ((lflag & (ZEROPAD|LADJUST)) == ZEROPAD) {		\
@@ -358,7 +362,8 @@ reswitch:
 
 static void
 #ifdef LIBSA_PRINTF_WIDTH_SUPPORT
-kprintn(void (*put)(int), UINTMAX_T ul, int base, int lflag, int width)
+kprintn(void (*put)(int), UINTMAX_T ul, int base, int lflag, int width,
+    int prec)
 #else
 kprintn(void (*put)(int), UINTMAX_T ul, int base)
 #endif
@@ -382,6 +387,15 @@ kprintn(void (*put)(int), UINTMAX_T ul, int base)
 #endif /* defined(__minix) */
 	} while (ul /= base);
 #ifdef LIBSA_PRINTF_WIDTH_SUPPORT
+	/*
+	 * A precision gives the minimum number of digits. Then the 0 flag
+	 * has no effect, as in the C standard.
+	 */
+	if (prec >= 0) {
+		lflag &= ~ZEROPAD;
+		while (p - buf < prec && p < &buf[sizeof(buf) - 3])
+			*p++ = '0';
+	}
 	q = p;
 	if (lflag & ALT && *(p - 1) != '0') {
 		if (base == 8) {

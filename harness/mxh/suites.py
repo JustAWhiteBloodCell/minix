@@ -81,6 +81,7 @@ def _smoke(node: Node, log) -> int:
 
     failures += _smoke_cancel(node, log)
     failures += _smoke_no_newline(node, log)
+    failures += _smoke_uptime_format(node, log)
     failures += _smoke_serial_input(node, log)
     failures += _smoke_input(node, log)
     failures += _smoke_framebuffer(node, log)
@@ -130,6 +131,26 @@ def _smoke_no_newline(node: Node, log) -> int:
         ok, detail = False, str(error)
     log(f"{'PASS' if ok else 'FAIL'}  the agent ends a command whose output has no "
         f"newline at the end ({detail})\n")
+    return not ok
+
+
+def _smoke_uptime_format(node: Node, log) -> int:
+    """Check the integer precision of the printf of the system services.
+
+    The system services use the printf of libminc (sys/lib/libsa/
+    subr_prf.c). procfs prints /proc/uptime with "%ld.%0.2ld". If the
+    printf ignores the precision, an uptime of 12.05 s shows as "12.5". The
+    check reads /proc/uptime for two seconds, so that it sees the
+    hundredths from 00 to 99. Return the number of failures.
+    """
+    script = ("read u r < /proc/uptime; end=$((${u%%.*} + 2)); bad=; n=0; "
+              "while :; do read u r < /proc/uptime; n=$((n + 1)); "
+              "case $u in *.[0-9][0-9]) ;; *) bad=\"$bad $u\" ;; esac; "
+              "[ ${u%%.*} -ge $end ] && break; done; echo \"reads $n bad$bad\"")
+    fields = node.run_checked(script, timeout=60).output.split()
+    ok = len(fields) == 3 and fields[0] == "reads" and fields[2] == "bad"
+    log(f"{'PASS' if ok else 'FAIL'}  /proc/uptime gives two digits after the point "
+        f"({' '.join(fields[:2] + fields[3:13])})\n")
     return not ok
 
 
