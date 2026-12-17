@@ -122,7 +122,7 @@ type, so that programs need no change:
 | Capability | MINIX-CS interface | Library |
 |---|---|---|
 | Graphics | Character device `/dev/dri/*`, DRM `ioctl` (`drm.md`) | libdrmcore |
-| Sound | Character device `/dev/dsp*`, `/dev/mixer*`, OSS `ioctl` | libaudiodriver (OSS) |
+| Sound | Character devices `/dev/audio*`, `/dev/sound*`, `/dev/mixer*`, NetBSD `audio(4)` (`audio.md`) | libnbkpi, the NetBSD audio layer |
 | Input | Character device `/dev/input/event*`, evdev | libinputdriver (evdev) |
 | Network | Socket driver interface (`libnetdriver`) | libnetdriver |
 | Disk | Block device (`libblockdriver`) | libblockdriver |
@@ -176,10 +176,9 @@ The DRM core of drm-kmod replaces `libdrmcore` of `drm.md` for these hosts.
 The `ioctl` interface is the same, so libdrm and Mesa see no difference
 between virtio-gpu and i915.
 
-**Sound.** The sound system of FreeBSD (`sys/dev/sound`: the pcm framework,
-the channel and buffer code, the mixer, and `snd_hda`) runs in the HDA host.
-It gives the OSS interface; MINIX-CS programs and the ports (PulseAudio,
-PipeWire, SDL) use the OSS backend, as on FreeBSD.
+**Sound.** Sound does not use this shim. The HDA host runs the NetBSD HD
+Audio driver and the NetBSD audio layer on a NetBSD kernel shim
+(`libnbkpi`), and gives the NetBSD `audio(4)` interface. See `audio.md`.
 
 ## Order of work
 
@@ -187,10 +186,10 @@ PipeWire, SDL) use the OSS backend, as on FreeBSD.
    the `devd` events.
 2. `libfbsdkpi`: newbus, kobj, locks, malloc, `bus_space`, `bus_dma` (needs
    the VM memory objects), interrupts, `cdevsw`.
-3. The HDA host with `snd_hda` and the pcm framework. QEMU has an HDA
-   controller (`-device intel-hda -device hda-duplex`), so the harness can
-   test it: play a file into the QEMU audio back end (a WAV file) and
-   compare.
+3. The HDA host with the NetBSD drivers (`audio.md`). QEMU has an HDA
+   controller (`-device ich9-intel-hda -device hda-duplex`), so the
+   harness can test it: play a file into the QEMU audio back end (a WAV
+   file) and compare.
 4. LinuxKPI and drm-kmod with i915 for the T480 (Kaby Lake, UHD Graphics
    620, PCI `8086:5917`). QEMU does not emulate i915, so the first tests are
    build tests and the tests of LinuxKPI parts in a guest program. The tests
