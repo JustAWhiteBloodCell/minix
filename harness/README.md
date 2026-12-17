@@ -216,6 +216,10 @@ replaces the default accelerator. For example, to use the emulator and not
 KVM: `mxh up --qemu-arg=-accel --qemu-arg=tcg NODE`. To see the VGA screen,
 use `mxh up --gui`, or use `mxh screenshot` to get it as an image.
 
+To give a boot option to the kernel, use `mxh up --boot-opt NAME=VALUE`, for
+example `mxh up --boot-opt no_ipc_affinity=1 NODE`. The node keeps its boot
+options for each start. `--boot-opt ''` removes them.
+
 A node has two display devices:
 
 | Device | QEMU | MINIX use |

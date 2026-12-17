@@ -70,6 +70,8 @@ def cmd_up(cfg: Config, args) -> int:
             node.set_cpus(args.cpus or None)
         if args.ktrace is not None:
             node.set_ktrace(ktrace.parse_mask(args.ktrace) or None)
+        if args.boot_opt is not None:
+            node.set_boot_opts([opt for opt in args.boot_opt if opt])
         if node.machine.running():
             print(f"{node.name}: runs already")
             continue
@@ -440,6 +442,10 @@ def parser() -> argparse.ArgumentParser:
                    help="kernel event trace: " + ", ".join(ktrace.CLASSES) + " or all, "
                         "with commas (kept for the node; use --ktrace '' to stop it); "
                         "see 'mxh inspect --timeline'")
+    p.add_argument("--boot-opt", action="append", metavar="NAME=VALUE",
+                   help="add a boot option for the kernel, for example no_tickless=1 "
+                        "(repeat as needed; kept for the node; use --boot-opt '' to "
+                        "remove them)")
     p.add_argument("--no-wait", action="store_true", help="do not wait for the agent")
     p.add_argument("--qemu-arg", action="append", default=[], metavar="ARG",
                    help="add an argument to the QEMU command (repeat as needed)")

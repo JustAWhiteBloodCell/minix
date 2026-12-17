@@ -173,7 +173,8 @@ class Machine:
     def launch(self, cfg: Config, snapshot: Path, disks: list[Path], index: int,
                network: bool, gui: bool, extra: list[str],
                share: Path | None = None, memory_mb: int | None = None,
-               cpus: int | None = None, ktrace: int | None = None) -> None:
+               cpus: int | None = None, ktrace: int | None = None,
+               boot_opts: list[str] | None = None) -> None:
         memory_mb = memory_mb or cfg.memory_mb
         if self.running():
             raise HarnessError(f"{self.name} runs already")
@@ -195,7 +196,8 @@ class Machine:
             "-m", str(memory_mb), "-smp", str(cpus),
             "-kernel", str(snapshot / manifest.get("boot_kernel", "kernel")),
             "-initrd", modules,
-            "-append", KERNEL_ARGS + (f" ktrace={ktrace:#x}" if ktrace else ""),
+            "-append", " ".join([KERNEL_ARGS, *([f"ktrace={ktrace:#x}"] if ktrace else []),
+                                 *(boot_opts or [])]),
             "-chardev", (f"socket,id=con,path={self.console_sock},server=on,wait=off,"
                          f"logfile={self.console_log},logappend=on"),
             "-serial", "chardev:con",
@@ -387,6 +389,16 @@ class Node:
         info["ktrace"] = mask
         self.info_file.write_text(json.dumps(info, indent=2) + "\n")
 
+    def boot_opts(self) -> list[str]:
+        """The boot options of the node that the harness adds (NAME=VALUE)."""
+        return self.info().get("boot_opts", [])
+
+    def set_boot_opts(self, opts: list[str]) -> None:
+        """Set the added boot options for the next start ([]: none)."""
+        info = self.info()
+        info["boot_opts"] = opts
+        self.info_file.write_text(json.dumps(info, indent=2) + "\n")
+
     def set_share(self, share: Path | None) -> None:
         """Set the host directory that the node mounts on /mnt/host (None: no share)."""
         info = self.info()
@@ -399,7 +411,7 @@ class Node:
         self.machine.launch(self.cfg, self.snapshot(), [self.disk, self.xfer],
                             index=self.index, network=True, gui=gui, extra=extra or [],
                             share=share, memory_mb=self.memory_mb(), cpus=self.cpus(),
-                            ktrace=self.ktrace())
+                            ktrace=self.ktrace(), boot_opts=self.boot_opts())
         if not wait:
             return None
         try:
