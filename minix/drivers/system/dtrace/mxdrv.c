@@ -253,13 +253,13 @@ mxdrv_tsc(void)
 uint64_t
 mxdrv_walltime_ns(void)
 {
-	clock_t ticks, realtime;
+	uint64_t realtime;
 	time_t boottime;
 
-	if (getuptime(&ticks, &realtime, &boottime) != OK)
+	if (getuptime64(NULL, &realtime, &boottime) != OK)
 		return 0;
 	return (uint64_t)boottime * 1000000000ULL +
-	    (uint64_t)realtime * (1000000000ULL / dt_hz);
+	    realtime * (1000000000ULL / dt_hz);
 }
 
 void

@@ -111,22 +111,30 @@ struct loadinfo {
   clock_t last_clock;
 };
 
+/*
+ * The kernel counts the ticks in 64 bits: the low 32 bits are the clock_t
+ * values, which wrap (after 49.7 days at 1000 Hz). The sequence number is
+ * odd while the kernel changes a high word: a reader of a 64-bit value reads
+ * the sequence number before and after the value, and reads again if it is
+ * odd or if it changed (see getuptime64() of libsys).
+ */
 struct kclockinfo {
   time_t boottime;		/* number of seconds since UNIX epoch */
 #if BYTE_ORDER == LITTLE_ENDIAN
   clock_t uptime;		/* number of clock ticks since system boot */
-  uint32_t _rsvd1;		/* reserved for 64-bit uptime */
+  uint32_t uptime_hi;		/* the high 32 bits of the uptime */
   clock_t realtime;		/* real time in clock ticks since boot */
-  uint32_t _rsvd2;		/* reserved for 64-bit real time */
+  uint32_t realtime_hi;		/* the high 32 bits of the real time */
 #elif BYTE_ORDER == BIG_ENDIAN
-  uint32_t _rsvd1;		/* reserved for 64-bit uptime */
+  uint32_t uptime_hi;		/* the high 32 bits of the uptime */
   clock_t uptime;		/* number of clock ticks since system boot */
-  uint32_t _rsvd2;		/* reserved for 64-bit real time */
+  uint32_t realtime_hi;		/* the high 32 bits of the real time */
   clock_t realtime;		/* real time in clock ticks since boot */
 #else
 #error "unknown endianness"
 #endif
   uint32_t hz;			/* clock frequency in ticks per second */
+  uint32_t seq;			/* sequence number of the high words */
 };
 
 struct machine {

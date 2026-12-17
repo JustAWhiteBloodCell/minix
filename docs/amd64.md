@@ -275,6 +275,12 @@ time of PM, and that the monotonic time does not go back between
 processes on all CPUs. On KVM, a call costs about 75 cycles; a call to PM
 costs about 3000 cycles.
 
+The clock ticks 1000 times each second, as in FreeBSD. A timer ends at a
+tick, so a sleep of 1 ms takes about 2 ms (33 ms at 60 Hz). An idle CPU
+does not take the ticks. The kernel counts the ticks in 64 bits, and the
+servers calculate absolute times from the 64-bit values: the 32-bit
+`clock_t` values wrap after 49.7 days at 1000 Hz.
+
 ### D12. Direct switch and an IPC fast path
 
 Status: open.

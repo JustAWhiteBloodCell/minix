@@ -268,7 +268,7 @@ kwait_timeout(int slot)
 static int
 ksem_ticks(const message *m, clock_t *ticksp)
 {
-	clock_t uptime, realtime;
+	uint64_t uptime, realtime;
 	time_t boottime;
 	int64_t sec, ticks;
 	long nsec;
@@ -279,13 +279,13 @@ ksem_ticks(const message *m, clock_t *ticksp)
 	if (sec < 0 || nsec < 0 || nsec >= 1000000000L)
 		return EINVAL;
 
-	if ((r = getuptime(&uptime, &realtime, &boottime)) != OK)
+	if ((r = getuptime64(&uptime, &realtime, &boottime)) != OK)
 		panic("IPC: getuptime failed: %d", r);
 	hz = sys_hz();
 
 	/* Round up: the thread must not continue before the time-out. */
 	ticks = sec * hz + ((int64_t)nsec * hz + 999999999) / 1000000000 -
-	    ((int64_t)boottime * hz + realtime);
+	    ((int64_t)boottime * hz + (int64_t)realtime);
 	if (ticks <= 0)
 		return ETIMEDOUT;
 	if (ticks > INT_MAX)

@@ -17,10 +17,9 @@
 time_t
 clock_time(struct timespec *tv)
 {
-	struct minix_kerninfo *minix_kerninfo;
 	struct timespec ts;
 	uint32_t system_hz;
-	clock_t realtime;
+	uint64_t realtime;
 	time_t boottime, sec;
 
 	if (minix_timepage_gettime(CLOCK_REALTIME, &ts) == 0) {
@@ -29,12 +28,8 @@ clock_time(struct timespec *tv)
 		return ts.tv_sec;
 	}
 
-	minix_kerninfo = get_minix_kerninfo();
-
-	/* We assume atomic 32-bit field retrieval.  TODO: 64-bit support. */
-	boottime = minix_kerninfo->kclockinfo->boottime;
-	realtime = minix_kerninfo->kclockinfo->realtime;
-	system_hz = minix_kerninfo->kclockinfo->hz;
+	getuptime64(NULL, &realtime, &boottime);
+	system_hz = get_minix_kerninfo()->kclockinfo->hz;
 
 	sec = boottime + realtime / system_hz;
 

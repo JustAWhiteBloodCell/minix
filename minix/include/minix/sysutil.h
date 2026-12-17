@@ -54,6 +54,7 @@ __dead void panic(const char *fmt, ...)
 void panic_hook(void);
 void __panic_hook(void);
 int getuptime(clock_t *ticks, clock_t *realtime, time_t *boottime);
+int getuptime64(uint64_t *ticks, uint64_t *realtime, time_t *boottime);
 clock_t getticks(void);
 int tickdelay(clock_t ticks);
 int tsc_calibrate(void);

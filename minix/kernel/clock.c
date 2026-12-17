@@ -29,6 +29,8 @@
  */
 static void load_update(void);
 static void clock_advance(unsigned ticks);
+static void set_realtime_ticks(uint64_t ticks);
+static void set_monotonic_ticks(uint64_t ticks);
 
 /* The CLOCK's timers queue. The functions in <minix/timers.h> operate on this.
  * Each system process possesses a single synchronous alarm timer. If other
@@ -68,6 +70,17 @@ init_clock(void)
 	if (value == NULL || kclockinfo.hz < 2 || kclockinfo.hz > 50000)
 		kclockinfo.hz = DEFAULT_HZ;
 
+	/*
+	 * The boot option tickbase=N starts the tick counters at N, as
+	 * INITIAL_JIFFIES of Linux. With a value shortly before 2^32, the
+	 * 32-bit counters wrap soon after the boot, and a test can check the
+	 * code that uses them.
+	 */
+	value = env_get("tickbase");
+	if (value != NULL)
+		kclockinfo.uptime = kclockinfo.realtime =
+		    (clock_t) strtoul(value, NULL, 0);
+
 	/* Load average data initialization. */
 	memset(&kloadinfo, 0, sizeof(kloadinfo));
 }
@@ -82,15 +95,21 @@ static void clock_advance(unsigned ticks)
 	int adjusting = (adjtime_delta != 0);
 
 	while (ticks-- > 0) {
-		kclockinfo.uptime++;
+		if (kclockinfo.uptime == UINT32_MAX)
+			set_monotonic_ticks(get_monotonic64() + 1);
+		else
+			kclockinfo.uptime++;
 
 		/* if adjtime_delta has ticks remaining, apply one to realtime.
 		 * limit changes to every other tick.
 		 */
 		if (adjtime_delta != 0 && kclockinfo.uptime & 0x1) {
 			/* go forward or stay behind */
-			kclockinfo.realtime += (adjtime_delta > 0) ? 2 : 0;
+			if (adjtime_delta > 0)
+				set_realtime_ticks(get_realtime64() + 2);
 			adjtime_delta += (adjtime_delta > 0) ? -1 : +1;
+		} else if (kclockinfo.realtime == UINT32_MAX) {
+			set_realtime_ticks(get_realtime64() + 1);
 		} else {
 			kclockinfo.realtime++;
 		}
@@ -111,12 +130,12 @@ static void clock_advance(unsigned ticks)
  */
 void clock_timepage_update(void)
 {
-	long ticks;
+	int64_t ticks;
 
 	if (!(ktimepage.tp_flags & MINIX_TP_MONOTONIC))
 		return;
 
-	ticks = (long) (kclockinfo.realtime - kclockinfo.uptime);
+	ticks = (int64_t) (get_realtime64() - get_monotonic64());
 	ktimepage.tp_seq++;
 	__insn_barrier();
 	ktimepage.tp_mono_base = (int64_t) kclockinfo.boottime * 1000000000LL;
@@ -313,12 +332,52 @@ clock_t get_realtime(void)
   return(kclockinfo.realtime);
 }
 
+/*
+ * Give the real time in ticks since the boot, in 64 bits.
+ */
+uint64_t get_realtime64(void)
+{
+  return ((uint64_t) kclockinfo.realtime_hi << 32) | kclockinfo.realtime;
+}
+
+/*
+ * Give the number of ticks since the boot, in 64 bits.
+ */
+uint64_t get_monotonic64(void)
+{
+  return ((uint64_t) kclockinfo.uptime_hi << 32) | kclockinfo.uptime;
+}
+
+/*
+ * Set a 64-bit tick counter under the sequence number: see struct kclockinfo.
+ */
+static void set_ticks(volatile clock_t *lo, volatile uint32_t *hi,
+	uint64_t ticks)
+{
+  kclockinfo.seq++;
+  __insn_barrier();
+  *lo = (clock_t) ticks;
+  *hi = (uint32_t) (ticks >> 32);
+  __insn_barrier();
+  kclockinfo.seq++;
+}
+
+static void set_realtime_ticks(uint64_t ticks)
+{
+  set_ticks(&kclockinfo.realtime, &kclockinfo.realtime_hi, ticks);
+}
+
+static void set_monotonic_ticks(uint64_t ticks)
+{
+  set_ticks(&kclockinfo.uptime, &kclockinfo.uptime_hi, ticks);
+}
+
 /*===========================================================================*
  *				set_realtime				     *
  *===========================================================================*/
-void set_realtime(clock_t newrealtime)
+void set_realtime(uint64_t newrealtime)
 {
-  kclockinfo.realtime = newrealtime;
+  set_realtime_ticks(newrealtime);
   clock_timepage_update();
 }
 

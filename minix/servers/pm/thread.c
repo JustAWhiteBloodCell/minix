@@ -389,7 +389,7 @@ wait_ticks(int64_t sec, long nsec, int abstime, int clock_id, clock_t *ticksp)
  * time-out is a time of clock 'clock_id'; else it is an interval. Return
  * ETIMEDOUT if the time-out has already come.
  */
-	clock_t uptime, realtime, now;
+	uint64_t uptime, realtime, now;
 	time_t boottime;
 	int64_t ticks;
 	int r;
@@ -403,7 +403,7 @@ wait_ticks(int64_t sec, long nsec, int abstime, int clock_id, clock_t *ticksp)
 
 	if (abstime) {
 		/* Use the same clocks as clock_gettime(2): see time.c. */
-		if ((r = getuptime(&uptime, &realtime, &boottime)) != OK)
+		if ((r = getuptime64(&uptime, &realtime, &boottime)) != OK)
 			panic("wait_ticks: getuptime failed: %d", r);
 
 		switch (clock_id) {
@@ -412,7 +412,7 @@ wait_ticks(int64_t sec, long nsec, int abstime, int clock_id, clock_t *ticksp)
 		default:		return EINVAL;
 		}
 
-		ticks -= (int64_t) boottime * system_hz + now;
+		ticks -= (int64_t) boottime * system_hz + (int64_t) now;
 	} else {
 		/* The timer ends at a tick, and the call came at some time
 		 * in the current tick: one more tick makes sure that the

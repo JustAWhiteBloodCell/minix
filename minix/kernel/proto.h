@@ -18,7 +18,9 @@ struct ipc_filter_s;
 /* clock.c */
 void init_clock(void);
 clock_t get_realtime(void);
-void set_realtime(clock_t);
+void set_realtime(uint64_t);
+uint64_t get_realtime64(void);
+uint64_t get_monotonic64(void);
 void set_adjtime_delta(int32_t);
 clock_t get_monotonic(void);
 void set_boottime(time_t);

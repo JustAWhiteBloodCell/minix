@@ -533,6 +533,8 @@ REGRESS_CHECKS = [
      "cc -o sched_spread sched_spread.c", "./sched_spread"),
     ("a process that runs less than one tick at a time gets the ticks",
      "cc -o tick_charge tick_charge.c", "./tick_charge 3"),
+    ("a sleep or time-out of 1 ms ends in a few ms",
+     "cc -o sleep_resolution sleep_resolution.c", "./sleep_resolution"),
     ("setlocale(3) loads a UTF-8 locale in a dynamic program",
      "cc -o locale_utf8 locale_utf8.c", "./locale_utf8"),
 ]
@@ -977,6 +979,7 @@ def _apic(cfg: Config, node: Node, log) -> int:
     failures += _watchdog_nmis(node, log)
     return failures
 
+    failures += _tick_wrap(cfg, node, log)
 
 # The CPU cycles of the busy loop of the watchdog check, in seconds of the
 # boot CPU, and the least watchdog NMIs in that time. The watchdog counts
@@ -1023,6 +1026,42 @@ def _watchdog_nmis(node: Node, log) -> int:
 
 def _guest_tool(cfg: Config, node: Node, name: str, libs: str = "") -> str:
     """Build the tool harness/guest/tools/NAME.c in the guest. Return its path.
+# The seconds from the boot to the wrap of the 32-bit tick counter in the
+# tick wrap check, and the longest wait for the wrap.
+TICK_WRAP_SECONDS = 60
+TICK_WRAP_WAIT = 120
+
+
+def _tick_wrap(cfg: Config, node: Node, log) -> int:
+    """Check the clocks when the 32-bit tick counter of the kernel wraps.
+
+    Start the node again with the boot option tickbase, so that the counter
+    wraps TICK_WRAP_SECONDS after the boot, and run
+    harness/guest/regress/tick_wrap.c. Then start the node again with its
+    boot options. Return the number of failures.
+    """
+    clockrate = node.run_checked("sysctl -n kern.clockrate").output
+    hz = int(re.search(r"\bhz = (\d+)", clockrate).group(1))
+    opts = node.boot_opts()
+    node.machine.stop()
+    node.set_boot_opts(opts + [f"tickbase={2**32 - TICK_WRAP_SECONDS * hz}"])
+    try:
+        node.start()
+        node.run_checked("rm -rf /tmp/tickwrap && mkdir /tmp/tickwrap")
+        node.push([cfg.guest_dir / "regress" / "tick_wrap.c"], "/tmp/tickwrap")
+        result = node.run("cd /tmp/tickwrap && cc -o tick_wrap tick_wrap.c "
+                          f"-lpthread && ./tick_wrap {TICK_WRAP_WAIT}",
+                          timeout=TICK_WRAP_WAIT + 60)
+    finally:
+        node.machine.stop()
+        node.set_boot_opts(opts)
+        node.start()
+    log(f"{'PASS' if result.ok else 'FAIL'}  the clocks are correct when "
+        f"the tick counter wraps ({hz} Hz)\n")
+    log("".join("      " + line + "\n" for line in result.output.splitlines()))
+    return not result.ok
+
+
 
     The guest keeps the tool and a hash of the sources: the next call builds
     the tool again only if the sources changed.

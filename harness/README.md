@@ -268,7 +268,19 @@ uptime stays correct when a timer interrupt comes late. When no CPU runs a
 process, the boot CPU sets its timer to the first kernel timer (at most one
 second ahead) and skips the ticks between: an idle node does not take an
 interrupt at each tick. The boot option `no_tickless=1` keeps a timer
-interrupt at each tick. The `apic` suite checks that the uptime of an idle
+interrupt at each tick. The clock ticks 1000 times each second (the boot
+option `hz` changes the value): a sleep of 1 ms takes about 2 ms (the
+`sleep_resolution` check of the `regress` suite).
+
+The kernel counts the ticks in 64 bits. The low 32 bits are the `clock_t`
+values, which wrap after 49.7 days at 1000 Hz. PM, IPC, mqueue and DTrace
+calculate the absolute times with the 64-bit values (`getuptime64()` of
+libsys). The boot option `tickbase=N` starts the tick counter at N, as
+`INITIAL_JIFFIES` of Linux. The `apic` suite starts a node with the
+counter 60 seconds before the wrap, and checks the clocks after the wrap
+(`harness/guest/regress/tick_wrap.c`).
+
+The `apic` suite checks that the uptime of an idle
 node advances as the time of the host, the wakeups of an idle node, that
 the I/O APIC entries of the PCI interrupts are level triggered, and the VM
 exits of a system call.

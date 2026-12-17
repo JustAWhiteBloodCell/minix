@@ -21,11 +21,11 @@
 int
 do_gettime(void)
 {
-  clock_t ticks, realtime, clock;
+  uint64_t ticks, realtime, clock;
   time_t boottime;
   int s;
 
-  if ( (s=getuptime(&ticks, &realtime, &boottime)) != OK)
+  if ( (s=getuptime64(&ticks, &realtime, &boottime)) != OK)
   	panic("do_time couldn't get uptime: %d", s);
 
   switch (m_in.m_lc_pm_time.clk_id) {
@@ -112,14 +112,14 @@ do_stime(void)
 /* Perform the stime(tp) system call. Retrieve the system's uptime (ticks
  * since boot) and pass the new time in seconds at system boot to the kernel.
  */
-  clock_t uptime, realtime;
+  uint64_t uptime, realtime;
   time_t boottime;
   int s;
 
   if (mp->mp_effuid != SUPER_USER) {
       return(EPERM);
   }
-  if ( (s=getuptime(&uptime, &realtime, &boottime)) != OK)
+  if ( (s=getuptime64(&uptime, &realtime, &boottime)) != OK)
       panic("do_stime couldn't get uptime: %d", s);
   boottime = m_in.m_lc_pm_time.sec - (realtime/system_hz);
 

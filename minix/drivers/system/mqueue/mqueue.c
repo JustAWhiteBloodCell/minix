@@ -432,7 +432,8 @@ wait_start(struct mq_queue *q, devminor_t minor, int write,
 			if (dl->dl_bad)
 				return EINVAL;
 			now = getticks();
-			if (dl->dl_ticks <= now)
+			/* The tick counter wraps: compare the difference. */
+			if ((int32_t)(dl->dl_ticks - now) <= 0)
 				return ETIMEDOUT;
 			set_timer(&w->w_timer, dl->dl_ticks - now,
 			    wait_timeout, i);
@@ -631,7 +632,7 @@ mq_ioctl(devminor_t minor, unsigned long request, endpoint_t endpt,
 	struct mq_attr attr;
 	struct mq_desc *d;
 	struct mq_queue *q;
-	clock_t uptime, realtime;
+	uint64_t uptime, realtime;
 	time_t boottime;
 	int64_t ticks;
 	uid_t uid;
@@ -716,15 +717,15 @@ mq_ioctl(devminor_t minor, unsigned long request, endpoint_t endpt,
 		    dreq.nsec >= 1000000000L;
 		if (deadlines[slot].dl_bad)
 			return OK;
-		if ((r = getuptime(&uptime, &realtime, &boottime)) != OK)
+		if ((r = getuptime64(&uptime, &realtime, &boottime)) != OK)
 			return r;
 		hz = sys_hz();
 		/* Round up: the call must not return before the time-out. */
 		ticks = dreq.sec * hz + ((int64_t)dreq.nsec * hz + 999999999) /
 		    1000000000 - (int64_t)boottime * hz;
-		ticks = ticks - realtime + uptime;
-		if (ticks < uptime)
-			ticks = uptime;
+		ticks = ticks - (int64_t)realtime + (int64_t)uptime;
+		if (ticks < (int64_t)uptime)
+			ticks = (int64_t)uptime;
 		deadlines[slot].dl_ticks = (clock_t)ticks;
 		return OK;
 	}
