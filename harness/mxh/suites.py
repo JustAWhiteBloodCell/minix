@@ -529,6 +529,8 @@ REGRESS_CHECKS = [
      "cc -o kint_window kint_window.c", "./kint_window 15 /dev/c0d0"),
     ("a process below processes that make many system calls gets the CPU",
      "cc -o sched_starve sched_starve.c", "./sched_starve 10"),
+    ("the scheduler moves busy processes to idle CPUs",
+     "cc -o sched_spread sched_spread.c", "./sched_spread"),
     ("a process that runs less than one tick at a time gets the ticks",
      "cc -o tick_charge tick_charge.c", "./tick_charge 3"),
     ("setlocale(3) loads a UTF-8 locale in a dynamic program",

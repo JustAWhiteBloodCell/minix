@@ -13,6 +13,7 @@
 #include <limits.h>
 #include <minix/com.h>
 #include <machine/archtypes.h>
+#include <string.h>
 
 static unsigned balance_timeout;
 
@@ -85,41 +86,6 @@ static void pick_cpu(struct schedproc * proc)
 #endif
 }
 
-/*
- * Move a user process that uses full quanta to a CPU with fewer user
- * processes, if there is one. The kernel does not move processes between
- * CPUs by itself. Without this, a process that shares its CPU with a
- * process of a higher priority waits on that CPU while another CPU is
- * idle. Return 1 if the CPU of the process changed.
- */
-static int move_cpu(struct schedproc * proc)
-{
-#ifdef CONFIG_SMP
-	unsigned c, cpu;
-	int load;
-
-	if (is_system_proc(proc) || !cpu_is_available(proc->cpu))
-		return 0;
-	cpu = proc->cpu;
-	load = cpu_proc[cpu] - 1;	/* without this process */
-	for (c = 0; c < machine.processors_count; c++) {
-		if (c != proc->cpu && cpu_is_available(c) &&
-		    cpu_proc[c] < load) {
-			load = cpu_proc[c];
-			cpu = c;
-		}
-	}
-	if (cpu == proc->cpu)
-		return 0;
-	cpu_proc[proc->cpu]--;
-	cpu_proc[cpu]++;
-	proc->cpu = cpu;
-	return 1;
-#else
-	return 0;
-#endif
-}
-
 /*===========================================================================*
  *				do_noquantum				     *
  *===========================================================================*/
@@ -136,6 +102,7 @@ int do_noquantum(message *m_ptr)
 	}
 
 	rmp = &schedproc[proc_nr_n];
+	rmp->quanta++;
 	if (rmp->priority < MIN_USER_Q) {
 		rmp->priority += 1; /* lower priority */
 	}
@@ -201,6 +168,7 @@ int do_start_scheduling(message *m_ptr)
 	/* Populate process slot */
 	rmp->endpoint     = m_ptr->m_lsys_sched_scheduling_start.endpoint;
 	rmp->parent       = m_ptr->m_lsys_sched_scheduling_start.parent;
+	rmp->quanta       = 0;
 	rmp->max_priority = m_ptr->m_lsys_sched_scheduling_start.maxprio;
 	if (rmp->max_priority >= NR_SCHED_QUEUES) {
 		return EINVAL;
@@ -380,6 +348,67 @@ void init_scheduling(void)
 		panic("sys_setalarm failed: %d", r);
 }
 
+#ifdef CONFIG_SMP
+/*
+ * The number of busy user processes on each CPU. A busy process used at
+ * least one full quantum since the last balance. Processes that sleep do
+ * not count: a CPU that has only sleeping processes is idle.
+ */
+static int cpu_busy[CONFIG_MAX_CPUS];
+#endif
+
+static void count_busy(void)
+{
+#ifdef CONFIG_SMP
+	struct schedproc *rmp;
+	int proc_nr;
+
+	memset(cpu_busy, 0, sizeof(cpu_busy));
+	for (proc_nr=0, rmp=schedproc; proc_nr < NR_PROCS; proc_nr++, rmp++) {
+		if ((rmp->flags & IN_USE) && rmp->quanta > 0 &&
+		    !is_system_proc(rmp))
+			cpu_busy[rmp->cpu]++;
+	}
+#endif
+}
+
+/*
+ * Move a busy user process to a CPU with at least two busy processes fewer,
+ * if there is one. The kernel does not move processes between CPUs by
+ * itself, and pick_cpu() selects a CPU only when a process starts. Without
+ * this, two busy processes can share one CPU while another CPU is idle.
+ * Return 1 if the CPU of the process changed.
+ */
+static int move_cpu(struct schedproc * proc)
+{
+#ifdef CONFIG_SMP
+	unsigned c, cpu;
+	int load;
+
+	if (proc->quanta == 0 || is_system_proc(proc) ||
+	    !cpu_is_available(proc->cpu))
+		return 0;
+	cpu = proc->cpu;
+	load = cpu_busy[cpu] - 1;	/* the load after a move */
+	for (c = 0; c < machine.processors_count; c++) {
+		if (cpu_is_available(c) && cpu_busy[c] < load) {
+			load = cpu_busy[c];
+			cpu = c;
+		}
+	}
+	if (cpu == proc->cpu)
+		return 0;
+	cpu_busy[proc->cpu]--;
+	cpu_busy[cpu]++;
+	cpu_proc[proc->cpu]--;
+	cpu_proc[cpu]++;
+	proc->cpu = cpu;
+	return 1;
+#else
+	return 0;
+#endif
+}
+
 /*===========================================================================*
  *				balance_queues				     *
  *===========================================================================*/
@@ -395,19 +424,21 @@ void init_scheduling(void)
 void balance_queues(void)
 {
 	struct schedproc *rmp;
-	int r, proc_nr;
+	int r, proc_nr, raise, move;
 
+	count_busy();
 	for (proc_nr=0, rmp=schedproc; proc_nr < NR_PROCS; proc_nr++, rmp++) {
-		if (rmp->flags & IN_USE) {
-			if (rmp->priority > rmp->max_priority) {
-				rmp->priority -= 1; /* increase priority */
-				if (move_cpu(rmp))
-					schedule_process(rmp,
-					    SCHEDULE_CHANGE_ALL);
-				else
-					schedule_process_local(rmp);
-			}
-		}
+		if (!(rmp->flags & IN_USE))
+			continue;
+		raise = rmp->priority > rmp->max_priority;
+		move = move_cpu(rmp);
+		rmp->quanta = 0;
+		if (raise)
+			rmp->priority -= 1;
+		if (move)
+			schedule_process(rmp, SCHEDULE_CHANGE_ALL);
+		else if (raise)
+			schedule_process_local(rmp);
 	}
 
 	if ((r = sys_setalarm(balance_timeout, 0)) != OK)
