@@ -398,6 +398,8 @@ REGRESS_CHECKS = [
      "cc -o kint_window kint_window.c", "./kint_window 15 /dev/c0d0"),
     ("a process that runs less than one tick at a time gets the ticks",
      "cc -o tick_charge tick_charge.c", "./tick_charge 3"),
+    ("setlocale(3) loads a UTF-8 locale in a dynamic program",
+     "cc -o locale_utf8 locale_utf8.c", "./locale_utf8"),
 ]
 
 # The checks of the dtrace suite: harness/guest/dtrace.

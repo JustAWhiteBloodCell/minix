@@ -172,13 +172,12 @@ FILES=		tags
 FILESNAME=	libc.tags
 FILESDIR=	/var/db
 .endif
-
+.endif # defined(__MINIX)
 
 # workaround for I18N stuffs: build singlebyte setlocale() for libc.a,
 # multibyte for libc.so.  the quirk should be removed when we support
 # dlopen() from within statically linked binaries.
 CSHLIBFLAGS+=	-D_I18N_DYNAMIC
-.endif # defined(__MINIX)
 
 .include <bsd.lib.mk>
 
