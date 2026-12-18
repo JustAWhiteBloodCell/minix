@@ -41,6 +41,7 @@ int do_fchdir(void)
   if ((rfilp = get_filp(rfd, VNODE_READ)) == NULL) return(err_code);
   r = change_into(&fp->fp_wd, rfilp->filp_vno);
   unlock_filp(rfilp);
+  if (r == OK) proc_dirs_publish(fp);
   return(r);
 }
 
@@ -73,6 +74,7 @@ int do_chdir(void)
   unlock_vnode(vp);
   unlock_vmnt(vmp);
   put_vnode(vp);
+  if (r == OK) proc_dirs_publish(fp);
 
   return(r);
 }
@@ -107,6 +109,7 @@ int do_chroot(void)
   unlock_vnode(vp);
   unlock_vmnt(vmp);
   put_vnode(vp);
+  if (r == OK) proc_dirs_publish(fp);
 
   return(r);
 }

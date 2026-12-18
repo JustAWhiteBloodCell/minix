@@ -210,12 +210,19 @@ thread gets the priority and the quantum of the leader.
 
 ## SMP
 
-The first version supports uniprocessor kernels only. For SMP, these items
-are necessary:
+When VM changes the page table of a slot, the kernel stops all slots that
+use the same page table (`RTS_VMINHIBIT`), and each CPU that has this page
+table loaded flushes its TLB before it returns to user mode
+(`vminhibit_space_set()` in `do_vmctl.c`). The `forktlb` test of the
+`threads` suite checks this.
 
-* VM must set `RTS_VMINHIBIT` on all slots of a group, and flush the TLB of
-  all CPUs that run a slot of the group, when VM changes the page table.
-* `p_stale_tlb` must apply to the group, not to one slot.
+## Working directory, root directory and umask
+
+These belong to the process. VFS keeps a copy in each slot, because a path
+lookup uses them while it blocks. A call that changes them puts the new
+values in the file descriptor table of the process. Each slot takes them at
+the start of its next call, and a fork takes them for the slot that forks.
+The `procdirs` test of the `threads` suite checks this.
 
 ## Stages
 

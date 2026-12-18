@@ -191,6 +191,7 @@ int do_umask(void)
 
   complement = ~fp->fp_umask;	/* set 'r' to complement of old mask */
   fp->fp_umask = ~(new_umask & RWX_MODES);
+  proc_dirs_publish(fp);
   return(complement);		/* return complement of old mask */
 }
 

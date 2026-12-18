@@ -298,6 +298,7 @@ static void do_work(void)
 		 * threads cannot get the same new file descriptor.
 		 */
 		lock_fdtable(fp);
+		proc_dirs_sync(fp);
 		error = (*call_vec[call_index])();
 		unlock_fdtable(fp);
 	} else

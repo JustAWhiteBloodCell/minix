@@ -126,6 +126,8 @@ void thread_cleanup(void);
 void pm_exit(void);
 int do_fcntl(void);
 void pm_fork(endpoint_t pproc, endpoint_t cproc, pid_t cpid);
+void proc_dirs_publish(struct fproc *rfp);
+void proc_dirs_sync(struct fproc *rfp);
 void pm_thread(endpoint_t leader_e, endpoint_t thread_e, pid_t pid);
 void pm_setgid(endpoint_t proc_e, int egid, int rgid);
 void pm_setuid(endpoint_t proc_e, int euid, int ruid);

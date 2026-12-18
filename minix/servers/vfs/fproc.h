@@ -14,11 +14,22 @@
 #define LOCK_DEBUG 0
 /* A file descriptor table. Each slot has one, but the threads of a process
  * use the table of the leader of the process.
+ *
+ * The table also keeps the working directory, the root directory and the
+ * umask of the process, because they apply to all threads. A call that
+ * changes them puts the new values here and increments 'fd_dirgen'. Each
+ * slot of the process has its own copy in 'fp_wd', 'fp_rd' and 'fp_umask',
+ * because a path lookup uses these fields while it blocks. A slot takes the
+ * new values at the start of its next call (proc_dirs_sync()).
  */
 EXTERN struct fdtable {
   struct filp *fd_filp[OPEN_MAX];/* the file descriptors (free if NULL) */
   fd_set fd_cloexec_set;	/* bit map for POSIX Table 6-2 FD_CLOEXEC */
   mutex_t fd_lock;		/* one VFS call at a time changes the table */
+  struct vnode *fd_wd;		/* working directory; NULL if not set */
+  struct vnode *fd_rd;		/* root directory; NULL if not set */
+  mode_t fd_umask;		/* umask, as fp_umask */
+  unsigned int fd_dirgen;	/* count of the changes of the three */
 } fdtable[NR_PROCS];
 
 EXTERN struct fproc {
@@ -31,6 +42,7 @@ EXTERN struct fproc {
   struct vnode *fp_rd;		/* root directory; NULL during reboot */
 
   struct fdtable *fp_fdt;	/* the file descriptor table */
+  unsigned int fp_dirgen;	/* fd_dirgen of the fp_wd, fp_rd, fp_umask */
 
   dev_t fp_tty;			/* major/minor of controlling tty */
 

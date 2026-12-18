@@ -617,6 +617,11 @@ void pm_fork(endpoint_t pproc, endpoint_t cproc, pid_t cpid)
   if (fproc[childno].fp_pid != PID_FREE)
 	panic("VFS: forking on top of in-use child: %d", childno);
 
+  /* The child gets the directories and umask of the process, also if
+   * another thread of the parent changed them.
+   */
+  proc_dirs_sync(&fproc[parentno]);
+
   /* Copy the parent's fproc struct to the child. */
   /* However, the mutex variables belong to a slot and must stay the same. */
   c_fp_lock = fproc[childno].fp_lock;
@@ -629,6 +634,9 @@ void pm_fork(endpoint_t pproc, endpoint_t cproc, pid_t cpid)
   memcpy(cp->fp_fdt->fd_filp, fproc[parentno].fp_fdt->fd_filp,
 	sizeof(cp->fp_fdt->fd_filp));
   cp->fp_fdt->fd_cloexec_set = fproc[parentno].fp_fdt->fd_cloexec_set;
+  assert(cp->fp_fdt->fd_wd == NULL && cp->fp_fdt->fd_rd == NULL);
+  cp->fp_fdt->fd_dirgen = 0;
+  cp->fp_dirgen = 0;
 
   /* Increase the counters in the 'filp' table. */
 #if !defined(NDEBUG)
@@ -669,13 +677,80 @@ void pm_fork(endpoint_t pproc, endpoint_t cproc, pid_t cpid)
 }
 
 /*===========================================================================*
+ *				proc_dirs_publish			     *
+ *===========================================================================*/
+void proc_dirs_publish(struct fproc *rfp)
+{
+/* Slot 'rfp' changed its working directory, root directory or umask. Put the
+ * values in the table of the process, so that the other threads of the
+ * process take them.
+ */
+  struct fdtable *fdt = rfp->fp_fdt;
+  struct vnode *old_wd = fdt->fd_wd, *old_rd = fdt->fd_rd;
+
+  if (rfp->fp_wd != NULL) dup_vnode(rfp->fp_wd);
+  if (rfp->fp_rd != NULL) dup_vnode(rfp->fp_rd);
+  fdt->fd_wd = rfp->fp_wd;
+  fdt->fd_rd = rfp->fp_rd;
+  fdt->fd_umask = rfp->fp_umask;
+  rfp->fp_dirgen = ++fdt->fd_dirgen;
+
+  /* put_vnode() can block: change the table first. */
+  if (old_wd != NULL) put_vnode(old_wd);
+  if (old_rd != NULL) put_vnode(old_rd);
+}
+
+/*===========================================================================*
+ *				proc_dirs_sync				     *
+ *===========================================================================*/
+void proc_dirs_sync(struct fproc *rfp)
+{
+/* Give slot 'rfp' the working directory, root directory and umask of its
+ * process, if another thread changed them. The slot must not be in a call,
+ * because a path lookup uses its fields while it blocks.
+ */
+  struct fdtable *fdt = rfp->fp_fdt;
+  struct vnode *old_wd, *old_rd;
+
+  if (rfp->fp_dirgen == fdt->fd_dirgen || fdt->fd_wd == NULL ||
+      fdt->fd_rd == NULL)
+	return;
+  rfp->fp_dirgen = fdt->fd_dirgen;
+  rfp->fp_umask = fdt->fd_umask;
+
+  old_wd = rfp->fp_wd;
+  old_rd = rfp->fp_rd;
+  dup_vnode(fdt->fd_wd);
+  dup_vnode(fdt->fd_rd);
+  rfp->fp_wd = fdt->fd_wd;
+  rfp->fp_rd = fdt->fd_rd;
+  if (old_wd != NULL) put_vnode(old_wd);
+  if (old_rd != NULL) put_vnode(old_rd);
+}
+
+/*===========================================================================*
+ *				proc_dirs_release			     *
+ *===========================================================================*/
+static void proc_dirs_release(struct fdtable *fdt)
+{
+/* The process of table 'fdt' ends: release its directories. */
+  struct vnode *wd = fdt->fd_wd, *rd = fdt->fd_rd;
+
+  fdt->fd_wd = NULL;
+  fdt->fd_rd = NULL;
+  fdt->fd_dirgen = 0;
+  if (wd != NULL) put_vnode(wd);
+  if (rd != NULL) put_vnode(rd);
+}
+
+/*===========================================================================*
  *				pm_thread				     *
  *===========================================================================*/
 void pm_thread(endpoint_t leader_e, endpoint_t thread_e, pid_t pid)
 {
 /* PM has made a thread of the process of 'leader_e'. The thread shares the
- * file descriptor table of the leader, and has its own copy of the working
- * and root directories. Only PM makes this call.
+ * file descriptor table of the leader, and the working and root directories
+ * of the process (see fproc.h). Only PM makes this call.
  */
   struct fproc *tp;
   int leaderno, threadno;
@@ -704,6 +779,9 @@ void pm_thread(endpoint_t leader_e, endpoint_t thread_e, pid_t pid)
 
   if (tp->fp_rd) dup_vnode(tp->fp_rd);
   if (tp->fp_wd) dup_vnode(tp->fp_wd);
+
+  /* The leader can be in a call: take the newest values of the process. */
+  proc_dirs_sync(tp);
 }
 
 /*===========================================================================*
@@ -734,6 +812,8 @@ static void free_proc(int flags)
   /* Release root and working directories. */
   if (fp->fp_rd) { put_vnode(fp->fp_rd); fp->fp_rd = NULL; }
   if (fp->fp_wd) { put_vnode(fp->fp_wd); fp->fp_wd = NULL; }
+  if (!(fp->fp_flags & FP_THREAD))
+	proc_dirs_release(fp->fp_fdt);
 
   /* The rest of these actions is only done when processes actually exit. */
   if (!(flags & FP_EXITING)) return;

@@ -52,17 +52,13 @@ Kernel threads are a base for most later items. These parts are not
 complete:
 
 1. `exec` in a process with threads: end the other threads first.
-2. The working directory, the root directory and the umask for all
-   threads of a process, not for each thread.
-3. Calls that threads cannot do yet: `wait4`, `ptrace`, the calls that set
-   IDs, and `setsid`.
-4. SMP: a change of the page table must apply to all CPUs that run a thread
-   of the process.
-5. A signal for the process goes to the leader, or to a thread that waits
+2. Calls that threads cannot do yet: `ptrace`, the calls that set IDs, and
+   `setsid`.
+3. A signal for the process goes to the leader, or to a thread that waits
    for it in `sigwait`. It must also go to a thread that does not block the
    signal, if the leader blocks it.
-6. `_lwp_suspend` and `_lwp_continue`.
-7. `dlclose` of a shared object that has registered `thread_local`
+4. `_lwp_suspend` and `_lwp_continue`.
+5. `dlclose` of a shared object that has registered `thread_local`
    destructors is not detected. rtld needs a reference count for each
    object (`__dl_cxa_refcount`).
 
