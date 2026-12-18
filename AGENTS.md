@@ -38,16 +38,90 @@ desktop. The north star is Debian/MINIX-CS, with Linux driver domains. See
 * Write all documents and comments in ASD-STE100 Simplified Technical
   English.
 
-## Build and test
+## The harness
 
-* Build with `harness/bin/mxh build --x11`. Do not change source files while
-  a build runs.
-* Test on a node with a new disk: `harness/bin/mxh destroy NODE`, then
-  `harness/bin/mxh up NODE`.
+The harness (`harness/bin/mxh`) builds MINIX-CS, runs it in QEMU nodes,
+and tests it. `harness/README.md` describes all commands. These rules
+tell how to use it.
+
+### Builds
+
+* amd64 is the target. Build with `harness/bin/mxh build --arch amd64`.
+  Add `--smp` for SMP and `--x11` for X11 when the change needs them.
+  Build i386 only when it helps the amd64 work.
+* Do not change source files while a build runs.
+* The build takes its sources from the checkout that holds
+  `harness/bin/mxh`, and writes its objects and snapshots to the state
+  directory: `.mxh` of that checkout, or `MXH_STATE`. Thus:
+  * In a git worktree, build without `MXH_STATE`. The first build in a
+    new state directory is a full build (approximately 30 to 60 minutes).
+  * Never build with `MXH_STATE` set to the state directory of a
+    different checkout. The build then writes the objects and the
+    `latest` snapshot of that checkout with your sources.
+
+### Nodes
+
+* The nodes are shared by all agents. Use only the nodes that you
+  were given:
+
+  | Nodes | User |
+  |---|---|
+  | `node1` | The user (manual work). Do not touch it. |
+  | `node3` | The user (X11). Do not touch it. |
+  | `node2` | The harness agent (interactive work). |
+  | `node4` to `node13` | The `mxh check` runs of the harness agent. |
+  | `node14` to `node16` | A second agent (interactive work and `mxh check`). |
+
+  Before you use other nodes, agree with the other agents.
+* To use the shared nodes from a git worktree, set
+  `MXH_STATE=<main checkout>/.mxh` for `up`, `exec`, `push`, `pull`,
+  `test` and `check`.
+* To start a shared node with a build of your worktree, copy the
+  snapshot directory (not a link) to `<main checkout>/.mxh/builds` with a
+  unique name, then use `mxh up --build NAME NODE`. A node keeps the
+  snapshot that it was created with: use `mxh destroy NODE` first.
+* Test on a node with a new disk: `mxh destroy NODE`, then `mxh up NODE`.
+
+### Commands on a node
+
+* `mxh exec NODE -- CMD` runs a shell command as root. Only one command
+  at a time can use the agent of a node.
+* Give absolute host paths to `mxh push` and `mxh pull`.
+* The node has a C compiler (`cc`). To examine a behavior of the system,
+  write a small C program, push it, and compile and run it on the node.
+* A program that waits (for example in `waitpid` or `read`) must have a
+  time limit (`alarm(2)`). Otherwise the command does not end.
+* For a program that needs a terminal, run it with
+  `harness/guest/tools/ptyrun.c`. Compile it on the node with `-lutil`.
+* If a node stops or does not answer, make a capture first (see "Issues
+  and regression tests").
+
+### Tests
+
 * Run the `smoke` suite for each change. Run the suites that apply to the
-  change, for example `threads` or `posix`. Compare the results with a
-  node that runs the build before the change.
-* See `harness/README.md` for all commands.
+  change, for example `regress`, `threads`, `posix`, `bash` or `dtrace`.
+* Compare the results with the build before the change. Run both checks
+  at the same time, each with its own nodes:
+  `mxh check --build NEW --nodes node14,node15` and
+  `mxh check --build OLD --nodes node16`. A check uses only nodes that do
+  not run: stop your nodes first (`mxh down`).
+* A regression check is a guest program in `harness/guest/regress` and an
+  entry in `REGRESS_CHECKS` in `harness/mxh/suites.py`: a title, the
+  command that compiles the program and the command that runs it. The
+  comment at the top of the program tells what it checks and the root
+  cause. The program writes a `FAIL:` line for each failure and exits
+  with a status that is not 0 if a check fails.
+* For benchmarks, use the same host and the same node settings for the
+  results that you compare, and stop other heavy work on the host.
+
+### Other agents
+
+* More than one agent can work in this repository at the same time.
+  Before you change the files of an area that a different agent works
+  on, tell that agent.
+* When you find an issue outside your task, tell the agent that works in
+  that area. Give the symptom, the root cause if you know it, and how to
+  see it.
 
 ## Commits
 
