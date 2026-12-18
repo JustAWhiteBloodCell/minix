@@ -125,14 +125,14 @@ EXTERN struct mproc {
 #define THREAD		0x100000 /* not the leader of its process */
 #define GROUP_EXIT	0x200000 /* leader: process exits after its threads */
 #define GROUP_CORE	0x400000 /* leader: GROUP_EXIT with a core dump */
-#define JOB_STOPPED	0x800000 /* leader: a stop signal stopped the process */
-#define JOB_REPORT	0x1000000 /* leader: the parent did not see the stop */
 #define THREAD_WAIT	0x800000 /* leader: waits in PM_THREAD_EXIT */
 #define THREAD_END	0x1000000 /* thread ends after its VFS call */
 #define PARKED		0x2000000 /* waits in PM_THREAD_PARK */
 #define UNPARKED	0x4000000 /* next PM_THREAD_PARK returns at once */
 #define SIGWAITING	0x8000000 /* waits in PM_SIGTIMEDWAIT */
 #define WAKEUP		0x10000000 /* interrupt the call; see thread_wakeup */
+#define JOB_STOPPED	0x20000000 /* leader: a stop signal stopped the process */
+#define JOB_REPORT	0x40000000 /* leader: the parent did not see the stop */
 
 /* The calls that wait in PM. A signal interrupts them with EINTR. */
 #define PM_SUSPENDED	(WAITING | SIGSUSPENDED | THREAD_WAIT | PARKED | SIGWAITING)
