@@ -278,6 +278,9 @@ do_setpgid(void)
   target = group_leader(target);
   if (target != caller && &mproc[target->mp_parent] != caller)
 	return(ESRCH);
+  /* A parent can move a child only before the child does exec. */
+  if (target != caller && target->mp_execed)
+	return(EACCES);
 
   /* The process must stay in its session, and a session leader cannot
    * leave its process group.

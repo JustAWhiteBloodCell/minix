@@ -115,6 +115,7 @@ do_fork(void)
   rmc->mp_parent = (int) (rmp - mproc);		/* record child's parent */
   rmc->mp_creator = who_p;			/* the caller gets the reply */
   rmc->mp_threads = 0;
+  rmc->mp_execed = FALSE;
   if (!(rmc->mp_trace_flags & TO_TRACEFORK)) {
 	rmc->mp_tracer = NO_TRACER;		/* no tracer attached */
 	rmc->mp_trace_flags = 0;
@@ -236,6 +237,7 @@ do_srv_fork(void)
   (void) sigemptyset(&rmc->mp_kqsigs);	/* the child has no kqueues */
   rmc->mp_endpoint = child_ep;		/* passed back by VM */
   rmc->mp_threads = 0;
+  rmc->mp_execed = FALSE;
   rmc->mp_creator = who_p;
   rmc->mp_realuid = m_in.m_lsys_pm_srv_fork.uid;
   rmc->mp_effuid = m_in.m_lsys_pm_srv_fork.uid;

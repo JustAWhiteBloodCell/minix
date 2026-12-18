@@ -108,8 +108,7 @@ group. These parts are not complete:
    (`tcsetattr(3)`) does not get `SIGTTOU`.
 3. A debugger that continues a slot with `ptrace(2)` also continues it
    when a stop signal stopped the process.
-4. `setpgid(2)` on a child that has done `exec` does not give `EACCES`.
-5. The `kern.proc` sysctl of MIB gives the group of the process as the
+4. The `kern.proc` sysctl of MIB gives the group of the process as the
    foreground group of its terminal (`p_tpgid`).
 
 ## Notes

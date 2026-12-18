@@ -463,6 +463,8 @@ REGRESS_CHECKS = [
     ("a job in the background stops when it reads the terminal (SIGTTIN) "
      "or writes it with TOSTOP (SIGTTOU)",
      "cc -o job_ttin job_ttin.c -lutil", "./job_ttin"),
+    ("setpgid of a child after exec gives EACCES",
+     "cc -o job_setpgid job_setpgid.c", "./job_setpgid"),
     ("a process whose main thread exited is not stopped",
      "cc -o job_thread_exit job_thread_exit.c -lpthread", "./job_thread_exit"),
     ("stop signals stop a process, and SIGCONT continues it",

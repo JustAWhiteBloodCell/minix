@@ -175,6 +175,7 @@ void exec_restart(struct mproc *rmp, int result, vir_bytes pc, vir_bytes sp,
 	}
 
 	rmp->mp_flags &= ~PARTIAL_EXEC;
+	rmp->mp_execed = TRUE;
 
 	/* Fix 'mproc' fields, tell kernel that exec is done, reset caught
 	 * sigs.
