@@ -500,6 +500,8 @@ REGRESS_CHECKS = [
     ("a job in the background stops when it reads the terminal (SIGTTIN) "
      "or writes it with TOSTOP (SIGTTOU)",
      "cc -o job_ttin job_ttin.c -lutil", "./job_ttin"),
+    ("kern.proc gives the foreground group of the terminal (p_tpgid)",
+     "cc -o job_tpgid job_tpgid.c -lutil", "./job_tpgid"),
     ("getrusage gives the user time after more than 4.3 seconds of CPU time",
      "cc -o rusage_long rusage_long.c", "./rusage_long"),
     ("setpgid of a child after exec gives EACCES",

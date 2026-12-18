@@ -1791,6 +1791,9 @@ typedef struct {
 	pid_t pid;
 	int nr;
 	endpoint_t session;	/* NONE, or a process: only its session */
+	int foreground;		/* signal 0: the group is the foreground group
+				 * of the terminal of the session (0: none)
+				 */
 } mess_rs_pm_srv_kill;
 _ASSERT_MSG_SIZE(mess_rs_pm_srv_kill);
 

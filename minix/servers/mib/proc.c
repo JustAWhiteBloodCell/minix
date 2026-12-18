@@ -684,6 +684,28 @@ fill_proc2_kern(struct kinfo_proc2 * p)
 }
 
 /*
+ * The foreground process group of the controlling terminal of process 'mp'.
+ * PM keeps it in the slot of the session leader (mp_tpgid). Without a
+ * foreground group, the terminal driver gives the group of the session
+ * leader: its process ID, the session ID.
+ */
+static pid_t
+get_tpgid(const struct mproc * mp)
+{
+	const struct mproc *rmp;
+	int i;
+
+	for (i = 0; i < NR_PROCS; i++) {
+		rmp = &mproc_tab[i];
+		if ((rmp->mp_flags & IN_USE) && !(rmp->mp_flags & THREAD) &&
+		    rmp->mp_pid == mp->mp_session)
+			return (rmp->mp_tpgid != 0) ? rmp->mp_tpgid :
+			    mp->mp_session;
+	}
+	return mp->mp_session;
+}
+
+/*
  * Fill a process structure for a user process.
  */
 static void
@@ -728,10 +750,7 @@ fill_proc2_user(struct kinfo_proc2 * p, int mslot)
 		p->p_ppid = mproc_tab[mp->mp_parent].mp_pid;
 	p->p_sid = mp->mp_session;
 	p->p__pgid = mp->mp_procgrp;
-	/* The terminal driver keeps the foreground process group of the
-	 * terminal. MIB does not know it, and gives the group of the process.
-	 */
-	p->p_tpgid = (tty != NO_DEV) ? mp->mp_procgrp : 0;
+	p->p_tpgid = (tty != NO_DEV) ? get_tpgid(mp) : 0;
 	p->p_uid = mp->mp_effuid;
 	p->p_ruid = mp->mp_realuid;
 	p->p_gid = mp->mp_effgid;

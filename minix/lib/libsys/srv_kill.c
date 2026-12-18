@@ -34,6 +34,26 @@ srv_kill_session(endpoint_t session, pid_t pgrp, int sig)
 }
 
 /*
+ * Tell PM that process group 'pgrp' is the foreground process group of the
+ * controlling terminal of the session of process 'session' (tcsetpgrp(3)).
+ * PM checks the group as srv_kill_session() with signal 0 does, and keeps
+ * it for the process information of MIB (p_tpgid). With 'pgrp' 0, the
+ * terminal has no foreground group.
+ */
+int
+srv_set_foreground(endpoint_t session, pid_t pgrp)
+{
+	message m;
+
+	memset(&m, 0, sizeof(m));
+	m.m_rs_pm_srv_kill.pid = -pgrp;
+	m.m_rs_pm_srv_kill.nr = 0;
+	m.m_rs_pm_srv_kill.session = session;
+	m.m_rs_pm_srv_kill.foreground = 1;
+	return _taskcall(PM_PROC_NR, PM_SRV_KILL, &m);
+}
+
+/*
  * Job control of a terminal driver. May process 'proc' read (signal
  * SIGTTIN) or write (signal SIGTTOU) a terminal that has foreground process
  * group 'fgpgrp' and that is the controlling terminal of the session of

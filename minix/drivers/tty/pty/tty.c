@@ -602,6 +602,7 @@ int tty_ioctl(devminor_t minor, unsigned long request, endpoint_t endpt,
 	/* Process sets this tty as its controlling tty */
 	tp->tty_pgrp = user_endpt;
 	tp->tty_fgpgrp = 0;
+	(void)srv_set_foreground(user_endpt, 0);
 	job_retry(tp, FALSE);
 	break;
 	
@@ -638,7 +639,7 @@ int tty_ioctl(devminor_t minor, unsigned long request, endpoint_t endpt,
 	}
 	/* The group must have a process in the session of the terminal. */
 	if (tp->tty_pgrp == 0 ||
-	    srv_kill_session(tp->tty_pgrp, pgrp, 0) != OK) {
+	    srv_set_foreground(tp->tty_pgrp, pgrp) != OK) {
 		r = EPERM;
 		break;
 	}

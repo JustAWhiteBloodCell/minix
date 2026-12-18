@@ -215,6 +215,7 @@ do_set(void)
 		 */
 		if (rmp->mp_procgrp == rmp->mp_pid) return(EPERM);
 		set_procgrp(group_leader(rmp), rmp->mp_pid, rmp->mp_pid);
+		group_leader(rmp)->mp_tpgid = 0;	/* no terminal yet */
 
 		m.m_type = VFS_PM_SETSID;
 		m.VFS_PM_ENDPT = rmp->mp_endpoint;

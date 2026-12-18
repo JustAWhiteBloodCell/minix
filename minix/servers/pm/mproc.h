@@ -33,6 +33,8 @@ EXTERN struct mproc {
   endpoint_t mp_endpoint;	/* kernel endpoint id */
   pid_t mp_procgrp;		/* pid of process group (used for signals) */
   pid_t mp_session;		/* pid of session leader */
+  pid_t mp_tpgid;		/* session leader: the foreground group of the
+				 * controlling terminal, or 0 */
   pid_t mp_wpid;		/* pid this process is waiting for */
   int mp_woptions;		/* options of the WAIT4 call (WUNTRACED) */
   unsigned char mp_stopsig;	/* leader: signal that stopped the process */
