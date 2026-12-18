@@ -153,7 +153,7 @@ static int get_read_vp(struct vfs_exec_info *execi,
 	return OK;
 }
 
-#define FAILCHECK(expr) if((r=(expr)) != OK) { goto pm_execfinal; } while(0)
+#define FAILCHECK(expr) do { if ((r = (expr)) != OK) goto pm_execfinal; } while (0)
 #define Get_read_vp(e,f,p,s,rs,fp) do { \
 	r=get_read_vp(&e,f,p,s,rs,fp); if(r != OK) { FAILCHECK(r); }	\
 	} while(0)
@@ -631,13 +631,16 @@ static int insert_arg(char stack[ARG_MAX], size_t *stk_bytes, char *arg,
 	int const arg_len = strlen(arg) + 1;
 
 	/* Offset to argv[0][0] in the stack frame. */
-	int const a0 = (int)(((char **)stack)[1] - *vsp);
+	vir_bytes const argv0 = (vir_bytes)((char **)stack)[1];
+	size_t a0;
 
 	/* Check that argv[0] points within the stack frame. */
-	if ((a0 < 0) || (a0 >= old_bytes)) {
-		printf("vfs:: argv[0][] not within stack range!! %i\n", a0);
+	if (argv0 < *vsp || argv0 - *vsp >= old_bytes) {
+		printf("vfs:: argv[0][] not within stack range!! %lx\n",
+		    (unsigned long)argv0);
 		return FALSE;
 	}
+	a0 = argv0 - *vsp;
 
 	if (!replace) {
 		/* Prepending arg adds one pointer, one string and a zero byte. */
@@ -719,7 +722,7 @@ static int read_seg(struct exec_info *execi, off_t off, vir_bytes seg_addr, size
   if (r == OK && cum_io != seg_bytes)
 	printf("VFS: read_seg segment has not been read properly\n");
 
-	return(r);
+  return(r);
 }
 
 

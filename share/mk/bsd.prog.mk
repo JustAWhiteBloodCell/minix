@@ -124,6 +124,7 @@ LIBCRTI=	${DESTDIR}/usr/lib/${MLIBDIR:D${MLIBDIR}/}crti.o
 	dns \
 	edit \
 	event \
+	execinfo \
 	expat \
 	fetch \
 	fl \

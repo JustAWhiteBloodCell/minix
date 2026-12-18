@@ -54,11 +54,8 @@ __weak_alias(setproctitle,_setproctitle)
 
 #define	MAX_PROCTITLE	2048
 
-/*
- * For compatibility with old versions of crt0 that didn't define __ps_strings,
- * define it as a common here.
- */
-struct ps_strings *__ps_strings;
+/* crt0 sets __ps_strings; initfini.c has the definition of libc. */
+extern struct ps_strings *__ps_strings;
 
 void
 setproctitle(const char *fmt, ...)

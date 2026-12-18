@@ -51,7 +51,7 @@
 #undef NARROW			/* Width of verbose output */
 #define COPY_SIZE 4096
 #define MAX_ENTRIES 512
-#define MAX_PATH 256
+#define MAX_PATH PATH_MAX
 #define NONFATAL 0
 #define FATAL 1
 #define NO_SAVINGS 512		/* compress can return code 2 */
@@ -90,6 +90,7 @@ void copydir(char *dir1, char *dir2, char *namep);
 void newdisk(char *dir);
 void usage(void);
 void error(int type, char *s1, char *s2, char *s3);
+int join_path(char *buf, size_t size, const char *dir, const char *name);
 
 int main(int argc, char *argv[])
 {
@@ -177,7 +178,8 @@ void maketarget(char *dir2)
   if (make_dir(dir2) == 0) return;	/* we just made it */
 
   /* We have to try creating all the higher level directories. */
-  strcpy(dbuf, dir2);
+  if (strlcpy(dbuf, dir2, sizeof(dbuf)) >= sizeof(dbuf))
+	error(FATAL, "path too long: ", dir2, "");
   p = dbuf + 1;
   while (1) {
 	while (*p != '/' && *p != '\0') p++;
@@ -229,7 +231,10 @@ int stat_all(char *dir1, int n)
 	if (dir_ent[i].de.d_ino == 0) continue;
 
 	/* Stat the file. */
-	snprintf(cbuf, sizeof(cbuf), "%s/%s", dir1, dir_ent[i].d_name);
+	if (join_path(cbuf, sizeof(cbuf), dir1, dir_ent[i].d_name) < 0) {
+		dir_ent[i].de.d_ino = 0;
+		continue;
+	}
 	if (stat(cbuf, &s) < 0) {
 		error(NONFATAL, "cannot stat ", cbuf, "");
 		dir_ent[i].de.d_ino = 0;	/* mark as unusable */
@@ -286,12 +291,16 @@ void process(int m, char *dir1, char *dir2)
 	fmode = sp->mode & S_IFMT;
 	if (fmode == S_IFREG) {
 		/* Regular file.  Construct target name and stat it. */
-		snprintf(cbuf, sizeof(cbuf), "%s/%s", dir2, sp->namep);
+		if (join_path(cbuf, sizeof(cbuf), dir2, sp->namep) < 0)
+			continue;
 		namlen = strlen(sp->namep);
 		/* Switch between compressed and uncompressed file names */
 		if (zflag && !rflag && strncmp((sp->namep + namlen - 2), ".Z", (size_t)2)
-				&& (namlen <= (NAME_SIZE - 2)))
-			strncat(cbuf, ".Z", (size_t)2);
+				&& (namlen <= (NAME_SIZE - 2))
+				&& strlcat(cbuf, ".Z", sizeof(cbuf)) >= sizeof(cbuf)) {
+			error(NONFATAL, "path too long: ", cbuf, "");
+			continue;
+		}
 		if (zflag && rflag && !strncmp((sp->namep + namlen - 2), ".Z", (size_t)2))
 			cbuf[strlen(cbuf) - 2] = '\0';
 		er = stat(cbuf, &s);
@@ -368,9 +377,8 @@ int copy(char *dir1, struct sorted *sp, char *cbuf2)
   }
   res = 0;
   if (dflag) return(0);		/* backup -d means only directories */
-  strcpy(cbuf1, dir1);
-  strncat(cbuf1, "/", (size_t)1);
-  strncat(cbuf1, sp->namep, (size_t)NAME_SIZE);	/* cbuf1 = source file name */
+  /* cbuf1 = source file name */
+  if (join_path(cbuf1, sizeof(cbuf1), dir1, sp->namep) < 0) return(NONFATAL);
 
   /* At this point, cbuf1 contains the source file name, cbuf2 the target. */
   fd1 = open(cbuf1, O_RDONLY);
@@ -513,8 +521,9 @@ void copydir(char *dir1, char *dir2, char *namep)
   if (tflag) strcat(fbuf, "t");
   if (vflag) strcat(fbuf, "v");
   if (zflag) strcat(fbuf, "z");
-  snprintf(d1buf, sizeof(d1buf), "%s/%s", dir1, namep);
-  snprintf(d2buf, sizeof(d2buf), "%s/%s", dir2, namep);
+  if (join_path(d1buf, sizeof(d1buf), dir1, namep) < 0 ||
+      join_path(d2buf, sizeof(d2buf), dir2, namep) < 0)
+	return;
 
   if ((pid = fork()) < 0) error(FATAL, "cannot fork", "", "");
   if (pid > 0) {
@@ -577,4 +586,19 @@ void error(int type, char *s1, char *s2, char *s3)
 	return;
   else
 	exit(type);
+}
+
+/* Put "dir/name" in buf. If the path does not fit in size bytes, give an
+ * error message and return -1.
+ */
+int join_path(char *buf, size_t size, const char *dir, const char *name)
+{
+  int len;
+
+  len = snprintf(buf, size, "%s/%s", dir, name);
+  if (len < 0 || (size_t)len >= size) {
+	fprintf(stderr, "%s: path too long: %s/%s\n", pname, dir, name);
+	return(-1);
+  }
+  return(0);
 }

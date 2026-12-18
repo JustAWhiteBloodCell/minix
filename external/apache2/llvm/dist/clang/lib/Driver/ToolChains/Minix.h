@@ -9,14 +9,16 @@
 #ifndef LLVM_CLANG_LIB_DRIVER_TOOLCHAINS_MINIX_H
 #define LLVM_CLANG_LIB_DRIVER_TOOLCHAINS_MINIX_H
 
-#include "Gnu.h"
+#include "NetBSD.h"
 #include "clang/Driver/Tool.h"
 #include "clang/Driver/ToolChain.h"
 
 namespace clang {
 namespace driver {
 namespace tools {
-/// minix -- Directly call GNU Binutils assembler and linker
+/// MINIX 3 (MINIX-CS). The userland is NetBSD: the tool chain is the NetBSD
+/// tool chain, with the emulations of GNU ld for MINIX, the dynamic linker
+/// in /usr/libexec, and libmthread for C++ programs.
 namespace minix {
 class LLVM_LIBRARY_VISIBILITY Assembler : public Tool {
 public:
@@ -47,10 +49,11 @@ public:
 
 namespace toolchains {
 
-class LLVM_LIBRARY_VISIBILITY Minix : public Generic_ELF {
+class LLVM_LIBRARY_VISIBILITY Minix : public NetBSD {
 public:
   Minix(const Driver &D, const llvm::Triple &Triple,
-        const llvm::opt::ArgList &Args);
+        const llvm::opt::ArgList &Args)
+      : NetBSD(D, Triple, Args) {}
 
 protected:
   Tool *buildAssembler() const override;

@@ -53,7 +53,7 @@ __RCSID("$NetBSD: crt0-common.c,v 1.13 2013/01/31 22:24:25 matt Exp $");
 
 extern int main(int, char **, char **);
 
-#ifndef HAVE_INITFINI_ARRAY
+#if !defined(HAVE_INITFINI_ARRAY) || defined(__minix)
 extern void	_init(void);
 extern void	_fini(void);
 #endif
@@ -95,13 +95,18 @@ do {						\
 	_exit(1);				\
 } while (0)
 
-#ifdef HAVE_INITFINI_ARRAY
+#if defined(HAVE_INITFINI_ARRAY) || defined(__minix)
 /*
  * If we are using INIT_ARRAY/FINI_ARRAY and we are linked statically,
  * we have to process these instead of relying on RTLD to do it for us.
  *
  * Since we don't need .init or .fini sections, just code them in C
  * to make life easier.
+ *
+ * On MINIX, the program has both: the .init and .fini sections run the
+ * .ctors and .dtors lists (crtbegin.c), and the arrays hold the functions
+ * that a compiler puts in .init_array and .fini_array. The dynamic linker
+ * calls these functions for the shared libraries, not for the program.
  */
 __weakref_visible const fptr_t preinit_array_start[1]
     __weak_reference(__preinit_array_start);
@@ -125,7 +130,7 @@ _preinit(void)
 }
 
 static inline void
-_init(void)
+_initarray(void)
 {
 	for (const fptr_t *f = init_array_start; f < init_array_end; f++) {
 		(*f)();
@@ -133,13 +138,14 @@ _init(void)
 }
 
 static void
-_fini(void)
+_finiarray(void)
 {
-	for (const fptr_t *f = fini_array_start; f < fini_array_end; f++) {
-		(*f)();
+	/* Call the functions in the reverse order of the init functions. */
+	for (const fptr_t *f = fini_array_end; f > fini_array_start; ) {
+		(*(*--f))();
 	}
 }
-#endif /* HAVE_INITFINI_ARRAY */
+#endif /* HAVE_INITFINI_ARRAY || __minix */
 
 void
 ___start(void (*cleanup)(void),			/* from shared loader */
@@ -176,7 +182,7 @@ ___start(void (*cleanup)(void),			/* from shared loader */
 
 	_libc_init();
 
-#ifdef HAVE_INITFINI_ARRAY
+#if defined(HAVE_INITFINI_ARRAY) || defined(__minix)
 	_preinit();
 #endif
 
@@ -185,8 +191,14 @@ ___start(void (*cleanup)(void),			/* from shared loader */
 	monstartup((u_long)&__eprol, (u_long)&__etext);
 #endif
 
+#if !defined(HAVE_INITFINI_ARRAY) || defined(__minix)
 	atexit(_fini);
 	_init();
+#endif
+#if defined(HAVE_INITFINI_ARRAY) || defined(__minix)
+	atexit(_finiarray);
+	_initarray();
+#endif
 
 	exit(main(ps_strings->ps_nargvstr, ps_strings->ps_argvstr, environ));
 }

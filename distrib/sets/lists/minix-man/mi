@@ -843,6 +843,7 @@
 ./usr/man/man3/addstr.3                                 minix-man
 ./usr/man/man3/affinity.3                               minix-man
 ./usr/man/man3/alarm.3                                  minix-man
+./usr/man/man3/aligned_alloc.3                           minix-man
 ./usr/man/man3/alloca.3                                 minix-man
 ./usr/man/man3/allocaddrinfo.3                          minix-man
 ./usr/man/man3/alphasort.3                              minix-man
@@ -3207,6 +3208,7 @@
 ./usr/man/man3/timeoff.3                                minix-man
 ./usr/man/man3/timeout.3                                minix-man
 ./usr/man/man3/times.3                                  minix-man
+./usr/man/man3/timespec_get.3                            minix-man
 ./usr/man/man3/timezone.3                               minix-man
 ./usr/man/man3/tiparm.3                                 minix-man
 ./usr/man/man3/tmpfile.3                                minix-man

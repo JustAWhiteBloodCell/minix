@@ -62,7 +62,14 @@ LDADD+=		-lexecinfo
 CPPFLAGS+=	-I${LLVM_INCLUDE_OBJDIR} -I${LLVM_INCLUDE_CONFIG} \
 		-I${CLANG_INCLUDE_CONFIG}
 
+.if !defined(__MINIX)
 LLVM_PLATFORM=${MACHINE_GNU_ARCH}--netbsd
+.else
+# MINIX: the triple of the cross tools (x86_64-elf64-minix), and only the
+# x86 targets.
+LLVM_PLATFORM=${MACHINE_GNU_PLATFORM}
+LLVM_TARGETS=	x86
+.endif
 
 LLVM_CONFIGURE_ARGS=	\
 	--enable-targets=${LLVM_TARGETS} \

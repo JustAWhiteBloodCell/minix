@@ -224,6 +224,10 @@ char *strptime_l(const char * __restrict, const char * __restrict,
 
 #endif /* _NETBSD_SOURCE */
 
+/* ISO/IEC 9899:201x 7.27.2.5 The timespec_get function */
+#define TIME_UTC	1	/* time elapsed since epoch */
+int timespec_get(struct timespec *ts, int base);
+
 __END_DECLS
 
 #endif /* !_TIME_H_ */

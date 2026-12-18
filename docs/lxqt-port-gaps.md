@@ -27,8 +27,8 @@ LXQt 2.x needs Qt 6.6 or later, which needs more than Qt 5.15.
 There are three large gaps. Each one stops the port by itself.
 
 1. **Threads.** MINIX has no kernel threads. Qt, GLib and D-Bus need them.
-2. **Compiler.** LXQt 1.4 and KDE Frameworks 5.101 set C++17. Clang 3.6
-   cannot compile C++17.
+2. **Compiler.** LXQt 1.4 and KDE Frameworks 5.101 set C++17. Clang 13
+   and libc++ 13 compile C++17 (amd64). See `llvm.md`.
 3. **Memory management.** MINIX has `shm_open`, `memfd_create` and shared
    anonymous memory. Writable shared mappings of disk files are not
    available.
@@ -64,8 +64,8 @@ The test programs ran on a node with the `17231890d` build.
 | `shm_open`, `shm_unlink`, `memfd_create` | Works | Files of SHMFS on `/dev/shm`. File seals (`F_ADD_SEALS`) are not available. |
 | `sigaltstack` | Works | PM keeps the stack of each thread; the kernel puts the signal frame on it for `SA_ONSTACK` handlers. |
 | `pthread.h`, `libpthread` | Works | NetBSD libpthread on kernel threads. Link with `-lpthread`. |
-| C++14 | Works | Clang 3.6, libc++. |
-| C++17 (`-std=c++1z`) | **Fails** | `<optional>` and other C++17 headers are not in libc++. |
+| C++14 | Works | Clang 13, libc++ 13 (amd64). |
+| C++17 (`-std=c++17`) | Works | Clang 13, libc++ 13 (amd64). The `regress` suite compiles a C++17 program. |
 | `std::thread`, `std::mutex` | Works | Compile with `-std=c++11 -pthread` or later. |
 
 ## Requirements of the packages
@@ -94,7 +94,7 @@ The test programs ran on a node with the `17231890d` build.
 
 | Requirement | Status on MINIX |
 |---|---|
-| C++17 (`CMAKE_CXX_STANDARD 17`, required) | Gap: compiler. Clang 5 is the first version with `-std=c++17`. |
+| C++17 (`CMAKE_CXX_STANDARD 17`, required) | Clang 13 (amd64). |
 | CMake 3.16 or later (KDE Frameworks) | Cross builds: CMake 3.27 in the build container, with `minix/cmake/minix-amd64.cmake`. No native CMake. |
 | Qt 5.15.2 | Gap: not ported. |
 | KWindowSystem 5.101 | Gap: not ported. Needs xcb-keysyms and xcb-res. |
@@ -146,7 +146,7 @@ The work items are in order of dependency. Each estimate is approximate.
 | 3 | `mprotect` in VM and libc. Then enable the `mprotect` code in the dynamic linker. **Done.** | Medium | — |
 | 4 | Writable `MAP_SHARED` file mappings and shared anonymous mappings across `fork`. Then `shm_open` on a memory file system. **Done** for shared anonymous memory and SHMFS (memory objects of VM). Writable shared mappings of disk files are not done. | Large | — |
 | 5 | `sigaltstack` in PM and libc. **Done.** | Small | — |
-| 6 | Newer LLVM and libc++ (version 11 or later) for MINIX. Build it with the `build.sh` tool chain, then as a native compiler. | Very large | 2 for `std::thread` |
+| 6 | Newer LLVM and libc++ (version 11 or later) for MINIX. Build it with the `build.sh` tool chain, then as a native compiler. **Done** on amd64: LLVM 13 (`llvm.md`). | Very large | 2 for `std::thread` |
 | 7 | CMake for the host cross build. Add a MINIX platform file. **Done** (`minix/cmake`, the `cmake` suite). | Small | — |
 | 8 | Libraries: libffi, libxkbcommon, xcb-util 0.3.9 or later (with xcb-renderutil). | Medium | 6 |
 | 9 | Qt 5.15 qtbase, qtsvg, qtx11extras, qttools (`lrelease` only). Use `-no-opengl`. | Large | 2, 6, 8 |

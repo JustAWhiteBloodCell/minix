@@ -85,7 +85,7 @@ static size_t write_optional(int, opt_t *, size_t);
 static inline void *
 deconst(const void *p)
 {
-	return (const char *)p - (const char *)0 + (char *)0;
+	return __UNCONST(p);
 }
 
 __dead static void

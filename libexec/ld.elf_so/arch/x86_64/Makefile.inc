@@ -7,4 +7,8 @@ CPPFLAGS+=	-fPIC
 
 CPPFLAGS+=	-DELFSIZE=64
 
+# Call the DT_INIT_ARRAY and DT_FINI_ARRAY functions of the shared objects,
+# in addition to DT_INIT and DT_FINI.
+CPPFLAGS+=	-DHAVE_INITFINI_ARRAY
+
 LDFLAGS+=	-Wl,-e,.rtld_start

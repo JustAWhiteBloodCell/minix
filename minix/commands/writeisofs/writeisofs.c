@@ -1079,7 +1079,7 @@ main(int argc, char *argv[])
 
 	/* volume descriptor set terminator */
 	memset(block, 0, sizeof(block));
-	block[0] = 255;
+	block[0] = (char)255;
 	block[1] =  67;
 	block[2] =  68;
 	block[3] =  48;

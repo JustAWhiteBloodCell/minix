@@ -343,6 +343,7 @@
 ./usr/libdata/debug/usr/bin/lessecho.debug              minix-debug     debug
 ./usr/libdata/debug/usr/bin/lesskey.debug               minix-debug     debug
 ./usr/libdata/debug/usr/bin/lex.debug                   minix-debug     debug
+./usr/libdata/debug/usr/bin/llvm-symbolizer.debug       minix-debug     llvm,debug
 ./usr/libdata/debug/usr/bin/llvm-tblgen.debug           minix-debug     llvm,debug
 ./usr/libdata/debug/usr/bin/loadfont.debug              minix-debug     debug
 ./usr/libdata/debug/usr/bin/loadramdisk.debug           minix-debug     debug

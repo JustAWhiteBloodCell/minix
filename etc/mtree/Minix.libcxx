@@ -1,6 +1,10 @@
  /set type=dir uid=0 gid=0 mode=0755
 
 ./usr/include/c++
+./usr/include/c++/__iterator
+./usr/include/c++/__memory
+./usr/include/c++/__ranges
+./usr/include/c++/__utility
 ./usr/include/c++/backward
 ./usr/include/c++/bits
 ./usr/include/c++/debug

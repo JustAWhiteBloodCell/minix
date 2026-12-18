@@ -260,7 +260,7 @@ vnd_transfer(devminor_t minor, int do_write, u64_t position,
 			    position);
 
 			if (r < 0) {
-				printf("VND%u: pread failed (%zd)\n", instance,
+				printf("VND%u: pread failed (%d)\n", instance,
 				    -errno);
 				return -errno;
 			}

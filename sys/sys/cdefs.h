@@ -274,6 +274,17 @@
 #endif
 
 /*
+ * __common: Put an uninitialized variable in a common block, also when the
+ * compiler does not do this by default (-fno-common). The linker merges it
+ * with a definition of the same variable in another object.
+ */
+#if __GNUC_PREREQ__(4, 0)
+#define	__common	__attribute__((__common__))
+#else
+#define	__common
+#endif
+
+/*
  * __diagused: Note that item is used in diagnostic code, but may be
  * unused in non-diagnostic code.
  */

@@ -43,9 +43,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <stdio.h>
-
 #include <pthread.h>
-
 #include <assert.h>
 #include "atomic.h"
 

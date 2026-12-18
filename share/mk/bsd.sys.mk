@@ -39,6 +39,26 @@ CFLAGS+=	${${ACTIVE_CC} == "clang":? -std=gnu99 :}
 CFLAGS+=	${${ACTIVE_CC} == "gcc":? -std=gnu99 :}
 CFLAGS+=	${${ACTIVE_CC} == "pcc":? -std=gnu99 :}
 
+.if defined(__MINIX)
+# Clang 13 puts an uninitialized global variable in .bss (-fno-common). The
+# sources still have the same variable in more than one file, thus -fcommon
+# keeps a common block, as older compilers did. The warnings below are new
+# in Clang 13; they stay warnings, not errors. docs/llvm.md lists the work
+# to fix the sources and remove these flags.
+CLANG13_NOERROR=	address-of-packed-member constant-conversion \
+	deprecated-declarations empty-body exceptions for-loop-analysis \
+	fortify-source implicit-const-int-float-conversion \
+	implicit-int-float-conversion infinite-recursion int-in-bool-context \
+	logical-not-parentheses misleading-indentation null-pointer-arithmetic \
+	pointer-compare \
+	pointer-to-int-cast string-compare string-plus-int tautological-compare \
+	tautological-overlap-compare void-pointer-to-int-cast
+CFLAGS+=	${${ACTIVE_CC} == "clang":? -fcommon :}
+# CWARNFLAGS come after -Werror on the command line.
+CWARNFLAGS.clang+=	${CLANG13_NOERROR:S/^/-Wno-error=/}
+CXXFLAGS+=	${${ACTIVE_CXX} == "clang":? ${CLANG13_NOERROR:S/^/-Wno-error=/} :}
+.endif # defined(__MINIX)
+
 .if defined(WARNS)
 CFLAGS+=	${${ACTIVE_CC} == "clang":? -Wno-sign-compare -Wno-pointer-sign :}
 .if ${WARNS} > 0

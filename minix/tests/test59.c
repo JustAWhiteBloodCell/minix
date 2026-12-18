@@ -77,6 +77,21 @@ static void test_condition(void);
 static void test_attributes(void);
 static void test_keys(void);
 static void err(int subtest, int error);
+static void zero_stack(char *array, size_t size);
+
+/*===========================================================================*
+ *				zero_stack				     *
+ *===========================================================================*/
+static void zero_stack(char *array, size_t size) {
+  /* Write zeros to a local array of the caller. The array is not read after
+   * this, so the compiler can remove a plain memset as a dead store. The
+   * volatile pointer prevents that: subtest 11 examines the zeros on the
+   * thread stack. */
+  char *volatile p = array;
+
+  memset(p, '\0', size);
+}
+
 
 /*===========================================================================*
  *				thread_a				     *
@@ -142,7 +157,7 @@ static void *thread_f(void *arg) {
 static void *thread_g(void *arg) {
   char bigarray[MTHREAD_STACK_MIN + 1];
   if (mthread_mutex_lock(condition_mutex) != 0) err(13, 1);
-  memset(bigarray, '\0', MTHREAD_STACK_MIN + 1); /* Actually allocate it */
+  zero_stack(bigarray, MTHREAD_STACK_MIN + 1); /* Actually allocate it */
   th_g++;
   if (mthread_cond_signal(&condition) != 0) err(13, 2);
   if (mthread_mutex_unlock(condition_mutex) != 0) err(13, 3);
@@ -157,7 +172,7 @@ static void *thread_h(void *arg) {
   char bigarray[2 * MEG];
   int reply;
   if (mthread_mutex_lock(condition_mutex) != 0) err(14, 1);
-  memset(bigarray, '\0', 2 * MEG); /* Actually allocate it */
+  zero_stack(bigarray, 2 * MEG); /* Actually allocate it */
   th_h++;
   if (mthread_cond_signal(&condition) != 0) err(14, 2);
   if (mthread_mutex_unlock(condition_mutex) != 0) err(14, 3);

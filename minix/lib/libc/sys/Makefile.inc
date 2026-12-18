@@ -29,7 +29,7 @@ SRCS+= 	accept.c access.c adjtime.c bind.c brk.c sbrk.c m_closefrom.c getsid.c g
 
 # The wrappers of NetBSD for the sigtimedwait system call.
 SRCS+=	sigtimedwait.c sigwait.c sigwaitinfo.c
-SRCS+=	madvise.c
+SRCS+=	fchmodat.c madvise.c posix_fallocate.c
 
 # Minix specific syscalls / utils.
 SRCS+= kernel_utils.c sprofile.c stack_utils.c _mcontext.c

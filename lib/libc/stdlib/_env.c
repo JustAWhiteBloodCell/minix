@@ -94,8 +94,6 @@ __warn_references(__findenv,
 /* Our initialization function. */
 void __libc_env_init(void);
 
-char **environ;
-
 /*ARGSUSED*/
 static signed int
 env_tree_compare_nodes(void *ctx, const void *node_a, const void *node_b)

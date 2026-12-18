@@ -57,14 +57,41 @@ threads and without `st_blksize`. MINIX-CS has these (items 1 to 3 of
 MINIX-CS keeps GNU `ld` 2.23 (with the emulation `elf_x86_64_minix`).
 Clang 13 assembles with its integrated assembler. This assembler can
 write relocations that `ld` 2.23 does not know (`R_X86_64_REX_GOTPCRELX`
-and `R_X86_64_GOTPCRELX`). Thus the Minix tool chain gives
-`-mrelax-relocations=no` to the integrated assembler. A newer linker is a
-later step.
+and `R_X86_64_GOTPCRELX`). The LLVM configuration of NetBSD 10 sets
+`ENABLE_X86_RELAX_RELOCATIONS` to 0, thus the integrated assembler does not
+write these relocations. A newer linker is a later step.
 
 ### L5. The host compiler
 
 The tools stage compiles LLVM 13 with the compiler of the build container
 (GCC 7 of Ubuntu 18.04). LLVM 13 needs GCC 5.1 or later.
+
+### L6. MINIX takes the NetBSD code of libc++ and of LLVM Support
+
+libc++ and the `Support` library of LLVM select the host code with
+`__NetBSD__` (locales, threads, `statvfs`, signals, memory protection).
+MINIX-CS has the NetBSD interfaces for this code. Thus the conditions
+are `(defined(__NetBSD__) || defined(__minix))`.
+
+### L7. The warnings of Clang 13
+
+Clang 13 has more warnings than Clang 3.6, and it puts a global variable
+without an initializer in `.bss` (`-fno-common`). `share/mk/bsd.sys.mk`
+gives:
+
+* `-fcommon`, because many programs and services define the same
+  variable in more than one file. Each such definition is a work item.
+* `-Wno-error=` for the new warnings in the list `CLANG13_NOERROR`. The
+  warnings stay on, thus the build log shows them. Each warning in the
+  list is a work item. The build fixes the warnings that show a bug.
+
+### L8. Constructors in `.init_array`
+
+Clang 13 puts constructors and destructors in `.init_array` and
+`.fini_array`, not in `.ctors` and `.dtors`. The C run-time (`crt0`)
+calls the functions of both kinds for the program. The dynamic linker
+calls them for the shared libraries (`HAVE_INITFINI_ARRAY`). Thus
+objects of both compilers work together.
 
 ## Stages
 
@@ -83,4 +110,9 @@ The tools stage compiles LLVM 13 with the compiler of the build container
 
 ## Status
 
-Stage 1 is in work.
+Stages 1 to 4 are complete on amd64 (SMP). The tools stage, the system,
+libc++ 13 and the native `clang` 13 compile with Clang 13. The `smoke`,
+`threads`, `regress`, `posix` and `cmake` suites pass. The `regress`
+suite compiles a C++17 program on the node (`cxx17.cpp`).
+
+Stage 5 is next. The work items of L7 stay open.

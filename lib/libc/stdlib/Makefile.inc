@@ -31,6 +31,7 @@ SRCS+=	jemalloc.c
 .else
 SRCS+=	malloc.c
 .endif
+SRCS+=	aligned_alloc.c
 .endif
 
 .if defined(__MINIX)
@@ -78,6 +79,7 @@ MLINKS+=hcreate.3 hdestroy1.3 hcreate.3 hdestroy1_r.3
 MLINKS+=insque.3 remque.3
 MLINKS+=lsearch.3 lfind.3
 MLINKS+=malloc.3 calloc.3 malloc.3 realloc.3 malloc.3 free.3
+MLINKS+=posix_memalign.3 aligned_alloc.3
 MLINKS+=qsort.3 heapsort.3 qsort.3 mergesort.3
 MLINKS+=ptsname.3 ptsname_r.3
 MLINKS+=rand.3 rand_r.3
