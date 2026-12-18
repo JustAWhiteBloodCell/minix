@@ -8,6 +8,7 @@
 .                                                       minix-base
 ./bin                                                   minix-base
 ./bin/[                                                 minix-base
+./bin/bash                                              minix-base
 ./bin/cat                                               minix-base
 ./bin/cd                                                minix-base      obsolete
 ./bin/chgrp                                             minix-base

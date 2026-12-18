@@ -453,14 +453,21 @@ THREAD_CHECKS = [
      "./std_thread-static"),
 ]
 
-# The checks of harness/guest/regress. Each check shows the root cause of an
-# issue that was found and fixed. The commands run as root.
+# Checks of GNU bash (external/gpl3/bash) in harness/guest/bash.
+BASH_CHECKS = [
+    ("bash language features and system support", "true", "bash features.sh"),
+    ("interactive bash: Ctrl+C, Ctrl+Z, bg, fg and SIGTTIN on a pseudo-terminal",
+     "cc -o jobctl jobctl.c -lutil", "./jobctl"),
+]
+
 # The checks of the himem suite. Each needs more than 4 GB of memory.
 HIMEM_CHECKS = [
     ("processes use physical memory above 4 GB",
      "cc -o himem himem.c", "./himem"),
 ]
 
+# The checks of harness/guest/regress. Each check shows the root cause of an
+# issue that was found and fixed. The commands run as root.
 REGRESS_CHECKS = [
     ("a process that opens /dev/mem can use the I/O ports",
      "cc -o devmem_io devmem_io.c", "./devmem_io"),
@@ -1483,6 +1490,7 @@ SUITES = {
     "posix": "Run the MINIX test programs in /usr/tests/minix-posix (about 30 minutes).",
     "kyua": "Run the NetBSD ATF tests with kyua in /usr/tests (hours).",
     "dtrace": "Run the DTrace checks of harness/guest/dtrace.",
+    "bash": "Run the checks of GNU bash in harness/guest/bash.",
     "apic": "Check the APIC: the clock, the CPUs, the vectors, level-triggered PCI "
             "interrupts, and the VM exits of a system call.",
     "himem": "Check memory above 4 GB; needs a node with more than 4.5 GB (mxh up --memory 6144).",
@@ -1630,6 +1638,8 @@ def run_tests(cfg: Config, node: Node, suite: str, only: str | None,
             status = _guest_checks(cfg, node, log, "regress", REGRESS_CHECKS)
         elif suite == "dtrace":
             status = _guest_checks(cfg, node, log, "dtrace", DTRACE_CHECKS)
+        elif suite == "bash":
+            status = _guest_checks(cfg, node, log, "bash", BASH_CHECKS)
         elif suite == "apic":
             status = _apic(cfg, node, log)
         elif suite == "himem":

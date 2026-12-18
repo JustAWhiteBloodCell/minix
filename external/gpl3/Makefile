@@ -10,6 +10,10 @@ SUBDIR+=	binutils
 SUBDIR+=	${EXTERNAL_GCC_SUBDIR}
 .endif
 
+.if ${MKBASH:Uyes} != "no"
+SUBDIR+=	bash
+.endif
+
 .if ${MKGDB} != "no"
 SUBDIR+=        gdb
 .endif
