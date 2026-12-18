@@ -23,8 +23,10 @@ EXTERN ixfer_sigaction mpsigact[NR_PROCS][_NSIG];
 
 EXTERN struct mproc {
   unsigned char mp_exitstatus;	/* storage for status when process exits */
-  mess_lc_pm_exec mp_exec_req;	/* EXEC_WAIT: the exec call of the leader */
+  mess_lc_pm_exec mp_exec_req;	/* EXEC_WAIT: the exec call of a slot */
+  int mp_exec_caller;		/* EXEC_WAIT: the slot that called exec */
   char mp_exec_check;		/* EXEC_WAIT: VFS checks the executable */
+  char mp_exec_ready;		/* EXEC_WAIT: the leader is out of its call */
   unsigned char mp_sigstatus;	/* signal # and core flag of killed procs */
   char mp_eventsub;		/* process event subscriber, or NO_EVENTSUB */
   pid_t mp_pid;			/* process id */

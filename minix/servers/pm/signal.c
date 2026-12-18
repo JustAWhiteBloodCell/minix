@@ -33,7 +33,6 @@
 #include <time.h>
 #include "mproc.h"
 
-static int unpause(struct mproc *rmp);
 static int sigwait_take(struct mproc *rmp, int signo);
 static int sig_send(struct mproc *rmp, int signo);
 static void sig_proc_exit(struct mproc *rmp, int signo);
@@ -559,7 +558,8 @@ static void try_resume_proc(struct mproc *rmp)
    * VFS or event call is replied to.  If the process has died, do not resume
    * it either.
    */
-  if (rmp->mp_flags & (VFS_CALL | EVENT_CALL | EXITING | THREAD_END))
+  if (rmp->mp_flags & (VFS_CALL | EVENT_CALL | EXITING | THREAD_END |
+      EXEC_WAIT))
 	return;
   if (group_leader(rmp)->mp_flags & GROUP_EXIT)
 	return;
@@ -651,6 +651,10 @@ int process_ksig(endpoint_t proc_nr_e, int signo)
 	check_pending(rmp);
 
 	assert(!(rmp->mp_flags & DELAY_CALL));
+
+	/* An exec of another thread waits for this process. */
+	if (rmp->mp_flags & EXEC_WAIT)
+		exec_try(rmp);
   }
 
   /* See if the process is still alive */
@@ -1114,6 +1118,10 @@ restart_sigs(struct mproc *rmp)
 		    !!(rmp->mp_flags & GROUP_CORE));
 	return;
   }
+  if (rmp->mp_flags & EXEC_WAIT) {
+	exec_try(rmp);
+	return;
+  }
 
   if (rmp->mp_flags & TRACE_EXIT) {
 	/* Tracer requested exit with specific exit value */
@@ -1139,7 +1147,7 @@ restart_sigs(struct mproc *rmp)
 /*===========================================================================*
  *				unpause					     *
  *===========================================================================*/
-static int
+int
 unpause(
 	struct mproc *rmp		/* which process */
 )

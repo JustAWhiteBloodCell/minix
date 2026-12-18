@@ -18,7 +18,7 @@ void publish_event(struct mproc *rmp);
 int do_exec(void);
 int do_newexec(void);
 int do_execrestart(void);
-void exec_continue(struct mproc *rmp);
+void exec_try(struct mproc *rmp);
 void exec_restart(struct mproc *rmp, int result, vir_bytes pc, vir_bytes sp,
 	vir_bytes ps_str);
 
@@ -105,6 +105,7 @@ void check_pending(struct mproc *rmp);
 int orphaned_procgrp(struct mproc *rmp);
 int do_job_access(void);
 void job_discard(struct mproc *leader, int signo);
+int unpause(struct mproc *rmp);
 void thread_wakeup(struct mproc *rmp);
 void restart_sigs(struct mproc *rmp);
 

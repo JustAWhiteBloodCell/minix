@@ -218,19 +218,25 @@ table loaded flushes its TLB before it returns to user mode
 
 ## exec
 
-`execve(2)` in the main thread of a process with threads has two steps:
+`execve(2)` in a process with threads has two steps:
 
-1. PM sends `VFS_PM_EXEC` with `VFS_EXEC_CHECK`. VFS finds the executable
-   and checks its header, and does not change the process. If VFS gives
-   an error, PM gives it to the caller, and the threads continue.
-2. PM ends the other threads (`EXEC_WAIT`). A signal for the process
-   waits, as during a VFS call. When the last thread is gone,
-   `exec_continue()` sends `VFS_PM_EXEC` again, and the exec continues
-   as in a process without threads.
+1. PM sends `VFS_PM_EXEC` with `VFS_EXEC_CHECK` for the calling slot. VFS
+   finds the executable and checks its header, and does not change the
+   process. If VFS gives an error, PM gives it to the caller, and the
+   threads continue.
+2. PM ends all threads (`EXEC_WAIT`). The exec occurs in the leader slot,
+   because the leader slot is the process. If a thread that is not the
+   leader called exec, PM first takes the leader out of its call: a call
+   that waits in PM ends without a reply, and VFS ends a call that waits
+   in VFS (`unpause()`). A signal for the process waits, as during a VFS
+   call. When the last thread is gone, `exec_try()` sends `VFS_PM_EXEC`
+   for the leader with the arguments of the caller. The threads share the
+   address space, so these addresses are valid for the leader.
 
 An error in step 2 is possible but rare, for example if the file is
-removed between the two steps. Then the caller gets the error in a process
-without threads. The `threxec` test of the `threads` suite checks the two
+removed between the two steps. If the leader called exec, it gets the
+error in a process without threads. Else the caller is gone, and PM kills
+the process. The `threxec` test of the `threads` suite checks the two
 steps.
 
 ## Working directory, root directory and umask

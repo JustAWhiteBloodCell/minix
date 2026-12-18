@@ -184,7 +184,6 @@ thread_call(int call_nr)
 	switch (call_nr) {
 	case PM_ITIMER:
 		return THREAD_CALL_LEADER;
-	case PM_EXEC:
 	case PM_PTRACE:
 	case PM_SRV_FORK:
 	case PM_SRV_KILL:
@@ -275,8 +274,8 @@ thread_done(struct mproc *rmp)
 			    !!(leader->mp_flags & GROUP_CORE));
 	} else if (leader->mp_flags & THREAD_WAIT) {
 		exit_proc(leader, 0, FALSE /*dump_core*/);
-	} else if ((leader->mp_flags & EXEC_WAIT) && !leader->mp_exec_check) {
-		exec_continue(leader);
+	} else if (leader->mp_flags & EXEC_WAIT) {
+		exec_try(leader);
 	}
 }
 

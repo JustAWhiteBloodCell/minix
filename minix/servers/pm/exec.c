@@ -14,7 +14,7 @@
  *   do_exec:	 perform the EXEC system call
  *   do_newexec: handle PM part of exec call after VFS
  *   do_execrestart: finish the special exec call for RS
- *   exec_continue: do the exec of a process after its threads end
+ *   exec_try: do the exec of a process after its threads end
  *   exec_restart: finish a regular exec call
  */
 
@@ -61,16 +61,23 @@ do_exec(void)
 /* Perform the execve(2) call. In a process with threads, the threads must
  * end first: VFS checks the executable (VFS_EXEC_CHECK), so that an error
  * goes to the caller while the threads still run. Then PM ends the threads
- * (EXEC_WAIT), and exec_continue() does the exec when the last thread is
- * gone.
+ * and takes the leader out of its call (EXEC_WAIT, exec_try()), and does
+ * the exec in the leader slot: the leader slot is the process. The address
+ * space is the same for all threads, so the addresses of the call are valid
+ * for the leader.
  */
-	if (mp->mp_threads > 0) {
-		if (mp->mp_flags & (EXEC_WAIT | GROUP_EXIT))
+	struct mproc *leader;
+
+	leader = group_leader(mp);
+	if (leader->mp_threads > 0) {
+		if (leader->mp_flags & (EXEC_WAIT | GROUP_EXIT))
 			return EBUSY;
-		mp->mp_exec_req = m_in.m_lc_pm_exec;
-		mp->mp_exec_check = TRUE;
-		mp->mp_flags |= EXEC_WAIT;
-		exec_tell_vfs(mp, &mp->mp_exec_req, VFS_EXEC_CHECK);
+		leader->mp_exec_req = m_in.m_lc_pm_exec;
+		leader->mp_exec_caller = (int) (mp - mproc);
+		leader->mp_exec_check = TRUE;
+		leader->mp_exec_ready = (mp == leader);
+		leader->mp_flags |= EXEC_WAIT;
+		exec_tell_vfs(mp, &leader->mp_exec_req, VFS_EXEC_CHECK);
 		return SUSPEND;
 	}
 
@@ -81,16 +88,43 @@ do_exec(void)
 }
 
 /*===========================================================================*
- *				exec_continue				     *
+ *				exec_try				     *
  *===========================================================================*/
 void
-exec_continue(struct mproc *rmp)
+exec_try(struct mproc *rmp)
 {
-/* The last thread of leader 'rmp' is gone: do the exec that waits. */
+/* Leader 'rmp' waits to exec (EXEC_WAIT). Take the leader out of its call
+ * if another thread called exec, and do the exec when the last thread is
+ * gone. Call this function again when the state of the leader changes: a
+ * reply of VFS, a thread that is gone, the end of a delay call.
+ */
+	if ((rmp->mp_flags & (IN_USE | EXEC_WAIT | EXITING | GROUP_EXIT)) !=
+	    (IN_USE | EXEC_WAIT) || rmp->mp_exec_check)
+		return;
+	if (rmp->mp_flags & (VFS_CALL | EVENT_CALL | DELAY_CALL))
+		return;
 
-	assert(rmp->mp_flags & EXEC_WAIT);
-	assert(rmp->mp_threads == 0);
-	exec_tell_vfs(rmp, &rmp->mp_exec_req, 0);
+	if (!rmp->mp_exec_ready) {
+		if (rmp->mp_flags & PM_SUSPENDED) {
+			/* The call waits in PM: end it without a reply. */
+			wait_cancel(rmp);
+			rmp->mp_flags &= ~PM_SUSPENDED;
+			rmp->mp_exec_ready = TRUE;
+		} else if (unpause(rmp)) {
+			/* VFS has ended the call of the leader (EINTR), and
+			 * the leader is stopped. The exec is a new VFS call:
+			 * clear UNPAUSED, as a resume does. The leader stays
+			 * stopped until restart_sigs() after the exec.
+			 */
+			rmp->mp_flags &= ~UNPAUSED;
+			rmp->mp_exec_ready = TRUE;
+		} else {
+			return;	/* wait for VFS or for the delay call */
+		}
+	}
+
+	if (rmp->mp_threads == 0)
+		exec_tell_vfs(rmp, &rmp->mp_exec_req, 0);
 }
 
 /*===========================================================================*
@@ -193,29 +227,35 @@ int do_execrestart(void)
 void exec_restart(struct mproc *rmp, int result, vir_bytes pc, vir_bytes sp,
        vir_bytes ps_str)
 {
-	struct mproc *tmp;
+	struct mproc *leader, *tmp;
 	int r, sn;
 
-	if (rmp->mp_flags & EXEC_WAIT) {
-		if (rmp->mp_exec_check) {
-			/* VFS has checked the executable. */
-			rmp->mp_exec_check = FALSE;
-			if (result != OK) {
-				rmp->mp_flags &= ~EXEC_WAIT;
-				reply(rmp-mproc, result);
-				return;
-			}
-			for (tmp = &mproc[0]; tmp < &mproc[NR_PROCS]; tmp++) {
-				if ((tmp->mp_flags & (IN_USE | THREAD)) ==
-				    (IN_USE | THREAD) &&
-				    tmp->mp_leader == rmp - mproc)
-					thread_end(tmp);
-			}
-			if (rmp->mp_threads == 0)
-				exec_continue(rmp);
+	leader = group_leader(rmp);
+	if ((leader->mp_flags & EXEC_WAIT) && leader->mp_exec_check) {
+		/* VFS has checked the executable for the slot that called
+		 * exec. On an error, the threads continue.
+		 */
+		leader->mp_exec_check = FALSE;
+		if (result != OK) {
+			leader->mp_flags &= ~EXEC_WAIT;
+			reply(rmp-mproc, result);
 			return;
 		}
+		for (tmp = &mproc[0]; tmp < &mproc[NR_PROCS]; tmp++) {
+			if ((tmp->mp_flags & (IN_USE | THREAD)) ==
+			    (IN_USE | THREAD) && tmp->mp_leader == leader - mproc)
+				thread_end(tmp);
+		}
+		exec_try(leader);
+		return;
+	}
+	if (rmp->mp_flags & EXEC_WAIT) {
 		rmp->mp_flags &= ~EXEC_WAIT;
+		if (result != OK && rmp->mp_exec_caller != rmp - mproc) {
+			/* The thread that called exec is gone. */
+			sys_kill(rmp->mp_endpoint, SIGKILL);
+			return;
+		}
 	}
 
 	if (result != OK)

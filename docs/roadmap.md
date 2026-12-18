@@ -51,12 +51,9 @@ it are complete, if it does not need them.
 Kernel threads are a base for most later items. These parts are not
 complete:
 
-1. `exec` in a thread that is not the main thread gives `ENOTSUP`. PM must
-   first end the call of the main thread, because the main thread slot
-   continues as the process.
-2. `ptrace` in a thread.
-3. `_lwp_suspend` and `_lwp_continue`.
-4. `dlclose` of a shared object that has registered `thread_local`
+1. `ptrace` in a thread.
+2. `_lwp_suspend` and `_lwp_continue`.
+3. `dlclose` of a shared object that has registered `thread_local`
    destructors is not detected. rtld needs a reference count for each
    object (`__dl_cxa_refcount`).
 
