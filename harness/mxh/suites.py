@@ -463,6 +463,8 @@ REGRESS_CHECKS = [
     ("a job in the background stops when it reads the terminal (SIGTTIN) "
      "or writes it with TOSTOP (SIGTTOU)",
      "cc -o job_ttin job_ttin.c -lutil", "./job_ttin"),
+    ("getrusage gives the user time after more than 4.3 seconds of CPU time",
+     "cc -o rusage_long rusage_long.c", "./rusage_long"),
     ("setpgid of a child after exec gives EACCES",
      "cc -o job_setpgid job_setpgid.c", "./job_setpgid"),
     ("a process whose main thread exited is not stopped",

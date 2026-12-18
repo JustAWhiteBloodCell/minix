@@ -147,11 +147,11 @@ set_rusage_times(struct rusage * r_usage, clock_t user_time, clock_t sys_time)
 {
 	u64_t usec;
 
-	usec = user_time * 1000000 / sys_hz();
+	usec = (u64_t) user_time * 1000000 / sys_hz();
 	r_usage->ru_utime.tv_sec = usec / 1000000;
 	r_usage->ru_utime.tv_usec = usec % 1000000;
 
-	usec = sys_time * 1000000 / sys_hz();
+	usec = (u64_t) sys_time * 1000000 / sys_hz();
 	r_usage->ru_stime.tv_sec = usec / 1000000;
 	r_usage->ru_stime.tv_usec = usec % 1000000;
 }
