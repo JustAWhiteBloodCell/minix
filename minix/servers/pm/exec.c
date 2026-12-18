@@ -14,6 +14,7 @@
  *   do_exec:	 perform the EXEC system call
  *   do_newexec: handle PM part of exec call after VFS
  *   do_execrestart: finish the special exec call for RS
+ *   exec_continue: do the exec of a process after its threads end
  *   exec_restart: finish a regular exec call
  */
 
@@ -25,6 +26,7 @@
 #include <minix/vm.h>
 #include <signal.h>
 #include <libexec.h>
+#include <assert.h>
 #include <sys/ptrace.h>
 #include "mproc.h"
 
@@ -32,33 +34,64 @@
 #define PTRSIZE	sizeof(char *) /* Size of pointers in argv[] and envp[]. */
 
 /*===========================================================================*
- *				do_exec					     *
+ *				exec_tell_vfs				     *
  *===========================================================================*/
+static void
+exec_tell_vfs(struct mproc *rmp, const mess_lc_pm_exec *req, int flags)
+{
+/* Forward the exec call 'req' of 'rmp' to VFS. */
+	message m;
+
+	memset(&m, 0, sizeof(m));
+	m.m_type = VFS_PM_EXEC;
+	m.m_pm_vfs_exec.endpt = rmp->mp_endpoint;
+	m.m_pm_vfs_exec.path = req->name;
+	m.m_pm_vfs_exec.path_len = req->namelen;
+	m.m_pm_vfs_exec.frame = req->frame;
+	m.m_pm_vfs_exec.frame_len = req->framelen;
+	m.m_pm_vfs_exec.ps_str = req->ps_str;
+	m.m_pm_vfs_exec.flags = flags;
+
+	tell_vfs(rmp, &m);
+}
+
 int
 do_exec(void)
 {
-	message m;
+/* Perform the execve(2) call. In a process with threads, the threads must
+ * end first: VFS checks the executable (VFS_EXEC_CHECK), so that an error
+ * goes to the caller while the threads still run. Then PM ends the threads
+ * (EXEC_WAIT), and exec_continue() does the exec when the last thread is
+ * gone.
+ */
+	if (mp->mp_threads > 0) {
+		if (mp->mp_flags & (EXEC_WAIT | GROUP_EXIT))
+			return EBUSY;
+		mp->mp_exec_req = m_in.m_lc_pm_exec;
+		mp->mp_exec_check = TRUE;
+		mp->mp_flags |= EXEC_WAIT;
+		exec_tell_vfs(mp, &mp->mp_exec_req, VFS_EXEC_CHECK);
+		return SUSPEND;
+	}
 
-	/* The threads of the process must end before exec. */
-	if (mp->mp_threads > 0)
-		return EBUSY;
-
-	/* Forward call to VFS */
-	memset(&m, 0, sizeof(m));
-	m.m_type = VFS_PM_EXEC;
-	m.m_pm_vfs_exec.endpt = mp->mp_endpoint;
-	m.m_pm_vfs_exec.path = m_in.m_lc_pm_exec.name;
-	m.m_pm_vfs_exec.path_len = m_in.m_lc_pm_exec.namelen;
-	m.m_pm_vfs_exec.frame = m_in.m_lc_pm_exec.frame;
-	m.m_pm_vfs_exec.frame_len = m_in.m_lc_pm_exec.framelen;
-	m.m_pm_vfs_exec.ps_str = m_in.m_lc_pm_exec.ps_str;
-
-	tell_vfs(mp, &m);
+	exec_tell_vfs(mp, &m_in.m_lc_pm_exec, 0);
 
 	/* Do not reply */
 	return SUSPEND;
 }
 
+/*===========================================================================*
+ *				exec_continue				     *
+ *===========================================================================*/
+void
+exec_continue(struct mproc *rmp)
+{
+/* The last thread of leader 'rmp' is gone: do the exec that waits. */
+
+	assert(rmp->mp_flags & EXEC_WAIT);
+	assert(rmp->mp_threads == 0);
+	exec_tell_vfs(rmp, &rmp->mp_exec_req, 0);
+}
 
 /*===========================================================================*
  *				do_newexec				     *
@@ -160,7 +193,30 @@ int do_execrestart(void)
 void exec_restart(struct mproc *rmp, int result, vir_bytes pc, vir_bytes sp,
        vir_bytes ps_str)
 {
+	struct mproc *tmp;
 	int r, sn;
+
+	if (rmp->mp_flags & EXEC_WAIT) {
+		if (rmp->mp_exec_check) {
+			/* VFS has checked the executable. */
+			rmp->mp_exec_check = FALSE;
+			if (result != OK) {
+				rmp->mp_flags &= ~EXEC_WAIT;
+				reply(rmp-mproc, result);
+				return;
+			}
+			for (tmp = &mproc[0]; tmp < &mproc[NR_PROCS]; tmp++) {
+				if ((tmp->mp_flags & (IN_USE | THREAD)) ==
+				    (IN_USE | THREAD) &&
+				    tmp->mp_leader == rmp - mproc)
+					thread_end(tmp);
+			}
+			if (rmp->mp_threads == 0)
+				exec_continue(rmp);
+			return;
+		}
+		rmp->mp_flags &= ~EXEC_WAIT;
+	}
 
 	if (result != OK)
 	{

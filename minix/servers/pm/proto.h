@@ -18,6 +18,7 @@ void publish_event(struct mproc *rmp);
 int do_exec(void);
 int do_newexec(void);
 int do_execrestart(void);
+void exec_continue(struct mproc *rmp);
 void exec_restart(struct mproc *rmp, int result, vir_bytes pc, vir_bytes sp,
 	vir_bytes ps_str);
 

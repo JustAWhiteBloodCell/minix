@@ -216,6 +216,23 @@ table loaded flushes its TLB before it returns to user mode
 (`vminhibit_space_set()` in `do_vmctl.c`). The `forktlb` test of the
 `threads` suite checks this.
 
+## exec
+
+`execve(2)` in the main thread of a process with threads has two steps:
+
+1. PM sends `VFS_PM_EXEC` with `VFS_EXEC_CHECK`. VFS finds the executable
+   and checks its header, and does not change the process. If VFS gives
+   an error, PM gives it to the caller, and the threads continue.
+2. PM ends the other threads (`EXEC_WAIT`). A signal for the process
+   waits, as during a VFS call. When the last thread is gone,
+   `exec_continue()` sends `VFS_PM_EXEC` again, and the exec continues
+   as in a process without threads.
+
+An error in step 2 is possible but rare, for example if the file is
+removed between the two steps. Then the caller gets the error in a process
+without threads. The `threxec` test of the `threads` suite checks the two
+steps.
+
 ## Working directory, root directory and umask
 
 These belong to the process. VFS keeps a copy in each slot, because a path

@@ -275,6 +275,8 @@ thread_done(struct mproc *rmp)
 			    !!(leader->mp_flags & GROUP_CORE));
 	} else if (leader->mp_flags & THREAD_WAIT) {
 		exit_proc(leader, 0, FALSE /*dump_core*/);
+	} else if ((leader->mp_flags & EXEC_WAIT) && !leader->mp_exec_check) {
+		exec_continue(leader);
 	}
 }
 

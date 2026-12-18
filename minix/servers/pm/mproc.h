@@ -23,6 +23,8 @@ EXTERN ixfer_sigaction mpsigact[NR_PROCS][_NSIG];
 
 EXTERN struct mproc {
   unsigned char mp_exitstatus;	/* storage for status when process exits */
+  mess_lc_pm_exec mp_exec_req;	/* EXEC_WAIT: the exec call of the leader */
+  char mp_exec_check;		/* EXEC_WAIT: VFS checks the executable */
   unsigned char mp_sigstatus;	/* signal # and core flag of killed procs */
   char mp_eventsub;		/* process event subscriber, or NO_EVENTSUB */
   pid_t mp_pid;			/* process id */
@@ -135,6 +137,7 @@ EXTERN struct mproc {
 #define WAKEUP		0x10000000 /* interrupt the call; see thread_wakeup */
 #define JOB_STOPPED	0x20000000 /* leader: a stop signal stopped the process */
 #define JOB_REPORT	0x40000000 /* leader: the parent did not see the stop */
+#define EXEC_WAIT	0x80000000U /* leader: exec waits for the end of the threads */
 
 /* The calls that wait in PM. A signal interrupts them with EINTR. */
 #define PM_SUSPENDED	(WAITING | SIGSUSPENDED | THREAD_WAIT | PARKED | SIGWAITING)

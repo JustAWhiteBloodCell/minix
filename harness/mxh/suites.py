@@ -423,6 +423,8 @@ THREAD_CHECKS = [
      "cc -o thrids thrids.c -lpthread", "./thrids"),
     ("a signal for the process goes to a thread that does not block it",
      "cc -o sigthread sigthread.c -lpthread", "./sigthread"),
+    ("exec in a process with threads ends the threads",
+     "cc -o threxec threxec.c -lpthread", "./threxec"),
     ("fork() stops the writes of the other threads (needs 3 CPUs)",
      "cc -o forktlb forktlb.c -lpthread", "./forktlb"),
     ("ptrace(2) stops a process on all CPUs (needs 3 CPUs)",

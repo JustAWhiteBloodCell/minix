@@ -745,7 +745,10 @@ sig_deliver(
       sigismember(&rmp->mp_sigmask, signo))
 	rmp = sig_thread(rmp, signo);
 
-  if (rmp->mp_flags & (VFS_CALL | EVENT_CALL)) {
+  /* During an exec that waits for the end of the threads, the signal waits
+   * as during a VFS call.
+   */
+  if (rmp->mp_flags & (VFS_CALL | EVENT_CALL | EXEC_WAIT)) {
 	sigaddset(&rmp->mp_sigpending, signo);
 	if(ksig)
 		sigaddset(&rmp->mp_ksigpending, signo);

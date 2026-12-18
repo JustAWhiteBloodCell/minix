@@ -183,11 +183,15 @@ static int vfs_memmap(struct exec_info *execi,
  *				pm_exec					     *
  *===========================================================================*/
 int pm_exec(vir_bytes path, size_t path_len, vir_bytes frame, size_t frame_len,
-	vir_bytes *pc, vir_bytes *newsp, vir_bytes *UNUSED(ps_str))
+	int flags, vir_bytes *pc, vir_bytes *newsp, vir_bytes *UNUSED(ps_str))
 {
 /* Perform the execve(name, argv, envp) call.  The user library builds a
  * complete stack image, including pointers, args, environ, etc.  The stack
  * is copied to a buffer inside VFS, and then to the new core image.
+ *
+ * With VFS_EXEC_CHECK in 'flags', only find the executable and check its
+ * header, and do not change the process. PM uses this before it ends the
+ * other threads of the process.
  *
  * ps_str is not currently used, but may be if the ps_strings structure has to
  * be moved to another location.
@@ -279,6 +283,11 @@ int pm_exec(vir_bytes path, size_t path_len, vir_bytes frame, size_t frame_len,
 	elf_interpreter, sizeof(elf_interpreter));
   if (0 > r)
 	FAILCHECK(r);
+
+  if (flags & VFS_EXEC_CHECK) {
+	r = OK;
+	goto pm_execfinal;
+  }
 
   if (0 < r) {
 	/* Switch the executable vnode to the interpreter */

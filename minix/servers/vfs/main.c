@@ -766,9 +766,10 @@ void service_pm_postponed(void)
 
 	assert(proc_e == fp->fp_endpoint);
 
+	pc = newsp = 0;
 	r = pm_exec(exec_path, exec_path_len, stack_frame, stack_frame_len,
-		&pc, &newsp, &ps_str);
-	if (r == OK)
+		job_m_in.m_pm_vfs_exec.flags, &pc, &newsp, &ps_str);
+	if (r == OK && !(job_m_in.m_pm_vfs_exec.flags & VFS_EXEC_CHECK))
 		kqueue_proc_exec(fp->fp_pid);
 
 	/* Reply status to PM */

@@ -819,12 +819,15 @@ _ASSERT_MSG_SIZE(mess_vfs_pm_kqsig);
 
 /* VFS_PM_EXEC: PM forwards an exec call of process 'endpt' to VFS. The
  * addresses are in the address space of the process. 'endpt' is the first
- * field, at the same position as VFS_PM_ENDPT.
+ * field, at the same position as VFS_PM_ENDPT. With VFS_EXEC_CHECK, VFS
+ * only finds and checks the executable, and does not change the process.
  */
+#define VFS_EXEC_CHECK	0x1
 typedef struct {
 	endpoint_t endpt;
 	int path_len;		/* the length of the path, with the null */
 	int frame_len;		/* the size of the stack frame */
+	int flags;		/* VFS_EXEC_CHECK */
 	vir_bytes path;		/* the path of the executable */
 	vir_bytes frame;	/* the arguments and the environment */
 	vir_bytes ps_str;	/* the ps_strings structure in the frame */
