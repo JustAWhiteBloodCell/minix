@@ -8,8 +8,9 @@
 #include <sys/resource.h>
 #include <unistd.h>
 
-/* setrlimit(2): PM keeps RLIMIT_CORE. The system does not apply the other
- * limits; the call accepts them and does nothing.
+/* setrlimit(2): PM keeps RLIMIT_CORE, and VFS keeps RLIMIT_NOFILE. The
+ * system does not apply the other limits; the call accepts them and does
+ * nothing.
  */
 int setrlimit(int resource, const struct rlimit *rlp)
 {
@@ -23,6 +24,14 @@ int setrlimit(int resource, const struct rlimit *rlp)
 		m.m_lc_pm_rlimit.set = 1;
 		return _syscall(PM_PROC_NR, PM_RLIMIT, &m) < 0 ? -1 : 0;
 	}
+	if (resource == RLIMIT_NOFILE) {
+		memset(&m, 0, sizeof(m));
+		m.m_lc_vfs_rlimit.resource = resource;
+		m.m_lc_vfs_rlimit.cur = rlp->rlim_cur;
+		m.m_lc_vfs_rlimit.max = rlp->rlim_max;
+		m.m_lc_vfs_rlimit.set = 1;
+		return _syscall(VFS_PROC_NR, VFS_RLIMIT, &m) < 0 ? -1 : 0;
+	}
 
 	switch (resource)
 	{
@@ -33,7 +42,6 @@ int setrlimit(int resource, const struct rlimit *rlp)
 		case RLIMIT_RSS:
 		case RLIMIT_MEMLOCK:
 		case RLIMIT_NPROC:
-		case RLIMIT_NOFILE:
 		case RLIMIT_SBSIZE:
 		case RLIMIT_AS:
 		/* case RLIMIT_VMEM: Same as RLIMIT_AS */

@@ -516,7 +516,7 @@ typedef struct {
 } mess_lc_pm_sigaltstack;
 _ASSERT_MSG_SIZE(mess_lc_pm_sigaltstack);
 
-/* PM_RLIMIT: the request, and the reply with the old limits. */
+/* PM_RLIMIT and VFS_RLIMIT: the request, and the reply with the old limits. */
 typedef struct {
 	uint64_t cur;		/* rlim_cur */
 	uint64_t max;		/* rlim_max */
@@ -2387,6 +2387,7 @@ typedef struct noxfer_message {
 		mess_lc_pm_sig		m_lc_pm_sig;
 		mess_lc_pm_sigaltstack	m_lc_pm_sigaltstack;
 		mess_lc_pm_rlimit	m_lc_pm_rlimit;
+		mess_lc_pm_rlimit	m_lc_vfs_rlimit;
 		mess_lc_pm_settls	m_lc_pm_settls;
 		mess_lc_pm_thread	m_lc_pm_thread;
 		mess_lc_pm_park		m_lc_pm_park;

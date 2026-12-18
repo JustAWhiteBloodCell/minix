@@ -115,10 +115,12 @@ int get_fd(struct fproc *rfp, int start, mode_t bits, int *k, struct filp **fpt)
  */
 
   register struct filp *f;
-  register int i;
+  register int i, limit = rfp->fp_fdt->fd_nofile_cur;
 
-  /* Search the file descriptor table for a free file descriptor. */
-  for (i = start; i < OPEN_MAX; i++) {
+  /* Search the file descriptor table for a free file descriptor below the
+   * limit of the process (RLIMIT_NOFILE).
+   */
+  for (i = start; i < limit; i++) {
 	if (rfp->fp_fdt->fd_filp[i] == NULL) {
 		/* A file descriptor has been located. */
 		*k = i;
@@ -127,7 +129,7 @@ int get_fd(struct fproc *rfp, int start, mode_t bits, int *k, struct filp **fpt)
   }
 
   /* Check to see if a file descriptor has been found. */
-  if (i >= OPEN_MAX) return(EMFILE);
+  if (i >= limit) return(EMFILE);
 
   /* If we don't care about a filp, return now */
   if (fpt == NULL) return(OK);
@@ -621,12 +623,12 @@ int do_copyfd(void)
 	/* FALLTHROUGH */
   case COPYFD_TO:
 	/* Find a free file descriptor slot in the local or remote process. */
-	for (fd = 0; fd < OPEN_MAX; fd++)
+	for (fd = 0; fd < rfp->fp_fdt->fd_nofile_cur; fd++)
 		if (rfp->fp_fdt->fd_filp[fd] == NULL)
 			break;
 
 	/* If found, fill the slot and return the slot number. */
-	if (fd < OPEN_MAX) {
+	if (fd < rfp->fp_fdt->fd_nofile_cur) {
 		rfp->fp_fdt->fd_filp[fd] = rfilp;
 		if (flags & COPYFD_CLOEXEC)
 			FD_SET(fd, &rfp->fp_fdt->fd_cloexec_set);

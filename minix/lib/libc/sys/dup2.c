@@ -2,6 +2,9 @@
 #include "namespace.h"
 #include <lib.h>
 
+#include <sys/resource.h>
+
+#include <errno.h>
 #include <fcntl.h>
 #include <unistd.h>
 
@@ -12,7 +15,13 @@ int fd, fd2;
  * quite the same as fcntl.
  */
 
-  if (fd2 < 0 || fd2 > OPEN_MAX) {
+  struct rlimit rl;
+
+  /* fd2 must be below the limit of the process (RLIMIT_NOFILE). Check it
+   * before the close of fd2.
+   */
+  if (fd2 < 0 || getrlimit(RLIMIT_NOFILE, &rl) != 0 ||
+      (rlim_t)fd2 >= rl.rlim_cur) {
 	errno = EBADF;
 	return(-1);
   }

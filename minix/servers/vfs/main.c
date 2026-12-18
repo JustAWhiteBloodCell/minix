@@ -484,6 +484,8 @@ static int sef_cb_init_fresh(int UNUSED(type), sef_init_info_t *info)
 		panic("unable to initialize fproc lock");
 	if (mutex_init(&fdtable[rfp - fproc].fd_lock, NULL) != 0)
 		panic("unable to initialize file descriptor table lock");
+	fdtable[rfp - fproc].fd_nofile_cur = OPEN_MAX;
+	fdtable[rfp - fproc].fd_nofile_max = OPEN_MAX;
 	rfp->fp_worker = NULL;
 #if LOCK_DEBUG
 	rfp->fp_vp_rdlocks = 0;

@@ -412,6 +412,7 @@ struct fdtable;
 void init_kqueue(void);
 int do_kqueue(void);
 int do_kevent(void);
+int do_rlimit(void);
 void kqueue_ready(struct kqueue *kq);
 int kqueue_select(struct kqueue *kq, int ops);
 void kqueue_close(struct filp *f);

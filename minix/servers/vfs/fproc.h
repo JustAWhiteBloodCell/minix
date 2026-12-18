@@ -30,6 +30,8 @@ EXTERN struct fdtable {
   struct vnode *fd_rd;		/* root directory; NULL if not set */
   mode_t fd_umask;		/* umask, as fp_umask */
   unsigned int fd_dirgen;	/* count of the changes of the three */
+  int fd_nofile_cur;		/* RLIMIT_NOFILE: new descriptors are below */
+  int fd_nofile_max;		/* the hard limit of fd_nofile_cur */
 } fdtable[NR_PROCS];
 
 EXTERN struct fproc {

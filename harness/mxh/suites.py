@@ -626,6 +626,9 @@ REGRESS_CHECKS = [
      "object)", "cc -o page_refs page_refs.c", "./page_refs"),
     ("/dev/fd/N and /dev/stdin duplicate a descriptor",
      "cc -o dev_fd dev_fd.c", "./dev_fd"),
+    ("RLIMIT_NOFILE limits the file descriptors (open, dup, dup2, "
+     "F_DUPFD, fork, execve)",
+     "cc -o rlimit_nofile rlimit_nofile.c", "./rlimit_nofile"),
     ("sigaltstack(2) and SA_ONSTACK",
      "cc -o sigaltstack sigaltstack.c -lpthread", "./sigaltstack"),
     ("the return from a system call takes no interrupt in kernel mode",

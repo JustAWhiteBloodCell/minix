@@ -32,6 +32,16 @@ int getrlimit(int resource, struct rlimit *rlp)
 		rlp->rlim_max = m.m_lc_pm_rlimit.max;
 		return 0;
 	}
+	if (resource == RLIMIT_NOFILE) {
+		/* VFS keeps the file descriptor limit. */
+		memset(&m, 0, sizeof(m));
+		m.m_lc_vfs_rlimit.resource = resource;
+		if (_syscall(VFS_PROC_NR, VFS_RLIMIT, &m) < 0)
+			return -1;
+		rlp->rlim_cur = m.m_lc_vfs_rlimit.cur;
+		rlp->rlim_max = m.m_lc_vfs_rlimit.max;
+		return 0;
+	}
 
 	switch (resource)
 	{
@@ -59,10 +69,6 @@ int getrlimit(int resource, struct rlimit *rlp)
 
 		case RLIMIT_NPROC:
 			limit = CHILD_MAX;
-			break;
-
-		case RLIMIT_NOFILE:
-			limit = OPEN_MAX;
 			break;
 
 		default:

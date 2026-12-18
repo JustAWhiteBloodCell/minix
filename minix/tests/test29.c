@@ -190,10 +190,12 @@ void test29c()
 	if (dup(i) != -1) e(1);
 	if (errno != EBADF) e(2);
 
-	/* ``i'' Is OPEN_MAX. */
+	/* ``i'' Is OPEN_MAX. POSIX: EBADF if fildes2 is at or above the
+	 * limit.
+	 */
 	if (i == OPEN_MAX) {
 		if (dup2(0, i) != -1) e(3);
-		if (errno != EINVAL) e(4);
+		if (errno != EBADF) e(4);
 	}
 
 	/* ``i'' Is out of range. */

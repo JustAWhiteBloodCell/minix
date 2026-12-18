@@ -32,6 +32,7 @@
 #include <minix/u64.h>
 #include <sys/ptrace.h>
 #include <sys/svrctl.h>
+#include <sys/param.h>
 #include <sys/resource.h>
 #include "file.h"
 #include <minix/vfsif.h>
@@ -137,7 +138,8 @@ int do_fcntl(void)
     case F_DUPFD:
     case F_DUPFD_CLOEXEC:
 	/* This replaces the old dup() system call. */
-	if (fcntl_argx < 0 || fcntl_argx >= OPEN_MAX) r = EINVAL;
+	if (fcntl_argx < 0 || fcntl_argx >= fp->fp_fdt->fd_nofile_cur)
+		r = EINVAL;
 	else if ((r = get_fd(fp, fcntl_argx, 0, &new_fd, NULL)) == OK) {
 		f->filp_count++;
 		fp->fp_fdt->fd_filp[new_fd] = f;
@@ -661,6 +663,8 @@ void pm_fork(endpoint_t pproc, endpoint_t cproc, pid_t cpid)
   memcpy(cp->fp_fdt->fd_filp, fproc[parentno].fp_fdt->fd_filp,
 	sizeof(cp->fp_fdt->fd_filp));
   cp->fp_fdt->fd_cloexec_set = fproc[parentno].fp_fdt->fd_cloexec_set;
+  cp->fp_fdt->fd_nofile_cur = fproc[parentno].fp_fdt->fd_nofile_cur;
+  cp->fp_fdt->fd_nofile_max = fproc[parentno].fp_fdt->fd_nofile_max;
   assert(cp->fp_fdt->fd_wd == NULL && cp->fp_fdt->fd_rd == NULL);
   cp->fp_fdt->fd_dirgen = 0;
   cp->fp_dirgen = 0;
@@ -1218,4 +1222,40 @@ int do_getrusage(void)
 	 * program directly.  TODO: remove this call after the next release.
 	 */
 	return OK;
+}
+
+/*===========================================================================*
+ *				do_rlimit				     *
+ *===========================================================================*/
+int do_rlimit(void)
+{
+/* getrlimit(2) and setrlimit(2) for RLIMIT_NOFILE. New file descriptors are
+ * below the soft limit; the descriptors above it stay open. A limit above
+ * OPEN_MAX (for example RLIM_INFINITY) is OPEN_MAX. The reply has the old
+ * limits.
+ */
+  struct fdtable *fdt = fp->fp_fdt;
+  uint64_t cur, max;
+
+  if (job_m_in.m_lc_vfs_rlimit.resource != RLIMIT_NOFILE)
+	return(EINVAL);
+
+  job_m_out.m_lc_vfs_rlimit.cur = fdt->fd_nofile_cur;
+  job_m_out.m_lc_vfs_rlimit.max = fdt->fd_nofile_max;
+
+  if (job_m_in.m_lc_vfs_rlimit.set) {
+	cur = job_m_in.m_lc_vfs_rlimit.cur;
+	max = job_m_in.m_lc_vfs_rlimit.max;
+	if (cur > max)
+		return(EINVAL);
+	cur = MIN(cur, OPEN_MAX);
+	max = MIN(max, OPEN_MAX);
+	/* Only the superuser can make the hard limit larger. */
+	if (max > (uint64_t)fdt->fd_nofile_max && fp->fp_effuid != SU_UID)
+		return(EPERM);
+	fdt->fd_nofile_cur = (int)cur;
+	fdt->fd_nofile_max = (int)max;
+  }
+
+  return(OK);
 }
