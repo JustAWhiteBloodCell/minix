@@ -29,11 +29,30 @@ then	if [ -e $ACPI -a -n "`sysenv acpi`" ]
 		virtio_blk=yes
         fi
 
+	# Do we want to use an NVM Express controller? If not specified,
+	# default to yes if there is no virtio block device and an NVM
+	# Express controller is found (PCI class 1/8/2).
+	if sysenv nvme >/dev/null
+	then	nvme="`sysenv nvme`"
+	elif [ X"$virtio_blk" != Xyes ] &&
+	    grep '^[^ ]* 1/8/2/' /proc/pci >/dev/null
+	then	echo "nvme not set, defaulting to using found NVMe controller."
+		nvme=yes
+	fi
+
 	minix-service -cn up /service/floppy -dev /dev/fd0
-	if [ X`sysenv ahci` = Xyes ]
+	if [ X`sysenv disks` = Xno ]
+	then
+		# A boot from a RAM disk that must not use the disks of the
+		# computer, for example a test of new hardware from USB.
+		echo "disks=no: no disk driver started."
+	elif [ X`sysenv ahci` = Xyes ]
 	then
 		# this is here temporarily, for testing purposes
 		minix-service -c up /service/ahci -dev /dev/c0d0 -label ahci_0 -args instance=0
+	elif [ X"$nvme" = Xyes ]
+	then
+		minix-service -c up /service/nvme -dev /dev/c0d0 -label nvme_0 -args instance=0
 	elif [ X"$virtio_blk" = Xyes ]
 	then
 		minix-service -c up /service/virtio_blk -dev /dev/c0d0 -label virtio_blk_0 -args instance=0

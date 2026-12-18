@@ -45,7 +45,8 @@ RAMDISK_PROGRAMS = [
     "minix/commands/mount", "minix/commands/sysenv", "minix/commands/umount",
     "minix/drivers/bus/pci", "minix/drivers/hid/pckbd", "minix/drivers/power/acpi",
     "minix/drivers/storage/ahci", "minix/drivers/storage/at_wini",
-    "minix/drivers/storage/floppy", "minix/drivers/storage/virtio_blk",
+    "minix/drivers/storage/floppy", "minix/drivers/storage/nvme",
+    "minix/drivers/storage/virtio_blk",
     "minix/fs/ext2", "minix/fs/isofs", "minix/fs/procfs", "minix/servers/input",
     "minix/usr.bin/grep", "usr.sbin/pwd_mkdb",
 ]

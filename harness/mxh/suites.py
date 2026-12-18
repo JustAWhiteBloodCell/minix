@@ -14,6 +14,7 @@ import shutil
 import statistics
 import struct
 import secrets
+import select
 import subprocess
 import tempfile
 import time
@@ -1499,6 +1500,130 @@ def _audio(cfg: Config, node: Node, log) -> int:
     return failures
 
 
+# The NVM Express disk of the nvme suite, and the marker region that
+# harness/guest/nvme/nvme_rw.c writes (MARKER_OFFSET, MARKER_SIZE, MARKER_SEED).
+NVME_DISK_SIZE = 64 << 20
+NVME_MARKER = (48 << 20, 64 << 10, 0x5a)
+NVME_DEVICE = "/dev/c2d0"
+NVME_BLOCKTEST = "rw,sector=512,min_read=512,element=2,max=4194304"
+
+
+def nvme_pattern(offset: int, size: int, seed: int) -> bytes:
+    """The bytes that nvme_rw.c writes at 'offset' (function pattern())."""
+    return bytes(((pos * 7 + (pos >> 9) * 13 + seed * 31) & 0xff)
+                 for pos in range(offset, offset + size))
+
+
+def _nvme(cfg: Config, node: Node, log) -> int:
+    """Check the nvme driver on the NVM Express controller of QEMU.
+
+    Start the node again with a second disk on an NVM Express controller,
+    and start the driver for it. blocktest sends requests with all kinds of
+    buffers to the driver. harness/guest/nvme/nvme_rw.c writes and reads
+    patterns through the block device. After a restart of the driver, the
+    patterns must be there; then MFS on the disk must keep a file across a
+    remount. When the driver stops, the controller must have written the
+    marker region to the disk image on the host. Last, boot the node with
+    its system disk on an NVM Express controller (mxh up --root-bus nvme).
+    Return the number of failures.
+    """
+    disk = node.machine.run_dir / "nvme.img"
+    label = "nvme_1"
+    up_cmd = (f"minix-service up /service/nvme -dev {NVME_DEVICE} -label {label} "
+              "-args instance=0")
+    node.machine.stop()
+    with open(disk, "wb") as f:
+        f.truncate(NVME_DISK_SIZE)
+    extra = ["-drive", f"file={disk},if=none,id=nvme1,format=raw,cache=writethrough",
+             "-device", "nvme,drive=nvme1,serial=mxh-nvme1"]
+    root_bus = node.root_bus()
+    try:
+        node.start(extra=extra)
+        start = node.machine.console_log.stat().st_size
+        node.run_checked(f"cd /dev && MAKEDEV {NVME_DEVICE[5:]}")
+        up = node.run(up_cmd, timeout=60)
+        blocktest = node.run(
+            "cd /usr/tests/minix-posix/blocktest && . ./support.sh && "
+            f"block_test {NVME_DEVICE} '{NVME_BLOCKTEST}'", timeout=600)
+        node.run_checked("rm -rf /tmp/nvme")
+        node.push([cfg.guest_dir / "nvme"], "/tmp")
+        write = node.run(f"cd /tmp/nvme && cc -o nvme_rw nvme_rw.c && "
+                         f"./nvme_rw {NVME_DEVICE} write", timeout=300)
+        restart = node.run(f"minix-service down {label} && sleep 1 && {up_cmd}",
+                           timeout=60)
+        verify = node.run(f"/tmp/nvme/nvme_rw {NVME_DEVICE} verify", timeout=300)
+        # MFS in the first 32 MB; the marker region is at 48 MB.
+        mfs = node.run(
+            f"mkfs.mfs -b 8192 {NVME_DEVICE} && mkdir -p /mnt/nvme && "
+            f"mount {NVME_DEVICE} /mnt/nvme && "
+            "dd if=/dev/random of=/mnt/nvme/f bs=64k count=32 2>/dev/null && "
+            "a=`cksum < /mnt/nvme/f` && umount /mnt/nvme && "
+            # Without -r, fsck_mfs repairs nothing and its exit status is 0
+            # also when it finds errors. A clean check prints only these lines.
+            f"fsck_mfs {NVME_DEVICE} </dev/null > /tmp/nvme/fsck.out 2>&1 && "
+            "! grep -Ev '^Checking |^ *$|^blocksize|^ *[0-9]+ +[A-Z][a-z]' "
+            "/tmp/nvme/fsck.out && "
+            f"mount {NVME_DEVICE} /mnt/nvme && "
+            "b=`cksum < /mnt/nvme/f` && umount /mnt/nvme && "
+            'echo "$a / $b" && [ "$a" = "$b" ]', timeout=300)
+        down = node.run(f"minix-service down {label}", timeout=60)
+        time.sleep(1)
+        with open(node.machine.console_log, "rb") as f:
+            f.seek(start)
+            console = f.read().decode(errors="replace")
+    finally:
+        node.machine.stop()
+    with open(disk, "rb") as f:
+        f.seek(NVME_MARKER[0])
+        marker = f.read(NVME_MARKER[1])
+
+    # Boot with the system disk on an NVM Express controller.
+    boot = None
+    try:
+        node.set_root_bus("nvme")
+        node.start()
+        boot = node.run("grep '^3 ' /proc/dmap && df / && "
+                        "echo nvme > /root/nvme-boot && sync && cat /root/nvme-boot",
+                        timeout=60)
+        node.run("rm -f /root/nvme-boot", timeout=60)
+    finally:
+        node.machine.stop()
+        node.set_root_bus(root_bus)
+        node.start()
+    disk.unlink(missing_ok=True)
+
+    for name, result in (("up", up), ("blocktest", blocktest), ("write", write),
+                         ("restart", restart), ("verify", verify), ("mfs", mfs),
+                         ("down", down)):
+        log("".join(f"      {name}: {line}\n" for line in result.output.splitlines()))
+    log("".join(f"      {line}\n" for line in console.splitlines()
+                if line.startswith(("nvme", "BLOCKTEST"))))
+    if boot is not None:
+        log("".join(f"      boot: {line}\n" for line in boot.output.splitlines()))
+    checks = [
+        ("the driver starts", up.ok),
+        ("the driver identifies the controller and namespace 1",
+         re.search(r"nvme: .*, \d+ blocks of \d+ bytes", console) is not None),
+        ("blocktest passes", blocktest.ok),
+        ("writes and reads through the block device keep the data", write.ok),
+        ("the driver restarts", restart.ok),
+        ("the data is on the disk after a restart of the driver", verify.ok),
+        ("MFS on the disk keeps a file across a remount, and fsck finds no error",
+         mfs.ok),
+        ("the driver stops", down.ok),
+        ("the disk image on the host has the marker region",
+         marker == nvme_pattern(*NVME_MARKER)),
+        ("the node boots with its system disk on NVM Express (nvme_0 is c0d0)",
+         boot is not None and boot.ok and "nvme_0" in boot.output),
+        ("no panic", "panic" not in console),
+    ]
+    failures = 0
+    for title, ok in checks:
+        log(f"{'PASS' if ok else 'FAIL'}  {title}\n")
+        failures += not ok
+    return failures
+
+
 def _guest_tool(cfg: Config, node: Node, name: str, libs: str = "") -> str:
     """Build the tool harness/guest/tools/NAME.c in the guest. Return its path.
 
@@ -1536,13 +1661,17 @@ SUITES = {
              "programs; needs an amd64 node.",
     "audio": "Start the node again with the HD Audio controller of QEMU and check the "
              "hdaudio driver.",
+    "nvme": "Start the node again with an NVM Express disk and check the nvme driver "
+            "(blocktest, data, MFS), then boot from NVM Express.",
     "amd64-boot": "Boot the amd64 kernel with the boot check as the first process (no node).",
     "amd64-init": "Boot amd64 with the system servers and the init check as init (no node).",
     "amd64-disk": "Boot the latest amd64 snapshot from an IDE disk to the login prompt (no node).",
+    "usb-boot": "Make the USB image of the last amd64 SMP build and boot it from a USB stick "
+                "with GRUB (no node).",
 }
 
 # Suites that start their own QEMU and do not use a node.
-HOST_SUITES = {"amd64-boot", "amd64-init", "amd64-disk"}
+HOST_SUITES = {"amd64-boot", "amd64-init", "amd64-disk", "usb-boot"}
 
 
 def _amd64_boot(cfg: Config, log) -> int:
@@ -1627,6 +1756,75 @@ def _amd64_disk(cfg: Config, log) -> int:
     return failures
 
 
+# The GRUB menu entry of the USB image that uses the serial console
+# (releasetools/x86_usbimage_grub.sh), counted from 0.
+USB_SERIAL_ENTRY = 3
+
+
+def _usb_boot(cfg: Config, log) -> int:
+    """Make the USB image of the last amd64 SMP build, and boot it in QEMU
+    from a USB stick on an xHCI controller with SeaBIOS and GRUB. The root
+    file system is in RAM. An IDE disk is attached: the boot option disks=no
+    must keep the system from the disks of the computer."""
+    image = build.usb_image(cfg, arch="amd64", smp=True)
+    done = "login:"
+    console = ""
+    with tempfile.TemporaryDirectory(dir=cfg.state) as tmp:
+        stick = Path(tmp) / "stick.qcow2"
+        disk = Path(tmp) / "disk.img"
+        qmp = Path(tmp) / "qmp.sock"
+        subprocess.run(["qemu-img", "create", "-q", "-f", "qcow2", "-F", "raw", "-b",
+                        str(image), str(stick)], check=True)
+        subprocess.run(["qemu-img", "create", "-q", "-f", "raw", str(disk), "64M"], check=True)
+        cmd = ["qemu-system-x86_64", "-machine", "pc",
+               "-accel", "kvm" if kvm_available() else "tcg",
+               "-cpu", "host" if kvm_available() else "max", "-m", "2048", "-smp", "2",
+               "-display", "none", "-no-reboot", "-nic", "none", "-serial", "stdio",
+               "-qmp", f"unix:{qmp},server=on,wait=off",
+               "-drive", f"if=none,id=stick,file={stick},format=qcow2",
+               "-device", "qemu-xhci", "-device", "usb-storage,drive=stick,bootindex=1",
+               "-drive", f"file={disk},if=ide,format=raw"]
+        log(f"# {' '.join(cmd)}\n")
+        with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                              stdin=subprocess.DEVNULL) as proc:
+            # GRUB shows its menu for 10 seconds; the BIOS needs some seconds.
+            time.sleep(4)
+            with Qmp(qmp) as monitor:
+                for key in ["down"] * USB_SERIAL_ENTRY + ["ret"]:
+                    monitor.execute("send-key", keys=[{"type": "qcode", "data": key}])
+                    time.sleep(0.2)
+            os.set_blocking(proc.stdout.fileno(), False)
+            deadline = time.monotonic() + 300
+            settle = None
+            while time.monotonic() < (settle or deadline) and proc.poll() is None:
+                ready, _, _ = select.select([proc.stdout], [], [], 0.2)
+                if ready:
+                    text = (proc.stdout.read() or b"").decode(errors="replace").replace("\r", "")
+                    console += text
+                    log(text)
+                if settle is None and done in console:
+                    settle = time.monotonic() + 2
+            proc.kill()
+    # (title, text that must be on the console, text that must not be there)
+    checks = [
+        ("GRUB starts the kernel from the USB stick", "MINIX 3", None),
+        ("the kernel starts the other CPU", "CPU   1 local APIC id", None),
+        ("the boot ramdisk is the root file system", "Root device name is imgrd", None),
+        ("no disk driver starts", "disks=no: no disk driver started.", None),
+        ("the system comes to the login prompt", done, None),
+        ("no service panics", None, "panic"),
+        ("no process gets a page fault that VM cannot handle", None, "VM: pagefault"),
+        ("no program of the startup dumps core", None, "coredump signal"),
+    ]
+    log("\n")
+    failures = 0
+    for title, present, absent in checks:
+        ok = (present is None or present in console) and (absent is None or absent not in console)
+        log(f"{'PASS' if ok else 'FAIL'}  {title}\n")
+        failures += not ok
+    return failures
+
+
 def run_host_suite(cfg: Config, suite: str) -> int:
     """Run a suite that does not use a node and return its number of failures."""
     results = cfg.state / "results"
@@ -1645,6 +1843,8 @@ def run_host_suite(cfg: Config, suite: str) -> int:
             status = _amd64_init(cfg, log)
         elif suite == "amd64-disk":
             status = _amd64_disk(cfg, log)
+        elif suite == "usb-boot":
+            status = _usb_boot(cfg, log)
         else:
             raise HarnessError(f"unknown host suite '{suite}'")
         log(f"# {status} failures, log: {log_path}\n")
@@ -1688,6 +1888,8 @@ def run_tests(cfg: Config, node: Node, suite: str, only: str | None,
             status = _cmake(cfg, node, log)
         elif suite == "audio":
             status = _audio(cfg, node, log)
+        elif suite == "nvme":
+            status = _nvme(cfg, node, log)
         elif suite == "posix":
             # Some tests need a controlling terminal (tests 3 and 36), as
             # when a user runs them from a terminal.

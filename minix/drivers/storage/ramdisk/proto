@@ -22,6 +22,7 @@ d--755 0 0
 		floppy ---755 0 0 floppy
 		ahci ---755 0 0 ahci
 		virtio_blk ---755 0 0 virtio_blk
+		nvme ---755 0 0 nvme
 		at_wini ---755 0 0 at_wini
 		pckbd ---755 0 0 pckbd
 		pci ---755 0 0 pci

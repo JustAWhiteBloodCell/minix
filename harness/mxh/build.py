@@ -162,6 +162,59 @@ def build(cfg: Config, image_only: bool = False, x11: bool = False,
     return snapshot(cfg, scratch_img, arch, smp)
 
 
+# The directories where usb_image() looks for the modules of GRUB for BIOS
+# (the package grub-pc-bin). The package does not need to be installed:
+#   apt-get download grub-pc-bin && dpkg-deb -x grub-pc-bin_*.deb .mxh/grub/root
+GRUB_PC_DIRS = ("usr/lib/grub/i386-pc",)
+
+
+def grub_pc_dir(cfg: Config) -> Path:
+    """The directory of the GRUB modules for BIOS (i386-pc)."""
+    candidates = [Path(os.environ["MXH_GRUB_PC_DIR"])] if "MXH_GRUB_PC_DIR" in os.environ else []
+    candidates += [cfg.state / "grub" / "root" / d for d in GRUB_PC_DIRS]
+    candidates += [Path("/") / d for d in GRUB_PC_DIRS]
+    for path in candidates:
+        if (path / "boot.img").is_file() and (path / "multiboot.mod").is_file():
+            return path
+    raise HarnessError("no GRUB for BIOS: unpack the package grub-pc-bin to "
+                       f"{cfg.state / 'grub' / 'root'} (apt-get download grub-pc-bin; "
+                       "dpkg-deb -x grub-pc-bin_*.deb DIR), or set MXH_GRUB_PC_DIR")
+
+
+def usb_image(cfg: Config, arch: str = "i386", smp: bool = False,
+              x11: bool = False) -> Path:
+    """Make an image for a USB stick from the last build, and return its path.
+
+    releasetools/x86_usbimage_grub.sh puts the root file system into the
+    RAM disk of the memory driver, and writes the kernel, the boot modules
+    and a GRUB configuration. grub-mkrescue makes a hybrid image: a BIOS
+    boots it from a USB stick (dd) or from a CD.
+    """
+    pc_dir = grub_pc_dir(cfg)
+    obj = obj_dir(cfg, arch, smp)
+    usb_dir = obj / "usb"
+    env = {"OBJ": str(obj), "JOBS": str(cfg.jobs), "USB_DIR": str(usb_dir),
+           "RC": str(cfg.guest_dir / "rc.local")}
+    if arch == "amd64":
+        env.update(ARCH="amd64", TOOLCHAIN_TRIPLET="x86_64-elf64-minix-")
+    if smp:
+        env.update(CONFIG_SMP="yes", CONFIG_MAX_CPUS=str(SMP_MAX_CPUS))
+    if x11:
+        env["SETS"] = "minix-base minix-comp xbase xcomp xetc xfont xserver"
+    log = cfg.state / f"usb{flavor(arch, smp)}.log"
+    log.unlink(missing_ok=True)
+    print(f"mxh: making the USB files (log: {log})")
+    run_in_container(cfg, ["bash", "releasetools/x86_usbimage_grub.sh"], env, log)
+    out_dir = cfg.state / "usb"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    image = out_dir / f"minix-cs{flavor(arch, smp)}.img"
+    with open(log, "a") as f:
+        subprocess.run(["grub-mkrescue", "-d", str(pc_dir), "-o", str(image), str(usb_dir)],
+                       check=True, stdout=f, stderr=subprocess.STDOUT)
+    print(f"mxh: USB image {image} ({image.stat().st_size >> 20} MB)")
+    return image
+
+
 def snapshot(cfg: Config, image: Path, arch: str = "i386", smp: bool = False) -> Path:
     """Copy the disk image, the kernel and the boot modules to a new build snapshot.
 

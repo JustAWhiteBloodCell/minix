@@ -174,7 +174,7 @@ class Machine:
                network: bool, gui: bool, extra: list[str],
                share: Path | None = None, memory_mb: int | None = None,
                cpus: int | None = None, ktrace: int | None = None,
-               boot_opts: list[str] | None = None) -> None:
+               boot_opts: list[str] | None = None, root_bus: str = "virtio") -> None:
         memory_mb = memory_mb or cfg.memory_mb
         if self.running():
             raise HarnessError(f"{self.name} runs already")
@@ -197,6 +197,7 @@ class Machine:
             "-kernel", str(snapshot / manifest.get("boot_kernel", "kernel")),
             "-initrd", modules,
             "-append", " ".join([KERNEL_ARGS, *([f"ktrace={ktrace:#x}"] if ktrace else []),
+                                 *(["nvme=yes"] if root_bus == "nvme" else []),
                                  *(boot_opts or [])]),
             "-chardev", (f"socket,id=con,path={self.console_sock},server=on,wait=off,"
                          f"logfile={self.console_log},logappend=on"),
@@ -210,12 +211,19 @@ class Machine:
         cmd += [] if gui else ["-display", "none"]
         for unit, disk in enumerate(disks):
             # Modern virtio-blk devices. The fixed PCI slots keep the order:
-            # instance 0 of virtio_blk is c0d0, instance 1 is c1d0.
+            # instance 0 of virtio_blk is c0d0, instance 1 is c1d0. With
+            # root_bus "nvme", the system disk (unit 0) is an NVM Express
+            # controller: the ramdisk starts nvme for c0d0 (boot option
+            # nvme=yes), and rc.local starts virtio_blk instance 0 for c1d0.
             fmt = "qcow2" if disk.suffix == ".qcow2" else "raw"
             cache = "writeback" if unit == 0 else "writethrough"
-            cmd += ["-drive", f"file={disk},if=none,id=disk{unit},format={fmt},cache={cache}",
-                    "-device", (f"virtio-blk-pci,drive=disk{unit},disable-legacy=on,"
-                                f"addr={DISK_PCI_SLOT + unit:#x}")]
+            cmd += ["-drive", f"file={disk},if=none,id=disk{unit},format={fmt},cache={cache}"]
+            if unit == 0 and root_bus == "nvme":
+                cmd += ["-device", (f"nvme,drive=disk0,serial=mxh-{self.name},"
+                                    f"addr={DISK_PCI_SLOT:#x}")]
+            else:
+                cmd += ["-device", (f"virtio-blk-pci,drive=disk{unit},disable-legacy=on,"
+                                    f"addr={DISK_PCI_SLOT + unit:#x}")]
 
         runtime = {"index": index}
         if network:
@@ -389,6 +397,16 @@ class Node:
         info["ktrace"] = mask
         self.info_file.write_text(json.dumps(info, indent=2) + "\n")
 
+    def root_bus(self) -> str:
+        """The bus of the system disk of the node: "virtio" or "nvme"."""
+        return self.info().get("root_bus") or "virtio"
+
+    def set_root_bus(self, bus: str | None) -> None:
+        """Set the bus of the system disk for the next start (None: virtio)."""
+        info = self.info()
+        info["root_bus"] = bus
+        self.info_file.write_text(json.dumps(info, indent=2) + "\n")
+
     def boot_opts(self) -> list[str]:
         """The boot options of the node that the harness adds (NAME=VALUE)."""
         return self.info().get("boot_opts", [])
@@ -411,7 +429,8 @@ class Node:
         self.machine.launch(self.cfg, self.snapshot(), [self.disk, self.xfer],
                             index=self.index, network=True, gui=gui, extra=extra or [],
                             share=share, memory_mb=self.memory_mb(), cpus=self.cpus(),
-                            ktrace=self.ktrace(), boot_opts=self.boot_opts())
+                            ktrace=self.ktrace(), boot_opts=self.boot_opts(),
+                            root_bus=self.root_bus())
         if not wait:
             return None
         try:

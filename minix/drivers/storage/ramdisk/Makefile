@@ -80,6 +80,8 @@ PROGRAMS+=		ahci
 dir.ahci:=	minix/drivers/storage/ahci
 PROGRAMS+=		virtio_blk
 dir.virtio_blk:= minix/drivers/storage/virtio_blk
+PROGRAMS+=		nvme
+dir.nvme:=	minix/drivers/storage/nvme
 PROGRAMS+=		ext2
 dir.ext2:=	minix/fs/ext2
 .endif

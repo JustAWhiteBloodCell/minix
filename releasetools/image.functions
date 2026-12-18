@@ -358,7 +358,13 @@ create_ramdisk_image()
 
 	# Build image
 	_RAMDISKSIZE=$(${CROSS_TOOLS}/nbmkfs.mfs -d ${RAMSIZE} -I 0 ${WORK_DIR}/imgrd.mfs ${WORK_DIR}/proto.root)
-	(cd ${WORK_DIR}; ${TOOLCHAIN_TRIPLET}objcopy -Ibinary -Bi386 -Oi586-elf32-minix imgrd.mfs imgrd.o)
+	# The BFD architecture and target of the object that holds the image
+	# (IMGRD_BFD_ARCH and IMGRD_BFD_TARGET of the memory driver).
+	if [ "${ARCH}" = amd64 ]
+	then	_IMGRD_BFD="-Bi386:x86-64 -Oelf64-x86-64"
+	else	_IMGRD_BFD="-Bi386 -Oi586-elf32-minix"
+	fi
+	(cd ${WORK_DIR}; ${TOOLCHAIN_TRIPLET}objcopy -Ibinary ${_IMGRD_BFD} imgrd.mfs imgrd.o)
 	${TOOLCHAIN_TRIPLET}clang --sysroot=${DESTDIR} -L ${DESTDIR}/usr/lib -static -o ${WORK_DIR}/mod06_memory ${OBJ}/minix/drivers/storage/memory/memory.o ${WORK_DIR}/imgrd.o -nodefaultlibs -lblockdriver -lchardriver -lsys -lminc
 }
 

@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+set -e
+
+#
+# Make the files of a USB image that GRUB boots: the kernel, the boot
+# modules, and a GRUB configuration. The root file system is in the RAM
+# disk of the memory driver (boot option bootramdisk=1), thus the system
+# does not need a driver for the USB stick. The boot option disks=no starts
+# no disk driver: the system does not use the disks of the computer.
+#
+# harness/mxh (mxh usbimage) runs this script in the build container, after
+# a build. Then grub-mkrescue makes the image from ${USB_DIR}.
+#
+
+: ${ARCH=i386}
+: ${OBJ=../obj.${ARCH}}
+: ${TOOLCHAIN_TRIPLET=i586-elf32-minix-}
+: ${BUILDSH=build.sh}
+
+: ${SETS="minix-base minix-comp"}
+: ${CREATE_IMAGE_ONLY=1}
+
+if [ ! -f ${BUILDSH} ]
+then
+	echo "Please invoke me from the root source dir, where ${BUILDSH} is."
+	exit 1
+fi
+
+# set up disk creation environment
+. releasetools/image.defaults
+. releasetools/image.functions
+
+: ${USB_DIR=${OBJ}/usb}
+
+# The kernel that the boot loader starts: on amd64, the 32-bit multiboot
+# stub that starts the 64-bit kernel.
+if [ "${ARCH}" = amd64 ]
+then	BOOT_KERNEL=${OBJ}/minix/kernel/kernel32
+else	BOOT_KERNEL=${MODDIR}/kernel
+fi
+
+echo "Building work directory..."
+build_workdir "$SETS"
+
+echo "Adding extra files..."
+workdir_add_ramdisk_files
+
+echo "Creating specification files..."
+create_input_spec
+create_protos
+
+echo "Writing ramdisk image..."
+cp ${MODDIR}/mod* ${WORK_DIR}
+create_ramdisk_image ${RAMDISK_SIZE}
+
+echo "Writing the boot files..."
+rm -rf ${USB_DIR}
+mkdir -p ${USB_DIR}/boot/minix ${USB_DIR}/boot/grub
+cp ${BOOT_KERNEL} ${USB_DIR}/boot/minix/kernel
+cp ${WORK_DIR}/mod* ${USB_DIR}/boot/minix/
+
+menuentry()
+{
+	echo "menuentry \"$1\" {"
+	echo "	multiboot /boot/minix/kernel bootramdisk=1 disks=no $2"
+	for m in ${USB_DIR}/boot/minix/mod*
+	do
+		echo "	module /boot/minix/$(basename $m) $(basename $m)"
+	done
+	echo "}"
+}
+
+{
+	echo "set timeout=10"
+	echo "set default=0"
+	# Without no_apic=0, the kernel uses the 8259 PIC and one CPU.
+	menuentry "MINIX-CS ${ARCH} (root in RAM)" "acpi=1 no_apic=0"
+	menuentry "MINIX-CS ${ARCH} (root in RAM, one CPU)" \
+	    "acpi=1 no_apic=0 no_smp=1"
+	menuentry "MINIX-CS ${ARCH} (root in RAM, PIC, one CPU)" ""
+	menuentry "MINIX-CS ${ARCH} (root in RAM, serial console)" \
+	    "acpi=1 no_apic=0 console=tty00 consdev=com0"
+} > ${USB_DIR}/boot/grub/grub.cfg
+
+echo ""
+echo "Boot files in ${USB_DIR}"

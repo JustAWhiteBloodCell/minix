@@ -197,6 +197,37 @@ amd64 build; give the object directory with `MINIX_OBJDIR`:
 libraries, headers and packages only in the sysroot. The `cmake` suite
 builds `harness/guest/cmake` in this way and runs its programs on the node.
 
+### USB images
+
+`mxh build usb --arch amd64 --smp` makes an image for a USB stick from the
+last build: `.mxh/usb/minix-cs-amd64-smp.img`. Use it to start MINIX-CS on
+a real computer:
+
+* The root file system (the sets `minix-base` and `minix-comp`) is in the
+  RAM disk of the memory driver (boot option `bootramdisk=1`). The system
+  does not need a driver for the USB stick. Changes are lost at shutdown.
+* The boot option `disks=no` starts no disk driver. The system does not
+  read or write the disks of the computer.
+* GRUB for BIOS starts the kernel. The image is a hybrid ISO image: a BIOS
+  starts it from a USB stick or from a CD. Set the BIOS to legacy (CSM)
+  boot, and disable Secure Boot.
+* The GRUB menu has these entries: all CPUs with the APIC (the default),
+  one CPU with the APIC, one CPU with the 8259 PIC, and a serial console.
+
+The command needs the GRUB modules for BIOS (package `grub-pc-bin`). The
+package does not need to be installed. Unpack it into the state directory:
+
+    apt-get download grub-pc-bin
+    dpkg-deb -x grub-pc-bin_*.deb .mxh/grub/root
+
+Or set `MXH_GRUB_PC_DIR` to a directory with the modules. The host must
+have `grub-mkrescue` and `xorriso`. Write the image to a stick with
+`dd if=.mxh/usb/minix-cs-amd64-smp.img of=/dev/sdX bs=4M conv=fsync`.
+Examine the device name with `lsblk` first.
+
+The `usb-boot` suite makes the image and starts it in QEMU from a USB
+stick.
+
 ## 5. Nodes
 
 A node is one QEMU process. The harness starts QEMU directly, without
@@ -218,6 +249,12 @@ boot loader is not necessary. The kernel uses `tty00` as the console.
 The disks are modern (virtio 1.0) virtio-blk devices in PCI slots 16 and
 17. The ramdisk starts `virtio_blk` instance 0 for the system disk.
 `guest/rc.local` starts instance 1 for the transfer disk.
+
+To put the system disk on an NVM Express controller, use
+`mxh up --root-bus nvme NODE`. Then the kernel gets the boot option
+`nvme=yes`, the ramdisk starts the `nvme` driver for `c0d0`, and
+`guest/rc.local` starts `virtio_blk` instance 0 for the transfer disk. The
+node keeps this setting until you give `--root-bus virtio`.
 
 The memory of each node is 1024 MiB. To change it for all nodes, set
 `MXH_MEMORY_MB`. To change it for one node, use `mxh up --memory MB NODE`.
@@ -244,6 +281,16 @@ known signals on `/dev/sound0`, and the suite finds the samples of the
 signals in the WAV file. The suite also checks recording, two programs
 that play at the same time, and `select`. After the checks,
 the suite starts the node again without the controller.
+
+The `nvme` suite starts the node again with a second disk on an NVM
+Express controller (QEMU `nvme`) and starts the `nvme` driver for
+`/dev/c2d0`. `blocktest` (`/usr/tests/minix-posix/blocktest`) sends
+requests with all kinds of buffers to the driver. The program
+`harness/guest/nvme/nvme_rw.c` writes and reads patterns through the block
+device, then the suite restarts the driver and reads the patterns again.
+MFS on the disk must keep a file across a remount. When the driver stops,
+the disk image on the host must have the marker region of `nvme_rw.c`.
+Last, the suite boots the node with its system disk on NVM Express.
 
 To give a boot option to the kernel, use `mxh up --boot-opt NAME=VALUE`, for
 example `mxh up --boot-opt no_ipc_affinity=1 NODE`. The node keeps its boot
@@ -416,6 +463,7 @@ Speed on KVM (`mxh bench`, median of 3 runs, 64 MiB with `dd bs=64k`):
 | `amd64-boot` | Boot test of the amd64 port. It does not use a node. Build first with `mxh build --arch amd64 --checks-only`: this builds the amd64 toolchain, the libraries, the kernel, the boot modules with the boot RAM disk, `harness/guest/amd64/bootcheck.c` and `harness/guest/amd64/initcheck.c`. The kernel starts the boot check as its first process. The boot check makes kernel calls with `int` and with `syscall`, waits for clock interrupts and uses the FPU. The suite reads the serial console. See `docs/amd64.md`. | 10 seconds |
 | `amd64-init` | Boot test of the amd64 system servers. It does not use a node. Build first with `mxh build --arch amd64 --checks-only`. The suite boots the real boot modules with the init check as the init module. The init check looks for addresses above 4 GB that a 32-bit field truncates, and runs `fork`, `exec` and `wait`. The suite reads the serial console. See `docs/amd64.md`. | 15 seconds |
 | `amd64-disk` | Boot test of the amd64 system from a disk. It does not use a node. Build first with `mxh build --arch amd64`. The suite boots the latest amd64 snapshot with the disk image on an IDE disk (at_wini), through a copy-on-write overlay. It checks that the root file system is mounted, that at_wini uses DMA, and that the system comes to the login prompt with no panic. | 1 minute |
+| `usb-boot` | Boot test of the USB image (see "USB images"). It does not use a node. The suite makes the image from the last amd64 SMP build, and starts it in QEMU from a USB stick on an xHCI controller, with SeaBIOS and GRUB. It selects the serial console entry of the GRUB menu. It checks that the RAM disk is the root file system, that no disk driver starts although the machine has a disk, and that the system comes to the login prompt with no panic. | 1 minute |
 
 ### Parallel checks
 

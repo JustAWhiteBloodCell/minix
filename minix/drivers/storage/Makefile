@@ -5,6 +5,7 @@
 SUBDIR+=	ahci
 SUBDIR+=	fbd
 SUBDIR+=	filter
+SUBDIR+=	nvme
 SUBDIR+=	virtio_blk
 .  endif # ${MACHINE_ARCH} == "i386" || ${MACHINE_ARCH} == "x86_64"
 

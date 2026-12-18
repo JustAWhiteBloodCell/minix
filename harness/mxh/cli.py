@@ -40,6 +40,9 @@ def cmd_build(cfg: Config, args) -> int:
     if args.action == "shell":
         build.run_in_container(cfg, ["bash"], {"OBJ": str(cfg.obj)})
         return 0
+    if args.action == "usb":
+        build.usb_image(cfg, arch=args.arch, smp=args.smp, x11=args.x11)
+        return 0
     if args.arch == "amd64":
         if args.smp:
             # The check programs of the amd64 suites use the build without SMP.
@@ -73,6 +76,8 @@ def cmd_up(cfg: Config, args) -> int:
             node.set_ktrace(ktrace.parse_mask(args.ktrace) or None)
         if args.boot_opt is not None:
             node.set_boot_opts([opt for opt in args.boot_opt if opt])
+        if args.root_bus is not None:
+            node.set_root_bus(args.root_bus)
         if node.machine.running():
             print(f"{node.name}: runs already")
             continue
@@ -408,8 +413,10 @@ def parser() -> argparse.ArgumentParser:
     node_names = f"node1 to node{MAX_NODES} (or 1 to {MAX_NODES})"
 
     p = add("build", cmd_build, "Build MINIX and the disk image in the build container.")
-    p.add_argument("action", nargs="?", choices=["run", "list", "shell"], default="run",
-                   help="run: build (default); list: show snapshots; shell: open the container")
+    p.add_argument("action", nargs="?", choices=["run", "list", "shell", "usb"], default="run",
+                   help="run: build (default); list: show snapshots; shell: open the "
+                        "container; usb: make a USB image from the last build "
+                        "(.mxh/usb, root file system in RAM, GRUB)")
     p.add_argument("--x11", action="store_true",
                    help="also build X11 (clones the xsrc repository to .mxh/xsrc)")
     p.add_argument("--image-only", action="store_true",
@@ -447,6 +454,9 @@ def parser() -> argparse.ArgumentParser:
                    help="add a boot option for the kernel, for example no_tickless=1 "
                         "(repeat as needed; kept for the node; use --boot-opt '' to "
                         "remove them)")
+    p.add_argument("--root-bus", choices=("virtio", "nvme"),
+                   help="the bus of the system disk: virtio (the default) or nvme, an "
+                        "NVM Express controller (kept for the node)")
     p.add_argument("--no-wait", action="store_true", help="do not wait for the agent")
     p.add_argument("--qemu-arg", action="append", default=[], metavar="ARG",
                    help="add an argument to the QEMU command (repeat as needed)")
