@@ -303,6 +303,15 @@ cdev_io(int op, dev_t dev, endpoint_t proc_e, vir_bytes buf, off_t pos,
 		fp->fp_tty = dev;
 	}
 
+	/*
+	 * The foreground process group of a terminal is available only to
+	 * the processes that have the terminal as their controlling terminal.
+	 */
+	if (op == CDEV_IOCTL && (bytes == TIOCGPGRP || bytes == TIOCSPGRP) &&
+	    (major(dev) == TTY_MAJOR || major(dev) == PTY_MAJOR) &&
+	    dev != fp->fp_tty)
+		return ENOTTY;
+
 	/* Create a grant for the buffer provided by the user process. */
 	if (op != CDEV_IOCTL) {
 		gid = cpf_grant_magic(dp->dmap_driver, proc_e, buf,

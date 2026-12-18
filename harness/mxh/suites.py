@@ -41,6 +41,8 @@ def _smoke(node: Node, log) -> int:
          "cd /tmp && printf 'int main(void){return 42;}\\n' > mxh_t.c && "
          "cc -o mxh_t mxh_t.c && { ./mxh_t; test $? -eq 42; }", 0),
         ("exit status comes back to the host", "exit 3", 3),
+        ("commands do not get the empty prompts of the agent shell",
+         "! env | grep '^PS[12]='", 0),
         ("the random driver gives bytes",
          "dd if=/dev/urandom of=/dev/null bs=32 count=1", 0),
     ]
@@ -456,6 +458,12 @@ REGRESS_CHECKS = [
      "cc -o devmem_io devmem_io.c", "./devmem_io"),
     ("a core dump keeps each page at the offset of its program header",
      "cc -o core_layout core_layout.c", "./core_layout"),
+    ("Ctrl+C sends SIGINT to the foreground process group of the terminal",
+     "cc -o tty_fgpgrp tty_fgpgrp.c -lutil", "./tty_fgpgrp"),
+    ("Ctrl+C stops the command of an interactive sh",
+     "cc -o tty_intr_shell tty_intr_shell.c -lutil", "./tty_intr_shell /bin/sh"),
+    ("Ctrl+C stops the command of an interactive ksh",
+     "cc -o tty_intr_shell tty_intr_shell.c -lutil", "./tty_intr_shell /bin/ksh"),
     ("the native C++ compiler and libc++ support C++17",
      "c++ -std=c++17 -o cxx17 cxx17.cpp", "./cxx17"),
     ("static programs call the .init_array and .fini_array functions",

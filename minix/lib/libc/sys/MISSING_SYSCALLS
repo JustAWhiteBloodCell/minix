@@ -12,7 +12,6 @@ fhstat
 fhstatvfs
 getfh
 __setlogin
-getpgid
 setrlimit
 getrusage
 getsid
@@ -41,7 +40,6 @@ sa_*
 _sched_getaffinity /* ENOTSUP */
 _sched_setaffinity /* ENOTSUP */
 semconfig
-setpgid
 setpgrp
 setregid
 setreuid

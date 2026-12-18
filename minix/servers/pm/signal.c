@@ -363,18 +363,54 @@ int do_kill(void)
  *===========================================================================*/
 int do_srv_kill(void)
 {
-/* Perform the srv_kill(pid, signo) system call. */
+/* Perform the srv_kill(pid, signo) system call of RS, and the
+ * srv_kill_session(session, pgrp, signo) call of the terminal drivers.
+ */
+  struct mproc *rmp;
+  endpoint_t session_e;
+  pid_t pid, session;
+  int signo, proc_nr;
 
-  /* Only RS is allowed to use srv_kill. */
-  if (mp->mp_endpoint != RS_PROC_NR)
-	return EPERM;
+  pid = m_in.m_rs_pm_srv_kill.pid;
+  signo = m_in.m_rs_pm_srv_kill.nr;
+  session_e = m_in.m_rs_pm_srv_kill.session;
 
-  /* Pretend the signal comes from the kernel when RS wants to deliver a signal
-   * to a system process. RS sends a SIGKILL when it wants to perform cleanup.
-   * In that case, ksig == TRUE forces PM to exit the process immediately.
+  /* RS can send any signal to any process. Pretend the signal comes from
+   * the kernel. RS sends a SIGKILL when it wants to perform cleanup. In that
+   * case, ksig == TRUE forces PM to exit the process immediately.
    */
-  return check_sig(m_in.m_rs_pm_srv_kill.pid, m_in.m_rs_pm_srv_kill.nr,
-	  TRUE /* ksig */);
+  if (mp->mp_endpoint == RS_PROC_NR && session_e == NONE)
+	return check_sig(pid, signo, TRUE /* ksig */);
+
+  /* A terminal driver can send the signals of a terminal to a process group
+   * in the session of the terminal. With signal 0, it checks the group.
+   */
+  if (!(mp->mp_flags & PRIV_PROC) || pid >= -INIT_PID ||
+      (signo != 0 && signo != SIGINT && signo != SIGQUIT &&
+      signo != SIGINFO && signo != SIGWINCH))
+	return EPERM;
+  if (pm_isokendpt(session_e, &proc_nr) != OK ||
+      (mproc[proc_nr].mp_flags & (IN_USE | EXITING)) != IN_USE)
+	return ESRCH;
+  session = mproc[proc_nr].mp_session;
+
+  /* A process group is in one session only: one process tells which. */
+  for (rmp = &mproc[0]; rmp < &mproc[NR_PROCS]; rmp++)
+	if ((rmp->mp_flags & IN_USE) && rmp->mp_procgrp == -pid)
+		break;
+  if (rmp == &mproc[NR_PROCS])
+	return ESRCH;
+  if (rmp->mp_session != session)
+	return EPERM;
+  if (signo == 0)
+	return OK;
+
+  /* Send the signal as a signal from a terminal through sys_kill(): PM
+   * sends it, with the permissions of PM. A terminal driver does not run as
+   * root.
+   */
+  mp = &mproc[0];
+  return check_sig(pid, signo, TRUE /* ksig */);
 }
 
 /*===========================================================================*

@@ -134,6 +134,12 @@ main(int argc, char **argv)
 		close(sigchld_pipe[0]);
 		close(sigchld_pipe[1]);
 		signal(SIGCHLD, SIG_DFL);
+		/* The agent shell has empty prompts for the framing of the
+		 * harness. The commands do not get them: an interactive shell
+		 * that a command starts, for example in an xterm, must show
+		 * its prompt. */
+		unsetenv("PS1");
+		unsetenv("PS2");
 		execl("/bin/sh", "sh", argv[2], (char *)NULL);
 		_exit(127);
 	}

@@ -1,7 +1,7 @@
 /* This file handles the 6 system calls that get and set uids and gids.
- * It also handles getpid(), setsid(), and getpgrp().  The code for each
- * one is so tiny that it hardly seemed worthwhile to make each a separate
- * function.
+ * It also handles getpid(), setsid(), getsid(), setpgid(), getpgid() and
+ * getpgrp().  The code for each one is so tiny that it hardly seemed
+ * worthwhile to make each a separate function.
  */
 
 #include "pm.h"
@@ -19,7 +19,7 @@ int
 do_get(void)
 {
 /* Handle PM_GETUID, PM_GETGID, PM_GETGROUPS, PM_GETPID, PM_GETPGRP, PM_GETSID,
- * PM_ISSETUGID.
+ * PM_GETPGID, PM_ISSETUGID.
  */
   register struct mproc *rmp = mp;
   int r;
@@ -69,13 +69,15 @@ do_get(void)
 		break;
 
 	case PM_GETSID:
+	case PM_GETPGID:
 	{
 		struct mproc *target;
 		pid_t p = m_in.m_lc_pm_getsid.pid;
 		target = p ? find_proc(p) : &mproc[who_p];
 		r = ESRCH;
-		if(target)
-			r = target->mp_procgrp;
+		if (target)
+			r = (call_nr == PM_GETSID) ? target->mp_session :
+			    target->mp_procgrp;
 		break;
 	}
 	case PM_ISSETUGID:
@@ -204,8 +206,11 @@ do_set(void)
 
 		break;
 	case PM_SETSID:
+		/* A process group leader cannot make a new session: the
+		 * other processes of its group would stay in the old one.
+		 */
 		if (rmp->mp_procgrp == rmp->mp_pid) return(EPERM);
-		rmp->mp_procgrp = rmp->mp_pid;
+		set_procgrp(group_leader(rmp), rmp->mp_pid, rmp->mp_pid);
 
 		m.m_type = VFS_PM_SETSID;
 		m.VFS_PM_ENDPT = rmp->mp_endpoint;
@@ -221,4 +226,79 @@ do_set(void)
 
   /* Do not reply until VFS has processed the request */
   return(SUSPEND);
+}
+
+/*===========================================================================*
+ *				set_procgrp				     *
+ *===========================================================================*/
+void
+set_procgrp(struct mproc *leader, pid_t session, pid_t procgrp)
+{
+/* Put the process of the leader slot 'leader', with all its threads, in a
+ * session and a process group.
+ */
+  struct mproc *rmp;
+
+  for (rmp = &mproc[0]; rmp < &mproc[NR_PROCS]; rmp++) {
+	if (!(rmp->mp_flags & IN_USE))
+		continue;
+	if (rmp == leader || ((rmp->mp_flags & THREAD) &&
+	    &mproc[rmp->mp_leader] == leader)) {
+		rmp->mp_session = session;
+		rmp->mp_procgrp = procgrp;
+	}
+  }
+}
+
+/*===========================================================================*
+ *				do_setpgid				     *
+ *===========================================================================*/
+int
+do_setpgid(void)
+{
+/* Perform the setpgid(pid, pgid) system call. A process can put itself or
+ * one of its children in a process group of its session.
+ */
+  struct mproc *caller, *target, *rmp;
+  pid_t pid, pgid;
+
+  caller = group_leader(mp);
+  pid = m_in.m_lc_pm_setpgid.pid;
+  pgid = m_in.m_lc_pm_setpgid.pgid;
+
+  if (pid < 0 || pgid < 0)
+	return(EINVAL);
+  if (pid == 0)
+	pid = caller->mp_pid;
+  if (pgid == 0)
+	pgid = pid;
+
+  if ((target = find_proc(pid)) == NULL)
+	return(ESRCH);
+  target = group_leader(target);
+  if (target != caller && &mproc[target->mp_parent] != caller)
+	return(ESRCH);
+
+  /* The process must stay in its session, and a session leader cannot
+   * leave its process group.
+   */
+  if (target->mp_session != caller->mp_session)
+	return(EPERM);
+  if (target->mp_pid == target->mp_session)
+	return(EPERM);
+
+  /* A group other than the new group of the process itself must have a
+   * process in the session.
+   */
+  if (pgid != target->mp_pid) {
+	for (rmp = &mproc[0]; rmp < &mproc[NR_PROCS]; rmp++)
+		if ((rmp->mp_flags & IN_USE) && rmp->mp_procgrp == pgid &&
+		    rmp->mp_session == caller->mp_session)
+			break;
+	if (rmp == &mproc[NR_PROCS])
+		return(EPERM);
+  }
+
+  set_procgrp(target, target->mp_session, pgid);
+  return(OK);
 }

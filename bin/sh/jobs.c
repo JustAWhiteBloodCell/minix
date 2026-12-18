@@ -913,9 +913,10 @@ forkshell(struct job *jp, union node *n, int mode)
 int
 forkparent(struct job *jp, union node *n, int mode, pid_t pid)
 {
-	int pgrp;
-
+#if JOBS
 	if (rootshell && mode != FORK_NOJOB && mflag) {
+		int pgrp;
+
 		if (jp == NULL || jp->nprocs == 0)
 			pgrp = pid;
 		else
@@ -923,6 +924,7 @@ forkparent(struct job *jp, union node *n, int mode, pid_t pid)
 		/* This can fail because we are doing it in the child also */
 		(void)setpgid(pid, pgrp);
 	}
+#endif
 	if (mode == FORK_BG)
 		backgndpid = pid;		/* set $! */
 	if (jp) {

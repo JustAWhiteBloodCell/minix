@@ -53,6 +53,8 @@ void group_exit(struct mproc *rmp, int exit_status, int dump_core);
 /* getset.c */
 int do_get(void);
 int do_set(void);
+int do_setpgid(void);
+void set_procgrp(struct mproc *leader, pid_t session, pid_t procgrp);
 
 /* main.c */
 int main(void);

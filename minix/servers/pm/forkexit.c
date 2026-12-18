@@ -339,7 +339,7 @@ exit_proc(
   proc_nr_e = rmp->mp_endpoint;
 
   /* Remember a session leader's process group. */
-  procgrp = (rmp->mp_pid == rmp->mp_procgrp) ? rmp->mp_procgrp : 0;
+  procgrp = (rmp->mp_pid == rmp->mp_session) ? rmp->mp_procgrp : 0;
 
   /* If the exited process has a timer pending, kill it. */
   if (rmp->mp_flags & ALARM_ON) set_alarm(rmp, (clock_t) 0);

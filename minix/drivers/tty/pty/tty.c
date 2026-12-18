@@ -347,6 +347,7 @@ int tty_ioctl(devminor_t minor, unsigned long request, endpoint_t endpt,
  * by the IOCTL system call.
  */
   tty_t *tp;
+  pid_t pgrp;
   int i, r;
 
   if ((tp = line2tty(minor)) == NULL)
@@ -438,13 +439,49 @@ int tty_ioctl(devminor_t minor, unsigned long request, endpoint_t endpt,
     case TIOCSCTTY:
 	/* Process sets this tty as its controlling tty */
 	tp->tty_pgrp = user_endpt;
+	tp->tty_fgpgrp = 0;
 	break;
 	
-/* These Posix functions are allowed to fail if _POSIX_JOB_CONTROL is 
- * not defined.
- */
-    case TIOCGPGRP:     
-    case TIOCSPGRP:	
+    case TIOCGPGRP:
+	/* VFS sends this request only for the controlling terminal of the
+	 * caller.
+	 */
+	pgrp = tp->tty_fgpgrp;
+	if (pgrp == 0) {
+		/* The group of the controlling process, a session leader:
+		 * its process group ID is its process ID.
+		 */
+		if (tp->tty_pgrp == 0 || (pgrp = getnpid(tp->tty_pgrp)) < 0) {
+			r = ENOTTY;
+			break;
+		}
+	}
+	r = sys_safecopyto(endpt, grant, 0, (vir_bytes) &pgrp, sizeof(pgrp));
+	break;
+
+    case TIOCSPGRP:
+	/* Set the foreground process group. VFS sends this request only for
+	 * the controlling terminal of the caller.
+	 */
+	r = sys_safecopyfrom(endpt, grant, 0, (vir_bytes) &pgrp, sizeof(pgrp));
+	if (r != OK)
+		break;
+	/* Group 1 is the group of init; groups 0 and below are not
+	 * process groups.
+	 */
+	if (pgrp <= 1) {
+		r = EINVAL;
+		break;
+	}
+	/* The group must have a process in the session of the terminal. */
+	if (tp->tty_pgrp == 0 ||
+	    srv_kill_session(tp->tty_pgrp, pgrp, 0) != OK) {
+		r = EPERM;
+		break;
+	}
+	tp->tty_fgpgrp = pgrp;
+	break;
+
     default:
 	r = ENOTTY;
   }
@@ -473,6 +510,7 @@ static int do_open(devminor_t minor, int access, endpoint_t user_endpt)
 
   if (!(access & CDEV_NOCTTY)) {
 	tp->tty_pgrp = user_endpt;
+	tp->tty_fgpgrp = 0;
 	r = CDEV_CTTY;
   }
   tp->tty_openct++;
@@ -497,6 +535,7 @@ static int do_close(devminor_t minor)
 
   if (--tp->tty_openct == 0) {
 	tp->tty_pgrp = 0;
+	tp->tty_fgpgrp = 0;
 	tty_icancel(tp);
 	(*tp->tty_ocancel)(tp, 0);
 	(*tp->tty_close)(tp, 0);
@@ -1208,13 +1247,20 @@ int sig;			/* SIGINT, SIGQUIT, SIGKILL or SIGHUP */
 int mayflush;
 {
 /* Process a SIGINT, SIGQUIT or SIGKILL char from the keyboard or SIGHUP from
- * a tty close, "stty 0", or a real RS-232 hangup.  PM will send the signal to
- * the process group (INT, QUIT), all processes (KILL), or the session leader
- * (HUP).
+ * a tty close, "stty 0", or a real RS-232 hangup.  SIGINT, SIGQUIT, SIGINFO
+ * and SIGWINCH go to the foreground process group. If the terminal has no
+ * foreground group, PM sends them to the group of the controlling process.
+ * SIGKILL goes to all processes, and SIGHUP to the controlling process.
  */
   int status;
 
-  if (tp->tty_pgrp != 0)  {
+  if (tp->tty_fgpgrp != 0 && tp->tty_pgrp != 0 && (sig == SIGINT || sig == SIGQUIT ||
+      sig == SIGINFO || sig == SIGWINCH)) {
+	/* There is nothing to do if the group has no processes. PM sends
+	 * the signal only to a group in the session of the terminal.
+	 */
+	(void) srv_kill_session(tp->tty_pgrp, tp->tty_fgpgrp, sig);
+  } else if (tp->tty_pgrp != 0)  {
       if (OK != (status = sys_kill(tp->tty_pgrp, sig))) {
         panic("Error; call to sys_kill failed: %d", status);
       }

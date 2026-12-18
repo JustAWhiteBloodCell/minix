@@ -438,6 +438,12 @@ typedef struct {
 _ASSERT_MSG_SIZE(mess_lc_pm_getsid);
 
 typedef struct {
+	pid_t pid;
+	pid_t pgid;
+} mess_lc_pm_setpgid;
+_ASSERT_MSG_SIZE(mess_lc_pm_setpgid);
+
+typedef struct {
 	int num;
 	vir_bytes ptr;		/* gid_t * */
 } mess_lc_pm_groups;
@@ -1781,6 +1787,7 @@ _ASSERT_MSG_SIZE(mess_rs_pm_exec_restart);
 typedef struct {
 	pid_t pid;
 	int nr;
+	endpoint_t session;	/* NONE, or a process: only its session */
 } mess_rs_pm_srv_kill;
 _ASSERT_MSG_SIZE(mess_rs_pm_srv_kill);
 
@@ -2352,6 +2359,7 @@ typedef struct noxfer_message {
 		mess_lc_pm_exec		m_lc_pm_exec;
 		mess_lc_pm_exit		m_lc_pm_exit;
 		mess_lc_pm_getsid	m_lc_pm_getsid;
+		mess_lc_pm_setpgid	m_lc_pm_setpgid;
 		mess_lc_pm_groups	m_lc_pm_groups;
 		mess_lc_pm_itimer	m_lc_pm_itimer;
 		mess_lc_pm_mcontext	m_lc_pm_mcontext;

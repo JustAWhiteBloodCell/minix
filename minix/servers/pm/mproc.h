@@ -28,6 +28,7 @@ EXTERN struct mproc {
   pid_t mp_pid;			/* process id */
   endpoint_t mp_endpoint;	/* kernel endpoint id */
   pid_t mp_procgrp;		/* pid of process group (used for signals) */
+  pid_t mp_session;		/* pid of session leader */
   pid_t mp_wpid;		/* pid this process is waiting for */
   vir_bytes mp_waddr;		/* struct rusage address while waiting */
   int mp_parent;		/* index of parent process */
