@@ -1,12 +1,8 @@
 # MINIX-CS
 
-MINIX-CS is a spin of MINIX 3.4. It keeps the MINIX design: a small kernel,
-and drivers and servers that are user processes. It adds the parts that a
-current desktop and current software need: amd64, SMP, kernel threads,
-modern memory management, a current compiler and fast IPC.
-
-This document tells how the system works, what it can do and what is
-measured. It uses ASD-STE100 Simplified Technical English.
+MINIX-CS is a spin of MINIX 3.4: a microkernel, with the drivers and
+servers as user processes. On top of MINIX 3.4 it has amd64, SMP, kernel
+threads, memory objects, Clang 13 and faster IPC.
 
 ## Goals
 
@@ -29,8 +25,7 @@ in user processes.
 
 Processes speak to each other with fixed-size messages. A program calls
 `read(2)`: libc sends a message to VFS, and VFS sends messages to a file
-system server and to a driver. A crash of a driver does not stop the
-system: the reincarnation server (RS) starts a new copy of the driver.
+system server and to a driver.
 
 ### The servers
 
@@ -51,8 +46,8 @@ system: the reincarnation server (RS) starts a new copy of the driver.
 
 * **amd64.** The kernel, the servers and the userland run in 64-bit mode.
   Processes can use memory above 4 GB. i386 builds stay available.
-* **SMP.** The kernel runs on up to 8 CPUs. One big kernel lock keeps
-  the kernel data safe; the work under the lock is small.
+* **SMP.** Up to 8 CPUs. Only one CPU at a time runs kernel code (big
+  kernel lock).
 * **Kernel threads.** A process can have more than one thread. Each
   thread has a kernel slot and its own TLS base. A blocking call in one
   thread does not stop the other threads. `libpthread` is the NetBSD code.
@@ -64,8 +59,7 @@ system: the reincarnation server (RS) starts a new copy of the driver.
   TSC data. `clock_gettime(2)` reads the time without a message to PM.
 * **Priority donation.** A server that works for a caller runs at the
   priority of the caller. The time of the server counts against the
-  caller. A busy low-priority process cannot make an interactive process
-  wait.
+  caller.
 * **Clock.** The x86 clock ticks 1000 times each second. An idle CPU does
   not take clock ticks (tickless idle).
 
