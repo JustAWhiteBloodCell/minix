@@ -65,19 +65,6 @@ complete:
 
 libpthread is the NetBSD code without changes for MINIX.
 
-## Open items of the network stack
-
-1. Test 91 of the `posix` suite (subtest 26, `test91z`: TCP when the
-   memory pool is empty) stops in approximately 1 of 5 runs (amd64 SMP).
-   The child of the test waits in `send()` for send buffers. All send
-   buffers of LWIP are in use (`tcpsock_sendbufs` is
-   `TCP_MAX_SENDBUFS`), and the send has no data in the queue. The test
-   received 8 KB on a different connection: that connection released 16
-   buffers, but a different socket took them before the poll timer
-   resumed the send. The socket that took them is not known.
-   Captures: `20261218-190252-node5` and `20261218-191743-node4` (a build
-   from before the changes of 2026-12-18).
-
 ## Open items of shared file mappings
 
 Writable `MAP_SHARED` mappings of disk files map the pages of the block

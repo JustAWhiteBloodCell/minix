@@ -4977,15 +4977,23 @@ test91z(void)
 			if ((fds[i] = socket(AF_INET6, SOCK_STREAM, 0)) < 0)
 			    e(0);
 
-			if (connect(fds[i], (struct sockaddr *)&sin6,
-			    sizeof(sin6)) != 0) e(0);
-
+			/*
+			 * Set the receive buffer size before the connection
+			 * is made.  The other end may send data as soon as it
+			 * accepts the connection.  The data that arrives
+			 * before a smaller size is set fills the larger
+			 * default buffer, and receiving two chunks then does
+			 * not open the window (synchronization point B).
+			 */
 			val = 1;
 			if (setsockopt(fds[i], IPPROTO_TCP, TCP_NODELAY, &val,
 			    sizeof(val)) != 0) e(0);
 
 			if (setsockopt(fds[i], SOL_SOCKET, SO_RCVBUF, &rcvlen,
 			    sizeof(rcvlen)) != 0) e(0);
+
+			if (connect(fds[i], (struct sockaddr *)&sin6,
+			    sizeof(sin6)) != 0) e(0);
 
 			/* Synchronization point A. */
 			if (read(pfd[0], &k, sizeof(k)) != sizeof(k)) e(0);
