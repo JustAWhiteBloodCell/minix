@@ -594,7 +594,11 @@ need a 64-bit kernel.
    use before.
 9. **Drivers and large memory.** The drivers with `arch/i386` directories,
    memory above 4 GB (D7), SMP with PCID (D10), X11 and the `--x11`
-   build. Done: memory above 4 GB. The `himem`, `smoke`, `regress`,
+   build. Done: X11. The amd64 build with `-x` compiles X11 with Clang
+   13, and Xorg starts with the `vmware` driver and `startx`. The memory
+   driver gives the I/O privilege to a process that opens `/dev/mem` on
+   amd64 too (test: `devmem_io.c` in `regress`). Done: memory above 4 GB.
+   The `himem`, `smoke`, `regress`,
    `threads` and `posix` suites pass on a node with 6 GB. Done: the APIC
    and ACPI on x86_64. The kernel uses its direct map for the local APIC,
    the I/O APIC and the ACPI tables, and `apic_asm.S` has the APIC

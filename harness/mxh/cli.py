@@ -43,10 +43,11 @@ def cmd_build(cfg: Config, args) -> int:
     if args.arch == "amd64":
         if args.smp:
             # The check programs of the amd64 suites use the build without SMP.
-            build.build(cfg, image_only=args.image_only, arch="amd64", smp=True)
+            build.build(cfg, image_only=args.image_only, x11=args.x11, arch="amd64",
+                        smp=True)
             return 0
         if not args.checks_only:
-            build.build(cfg, image_only=args.image_only, arch="amd64")
+            build.build(cfg, image_only=args.image_only, x11=args.x11, arch="amd64")
         amd64.build_amd64(cfg)
         return 0
     build.build(cfg, image_only=args.image_only, x11=args.x11, smp=args.smp)

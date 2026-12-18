@@ -157,7 +157,8 @@ All CPUs share one big kernel lock: only one CPU at a time runs kernel code.
 
 ### X11
 
-`mxh build --x11` also builds X11. The X11 sources are not in this
+`mxh build --x11` also builds X11, on i386 and on amd64 (for example
+`mxh build --arch amd64 --smp --x11`). The X11 sources are not in this
 repository. The first X11 build clones the `xsrc` repository of MINIX
 (branch 3.4.0) to `.mxh/xsrc`. The X11 programs install in `/usr/X11R7`.
 The first X11 build takes approximately 7 minutes more than a usual build

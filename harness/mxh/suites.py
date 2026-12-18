@@ -452,6 +452,10 @@ HIMEM_CHECKS = [
 ]
 
 REGRESS_CHECKS = [
+    ("a process that opens /dev/mem can use the I/O ports",
+     "cc -o devmem_io devmem_io.c", "./devmem_io"),
+    ("a core dump keeps each page at the offset of its program header",
+     "cc -o core_layout core_layout.c", "./core_layout"),
     ("the native C++ compiler and libc++ support C++17",
      "c++ -std=c++17 -o cxx17 cxx17.cpp", "./cxx17"),
     ("static programs call the .init_array and .fini_array functions",

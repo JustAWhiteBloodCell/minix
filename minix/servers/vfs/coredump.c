@@ -314,11 +314,11 @@ static void dump_segments(struct filp *f, Elf_Phdr phdrs[], int phnum)
 			SELF, (vir_bytes) buf,
 			(phys_bytes) CLICK_SIZE);
 
-		if(r != OK) {
-			/* memory didn't exist; write as zeroes */
+		/* Write a page that cannot be read as zeros, so that the
+		 * pages after it stay at the offsets of the program header.
+		 */
+		if (r != OK)
 			memset(buf, 0, sizeof(buf));
-			continue;
-		}
 
 		write_buf(f, (char *) buf, (off + CLICK_SIZE <= (off_t) len) ?
 					CLICK_SIZE : (len - off));

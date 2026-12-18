@@ -46,12 +46,12 @@ CFLAGS+=	${${ACTIVE_CC} == "pcc":? -std=gnu99 :}
 # in Clang 13; they stay warnings, not errors. docs/llvm.md lists the work
 # to fix the sources and remove these flags.
 CLANG13_NOERROR=	address-of-packed-member constant-conversion \
-	deprecated-declarations empty-body exceptions for-loop-analysis \
+	deprecated-declarations deprecated-register empty-body exceptions for-loop-analysis \
 	fortify-source implicit-const-int-float-conversion \
 	implicit-int-float-conversion infinite-recursion int-in-bool-context \
 	logical-not-parentheses misleading-indentation null-pointer-arithmetic \
 	pointer-compare \
-	pointer-to-int-cast string-compare string-plus-int tautological-compare \
+	pointer-to-int-cast shift-negative-value string-compare string-plus-int tautological-compare \
 	tautological-overlap-compare void-pointer-to-int-cast
 CFLAGS+=	${${ACTIVE_CC} == "clang":? -fcommon :}
 # CWARNFLAGS come after -Werror on the command line.
