@@ -11,8 +11,8 @@
  * Ctrl+C goes to the group of the shell, and the sleep continues.
  *
  * With "jobs", the test first writes Ctrl+Z: the shell must report the
- * stopped job. Then "fg" continues the job in the foreground, and Ctrl+C
- * stops it.
+ * stopped job ("Stopped" or "Suspended"). Then "fg" continues the job in
+ * the foreground, and Ctrl+C stops it.
  */
 #include <sys/types.h>
 #include <sys/ioctl.h>
@@ -115,8 +115,10 @@ main(int argc, char *argv[])
 	expect(master, NULL, 2);
 	ok = 1;
 	if (argc == 3) {
+		/* ksh reports "Stopped", sh reports "Suspended". */
 		say(master, "\032");
-		ok = expect(master, "Stopped", 5);
+		ok = expect(master, "Stopped", 5) ||
+		    expect(master, "Suspended", 1);
 		say(master, "fg\n");
 		expect(master, NULL, 2);
 	}

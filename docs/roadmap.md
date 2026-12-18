@@ -90,8 +90,9 @@ threads: PM stops each slot in the kernel as for a debugger (`T_STOP`).
 `wait4(2)` with `WUNTRACED` reports the stop, and the parent gets
 `SIGCHLD`. `SIGCONT` continues the process; then the signals that came
 while it was stopped go to it. The terminal stop signals do nothing to a
-process of an orphaned process group. ksh uses job control: Ctrl+Z,
-`jobs`, `bg` and `fg` work. These parts are not complete:
+process of an orphaned process group. sh and ksh use job control:
+Ctrl+Z, `jobs`, `bg` and `fg` work. Without a foreground group (no shell
+with job control), Ctrl+Z does nothing. These parts are not complete:
 
 1. A process of a background group that reads from the terminal does not
    get `SIGTTIN`. A process that writes or changes the terminal settings
@@ -101,9 +102,7 @@ process of an orphaned process group. ksh uses job control: Ctrl+Z,
 3. A debugger that continues a slot with `ptrace(2)` also continues it
    when a stop signal stopped the process.
 4. `setpgid(2)` on a child that has done `exec` does not give `EACCES`.
-5. `/bin/sh` is compiled without job control (`JOBS` is 0). Without a
-   foreground group, Ctrl+Z does nothing.
-6. The `kern.proc` sysctl of MIB gives the group of the process as the
+5. The `kern.proc` sysctl of MIB gives the group of the process as the
    foreground group of its terminal (`p_tpgid`).
 
 ## Notes
