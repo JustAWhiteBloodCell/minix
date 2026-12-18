@@ -21,6 +21,7 @@
 #define RES_THREADED		001	/* FS supports multithreading */
 #define RES_HASPEEK		002	/* FS implements REQ_PEEK/REQ_BPEEK */
 #define RES_64BIT		004	/* FS can handle 64-bit file sizes */
+#define RES_HASPOKE		010	/* FS implements REQ_POKE */
 
 /* VFS/FS error messages */
 #define EENTERMOUNT              (-301)
@@ -71,8 +72,9 @@ typedef struct {
 #define REQ_GETDENTS	(FS_BASE + 31)
 #define REQ_PEEK	(FS_BASE + 32)
 #define REQ_BPEEK	(FS_BASE + 33)
+#define REQ_POKE	(FS_BASE + 34)
 
-#define NREQS			    34
+#define NREQS			    35
 
 #define IS_FS_RQ(type) (((type) & ~0xff) == FS_BASE)
 

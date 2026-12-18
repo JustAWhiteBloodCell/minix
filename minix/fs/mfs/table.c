@@ -41,5 +41,6 @@ struct fsdriver mfs_table = {
 	.fdr_bread	= lmfs_bio,
 	.fdr_bwrite	= lmfs_bio,
 	.fdr_bpeek	= lmfs_bio,
+	.fdr_poke	= fs_readwrite,
 	.fdr_bflush	= lmfs_bflush
 };

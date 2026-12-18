@@ -26,6 +26,8 @@ static int mappedfile_copy(struct vir_region *vr, struct vir_region *newvr);
 static int mappedfile_lowshrink(struct vir_region *vr, vir_bytes len);
 static void mappedfile_delete(struct vir_region *region);
 static int mappedfile_pt_flags(struct vir_region *vr);
+static void mappedfile_release(struct vir_region *vr, vir_bytes start,
+	vir_bytes len);
 
 struct mem_type mem_type_mappedfile = {
 	.name = "file-mapped memory",
@@ -38,7 +40,20 @@ struct mem_type mem_type_mappedfile = {
 	.ev_lowshrink = mappedfile_lowshrink,
 	.ev_delete = mappedfile_delete,
 	.pt_flags = mappedfile_pt_flags,
+	.ev_release = mappedfile_release,
 };
+
+/*
+ * Shared file mappings (VR_SHARED) map the pages of the cache directly: these
+ * are the blocks of the file system. The file system must know which blocks a
+ * process changes. Thus the first write to a page sends a poke request
+ * (VMVFSREQ_FDPOKE): the file system gives the page a disk block, also in a
+ * hole of the file, and marks the block dirty. Then VM marks the page
+ * PBF_DIRTY and maps it writable. The file system can write the block to the
+ * disk before the process stops writing to the page, so msync(2), munmap(2)
+ * and the exit of the process poke the dirty pages again
+ * (mappedfile_writeback).
+ */
 
 static int mappedfile_pt_flags(struct vir_region *vr){
 #if defined(__arm__)
@@ -81,12 +96,55 @@ static int cow_block(struct vmproc *vmp, struct vir_region *region,
 	return OK;
 }
 
+/*
+ * A write to a page of a shared file mapping. Map the block of the file
+ * system writable; first poke the page if the cache does not have the block.
+ */
+static int shared_write(struct vmproc *vmp, struct vir_region *region,
+	struct phys_region *ph, vfs_callback_t cb, void *state, int statelen,
+	int *io)
+{
+	struct fdref *ref = region->param.file.fdref;
+	u64_t file_offset = region->param.file.offset + ph->offset;
+	struct cached_page *cp;
+
+	assert(ref->ino != VMC_NO_INODE);
+
+	/* A page of a hole is VMSF_ONCE: it has no disk block. */
+	cp = find_cached_page_byino(ref->dev, ref->ino, file_offset, 1);
+	if(cp && !(cp->flags & VMSF_ONCE)) {
+		if(ph->ph != cp->page) {
+			pb_unreferenced(region, ph, 0);
+			pb_link(ph, cp->page, ph->offset, region);
+		}
+		cp->page->flags |= PBF_DIRTY;
+		return OK;
+	}
+
+	/* After the poke, the retry has no callback. If the cache still does
+	 * not have the block, the page is past the end of the file.
+	 */
+	if(!cb)
+		return EFAULT;
+
+	if(vfs_request(VMVFSREQ_FDPOKE, ref->fd, vmp, file_offset,
+	    VM_PAGE_SIZE, cb, NULL, state, statelen) != OK) {
+		printf("VM: shared_write: vfs_request failed\n");
+		return ENOMEM;
+	}
+	*io = 1;
+	return SUSPEND;
+}
+
 static int mappedfile_pagefault(struct vmproc *vmp, struct vir_region *region,
 	struct phys_region *ph, int write, vfs_callback_t cb,
 	void *state, int statelen, int *io)
 {
 	u32_t allocflags;
 	int procfd = region->param.file.fdref->fd;
+
+	if(write && (region->flags & VR_SHARED))
+		return shared_write(vmp, region, ph, cb, state, statelen, io);
 
 	allocflags = vrallocflags(region->flags);
 
@@ -172,8 +230,73 @@ static int mappedfile_sanitycheck(struct phys_region *pr, const char *file, int 
 
 static int mappedfile_writable(struct phys_region *pr)
 {
-	/* We are never writable. */
-	return 0;
+	/* Only the poked pages of a shared mapping are writable. The other
+	 * pages are copied on write, or poked first.
+	 */
+	return (pr->parent->flags & VR_SHARED) && (pr->ph->flags & PBF_DIRTY);
+}
+
+/*
+ * Poke the dirty pages of [start, start + len) of a shared file mapping again,
+ * so that the file system writes them to the disk. Each run of dirty pages is
+ * one request. With VMVFS_POKE_SYNC in 'flags', the file system writes its
+ * dirty blocks after the last request. VFS handles the requests in order, so
+ * 'cb' is called after the last request ends. Return the number of requests,
+ * or a negative error code.
+ */
+static int page_dirty(struct vir_region *region, vir_bytes off)
+{
+	struct phys_region *pr;
+
+	return (pr = physblock_get(region, off)) != NULL &&
+	    pr->ph->phys != MAP_NONE && (pr->ph->flags & PBF_DIRTY);
+}
+
+int mappedfile_writeback(struct vir_region *region, vir_bytes start,
+	vir_bytes len, int flags, vfs_callback_t cb, void *state, int statelen)
+{
+	struct fdref *ref;
+	vir_bytes off, run, end = start + len, last_end = 0;
+	int requests = 0, last;
+
+	if(region->def_memtype != &mem_type_mappedfile ||
+	    !(region->flags & VR_SHARED) || !region->param.file.inited)
+		return 0;
+	ref = region->param.file.fdref;
+	assert(!(start % VM_PAGE_SIZE));
+
+	/* The end of the last dirty page: the last request is there. */
+	for(off = start; off < end; off += VM_PAGE_SIZE)
+		if(page_dirty(region, off))
+			last_end = off + VM_PAGE_SIZE;
+
+	for(off = start; off < last_end; off += run) {
+		if(!page_dirty(region, off)) {
+			run = VM_PAGE_SIZE;
+			continue;
+		}
+		for(run = VM_PAGE_SIZE; off + run < last_end &&
+		    page_dirty(region, off + run); run += VM_PAGE_SIZE)
+			;
+		last = (off + run == last_end);
+		if(vfs_request_flags(VMVFSREQ_FDPOKE, ref->fd, region->parent,
+		    region->param.file.offset + off, run, last ? flags : 0,
+		    last ? cb : NULL, NULL, last ? state : NULL,
+		    last ? statelen : 0) != OK)
+			return ENOMEM;
+		requests++;
+	}
+
+	return requests;
+}
+
+static void mappedfile_release(struct vir_region *region, vir_bytes start,
+	vir_bytes len)
+{
+
+	/* munmap(2), or the exit of the process: write back. */
+	if(mappedfile_writeback(region, start, len, 0, NULL, NULL, 0) < 0)
+		printf("VM: no memory for the write-back of a mapping\n");
 }
 
 int mappedfile_copy(struct vir_region *vr, struct vir_region *newvr)

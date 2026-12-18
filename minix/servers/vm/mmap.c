@@ -218,19 +218,38 @@ static void mmap_file_cont(struct vmproc *vmp, message *replymsg, void *cbarg,
 		 */
 		close_vfs_fd(vmp, replymsg->VMV_FD);
 	} else if((origmsg->m_mmap.flags & MAP_SHARED) &&
-	    (origmsg->m_mmap.prot & PROT_WRITE)) {
-		/* The cache of VM does not write file pages back. */
+	    (origmsg->m_mmap.prot & PROT_WRITE) &&
+	    !(replymsg->VMV_FDMODE & W_BIT)) {
+		/* A shared writable mapping needs a writable descriptor. */
 		close_vfs_fd(vmp, replymsg->VMV_FD);
-		result = ENXIO;
+		result = EACCES;
+	} else if((origmsg->m_mmap.flags & MAP_SHARED) &&
+	    (origmsg->m_mmap.prot & PROT_WRITE) &&
+	    !(replymsg->VMV_FDMODE & VMV_FDMODE_POKE)) {
+		/* The file system cannot take the changes (no REQ_POKE). */
+		close_vfs_fd(vmp, replymsg->VMV_FD);
+		result = ENODEV;
 	} else {
+		u32_t vrflags = prot_vrflags(origmsg->m_mmap.prot);
+
+		/* A shared mapping maps the pages of the cache. mprotect(2)
+		 * can make it writable if the descriptor is writable and the
+		 * file system can take the changes.
+		 */
+		if(origmsg->m_mmap.flags & MAP_SHARED) {
+			vrflags |= VR_SHARED;
+			if((replymsg->VMV_FDMODE & W_BIT) &&
+			    (replymsg->VMV_FDMODE & VMV_FDMODE_POKE))
+				vrflags |= VR_MAYWRITE;
+		}
+
 		/* Finish mmap */
 		result = mmap_file(vmp, replymsg->VMV_FD, origmsg->m_mmap.offset,
 			origmsg->m_mmap.flags, 
 			replymsg->VMV_INO, replymsg->VMV_DEV,
 			(u64_t) replymsg->VMV_SIZE_PAGES*PAGE_SIZE,
 			(vir_bytes) origmsg->m_mmap.addr,
-			origmsg->m_mmap.len, &v, 0,
-			prot_vrflags(origmsg->m_mmap.prot), 1);
+			origmsg->m_mmap.len, &v, 0, vrflags, 1);
 	}
 
 	/* Unblock requesting process. */
@@ -724,4 +743,89 @@ int do_mprotect(message *m)
 	}
 
 	return OK;
+}
+
+/* The state of an msync(2) call with MS_SYNC, for its callback. */
+struct msync_state {
+	endpoint_t caller;
+};
+VFS_REQ_CHECK_STATE(struct msync_state);
+
+static void msync_cont(struct vmproc *vmp, message *replymsg, void *cbarg,
+	void *statearg)
+{
+	struct msync_state *state = statearg;
+	message reply;
+
+	memset(&reply, 0, sizeof(reply));
+	reply.m_type = (replymsg->VMV_RESULT == OK) ? OK : EIO;
+
+	/* The caller can be gone. */
+	(void) ipc_send(state->caller, &reply);
+}
+
+/*===========================================================================*
+ *				do_msync				     *
+ *===========================================================================*/
+int do_msync(message *m)
+{
+/* msync(2): poke the dirty pages of the shared file mappings in the range
+ * again, so that the file systems write them back. With MS_SYNC, the reply
+ * comes after the file systems have written their dirty blocks.
+ */
+	struct vmproc *vmp;
+	struct vir_region *vr, *last_vr = NULL;
+	struct msync_state state;
+	vir_bytes addr, len, limit, next, start, end;
+	int n, r, flags, requests = 0;
+
+	if((r=vm_isokendpt(m->m_source, &n)) != OK)
+		panic("do_msync: message from strange source: %d",
+			m->m_source);
+	vmp = vm_space(&vmproc[n]);
+
+	addr = (vir_bytes) m->m_mmap.addr;
+	len = roundup(m->m_mmap.len, VM_PAGE_SIZE);
+	flags = m->m_mmap.flags;
+	if(addr % VM_PAGE_SIZE)
+		return EINVAL;
+	limit = addr + len;
+	if(limit < addr)
+		return ENOMEM;
+
+	/* Each page of the range must be mapped. */
+	for(next = addr; next < limit; next = vr->vaddr + vr->length)
+		if(!(vr = map_lookup(vmp, next, NULL)))
+			return ENOMEM;
+
+	/* MS_INVALIDATE has nothing to do: the mappings map the cache. */
+	if(!(flags & (MS_SYNC | MS_ASYNC)) && (flags & MS_INVALIDATE))
+		return OK;
+
+	for(next = addr; next < limit; next = vr->vaddr + vr->length) {
+		vr = map_lookup(vmp, next, NULL);
+		assert(vr);
+		start = MAX(addr, vr->vaddr) - vr->vaddr;
+		end = MIN(limit, vr->vaddr + vr->length) - vr->vaddr;
+		r = mappedfile_writeback(vr, start, end - start,
+		    (flags & MS_SYNC) ? VMVFS_POKE_SYNC : 0, NULL, NULL, 0);
+		if(r < 0)
+			return r;
+		if(r > 0) {
+			requests += r;
+			last_vr = vr;
+		}
+	}
+
+	if(!(flags & MS_SYNC) || requests == 0)
+		return OK;
+
+	/* VFS handles the requests in order: a poke of no bytes after the
+	 * others gives the reply when the file systems are done.
+	 */
+	state.caller = m->m_source;
+	if(vfs_request(VMVFSREQ_FDPOKE, last_vr->param.file.fdref->fd, vmp,
+	    0, 0, msync_cont, NULL, &state, sizeof(state)) != OK)
+		return ENOMEM;
+	return SUSPEND;
 }

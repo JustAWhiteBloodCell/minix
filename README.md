@@ -92,7 +92,7 @@ libraries. The base system includes:
 | Memory | `mprotect(2)`, guard pages, text protection | Done |
 | Memory | Shared anonymous memory across `fork` | Done |
 | Memory | `shm_open`, `memfd_create`, `CDEV_MMAP` (memory objects of VM) | Done |
-| Memory | Writable `MAP_SHARED` mappings of disk files | Not available |
+| Memory | Writable `MAP_SHARED` mappings of disk files, `msync(2)` | Done (MFS) |
 | Events | `poll`, `select`, `kqueue` (read, write, timer, vnode, proc, signal) | Done |
 | Events | `epoll` | Not started |
 | IPC | POSIX message queues, SysV IPC, `SCM_RIGHTS`, `LOCAL_PEEREID` | Done |

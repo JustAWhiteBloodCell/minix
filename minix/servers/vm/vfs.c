@@ -36,7 +36,7 @@ static struct vfs_request_node {
 	int			req_id;
 	vfs_callback_t		callback;
 	struct vfs_request_node	*next;
-} *first_queued, *active;
+} *first_queued, *last_queued, *active;
 
 static void activate(void)
 {
@@ -45,6 +45,8 @@ static void activate(void)
 
 	active = first_queued;
 	first_queued = first_queued->next;
+	if (first_queued == NULL)
+		last_queued = NULL;
 
 	if(asynsend3(VFS_PROC_NR, &active->reqmsg, AMF_NOREPLY) != OK)
 		panic("VM: asynsend to VFS failed");
@@ -53,15 +55,18 @@ static void activate(void)
 #define ID_MAX LONG_MAX
 
 /*===========================================================================*
- *                              vfs_request                                 *
+ *                              vfs_request_flags                           *
  *===========================================================================*/
-int vfs_request(int reqno, int fd, struct vmproc *vmp, u64_t offset, u32_t len,
-	vfs_callback_t reply_callback, void *cbarg, void *state, int statelen)
+int vfs_request_flags(int reqno, int fd, struct vmproc *vmp, u64_t offset,
+	u32_t len, int flags, vfs_callback_t reply_callback, void *cbarg,
+	void *state, int statelen)
 {
 /* Perform an asynchronous request to VFS.
  * We send a message of type VFS_VMCALL to VFS. VFS will respond
  * with message type VM_VFS_REPLY. We send the request asynchronously
  * and then handle the reply as it if were a VM_VFS_REPLY request.
+ * VFS handles the requests in the order in which VM makes them: for example,
+ * the write-back of a mapping comes before the close of its descriptor.
  */
  	message *m;
 	static int reqid = 0;
@@ -85,20 +90,35 @@ int vfs_request(int reqno, int fd, struct vmproc *vmp, u64_t offset, u32_t len,
 	m->VFS_VMCALL_ENDPOINT = vmp->vm_endpoint;
 	m->VFS_VMCALL_OFFSET = offset;
 	m->VFS_VMCALL_LENGTH = len;
+	m->VFS_VMCALL_FLAGS = flags;
 
 	reqnode->who = vmp->vm_endpoint;
 	reqnode->req_id = reqid;
-	reqnode->next = first_queued;
+	reqnode->next = NULL;
 	reqnode->callback = reply_callback;
 	reqnode->opaque = cbarg;
 	if(state) memcpy(reqnode->reqstate, state, statelen);
-	first_queued = reqnode;
+	if (last_queued != NULL)
+		last_queued->next = reqnode;
+	else
+		first_queued = reqnode;
+	last_queued = reqnode;
 
 	/* Send the request message if none pending. */
 	if(!active)
 		activate();
 
 	return OK;
+}
+
+/*===========================================================================*
+ *                              vfs_request                                 *
+ *===========================================================================*/
+int vfs_request(int reqno, int fd, struct vmproc *vmp, u64_t offset, u32_t len,
+	vfs_callback_t reply_callback, void *cbarg, void *state, int statelen)
+{
+	return vfs_request_flags(reqno, fd, vmp, offset, len, 0,
+	    reply_callback, cbarg, state, statelen);
 }
 
 /*===========================================================================*

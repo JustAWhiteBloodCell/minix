@@ -3,13 +3,17 @@
 
 #include <sys/mman.h>
 
+#include <lib.h>
+
 #include <errno.h>
 #include <stdint.h>
+#include <string.h>
 #include <unistd.h>
 
 /*
- * msync(2). VM has no writable shared mappings of files, so no mapping has
- * changes to write back: msync checks its arguments only.
+ * msync(2). VM writes the changes of the shared file mappings in the range
+ * back to the file systems. The pages of a mapping are the pages of the block
+ * cache, so MS_INVALIDATE has nothing to do.
  */
 int _sys___msync13(void *, size_t, int);
 
@@ -21,6 +25,7 @@ __weak_alias(___msync13, _sys___msync13)
 int
 _sys___msync13(void *addr, size_t len, int flags)
 {
+	message m;
 
 	if ((flags & ~(MS_ASYNC | MS_SYNC | MS_INVALIDATE)) != 0 ||
 	    (flags & (MS_ASYNC | MS_SYNC)) == (MS_ASYNC | MS_SYNC) ||
@@ -28,5 +33,11 @@ _sys___msync13(void *addr, size_t len, int flags)
 		errno = EINVAL;
 		return -1;
 	}
-	return 0;
+
+	memset(&m, 0, sizeof(m));
+	m.m_mmap.addr = addr;
+	m.m_mmap.len = len;
+	m.m_mmap.flags = flags;
+
+	return _syscall(VM_PROC_NR, VM_MSYNC, &m);
 }

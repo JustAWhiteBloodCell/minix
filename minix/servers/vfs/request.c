@@ -921,6 +921,26 @@ int req_peek(endpoint_t fs_e, ino_t inode_nr, off_t pos, unsigned int bytes)
 }
 
 /*===========================================================================*
+ *				req_poke				     *
+ *===========================================================================*/
+int req_poke(endpoint_t fs_e, ino_t inode_nr, off_t pos, unsigned int bytes)
+{
+  message m;
+
+  memset(&m, 0, sizeof(m));
+
+  /* Fill in request message */
+  m.m_type = REQ_POKE;
+  m.m_vfs_fs_readwrite.inode = inode_nr;
+  m.m_vfs_fs_readwrite.grant = -1;
+  m.m_vfs_fs_readwrite.seek_pos = pos;
+  m.m_vfs_fs_readwrite.nbytes = bytes;
+
+  /* Send/rec request */
+  return fs_sendrec(fs_e, &m);
+}
+
+/*===========================================================================*
  *				req_rename	     			     *
  *===========================================================================*/
 int

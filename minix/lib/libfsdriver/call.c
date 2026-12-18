@@ -49,6 +49,8 @@ fsdriver_readsuper(const struct fsdriver * __restrict fdp,
 		if ((fdp->fdr_peek != NULL && fdp->fdr_bpeek != NULL) ||
 		    major(dev) == NONE_MAJOR)
 			res_flags |= RES_HASPEEK;
+		if (fdp->fdr_poke != NULL)
+			res_flags |= RES_HASPOKE;
 
 		m_out->m_fs_vfs_readsuper.inode = root_node.fn_ino_nr;
 		m_out->m_fs_vfs_readsuper.mode = root_node.fn_mode;
@@ -306,6 +308,38 @@ fsdriver_peek(const struct fsdriver * __restrict fdp,
 		    FSC_PEEK);
 
 	/* Do not return a new position. */
+	if (r >= 0) {
+		m_out->m_fs_vfs_readwrite.nbytes = r;
+		r = OK;
+	}
+
+	return r;
+}
+
+/*
+ * Process a POKE request from VFS.
+ */
+int
+fsdriver_poke(const struct fsdriver * __restrict fdp,
+	const message * __restrict m_in, message * __restrict m_out)
+{
+	ino_t ino_nr;
+	off_t pos;
+	size_t nbytes;
+	ssize_t r;
+
+	ino_nr = m_in->m_vfs_fs_readwrite.inode;
+	pos = m_in->m_vfs_fs_readwrite.seek_pos;
+	nbytes = m_in->m_vfs_fs_readwrite.nbytes;
+
+	if (pos < 0 || nbytes > SSIZE_MAX)
+		return EINVAL;
+
+	if (fdp->fdr_poke == NULL)
+		return ENOSYS;
+
+	r = fdp->fdr_poke(ino_nr, NULL /*data*/, nbytes, pos, FSC_POKE);
+
 	if (r >= 0) {
 		m_out->m_fs_vfs_readwrite.nbytes = r;
 		r = OK;

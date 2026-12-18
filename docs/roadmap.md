@@ -65,6 +65,27 @@ complete:
 
 libpthread is the NetBSD code without changes for MINIX.
 
+## Open items of shared file mappings
+
+Writable `MAP_SHARED` mappings of disk files map the pages of the block
+cache. The first write to a page sends a poke request (`REQ_POKE`) to the
+file system: the file system gives the page a disk block and marks the
+block dirty. `msync(2)`, `munmap(2)` and the exit of the process poke the
+written pages again. These parts are not complete:
+
+1. Only MFS implements `REQ_POKE`. ext2 gives `ENODEV` for a writable
+   shared mapping.
+2. A page that a process wrote stays `PBF_DIRTY` until VM frees it. Each
+   `msync` pokes all the written pages of the range again.
+3. A truncate of the file under a mapping does not remove the pages from
+   the mapping, and an access past the new end does not give `SIGBUS`.
+4. `write(2)` from a buffer that is a shared mapping of the same file can
+   wait for itself: the poke or peek of VM needs the lock of the file
+   descriptor that `write(2)` holds. The peek of read-only mappings has
+   the same issue.
+5. `refcount` of `struct phys_block` (VM) is 8 bits. More than 255
+   mappings of one cached page make it overflow.
+
 ## Open items of `kqueue`
 
 1. `EV_CLEAR` on a descriptor event is level-triggered.

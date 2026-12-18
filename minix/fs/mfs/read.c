@@ -44,6 +44,10 @@ ssize_t fs_readwrite(ino_t ino_nr, struct fsdriver_data *data, size_t nrbytes,
   block_size = rip->i_sp->s_block_size;
   f_size = rip->i_size;
 
+  /* A poke changes blocks of the file, but not its size. */
+  if (call == FSC_POKE && rip->i_sp->s_rd_only)
+	return EROFS;
+
   /* If this is file i/o, check we can write */
   if (call == FSC_WRITE) {
   	  if(rip->i_sp->s_rd_only) 
@@ -103,7 +107,8 @@ ssize_t fs_readwrite(ino_t ino_nr, struct fsdriver_data *data, size_t nrbytes,
    */
   if (!rip->i_sp->s_rd_only) {
 	  if (call == FSC_READ) rip->i_update |= ATIME;
-	  if (call == FSC_WRITE) rip->i_update |= CTIME | MTIME;
+	  if (call == FSC_WRITE || call == FSC_POKE)
+		  rip->i_update |= CTIME | MTIME;
 	  IN_MARKDIRTY(rip);		/* inode is thus now dirty */
   }
   
@@ -121,7 +126,7 @@ u64_t position;			/* position within file to read or write */
 unsigned off;			/* off within the current block */
 size_t chunk;			/* number of bytes to read or write */
 unsigned left;			/* max number of bytes wanted after position */
-int call;			/* FSC_READ, FSC_WRITE, or FSC_PEEK */
+int call;			/* FSC_READ, FSC_WRITE, FSC_PEEK or FSC_POKE */
 struct fsdriver_data *data;	/* structure for (remote) user buffer */
 unsigned buf_off;		/* offset in user buffer */
 unsigned int block_size;	/* block size of FS operating on */
@@ -158,7 +163,7 @@ int *completed;			/* number of bytes copied */
 		lmfs_zero_block_ino(dev, ino, ino_off);
 		return OK;
 	} else {
-		/* Writing to a nonexistent block.
+		/* Writing or poking a nonexistent block.
 		 * Create and enter in inode.
 		 */
 		if ((bp = new_block(rip, (off_t) ex64lo(position))) == NULL)
@@ -195,6 +200,9 @@ int *completed;			/* number of bytes copied */
   } else if (call == FSC_WRITE) {
 	/* Copy a chunk from user space to the block buffer. */
 	r = fsdriver_copyin(data, buf_off, b_data(bp)+off, chunk);
+	MARKDIRTY(bp);
+  } else if (call == FSC_POKE) {
+	/* A process changed the block through a shared mapping. */
 	MARKDIRTY(bp);
   }
   

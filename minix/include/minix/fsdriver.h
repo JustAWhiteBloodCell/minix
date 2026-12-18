@@ -45,6 +45,7 @@ struct fsdriver_dentry {
 #define FSC_READ	0		/* read or bread call */
 #define FSC_WRITE	1		/* write or bwrite call */
 #define FSC_PEEK	2		/* peek or bpeek call */
+#define FSC_POKE	3		/* poke call */
 
 #define FSC_UNLINK	0		/* unlink call */
 #define FSC_RMDIR	1		/* rmdir call */
@@ -102,6 +103,14 @@ struct fsdriver {
 	void (*fdr_bflush)(dev_t dev);
 	void (*fdr_postcall)(void);
 	void (*fdr_other)(const message *m_ptr, int ipc_status);
+	/*
+	 * Poke: give each block of the file range a disk block (also in a
+	 * hole), and mark the blocks dirty. The file size does not change.
+	 * VM pokes the pages that a process writes through a shared mapping:
+	 * these pages are the cached blocks. The "data" parameter is NULL.
+	 */
+	ssize_t (*fdr_poke)(ino_t ino_nr, struct fsdriver_data *data,
+	    size_t bytes, off_t pos, int call);
 };
 
 /* Functions defined by libfsdriver. */

@@ -33,6 +33,7 @@ struct phys_block {
 };
 
 #define PBF_INCACHE		0x01
+#define PBF_DIRTY		0x02	/* written through a shared file mapping */
 
 typedef struct vir_region {
 	vir_bytes	vaddr;	/* virtual address, offset from pagetable */

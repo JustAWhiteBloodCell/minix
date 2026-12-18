@@ -28,6 +28,9 @@ typedef struct mem_type {
 	u32_t (*regionid)(struct vir_region *vr);
         int (*refcount)(struct vir_region *vr);
         int (*pt_flags)(struct vir_region *vr); /* page table flags */
+	/* VM is about to release the pages of [start, start + len). */
+	void (*ev_release)(struct vir_region *vr, vir_bytes start,
+		vir_bytes len);
 } mem_type_t;
 
 #endif

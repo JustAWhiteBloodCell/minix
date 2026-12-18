@@ -461,6 +461,9 @@ int do_vm_call(void)
 
 			job_m_out.VMV_FD = procfd;
 			job_m_out.VMV_FDMODE = f->filp_mode;
+			if (S_ISREG(f->filp_vno->v_mode) &&
+			    (f->filp_vno->v_vmnt->m_fs_flags & RES_HASPOKE))
+				job_m_out.VMV_FDMODE |= VMV_FDMODE_POKE;
 
 			result = OK;
 
@@ -485,6 +488,30 @@ int do_vm_call(void)
 					req_fd, /* vir_bytes */ 0, length);
 			}
 
+			break;
+		}
+		case VMVFSREQ_FDPOKE:
+		{
+			struct vnode *vp;
+
+			/* The descriptor is one of VM. */
+			if ((f = get_filp2(fp, req_fd, VNODE_READ)) == NULL) {
+				result = EBADF;
+				break;
+			}
+			vp = f->filp_vno;
+			if (!S_ISREG(vp->v_mode) ||
+			    !(vp->v_vmnt->m_fs_flags & RES_HASPOKE)) {
+				result = EINVAL;
+				break;
+			}
+			/* A poke of no bytes only orders the replies. */
+			if (length > 0)
+				result = req_poke(vp->v_fs_e, vp->v_inode_nr,
+				    offset, length);
+			if (result == OK &&
+			    (job_m_in.VFS_VMCALL_FLAGS & VMVFS_POKE_SYNC))
+				result = req_sync(vp->v_fs_e);
 			break;
 		}
 		default:

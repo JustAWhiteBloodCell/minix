@@ -620,6 +620,8 @@ REGRESS_CHECKS = [
      "cc -o fifo_rdwr fifo_rdwr.c", "./fifo_rdwr"),
     ("execve of a directory, a FIFO or a device fails with EACCES",
      "cc -o exec_notreg exec_notreg.c", "./exec_notreg"),
+    ("writable MAP_SHARED file mappings: coherence, msync and write-back",
+     "cc -o mmap_shared mmap_shared.c", "sh mmap_shared.sh ."),
     ("sigaltstack(2) and SA_ONSTACK",
      "cc -o sigaltstack sigaltstack.c -lpthread", "./sigaltstack"),
     ("the return from a system call takes no interrupt in kernel mode",

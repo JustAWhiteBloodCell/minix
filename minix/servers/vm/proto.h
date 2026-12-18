@@ -80,6 +80,7 @@ int unmap_memory(endpoint_t sour, endpoint_t dest, vir_bytes virt_s,
 int do_mmap(message *msg);
 int do_munmap(message *msg);
 int do_mprotect(message *msg);
+int do_msync(message *msg);
 int do_map_phys(message *msg);
 int do_unmap_phys(message *msg);
 int do_remap(message *m);
@@ -279,12 +280,17 @@ void clear_cache_bydev(dev_t dev);
 int vfs_request(int reqno, int fd, struct vmproc *vmp, u64_t offset,
 	u32_t len, vfs_callback_t reply_callback, void *cbarg, void *state,
 	int statelen);
+int vfs_request_flags(int reqno, int fd, struct vmproc *vmp, u64_t offset,
+	u32_t len, int flags, vfs_callback_t reply_callback, void *cbarg,
+	void *state, int statelen);
 int do_vfs_reply(message *m);
 
 /* mem_file.c */
 int mappedfile_setfile(struct vmproc *owner, struct vir_region *region,
 	int fd, u64_t offset,
 	dev_t dev, ino_t ino, u16_t clearend, int prefill, int mayclose);
+int mappedfile_writeback(struct vir_region *region, vir_bytes start,
+	vir_bytes len, int flags, vfs_callback_t cb, void *state, int statelen);
 
 /* fdref.c */
 struct fdref *fdref_new(struct vmproc *owner, ino_t ino, dev_t dev, int fd);

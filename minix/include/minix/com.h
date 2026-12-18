@@ -695,11 +695,18 @@
 #	define VFS_VMCALL_ENDPOINT	m10_i4
 #	define VFS_VMCALL_OFFSET	m10_ull1
 #	define VFS_VMCALL_LENGTH	m10_l3
+#	define VFS_VMCALL_FLAGS		m10_l1	/* FDPOKE: VMVFS_POKE_* */
 
 /* Request codes to from VM to VFS */
 #define VMVFSREQ_FDLOOKUP		101
 #define VMVFSREQ_FDCLOSE		102
 #define VMVFSREQ_FDIO			103
+/* Poke the blocks of a file range: the file system gives each block a disk
+ * block and marks it dirty (REQ_POKE). With VMVFS_POKE_SYNC, the file system
+ * then writes its dirty blocks to the disk.
+ */
+#define VMVFSREQ_FDPOKE			104
+#	define VMVFS_POKE_SYNC		0x1
 
 /* Calls from VFS. */
 #define VM_VFS_REPLY		(VM_RQ_BASE+30)
@@ -711,6 +718,7 @@
 #	define VMV_FD			m_vfs_vm_reply.fd
 #	define VMV_SIZE_PAGES		m_vfs_vm_reply.size_pages
 #	define VMV_FDMODE		m_vfs_vm_reply.fdmode	/* R_BIT, W_BIT */
+#	define VMV_FDMODE_POKE		0x1000	/* the FS implements REQ_POKE */
 #	define VMV_MEMOBJ		m_vfs_vm_reply.memobj	/* 0: none */
 #	define VMV_MEMOBJ_OFFSET	m_vfs_vm_reply.memobj_offset
 #	define VMV_DRIVER		m_vfs_vm_reply.driver
@@ -783,8 +791,13 @@
 #	define VM_MEMOBJ_BIND		6	/* bind to a file */
 #	define VM_MEMOBJ_UNBIND		7	/* remove the file binding */
 
+/* Write back the changes of shared file mappings: msync(2). Uses m_mmap
+ * (addr, len, flags).
+ */
+#define VM_MSYNC		(VM_RQ_BASE+52)
+
 /* Total. */
-#define NR_VM_CALLS				52
+#define NR_VM_CALLS				53
 #define VM_CALL_MASK_SIZE			BITMAP_CHUNKS(NR_VM_CALLS)
 
 /* not handled as a normal VM call, thus at the end of the reserved rage */
@@ -793,7 +806,7 @@
 /* Basic vm calls allowed to every process. */
 #define VM_BASIC_CALLS \
     VM_BRK, VM_MMAP, VM_MUNMAP, VM_MAP_PHYS, VM_UNMAP_PHYS, VM_INFO, \
-    VM_MPROTECT, VM_GETRUSAGE /* VM_GETRUSAGE is to be removed from this list ASAP */
+    VM_MPROTECT, VM_MSYNC, VM_GETRUSAGE /* VM_GETRUSAGE is to be removed from this list ASAP */
 
 /*===========================================================================*
  *                Messages for IPC server				     *

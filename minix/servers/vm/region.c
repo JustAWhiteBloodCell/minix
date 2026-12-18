@@ -568,6 +568,9 @@ static int map_subfree(struct vir_region *region,
 	}
 #endif
 
+	if(region->def_memtype->ev_release)
+		region->def_memtype->ev_release(region, start, len);
+
 	for(voffset = start; voffset < end; voffset+=VM_PAGE_SIZE) {
 		if(!(pr = physblock_get(region, voffset)))
 			continue;
