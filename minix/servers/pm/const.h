@@ -23,3 +23,8 @@
 #define THREAD_CALL_SELF	0	/* for the thread itself */
 #define THREAD_CALL_LEADER	1	/* for the leader of the process */
 #define THREAD_CALL_NO		2	/* not for a thread */
+
+/* The signals whose default action stops the process (job control). */
+#define SIGS_IS_STOP(sig) \
+	((sig) == SIGSTOP || (sig) == SIGTSTP || (sig) == SIGTTIN || \
+	 (sig) == SIGTTOU)

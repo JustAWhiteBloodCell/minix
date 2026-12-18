@@ -1,7 +1,7 @@
 /*
  * Ctrl+C stops the command that an interactive shell runs.
  *
- * Usage: tty_intr_shell SHELL
+ * Usage: tty_intr_shell SHELL [jobs]
  *
  * The test starts "SHELL -i" as a session leader on a pseudo-terminal. The
  * shell runs "sleep 30". Then the test writes Ctrl+C to the master side and
@@ -9,6 +9,10 @@
  * stopped the sleep. A shell that puts a command in its own process group
  * must make that group the foreground group of the terminal; otherwise
  * Ctrl+C goes to the group of the shell, and the sleep continues.
+ *
+ * With "jobs", the test first writes Ctrl+Z: the shell must report the
+ * stopped job. Then "fg" continues the job in the foreground, and Ctrl+C
+ * stops it.
  */
 #include <sys/types.h>
 #include <sys/ioctl.h>
@@ -76,8 +80,8 @@ main(int argc, char *argv[])
 	int master, slave, status, ok;
 	pid_t pid;
 
-	if (argc != 2) {
-		fprintf(stderr, "usage: tty_intr_shell SHELL\n");
+	if (argc != 2 && (argc != 3 || strcmp(argv[2], "jobs") != 0)) {
+		fprintf(stderr, "usage: tty_intr_shell SHELL [jobs]\n");
 		return 2;
 	}
 	if (openpty(&master, &slave, NULL, NULL, NULL) == -1) {
@@ -109,14 +113,22 @@ main(int argc, char *argv[])
 	expect(master, NULL, 2);
 	say(master, "sleep 30\n");
 	expect(master, NULL, 2);
+	ok = 1;
+	if (argc == 3) {
+		say(master, "\032");
+		ok = expect(master, "Stopped", 5);
+		say(master, "fg\n");
+		expect(master, NULL, 2);
+	}
 	say(master, "\003");
 	say(master, MARK_COMMAND);
-	ok = expect(master, MARK "\r\n", 10);
+	ok = expect(master, MARK "\r\n", 10) && ok;
 
 	kill(pid, SIGKILL);
 	waitpid(pid, &status, 0);
 
-	printf("%s  Ctrl+C stops the command of an interactive %s\n",
-	    ok ? "PASS" : "FAIL", argv[1]);
+	printf("%s  %s the command of an interactive %s\n",
+	    ok ? "PASS" : "FAIL", argc == 3 ? "Ctrl+Z, fg and Ctrl+C stop" :
+	    "Ctrl+C stops", argv[1]);
 	return !ok;
 }

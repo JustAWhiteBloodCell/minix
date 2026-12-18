@@ -40,7 +40,7 @@ it are complete, if it does not need them.
 | Sound: NetBSD HD Audio and `audio(4)` (`audio.md`) | In work: play, record, mixing and select work in QEMU (steps 1-3); the T480 (step 4) next | Sound on the T480 and in QEMU |
 | Items of `lxqt-port-gaps.md` | Open: items 1 to 5 and 7 done | LXQt |
 | `kqueue` | Done (open items below) | LXQt (GLib, libevent), Debian |
-| Job control: process groups in sessions, the foreground process group of a terminal | In work: `setpgid`, `tcsetpgrp` and Ctrl+C work (open items below) | ksh, bash, Debian |
+| Job control: process groups in sessions, the foreground process group of a terminal | In work: `setpgid`, `tcsetpgrp`, Ctrl+C, Ctrl+Z and stop signals work (open items below) | ksh, bash, Debian |
 | `epoll`, on top of `kqueue` | Not started | Linux programs, Debian |
 | A C library and toolchain that Debian can use | Not started | Debian |
 | Hardware virtualization (VT-x, AMD-V) and IOMMU (VT-d, AMD-Vi) | Not started | Linux driver domains |
@@ -81,19 +81,29 @@ libpthread is the NetBSD code without changes for MINIX.
 PM keeps the session and the process group of each process. `setpgid(2)`
 puts a process in a group of its session. The terminal drivers (`tty`,
 `pty`) keep the foreground process group of the terminal
-(`tcsetpgrp(3)`). The interrupt, quit, status and window size signals go to
-that group. PM sends them only to a group in the session of the terminal.
-These parts are not complete:
+(`tcsetpgrp(3)`). The interrupt, quit, suspend, status and window size
+signals go to that group. PM sends them only to a group in the session of
+the terminal.
 
-1. The suspend character (Ctrl+Z) does not send `SIGTSTP`, and PM does not
-   stop a process for `SIGTSTP`, `SIGTTIN` or `SIGTTOU`.
-2. A process of a background group that reads from the terminal does not
+`SIGSTOP`, `SIGTSTP`, `SIGTTIN` and `SIGTTOU` stop a process and its
+threads: PM stops each slot in the kernel as for a debugger (`T_STOP`).
+`wait4(2)` with `WUNTRACED` reports the stop, and the parent gets
+`SIGCHLD`. `SIGCONT` continues the process; then the signals that came
+while it was stopped go to it. The terminal stop signals do nothing to a
+process of an orphaned process group. ksh uses job control: Ctrl+Z,
+`jobs`, `bg` and `fg` work. These parts are not complete:
+
+1. A process of a background group that reads from the terminal does not
    get `SIGTTIN`. A process that writes or changes the terminal settings
    does not get `SIGTTOU`.
-3. `setpgid(2)` on a child that has done `exec` does not give `EACCES`.
-4. `/bin/sh` is compiled without job control (`JOBS` is 0). ksh uses job
-   control.
-5. The `kern.proc` sysctl of MIB gives the group of the process as the
+2. `wait4(2)` does not report a continue: the headers do not have
+   `WCONTINUED`.
+3. A debugger that continues a slot with `ptrace(2)` also continues it
+   when a stop signal stopped the process.
+4. `setpgid(2)` on a child that has done `exec` does not give `EACCES`.
+5. `/bin/sh` is compiled without job control (`JOBS` is 0). Without a
+   foreground group, Ctrl+Z does nothing.
+6. The `kern.proc` sysctl of MIB gives the group of the process as the
    foreground group of its terminal (`p_tpgid`).
 
 ## Notes

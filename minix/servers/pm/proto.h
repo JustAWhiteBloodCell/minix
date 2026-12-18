@@ -30,6 +30,7 @@ void exit_proc(struct mproc *rmp, int exit_status, int dump_core);
 void exit_restart(struct mproc *rmp);
 int do_wait4(void);
 int wait_test(struct mproc *rmp, struct mproc *child);
+void job_tell_parent(struct mproc *child);
 
 /* thread.c */
 struct mproc *group_leader(struct mproc *rmp);
@@ -100,6 +101,8 @@ int do_sigreturn(void);
 int do_sigsuspend(void);
 int do_sigtimedwait(void);
 void check_pending(struct mproc *rmp);
+int orphaned_procgrp(struct mproc *rmp);
+void job_discard(struct mproc *leader, int signo);
 void thread_wakeup(struct mproc *rmp);
 void restart_sigs(struct mproc *rmp);
 

@@ -884,7 +884,7 @@ int count;			/* number of input characters */
 	}
 
 	if (tp->tty_termios.c_lflag & ISIG) {
-		/* Check for INTR, QUIT and STATUS characters. */
+		/* Check for INTR, QUIT, STATUS and SUSP characters. */
 		int sig = -1;
 		if (ch == tp->tty_termios.c_cc[VINTR])
 			sig = SIGINT;
@@ -892,6 +892,8 @@ int count;			/* number of input characters */
 			sig = SIGQUIT;
 		else if(ch == tp->tty_termios.c_cc[VSTATUS])
 			sig = SIGINFO;
+		else if(ch == tp->tty_termios.c_cc[VSUSP])
+			sig = SIGTSTP;
 
 		if(sig >= 0) {
 			sigchar(tp, sig, 1);
@@ -1243,24 +1245,29 @@ tty_t *tp;
  *===========================================================================*/
 void sigchar(tp, sig, mayflush)
 register tty_t *tp;
-int sig;			/* SIGINT, SIGQUIT, SIGKILL or SIGHUP */
+int sig;			/* SIGINT, SIGQUIT, SIGTSTP, SIGKILL or SIGHUP */
 int mayflush;
 {
-/* Process a SIGINT, SIGQUIT or SIGKILL char from the keyboard or SIGHUP from
- * a tty close, "stty 0", or a real RS-232 hangup.  SIGINT, SIGQUIT, SIGINFO
- * and SIGWINCH go to the foreground process group. If the terminal has no
- * foreground group, PM sends them to the group of the controlling process.
- * SIGKILL goes to all processes, and SIGHUP to the controlling process.
+/* Process a SIGINT, SIGQUIT, SIGTSTP or SIGKILL char from the keyboard or
+ * SIGHUP from a tty close, "stty 0", or a real RS-232 hangup.  SIGINT,
+ * SIGQUIT, SIGTSTP, SIGINFO and SIGWINCH go to the foreground process group.
+ * If the terminal has no foreground group, PM sends them to the group of the
+ * controlling process. SIGKILL goes to all processes, and SIGHUP to the
+ * controlling process.
  */
   int status;
 
-  if (tp->tty_fgpgrp != 0 && tp->tty_pgrp != 0 && (sig == SIGINT || sig == SIGQUIT ||
-      sig == SIGINFO || sig == SIGWINCH)) {
+  if (tp->tty_fgpgrp != 0 && tp->tty_pgrp != 0 && (sig == SIGINT ||
+      sig == SIGQUIT || sig == SIGTSTP || sig == SIGINFO ||
+      sig == SIGWINCH)) {
 	/* There is nothing to do if the group has no processes. PM sends
 	 * the signal only to a group in the session of the terminal.
 	 */
 	(void) srv_kill_session(tp->tty_pgrp, tp->tty_fgpgrp, sig);
-  } else if (tp->tty_pgrp != 0)  {
+  } else if (tp->tty_pgrp != 0 && sig != SIGTSTP)  {
+      /* Without a foreground group, no shell does job control: SIGTSTP
+       * would stop only the controlling process.
+       */
       if (OK != (status = sys_kill(tp->tty_pgrp, sig))) {
         panic("Error; call to sys_kill failed: %d", status);
       }

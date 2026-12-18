@@ -30,6 +30,8 @@ EXTERN struct mproc {
   pid_t mp_procgrp;		/* pid of process group (used for signals) */
   pid_t mp_session;		/* pid of session leader */
   pid_t mp_wpid;		/* pid this process is waiting for */
+  int mp_woptions;		/* options of the WAIT4 call (WUNTRACED) */
+  unsigned char mp_stopsig;	/* leader: signal that stopped the process */
   vir_bytes mp_waddr;		/* struct rusage address while waiting */
   int mp_parent;		/* index of parent process */
   int mp_tracer;		/* index of tracer process, or NO_TRACER */
@@ -123,6 +125,8 @@ EXTERN struct mproc {
 #define THREAD		0x100000 /* not the leader of its process */
 #define GROUP_EXIT	0x200000 /* leader: process exits after its threads */
 #define GROUP_CORE	0x400000 /* leader: GROUP_EXIT with a core dump */
+#define JOB_STOPPED	0x800000 /* leader: a stop signal stopped the process */
+#define JOB_REPORT	0x1000000 /* leader: the parent did not see the stop */
 #define THREAD_WAIT	0x800000 /* leader: waits in PM_THREAD_EXIT */
 #define THREAD_END	0x1000000 /* thread ends after its VFS call */
 #define PARKED		0x2000000 /* waits in PM_THREAD_PARK */

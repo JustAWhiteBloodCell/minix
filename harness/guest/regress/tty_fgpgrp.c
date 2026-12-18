@@ -13,8 +13,9 @@
  *
  * The test makes a session on a pseudo-terminal. The session leader puts a
  * child in a new process group and makes it the foreground group. Then the
- * test writes Ctrl+C to the master side. SIGINT must stop the child, and
- * the session leader must not get SIGINT.
+ * test writes Ctrl+Z to the master side: SIGTSTP must stop the child, and
+ * SIGCONT continues it. Then the test writes Ctrl+C: SIGINT must end the
+ * child, and the session leader must not get SIGINT.
  */
 #include <sys/types.h>
 #include <sys/ioctl.h>
@@ -49,6 +50,7 @@ enum {
 	E_OTHER_SESSION,
 	E_SETPGRP,
 	E_GETPGRP_JOB,
+	E_JOB_TSTP,
 	E_JOB_STATUS,
 	E_LEADER_SIGINT,
 	E_RESTORE
@@ -66,6 +68,8 @@ static const char *const leader_error[] = {
 	    "not give EPERM",
 	[E_SETPGRP] = "tcsetpgrp to the group of the job failed",
 	[E_GETPGRP_JOB] = "tcgetpgrp does not give the group of the job",
+	[E_JOB_TSTP] = "Ctrl+Z did not stop the job in the foreground group "
+	    "with SIGTSTP",
 	[E_JOB_STATUS] = "SIGINT did not stop the job in the foreground group",
 	[E_LEADER_SIGINT] = "the session leader got SIGINT, but its group is "
 	    "not the foreground group",
@@ -104,7 +108,13 @@ leader(int slave, int ready)
 		pid_t leader_pid = getppid();
 
 		signal(SIGINT, SIG_DFL);
+		/* A shell can start the test with SIGTSTP ignored. */
+		signal(SIGTSTP, SIG_DFL);
 		close(pipefd[0]);
+		/* The parent of the test reads the pipe until its end. If
+		 * the test fails, the job must not stay. */
+		close(ready);
+		alarm(30);
 		/* The job is in a new group of the same session, and it still
 		 * has the controlling terminal: the foreground group is the
 		 * group of the session leader. */
@@ -138,6 +148,17 @@ leader(int slave, int ready)
 		kill(job, SIGKILL);
 		return E_GETPGRP_JOB;
 	}
+
+	/* Tell the parent to write Ctrl+Z. */
+	write(ready, "z", 1);
+	alarm(10);
+	if (waitpid(job, &status, WUNTRACED) != job || !WIFSTOPPED(status) ||
+	    WSTOPSIG(status) != SIGTSTP) {
+		kill(job, SIGKILL);
+		return E_JOB_TSTP;
+	}
+	alarm(0);
+	kill(job, SIGCONT);
 
 	/* Tell the parent to write Ctrl+C. */
 	write(ready, "r", 1);
@@ -200,6 +221,8 @@ main(void)
 	close(pipefd[1]);
 
 	if (read(pipefd[0], &c, 1) == 1)
+		write(master, "\032", 1);
+	if (read(pipefd[0], &c, 1) == 1)
 		write(master, "\003", 1);
 
 	if (waitpid(pid, &status, 0) != pid) {
@@ -207,13 +230,13 @@ main(void)
 		return 1;
 	}
 	if (WIFEXITED(status) && WEXITSTATUS(status) == OK_DONE) {
-		printf("PASS  Ctrl+C sends SIGINT to the foreground process "
-		    "group of the terminal\n");
+		printf("PASS  Ctrl+Z and Ctrl+C send SIGTSTP and SIGINT to "
+		    "the foreground process group of the terminal\n");
 	} else {
 		int code = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
 
-		printf("FAIL  Ctrl+C sends SIGINT to the foreground process "
-		    "group of the terminal: %s\n",
+		printf("FAIL  Ctrl+Z and Ctrl+C send SIGTSTP and SIGINT to "
+		    "the foreground process group of the terminal: %s\n",
 		    code >= E_SETSID && code <= E_RESTORE ?
 		    leader_error[code] : "the session leader stopped with a "
 		    "signal");

@@ -38,6 +38,8 @@ static int sigwait_take(struct mproc *rmp, int signo);
 static int sig_send(struct mproc *rmp, int signo);
 static void sig_proc_exit(struct mproc *rmp, int signo);
 static void sig_deliver(struct mproc *rmp, int signo, int trace, int ksig);
+static void job_stop(struct mproc *leader, int signo);
+static void job_continue(struct mproc *leader);
 
 /*===========================================================================*
  *				do_sigaction				     *
@@ -52,7 +54,6 @@ int do_sigaction(void)
   assert(!(mp->mp_flags & (PROC_STOPPED | VFS_CALL | UNPAUSED | EVENT_CALL)));
 
   sig_nr = m_in.m_lc_pm_sig.nr;
-  if (sig_nr == SIGKILL) return(OK);
   if (sig_nr < 1 || sig_nr >= _NSIG) return(EINVAL);
 
   /* The signal actions of a process are in its leader slot. */
@@ -72,6 +73,10 @@ int do_sigaction(void)
   r = sys_datacopy(who_e, m_in.m_lc_pm_sig.act, PM_PROC_NR, (vir_bytes) &svec,
 	  (phys_bytes) sizeof(svec));
   if (r != OK) return(r);
+
+  /* A process cannot catch or ignore SIGKILL and SIGSTOP. */
+  if ((sig_nr == SIGKILL || sig_nr == SIGSTOP) && svec.sa_handler != SIG_DFL)
+	return(EINVAL);
 
   if (svec.sa_handler == SIG_IGN) {
 	sigaddset(&lp->mp_ignore, sig_nr);
@@ -387,7 +392,7 @@ int do_srv_kill(void)
    */
   if (!(mp->mp_flags & PRIV_PROC) || pid >= -INIT_PID ||
       (signo != 0 && signo != SIGINT && signo != SIGQUIT &&
-      signo != SIGINFO && signo != SIGWINCH))
+      signo != SIGTSTP && signo != SIGINFO && signo != SIGWINCH))
 	return EPERM;
   if (pm_isokendpt(session_e, &proc_nr) != OK ||
       (mproc[proc_nr].mp_flags & (IN_USE | EXITING)) != IN_USE)
@@ -590,6 +595,12 @@ sig_proc(
  */
 
   kqueue_signal(rmp, signo);
+  if (!(rmp->mp_flags & PRIV_PROC)) {
+	if (signo == SIGCONT)
+		job_continue(group_leader(rmp));
+	else if (SIGS_IS_STOP(signo))
+		job_discard(group_leader(rmp), SIGCONT);
+  }
   sig_deliver(rmp, signo, trace, ksig);
 }
 
@@ -722,6 +733,14 @@ sig_deliver(
 	return;
   }
 
+  if ((group_leader(rmp)->mp_flags & JOB_STOPPED) && signo != SIGKILL &&
+      signo != SIGCONT) {
+	/* A stopped process gets its signals when SIGCONT continues it. */
+	sigaddset(&rmp->mp_sigpending, signo);
+	if(ksig)
+		sigaddset(&rmp->mp_ksigpending, signo);
+	return;
+  }
   if ((rmp->mp_flags & TRACE_STOPPED) && signo != SIGKILL) {
 	/* If the process is stopped for a debugger, do not deliver any signals
 	 * (except SIGKILL) in order not to confuse the debugger. The signals
@@ -758,6 +777,15 @@ sig_deliver(
   }
   else if (!badignore && sigismember(&ign_sset, signo)) {
 	/* Signal defaults to being ignored. */
+	return;
+  }
+  else if (!badignore && SIGS_IS_STOP(signo)) {
+	/* The default action of a stop signal stops the process. The
+	 * terminal stop signals do nothing to a process of an orphaned
+	 * process group: no shell can continue it.
+	 */
+	if (signo == SIGSTOP || !orphaned_procgrp(group_leader(rmp)))
+		job_stop(group_leader(rmp), signo);
 	return;
   }
 
@@ -1180,4 +1208,122 @@ kqueue_signal(struct mproc *rmp, int signo)
   m.VFS_PM_SIGNO = signo;
   if ((r = asynsend3(VFS_PROC_NR, &m, AMF_NOREPLY)) != OK)
 	panic("PM: asynsend to VFS failed: %d", r);
+}
+
+/*===========================================================================*
+ *				orphaned_procgrp			     *
+ *===========================================================================*/
+int
+orphaned_procgrp(struct mproc *rmp)
+{
+/* A process group is orphaned if no process of the group has a parent in
+ * another process group of the same session. Return TRUE if the group of
+ * process 'rmp' is orphaned.
+ */
+  struct mproc *xp, *pp;
+
+  for (xp = &mproc[0]; xp < &mproc[NR_PROCS]; xp++) {
+	if ((xp->mp_flags & (IN_USE | THREAD | ZOMBIE | TRACE_ZOMBIE)) !=
+	    IN_USE || xp->mp_procgrp != rmp->mp_procgrp)
+		continue;
+	pp = &mproc[xp->mp_parent];
+	if (pp->mp_procgrp != rmp->mp_procgrp &&
+	    pp->mp_session == rmp->mp_session)
+		return(FALSE);
+  }
+  return(TRUE);
+}
+
+/*===========================================================================*
+ *				job_discard				     *
+ *===========================================================================*/
+void
+job_discard(struct mproc *leader, int signo)
+{
+/* Remove a pending signal from all slots of a process. A stop signal
+ * removes a pending SIGCONT, and SIGCONT removes the pending stop signals.
+ */
+  struct mproc *rmp;
+
+  for (rmp = &mproc[0]; rmp < &mproc[NR_PROCS]; rmp++) {
+	if (!(rmp->mp_flags & IN_USE) || (rmp != leader &&
+	    (!(rmp->mp_flags & THREAD) || &mproc[rmp->mp_leader] != leader)))
+		continue;
+	sigdelset(&rmp->mp_sigpending, signo);
+	sigdelset(&rmp->mp_ksigpending, signo);
+  }
+}
+
+/*===========================================================================*
+ *				job_stop				     *
+ *===========================================================================*/
+static void
+job_stop(struct mproc *leader, int signo)
+{
+/* Stop a process and its threads for a stop signal, and tell the parent.
+ * The kernel stops each slot as for a debugger (T_STOP): a slot that waits
+ * for a reply still gets it, and runs again after SIGCONT.
+ */
+  struct mproc *rmp;
+  int r;
+
+  if (leader->mp_flags & JOB_STOPPED)
+	return;
+
+  for (rmp = &mproc[0]; rmp < &mproc[NR_PROCS]; rmp++) {
+	if (!(rmp->mp_flags & IN_USE) || (rmp != leader &&
+	    (!(rmp->mp_flags & THREAD) || &mproc[rmp->mp_leader] != leader)))
+		continue;
+	if ((r = sys_trace(T_STOP, rmp->mp_endpoint, 0L, (long *) 0)) != OK)
+		panic("job_stop: sys_trace failed: %d", r);
+  }
+  leader->mp_flags |= JOB_STOPPED | JOB_REPORT;
+  leader->mp_stopsig = (unsigned char) signo;
+  job_tell_parent(leader);
+}
+
+/*===========================================================================*
+ *				job_continue				     *
+ *===========================================================================*/
+static void
+job_continue(struct mproc *leader)
+{
+/* SIGCONT continues a stopped process and its threads. Then the signals
+ * that came while the process was stopped go to it.
+ */
+  struct mproc *rmp;
+  int r;
+
+  job_discard(leader, SIGSTOP);
+  job_discard(leader, SIGTSTP);
+  job_discard(leader, SIGTTIN);
+  job_discard(leader, SIGTTOU);
+
+  if (!(leader->mp_flags & JOB_STOPPED))
+	return;
+  leader->mp_flags &= ~(JOB_STOPPED | JOB_REPORT);
+
+  for (rmp = &mproc[0]; rmp < &mproc[NR_PROCS]; rmp++) {
+	if (!(rmp->mp_flags & IN_USE) || (rmp != leader &&
+	    (!(rmp->mp_flags & THREAD) || &mproc[rmp->mp_leader] != leader)))
+		continue;
+	/* A debugger keeps a slot that it stopped. */
+	if (rmp->mp_flags & TRACE_STOPPED)
+		continue;
+	if ((r = sys_trace(T_RESUME, rmp->mp_endpoint, 0L, (long *) 0)) != OK)
+		panic("job_continue: sys_trace failed: %d", r);
+  }
+  for (rmp = &mproc[0]; rmp < &mproc[NR_PROCS]; rmp++) {
+	if (!(rmp->mp_flags & IN_USE) || (rmp != leader &&
+	    (!(rmp->mp_flags & THREAD) || &mproc[rmp->mp_leader] != leader)))
+		continue;
+	if (!(rmp->mp_flags & (VFS_CALL | EVENT_CALL | EXITING)))
+		check_pending(rmp);
+  }
+
+  /* The parent gets SIGCHLD also when a child continues. */
+  rmp = &mproc[leader->mp_parent];
+  if ((rmp->mp_flags & (IN_USE | EXITING)) == IN_USE &&
+      !(rmp->mp_sigact[SIGCHLD].sa_flags & SA_NOCLDSTOP))
+	sig_proc(rmp, SIGCHLD, TRUE /*trace*/, FALSE /* ksig */);
 }
