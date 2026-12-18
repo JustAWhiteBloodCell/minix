@@ -24,14 +24,15 @@ LXQt 2.x needs Qt 6.6 or later, which needs more than Qt 5.15.
 
 ## Summary
 
-There are three large gaps. Each one stops the port by itself.
+The three large gaps of the survey are closed or small:
 
-1. **Threads.** MINIX has no kernel threads. Qt, GLib and D-Bus need them.
+1. **Threads.** Kernel threads, `libpthread` and `__thread` work (see
+   `kernel-threads.md`).
 2. **Compiler.** LXQt 1.4 and KDE Frameworks 5.101 set C++17. Clang 13
    and libc++ 13 compile C++17 (amd64). See `llvm.md`.
-3. **Memory management.** MINIX has `shm_open`, `memfd_create` and shared
-   anonymous memory. Writable shared mappings of disk files are not
-   available.
+3. **Memory management.** MINIX has `mprotect`, `shm_open`,
+   `memfd_create` and shared anonymous memory. Writable shared mappings of
+   disk files are not available.
 
 The other gaps are missing libraries. They need porting work, but no
 changes to the MINIX servers.
