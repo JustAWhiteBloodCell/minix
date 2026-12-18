@@ -104,6 +104,12 @@ tell how to use it.
 * If a node stops or does not answer, make a capture first (see "Issues
   and regression tests").
 
+### Real hardware
+
+* To start MINIX-CS on a real computer, use the USB image and a JetKVM.
+  See "Real computers with a JetKVM" in `harness/README.md`. Do not put
+  the address or the password of the JetKVM in the repository.
+
 ### Tests
 
 * Run the `smoke` suite for each change. Run the suites that apply to the
