@@ -115,4 +115,9 @@ libc++ 13 and the native `clang` 13 compile with Clang 13. The `smoke`,
 `threads`, `regress`, `posix` and `cmake` suites pass. The `regress`
 suite compiles a C++17 program on the node (`cxx17.cpp`).
 
-Stage 5 is next. The work items of L7 stay open.
+Stage 5 is complete: `external/bsd/llvm` is removed. The work items of
+L7 stay open.
+
+The passes of `minix/llvm` (live update) use the interface of LLVM 3.4.
+`generate_gold_plugin.sh` takes the LLVM 13 sources, but the passes do not
+compile with LLVM 13. The port of these passes is a work item.
