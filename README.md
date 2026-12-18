@@ -96,6 +96,7 @@ libraries. The base system includes:
 | Events | `poll`, `select`, `kqueue` (read, write, timer, vnode, proc, signal) | Done |
 | Events | `epoll` | Not started |
 | IPC | POSIX message queues, SysV IPC, `SCM_RIGHTS`, `LOCAL_PEEREID` | Done |
+| Files | `/dev/fd/N`, `/dev/stdin`, `/dev/stdout`, `/dev/stderr` | Done |
 | Locale | UTF-8 locales in dynamic programs | Done |
 | Devices | virtio-blk, virtiofs, VMware SVGA, Bochs display (`/dev/fb0`) | Done |
 | Devices | HD Audio | In QEMU; the ThinkPad T480 is next |

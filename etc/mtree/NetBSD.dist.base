@@ -18,6 +18,7 @@
 ./boot/minix_default
 ./dev
 ./dev/dtrace
+./dev/fd
 ./dev/pts
 ./dev/shm
 ./etc

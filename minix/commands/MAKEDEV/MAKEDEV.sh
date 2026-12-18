@@ -41,7 +41,7 @@ STD_DEVICES="
 	eepromb2s54 eepromb2s55 eepromb2s56 eepromb2s57
 	eepromb3s50 eepromb3s51 eepromb3s52 eepromb3s53
 	eepromb3s54 eepromb3s55 eepromb3s56 eepromb3s57
-	fb0 fbd filter hello
+	fb0 fbd fd filter hello
 	i2c-1 i2c-2 i2c-3
 	devctl dtrace klog mqueue ptmx random
 	sht21b1s40 sht21b2s40 sht21b3s40
@@ -134,6 +134,7 @@ Where key is one of the following:
   bpf                     # Make /dev/bpf
   devctl                  # Make /dev/devctl
   dtrace                  # Make /dev/dtrace/dtrace
+  fd                      # Make /dev/fd/0-63, /dev/stdin, stdout, stderr
   klog                    # Make /dev/klog
   mqueue                  # Make /dev/mqueue
   ptmx                    # Make /dev/ptmx
@@ -366,6 +367,19 @@ do
 		# DTrace. Each open gives a new tracing state.
 		[ ${MTREE} = "yes" ] || ${ECHO} mkdir -p dtrace
 		makedev dtrace/dtrace c 136 0 ${uname} ${gname} 600
+		;;
+	fd|stdin|stdout|stderr)
+		# An open of /dev/fd/N duplicates descriptor N (VFS).
+		[ ${MTREE} = "yes" ] || ${ECHO} mkdir -p fd
+		n=0
+		while [ ${n} -lt 64 ]
+		do
+			makedev fd/${n} c 139 ${n} ${uname} ${gname} 666
+			n=`expr ${n} + 1`
+		done
+		makedev stdin c 139 0 ${uname} ${gname} 666
+		makedev stdout c 139 1 ${uname} ${gname} 666
+		makedev stderr c 139 2 ${uname} ${gname} 666
 		;;
 	mqueue)
 		# POSIX message queues. Each open gives a new descriptor.

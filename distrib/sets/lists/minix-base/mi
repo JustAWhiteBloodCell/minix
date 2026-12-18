@@ -66,6 +66,7 @@
 ./boot/minix_default                                    minix-base
 ./dev                                                   minix-base
 ./dev/dtrace                                            minix-base
+./dev/fd                                                minix-base
 ./dev/pts                                               minix-base
 ./dev/shm                                               minix-base
 ./etc                                                   minix-base

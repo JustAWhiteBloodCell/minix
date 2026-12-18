@@ -31,6 +31,7 @@ static char mode_map[] = {R_BIT, W_BIT, R_BIT|W_BIT, 0};
 static struct vnode *new_node(struct lookup *resolve, int oflags,
 	mode_t bits);
 static int pipe_open(int fd, struct vnode *vp, mode_t bits, int oflags);
+static int open_fdesc(int nfd, mode_t bits, int oflags);
 
 /*===========================================================================*
  *				do_open					     *
@@ -127,6 +128,15 @@ int common_open(char path[PATH_MAX], int oflags, mode_t omode, int for_exec)
 	}
 
 	if (vmp != NULL) unlock_vmnt(vmp);
+  }
+
+  /* /dev/fd/N: no driver; the open duplicates descriptor N. */
+  if (exist && S_ISCHR(vp->v_mode) && major(vp->v_sdev) == FDESC_MAJOR) {
+	unlock_filp(filp);
+	unlock_vnode(vp);
+	r = open_fdesc(minor(vp->v_sdev), bits, oflags);
+	put_vnode(vp);
+	return(r);
   }
 
   /* Claim the file descriptor and filp slot and fill them in. */
@@ -292,6 +302,36 @@ int common_open(char path[PATH_MAX], int oflags, mode_t omode, int for_exec)
   return(r);
 }
 
+
+/*===========================================================================*
+ *				open_fdesc				     *
+ *===========================================================================*/
+static int open_fdesc(int nfd, mode_t bits, int oflags)
+{
+/* Open /dev/fd/N: give a new descriptor for the open file of descriptor N, as
+ * dup(2) does. The access mode must be a subset of the mode of that file.
+ */
+  struct filp *f;
+  int r, fd;
+
+  if (nfd < 0 || nfd >= OPEN_MAX)
+	return(EBADF);
+  if ((f = get_filp2(fp, nfd, VNODE_READ)) == NULL)
+	return(err_code);
+
+  if ((bits & ~f->filp_mode) != 0) {
+	r = EACCES;
+  } else if ((r = get_fd(fp, 0, 0, &fd, NULL)) == OK) {
+	f->filp_count++;
+	fp->fp_fdt->fd_filp[fd] = f;
+	if (oflags & O_CLOEXEC)
+		FD_SET(fd, &fp->fp_fdt->fd_cloexec_set);
+	r = fd;
+  }
+
+  unlock_filp(f);
+  return(r);
+}
 
 /*===========================================================================*
  *				new_node				     *
