@@ -399,6 +399,34 @@ clock_t get_monotonic(void)
   return(kclockinfo.uptime);
 }
 
+/*
+ * Give the current tick: the tick that getticks(3) gives from the time page.
+ * The boot CPU counts kclockinfo.uptime some time after the TSC passes a
+ * tick, and later when it is idle: then the uptime is behind. A process that
+ * compares a tick from getticks(3) with the time stamp of a notification
+ * must not see a time stamp before its tick. Without a valid time page, give
+ * the uptime.
+ */
+clock_t get_current_ticks(void)
+{
+#if defined(__i386__) || defined(__x86_64__)
+  u64_t tsc, delta, ns, ticks;
+
+  if (ktimepage.tp_flags & MINIX_TP_MONOTONIC) {
+	read_tsc_64(&tsc);
+	delta = tsc - ktimepage.tp_tsc_base;
+	if ((i64_t) delta < 0)
+		delta = 0;
+	ns = (delta >> 32) * ktimepage.tp_mult +
+	    (((delta & 0xffffffffULL) * ktimepage.tp_mult) >> 32);
+	ticks = ns / 1000 * system_hz / 1000000;
+	if ((clock_t) ticks - kclockinfo.uptime < (clock_t) INT32_MAX)
+		return (clock_t) ticks;
+  }
+#endif
+  return(kclockinfo.uptime);
+}
+
 /*===========================================================================*
  *				set_boottime				     *
  *===========================================================================*/

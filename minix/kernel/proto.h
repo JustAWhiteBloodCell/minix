@@ -23,6 +23,7 @@ uint64_t get_realtime64(void);
 uint64_t get_monotonic64(void);
 void set_adjtime_delta(int32_t);
 clock_t get_monotonic(void);
+clock_t get_current_ticks(void);
 void set_boottime(time_t);
 time_t get_boottime(void);
 void set_kernel_timer(minix_timer_t *tp, clock_t t, tmr_func_t f, int arg);

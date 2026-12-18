@@ -556,6 +556,8 @@ REGRESS_CHECKS = [
      "true", "sh memobj_dev.sh"),
     ("RS gives a static service the aux vector for its TLS (AT_PHDR)",
      "true", "sh rs_tls.sh"),
+    ("the time stamp of a notification is not before the tick of getticks",
+     "true", "sh notify_time.sh"),
     ("devman adds a device and sends one reply (DEVMAN_ADD_DEV)",
      "true", "sh devman_add.sh"),
     ("devman gives the device events on /dev/devctl; devmand waits for them",

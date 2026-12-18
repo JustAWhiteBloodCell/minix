@@ -109,7 +109,7 @@ static void set_idle_name(char * name, int n)
 #define BuildNotifyMessage(m_ptr, src, dst_ptr) \
 	memset((m_ptr), 0, sizeof(*(m_ptr)));				\
 	(m_ptr)->m_type = NOTIFY_MESSAGE;				\
-	(m_ptr)->m_notify.timestamp = get_monotonic();		\
+	(m_ptr)->m_notify.timestamp = get_current_ticks();		\
 	switch (src) {							\
 	case HARDWARE:							\
 		(m_ptr)->m_notify.interrupts =			\
