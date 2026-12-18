@@ -1,16 +1,13 @@
-#	$NetBSD: Makefile,v 1.3 2012/01/07 02:07:58 mrg Exp $
-
 XCBUTIL=	image
+XCBUTIL_PKG=	image
+XCBUTIL_DIR=	image
+XCBUTIL_VERSION=	0.4.1
 
-SRCS=	\
-	xcb_image.c
+SRCS=	xcb_image.c
+INCS=	xcb_image.h xcb_pixel.h xcb_bitops.h
 
 XCBUTIL_EXTRA_DPLIBS+=\
-	xcb-shm	${.CURDIR}/../../libxcb/shm \
-	xcb-aux	${.CURDIR}/../aux
+	xcb-shm		${.CURDIR}/../../libxcb/shm \
+	xcb-util	${.CURDIR}/../util
 
 .include "../xcb-util.mk"
-
-CPPFLAGS+=	-I${X11SRCDIR.xcb-util}/aux
-
-CWARNFLAGS.clang+=	-Wno-return-type

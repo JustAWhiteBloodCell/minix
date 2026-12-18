@@ -465,6 +465,14 @@ LIBS_CHECKS = [
     ("libffi: calls, structures, variadic calls and closures",
      "test -f /usr/lib/pkgconfig/libffi.pc && cc -o ffi ffi.c -lffi",
      "./ffi"),
+    ("xcb-util 0.4: util, image, keysyms, render-util, icccm and ewmh",
+     "for p in xcb-util xcb-image xcb-keysyms xcb-renderutil xcb-icccm xcb-ewmh; "
+     "do test -f /usr/X11R7/lib/pkgconfig/$p.pc || exit 1; done && "
+     "cc -I/usr/X11R7/include -o xcbutil xcbutil.c -L/usr/X11R7/lib "
+     "-Wl,-rpath,/usr/X11R7/lib -lxcb-util -lxcb-image -lxcb-keysyms "
+     "-lxcb-render-util -lxcb-icccm -lxcb-ewmh -lxcb-render -lxcb-shm -lxcb "
+     "-lXau -lXdmcp",
+     "./xcbutil"),
 ]
 
 # The checks of the himem suite. Each needs more than 4 GB of memory.

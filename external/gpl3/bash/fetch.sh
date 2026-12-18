@@ -47,7 +47,9 @@ if [ ! -d dist ]; then
 	done
 
 	rm -rf bash-${VERSION}
-	tar -xzf ${TARBALL} || exit 1
+	# -m: the files get the time of the extraction, thus make builds
+	# the objects again after a change of the version.
+	tar -m -xzf ${TARBALL} || exit 1
 	for p in ${PATCHES}; do
 		(cd bash-${VERSION} && patch -s -p0) < $p || exit 1
 	done

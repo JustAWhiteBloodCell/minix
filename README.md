@@ -81,6 +81,8 @@ libraries. The base system includes:
 * DTrace, with the `ipc` and `profile` providers, `stack()` and `ustack()`.
 * NetBSD HD Audio and `audio(4)`: programs play and record sound.
 * libffi 3.4.6.
+* xcb-util 0.4 (util, image, keysyms, render-util, icccm, ewmh) for the
+  XCB platform plugin of Qt 5.
 
 ## Features
 
@@ -171,7 +173,7 @@ The harness runs these suites on QEMU nodes:
 | `dtrace` | DTrace checks. |
 | `apic` | Local APIC, I/O APIC, clock and VM exit checks. |
 | `bash` | Bash language features that need system support, and an interactive shell on a terminal. |
-| `libs` | libffi checks. |
+| `libs` | libffi and xcb-util checks. |
 | `cmake` | A CMake project, cross-built and run on the node. |
 | `kyua` | The NetBSD ATF tests. |
 

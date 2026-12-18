@@ -9,8 +9,8 @@ CPPFLAGS+=	-I${DESTDIR}${X11INCDIR} -DHAVE_STRNLEN \
 
 #BUILDSYMLINKS=	xlscli.man xlsclients.man
 
-LDADD+=	-lxcb -lxcb-atom
-DPADD+=	${LIBXCB} ${LIBXCB_ATOM}
+LDADD+=	-lxcb
+DPADD+=	${LIBXCB}
 
 .if defined(__MINIX)
 LDADD+= -lmthread

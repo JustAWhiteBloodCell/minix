@@ -31,7 +31,9 @@ if [ ! -d dist ]; then
 		exit 1
 	fi
 	rm -rf libffi-${VERSION}
-	tar -xzf ${TARBALL} || exit 1
+	# -m: the files get the time of the extraction, thus make builds
+	# the objects again after a change of the version.
+	tar -m -xzf ${TARBALL} || exit 1
 	mv libffi-${VERSION} dist
 	printf '%s\n' dist ${TARBALL} > .gitignore
 fi
