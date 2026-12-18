@@ -33,6 +33,7 @@ void chardriver_terminate(void);
 void chardriver_task(const struct chardriver *cdp);
 
 void chardriver_reply_task(endpoint_t endpt, cdev_id_t id, int r);
+endpoint_t chardriver_get_user(void);
 void chardriver_reply_select(endpoint_t endpt, devminor_t minor, int ops);
 
 #endif /* _MINIX_CHARDRIVER_H */

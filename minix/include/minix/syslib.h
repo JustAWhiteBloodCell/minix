@@ -274,6 +274,8 @@ int tty_input_inject(int type, int code, int val);
 pid_t srv_fork(uid_t reuid, gid_t regid);
 int srv_kill(pid_t pid, int sig);
 int srv_kill_session(endpoint_t session, pid_t pgrp, int sig);
+int srv_job_access(endpoint_t proc, endpoint_t session, pid_t fgpgrp,
+	int sig);
 int getprocnr(pid_t pid, endpoint_t *proc_ep);
 int mapdriver(const char *label, devmajor_t major, const int *domains,
 	int nr_domains);

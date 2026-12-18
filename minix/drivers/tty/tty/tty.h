@@ -22,6 +22,9 @@ struct tty;
 typedef int(*devfun_t) (struct tty *tp, int try_only);
 typedef void(*devfunarg_t) (struct tty *tp, int c);
 
+/* The number of stopped reads and writes that a terminal keeps. */
+#define TTY_JOBWAIT	8
+
 typedef struct tty {
   int tty_events;		/* set when TTY should inspect this line */
   int tty_index;		/* index into TTY table */
@@ -53,6 +56,20 @@ typedef struct tty {
   pid_t tty_fgpgrp;		/* foreground process group, or 0 for the
 				 * group of the controlling process */
   char tty_openct;		/* count of number of opens of this tty */
+
+  /* Reads and writes of processes that job control stopped: they wait
+   * until their process group is the foreground group.
+   */
+  struct tty_jobwait {
+	endpoint_t jw_endpt;	/* caller of the request, or NONE (free) */
+	endpoint_t jw_user;	/* user process of the request */
+	cdev_id_t jw_id;
+	cp_grant_id_t jw_grant;
+	size_t jw_size;
+	int jw_flags;
+	devminor_t jw_minor;
+	int jw_write;		/* TRUE for a write, FALSE for a read */
+  } tty_jobwait[TTY_JOBWAIT];
 
   /* Information about incomplete I/O requests is stored here. */
   endpoint_t tty_incaller;	/* process that made the call, or NONE */

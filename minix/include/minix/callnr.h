@@ -72,8 +72,9 @@
 #define PM_RLIMIT		(PM_BASE + 59)
 #define PM_SETPGID		(PM_BASE + 60)
 #define PM_GETPGID		(PM_BASE + 61)
+#define PM_JOB_ACCESS		(PM_BASE + 62)
 
-#define NR_PM_CALLS		62	/* highest number from base plus one */
+#define NR_PM_CALLS		63	/* highest number from base plus one */
 
 /*===========================================================================*
  *				Calls to VFS				     *

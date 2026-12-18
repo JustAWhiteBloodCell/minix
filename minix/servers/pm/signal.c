@@ -419,6 +419,68 @@ int do_srv_kill(void)
 }
 
 /*===========================================================================*
+ *			      do_job_access				     *
+ *===========================================================================*/
+int do_job_access(void)
+{
+/* Perform the srv_job_access(proc, session, fgpgrp, sig) call of a terminal
+ * driver: a process that is not in the foreground process group of its
+ * controlling terminal gets SIGTTIN when it reads the terminal, and SIGTTOU
+ * when it writes the terminal with TOSTOP set.
+ */
+  struct mproc *rmp, *leader;
+  endpoint_t proc_e, session_e;
+  pid_t fgpgrp, pgrp;
+  int signo, proc_nr, r;
+
+  proc_e = m_in.m_lsys_pm_job_access.proc;
+  session_e = m_in.m_lsys_pm_job_access.session;
+  fgpgrp = m_in.m_lsys_pm_job_access.fgpgrp;
+  signo = m_in.m_lsys_pm_job_access.sig;
+
+  if (!(mp->mp_flags & PRIV_PROC) ||
+      (signo != 0 && signo != SIGTTIN && signo != SIGTTOU))
+	return EPERM;
+  if (pm_isokendpt(proc_e, &proc_nr) != OK ||
+      (mproc[proc_nr].mp_flags & (IN_USE | EXITING)) != IN_USE)
+	return ESRCH;
+  rmp = &mproc[proc_nr];
+  leader = group_leader(rmp);
+
+  /* Only a user process has job control, and only on the controlling
+   * terminal of its session.
+   */
+  if (leader->mp_flags & PRIV_PROC)
+	return OK;
+  if (fgpgrp <= 0 || pm_isokendpt(session_e, &proc_nr) != OK ||
+      (mproc[proc_nr].mp_flags & (IN_USE | EXITING)) != IN_USE ||
+      mproc[proc_nr].mp_session != leader->mp_session ||
+      leader->mp_procgrp == fgpgrp)
+	return OK;
+  if (signo == 0)
+	return EAGAIN;
+
+  /* A process in the background that ignores or blocks the signal cannot
+   * read, but it can write. A process of an orphaned group gets no stop
+   * signal: no shell can continue it.
+   */
+  if (sigismember(&leader->mp_ignore, signo) ||
+      sigismember(&rmp->mp_sigmask, signo))
+	return (signo == SIGTTIN) ? EIO : OK;
+  if (orphaned_procgrp(leader))
+	return EIO;
+
+  /* Send the signal to the process group of the process, with the
+   * permissions of PM: a terminal driver does not run as root.
+   */
+  pgrp = leader->mp_procgrp;
+  mp = &mproc[0];
+  if ((r = check_sig(-pgrp, signo, TRUE /* ksig */)) != OK)
+	return r;
+  return sigismember(&leader->mp_catch, signo) ? EINTR : EAGAIN;
+}
+
+/*===========================================================================*
  *				stop_proc				     *
  *===========================================================================*/
 static int stop_proc(struct mproc *rmp, int may_delay)

@@ -38,6 +38,7 @@ int (* const call_vec[NR_PM_CALLS])(void) = {
 	CALL(PM_RLIMIT)		= do_rlimit,		/* getrlimit(2) */
 	CALL(PM_SETPGID)	= do_setpgid,		/* setpgid(2) */
 	CALL(PM_GETPGID)	= do_get,		/* getpgid(2) */
+	CALL(PM_JOB_ACCESS)	= do_job_access,	/* srv_job_access() */
 	CALL(PM_SIGPENDING)	= do_sigpending,	/* sigpending(2) */
 	CALL(PM_SIGPROCMASK)	= do_sigprocmask,	/* sigprocmask(2) */
 	CALL(PM_SIGRETURN)	= do_sigreturn,		/* sigreturn(2) */

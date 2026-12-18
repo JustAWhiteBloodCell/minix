@@ -1791,6 +1791,18 @@ typedef struct {
 } mess_rs_pm_srv_kill;
 _ASSERT_MSG_SIZE(mess_rs_pm_srv_kill);
 
+/* PM_JOB_ACCESS: may process 'proc' read or write a terminal of the session
+ * of process 'session', with foreground process group 'fgpgrp'? 'sig' is
+ * SIGTTIN, SIGTTOU or 0. See srv_job_access() in libsys.
+ */
+typedef struct {
+	endpoint_t proc;
+	endpoint_t session;
+	pid_t fgpgrp;
+	int sig;
+} mess_lsys_pm_job_access;
+_ASSERT_MSG_SIZE(mess_lsys_pm_job_access);
+
 typedef struct {
 	int		len;
 	int		name_len;
@@ -2538,6 +2550,7 @@ typedef struct noxfer_message {
 		mess_rs_init		m_rs_init;
 		mess_rs_pm_exec_restart	m_rs_pm_exec_restart;
 		mess_rs_pm_srv_kill	m_rs_pm_srv_kill;
+		mess_lsys_pm_job_access	m_lsys_pm_job_access;
 		mess_rs_req		m_rs_req;
 		mess_rs_update		m_rs_update;
 		mess_sched_lsys_scheduling_start m_sched_lsys_scheduling_start;

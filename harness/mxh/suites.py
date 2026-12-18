@@ -460,6 +460,9 @@ REGRESS_CHECKS = [
      "cc -o core_layout core_layout.c", "./core_layout"),
     ("Ctrl+Z and Ctrl+C send SIGTSTP and SIGINT to the foreground process group",
      "cc -o tty_fgpgrp tty_fgpgrp.c -lutil", "./tty_fgpgrp"),
+    ("a job in the background stops when it reads the terminal (SIGTTIN) "
+     "or writes it with TOSTOP (SIGTTOU)",
+     "cc -o job_ttin job_ttin.c -lutil", "./job_ttin"),
     ("stop signals stop a process, and SIGCONT continues it",
      "cc -o job_stop job_stop.c", "./job_stop"),
     ("Ctrl+C stops the command of an interactive sh",

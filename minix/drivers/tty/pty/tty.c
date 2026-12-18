@@ -36,6 +36,10 @@ static void tty_icancel(tty_t *tp);
 
 static int do_open(devminor_t minor, int access, endpoint_t user_endpt);
 static int do_close(devminor_t minor);
+static int job_check(tty_t *tp, devminor_t minor, endpoint_t endpt,
+	cp_grant_id_t grant, size_t size, int flags, cdev_id_t id, int write);
+static void job_retry(tty_t *tp);
+static void job_fail(tty_t *tp);
 static ssize_t do_read(devminor_t minor, u64_t position, endpoint_t endpt,
 	cp_grant_id_t grant, size_t size, int flags, cdev_id_t id);
 static ssize_t do_write(devminor_t minor, u64_t position, endpoint_t endpt,
@@ -221,6 +225,108 @@ static void tty_startup(void)
 }
 
 /*===========================================================================*
+ *				job_check				     *
+ *===========================================================================*/
+static int job_check(tty_t *tp, devminor_t minor, endpoint_t endpt,
+	cp_grant_id_t grant, size_t size, int flags, cdev_id_t id, int write)
+{
+/* Job control: a process that is not in the foreground process group of its
+ * controlling terminal gets SIGTTIN when it reads, and SIGTTOU when it writes
+ * with TOSTOP set (see srv_job_access()). Return OK if the request can
+ * continue. If the signal stopped the process group, keep the request until
+ * the group is in the foreground, and return EDONTREPLY. Otherwise, return
+ * the error of the request.
+ */
+  struct tty_jobwait *jw;
+  endpoint_t user;
+  int r;
+
+  if (tp->tty_pgrp == 0 || tp->tty_fgpgrp == 0)
+	return OK;
+  if (write && !(tp->tty_termios.c_lflag & TOSTOP))
+	return OK;
+  if ((user = chardriver_get_user()) == NONE)
+	return OK;
+
+  r = srv_job_access(user, tp->tty_pgrp, tp->tty_fgpgrp,
+	write ? SIGTTOU : SIGTTIN);
+  if (r == OK || r == EINTR || r == EIO)
+	return r;
+  if (r != EAGAIN || (flags & CDEV_NONBLOCK))
+	return (r == EAGAIN) ? EAGAIN : EIO;
+
+  for (jw = &tp->tty_jobwait[0]; jw < &tp->tty_jobwait[TTY_JOBWAIT]; jw++) {
+	if (jw->jw_endpt != NONE)
+		continue;
+	jw->jw_endpt = endpt;
+	jw->jw_user = user;
+	jw->jw_id = id;
+	jw->jw_grant = grant;
+	jw->jw_size = size;
+	jw->jw_flags = flags;
+	jw->jw_minor = minor;
+	jw->jw_write = write;
+	return EDONTREPLY;
+  }
+  return EIO;
+}
+
+/*===========================================================================*
+ *				job_retry				     *
+ *===========================================================================*/
+static void job_retry(tty_t *tp)
+{
+/* The foreground process group changed. Continue the stopped requests of
+ * processes that can now read or write.
+ */
+  struct tty_jobwait *jw, job;
+  ssize_t r;
+
+  for (jw = &tp->tty_jobwait[0]; jw < &tp->tty_jobwait[TTY_JOBWAIT]; jw++) {
+	if (jw->jw_endpt == NONE)
+		continue;
+	r = OK;
+	if (tp->tty_pgrp != 0 && tp->tty_fgpgrp != 0)
+		r = srv_job_access(jw->jw_user, tp->tty_pgrp, tp->tty_fgpgrp,
+		    0);
+	if (r == EAGAIN)
+		continue;	/* still in the background */
+
+	job = *jw;
+	jw->jw_endpt = NONE;
+	if (r == OK) {
+		if (job.jw_write)
+			r = do_write(job.jw_minor, 0, job.jw_endpt,
+			    job.jw_grant, job.jw_size, job.jw_flags,
+			    job.jw_id);
+		else
+			r = do_read(job.jw_minor, 0, job.jw_endpt,
+			    job.jw_grant, job.jw_size, job.jw_flags,
+			    job.jw_id);
+	} else
+		r = EIO;
+	if (r != EDONTREPLY)
+		chardriver_reply_task(job.jw_endpt, job.jw_id, r);
+  }
+}
+
+/*===========================================================================*
+ *				job_fail				     *
+ *===========================================================================*/
+static void job_fail(tty_t *tp)
+{
+/* The terminal closes: the stopped requests fail. */
+  struct tty_jobwait *jw;
+
+  for (jw = &tp->tty_jobwait[0]; jw < &tp->tty_jobwait[TTY_JOBWAIT]; jw++) {
+	if (jw->jw_endpt == NONE)
+		continue;
+	chardriver_reply_task(jw->jw_endpt, jw->jw_id, EIO);
+	jw->jw_endpt = NONE;
+  }
+}
+
+/*===========================================================================*
  *				do_read					     *
  *===========================================================================*/
 static ssize_t do_read(devminor_t minor, u64_t UNUSED(position),
@@ -233,6 +339,10 @@ static ssize_t do_read(devminor_t minor, u64_t UNUSED(position),
 
   if ((tp = line2tty(minor)) == NULL)
 	return ENXIO;
+
+  /* A process in the background stops when it reads. */
+  if ((r = job_check(tp, minor, endpt, grant, size, flags, id, FALSE)) != OK)
+	return r;
 
   /* Check if there is already a process hanging in a read, check if the
    * parameters are correct, do I/O.
@@ -302,6 +412,10 @@ static ssize_t do_write(devminor_t minor, u64_t UNUSED(position),
 
   if ((tp = line2tty(minor)) == NULL)
 	return ENXIO;
+
+  /* With TOSTOP, a process in the background stops when it writes. */
+  if ((r = job_check(tp, minor, endpt, grant, size, flags, id, TRUE)) != OK)
+	return r;
 
   /* Check if there is already a process hanging in a write, check if the
    * parameters are correct, do I/O.
@@ -440,6 +554,7 @@ int tty_ioctl(devminor_t minor, unsigned long request, endpoint_t endpt,
 	/* Process sets this tty as its controlling tty */
 	tp->tty_pgrp = user_endpt;
 	tp->tty_fgpgrp = 0;
+	job_retry(tp);
 	break;
 	
     case TIOCGPGRP:
@@ -480,6 +595,7 @@ int tty_ioctl(devminor_t minor, unsigned long request, endpoint_t endpt,
 		break;
 	}
 	tp->tty_fgpgrp = pgrp;
+	job_retry(tp);
 	break;
 
     default:
@@ -536,6 +652,7 @@ static int do_close(devminor_t minor)
   if (--tp->tty_openct == 0) {
 	tp->tty_pgrp = 0;
 	tp->tty_fgpgrp = 0;
+	job_fail(tp);
 	tty_icancel(tp);
 	(*tp->tty_ocancel)(tp, 0);
 	(*tp->tty_close)(tp, 0);
@@ -556,10 +673,19 @@ static int do_cancel(devminor_t minor, endpoint_t endpt, cdev_id_t id)
  * The pending read or write must be finished off immediately.
  */
   tty_t *tp;
-  int r;
+  int r, i;
 
   if ((tp = line2tty(minor)) == NULL)
 	return ENXIO;
+
+  /* A stopped request of job control ends with EINTR. */
+  for (i = 0; i < TTY_JOBWAIT; i++) {
+	if (tp->tty_jobwait[i].jw_endpt == endpt &&
+	    tp->tty_jobwait[i].jw_id == id) {
+		tp->tty_jobwait[i].jw_endpt = NONE;
+		return EINTR;
+	}
+  }
 
   /* Check the parameters carefully, to avoid cancelling twice. */
   r = EDONTREPLY;
@@ -1312,7 +1438,7 @@ static int tty_init(int UNUSED(type), sef_init_info_t *UNUSED(info))
 /* Initialize tty structure and call device initialization routines. */
 
   register tty_t *tp;
-  int s;
+  int s, i;
 
   system_hz = sys_hz();
 
@@ -1331,6 +1457,8 @@ static int tty_init(int UNUSED(type), sef_init_info_t *UNUSED(info))
   	tp->tty_intail = tp->tty_inhead = tp->tty_inbuf;
   	tp->tty_min = 1;
 	tp->tty_incaller = tp->tty_outcaller = tp->tty_iocaller = NONE;
+	for (i = 0; i < TTY_JOBWAIT; i++)
+		tp->tty_jobwait[i].jw_endpt = NONE;
   	tp->tty_termios = termios_defaults;
 	tp->tty_icancel = tp->tty_ocancel = tp->tty_close =
 			  tp->tty_open = tty_devnop;

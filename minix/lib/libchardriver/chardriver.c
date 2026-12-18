@@ -55,6 +55,9 @@ static int running;
 static devminor_t open_devs[MAX_NR_OPEN_DEVICES];
 static int next_open_devs_slot = 0;
 
+/* The user process of the read or write request in progress. */
+static endpoint_t transfer_user = NONE;
+
 /* The result of the last CDEV_MMAP request, for its reply. */
 static int mmap_memobj;
 static u64_t mmap_memobj_offset;
@@ -383,14 +386,28 @@ static int do_transfer(const struct chardriver *cdp, message *m_ptr,
   id = m_ptr->m_vfs_lchardriver_readwrite.id;
 
   /* Call the read/write hook, if the appropriate one is in place. */
+  transfer_user = m_ptr->m_vfs_lchardriver_readwrite.user;
   if (!do_write && cdp->cdr_read != NULL)
 	r = cdp->cdr_read(minor, position, endpt, grant, size, flags, id);
   else if (do_write && cdp->cdr_write != NULL)
 	r = cdp->cdr_write(minor, position, endpt, grant, size, flags, id);
   else
 	r = EIO; /* Default action if no read/write hook is in place. */
+  transfer_user = NONE;
 
   return r;
+}
+
+/*===========================================================================*
+ *			    chardriver_get_user				     *
+ *===========================================================================*/
+endpoint_t chardriver_get_user(void)
+{
+/* Give the user process of the read or write request that the driver
+ * handles now, or NONE: for example, a terminal driver uses it for job
+ * control. Call it only from the read or write hook.
+ */
+  return transfer_user;
 }
 
 /*===========================================================================*

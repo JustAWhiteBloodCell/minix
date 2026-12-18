@@ -325,9 +325,9 @@ cdev_io(int op, dev_t dev, endpoint_t proc_e, vir_bytes buf, off_t pos,
 	memset(&dev_mess, 0, sizeof(dev_mess));
 	dev_mess.m_type = op;
 	dev_mess.m_vfs_lchardriver_readwrite.minor = minor_dev;
+	dev_mess.m_vfs_lchardriver_readwrite.user = proc_e;
 	if (op == CDEV_IOCTL) {
 		dev_mess.m_vfs_lchardriver_readwrite.request = bytes;
-		dev_mess.m_vfs_lchardriver_readwrite.user = proc_e;
 	} else {
 		dev_mess.m_vfs_lchardriver_readwrite.pos = pos;
 		dev_mess.m_vfs_lchardriver_readwrite.count = bytes;

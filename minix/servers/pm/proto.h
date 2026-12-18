@@ -102,6 +102,7 @@ int do_sigsuspend(void);
 int do_sigtimedwait(void);
 void check_pending(struct mproc *rmp);
 int orphaned_procgrp(struct mproc *rmp);
+int do_job_access(void);
 void job_discard(struct mproc *leader, int signo);
 void thread_wakeup(struct mproc *rmp);
 void restart_sigs(struct mproc *rmp);

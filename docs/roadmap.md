@@ -26,7 +26,7 @@ it are complete, if it does not need them.
 | QEMU harness (`harness/`) | Done | All items |
 | virtiofs | Done | Fast builds and tests |
 | Kernel threads (`kernel-threads.md`) | Open: stages 1 to 4 done | LXQt (Qt, GLib), Debian, all later items |
-| amd64 port (`amd64.md`) | Open: stages 0 to 7 and 10 done, stage 8 most (nodes boot from disk; `smoke`, `regress` and `threads` pass); to do: stage 9 | Speed, Debian, VMs with large memory |
+| amd64 port (`amd64.md`) | Done: stages 0 to 10, with SMP, memory above 4 GB and X11; PCID (D10) is open (row below) | Speed, Debian, VMs with large memory |
 | Time without IPC: a shared time page (`amd64.md`, D11) | Done | Fast `clock_gettime()` for Qt and GLib event loops |
 | PCID (`amd64.md`, D10) | Design done, with SMP | Fewer TLB flushes on each IPC |
 | SMP without the big kernel lock | Not started; after the SMP port of amd64 | Kernel calls and IPC on all CPUs at the same time |
@@ -92,17 +92,25 @@ threads: PM stops each slot in the kernel as for a debugger (`T_STOP`).
 while it was stopped go to it. The terminal stop signals do nothing to a
 process of an orphaned process group. sh and ksh use job control:
 Ctrl+Z, `jobs`, `bg` and `fg` work. Without a foreground group (no shell
-with job control), Ctrl+Z does nothing. These parts are not complete:
+with job control), Ctrl+Z does nothing.
 
-1. A process of a background group that reads from the terminal does not
-   get `SIGTTIN`. A process that writes or changes the terminal settings
-   does not get `SIGTTOU`.
-2. `wait4(2)` does not report a continue: the headers do not have
+A process in the background that reads its controlling terminal gets
+`SIGTTIN`; with `TOSTOP`, a process that writes it gets `SIGTTOU` (PM call
+`srv_job_access()`). If the signal stops the process, the terminal driver
+keeps the read or write until the group of the process is the foreground
+group. These parts are not complete:
+
+1. A read or write that a stop signal stopped waits until its group is
+   the foreground group. After `bg`, the job does not stop again with
+   `SIGTTIN`: it waits in the read.
+2. A process in the background that changes the terminal settings
+   (`tcsetattr(3)`) does not get `SIGTTOU`.
+3. `wait4(2)` does not report a continue: the headers do not have
    `WCONTINUED`.
-3. A debugger that continues a slot with `ptrace(2)` also continues it
+4. A debugger that continues a slot with `ptrace(2)` also continues it
    when a stop signal stopped the process.
-4. `setpgid(2)` on a child that has done `exec` does not give `EACCES`.
-5. The `kern.proc` sysctl of MIB gives the group of the process as the
+5. `setpgid(2)` on a child that has done `exec` does not give `EACCES`.
+6. The `kern.proc` sysctl of MIB gives the group of the process as the
    foreground group of its terminal (`p_tpgid`).
 
 ## Notes
