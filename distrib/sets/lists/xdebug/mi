@@ -146,6 +146,8 @@
 ./usr/X11R7/lib/libxcb-xv_g.a				-unknown-	debuglib,xorg,compatx11file
 ./usr/X11R7/lib/libxcb-xvmc_g.a				-unknown-	debuglib,xorg,compatx11file
 ./usr/X11R7/lib/libxcb_g.a				-unknown-	debuglib,xorg,compatx11file
+./usr/X11R7/lib/libxkbcommon-x11_g.a				-unknown-	debuglib,xorg
+./usr/X11R7/lib/libxkbcommon_g.a				-unknown-	debuglib,xorg
 ./usr/X11R7/lib/libxkbfile_g.a				-unknown-	debuglib,xorg,compatx11file
 ./usr/X11R7/lib/libxkbui_g.a				-unknown-	debuglib,xorg,compatx11file
 ./usr/libdata/debug/usr/X11R6/bin/Xdmx.debug		-unknown-	debug,x11

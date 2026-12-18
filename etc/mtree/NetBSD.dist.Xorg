@@ -31,6 +31,7 @@
 ./usr/X11R7/include/libkms
 ./usr/X11R7/include/pixman-1
 ./usr/X11R7/include/xcb
+./usr/X11R7/include/xkbcommon
 ./usr/X11R7/include/xorg
 ./usr/X11R7/lib
 ./usr/X11R7/lib/X11

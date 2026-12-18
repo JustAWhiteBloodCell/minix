@@ -5865,6 +5865,12 @@
 ./usr/X11R7/include/xcb/xvmc.h				-unknown-	xorg
 ./usr/X11R7/include/xf86drm.h				-unknown-	xorg
 ./usr/X11R7/include/xf86drmMode.h			-unknown-	xorg
+./usr/X11R7/include/xkbcommon/xkbcommon-compat.h		-unknown-	xorg
+./usr/X11R7/include/xkbcommon/xkbcommon-compose.h		-unknown-	xorg
+./usr/X11R7/include/xkbcommon/xkbcommon-keysyms.h		-unknown-	xorg
+./usr/X11R7/include/xkbcommon/xkbcommon-names.h		-unknown-	xorg
+./usr/X11R7/include/xkbcommon/xkbcommon-x11.h		-unknown-	xorg
+./usr/X11R7/include/xkbcommon/xkbcommon.h		-unknown-	xorg
 ./usr/X11R7/include/xorg/BT.h				-unknown-	xorg
 ./usr/X11R7/include/xorg/IBM.h				-unknown-	xorg
 ./usr/X11R7/include/xorg/TI.h				-unknown-	xorg
@@ -6359,6 +6365,10 @@
 ./usr/X11R7/lib/libxcb-xvmc_p.a				-unknown-	profile,xorg,compatx11file
 ./usr/X11R7/lib/libxcb.a				-unknown-	xorg,compatx11file
 ./usr/X11R7/lib/libxcb_p.a				-unknown-	profile,xorg,compatx11file
+./usr/X11R7/lib/libxkbcommon-x11.a				-unknown-	xorg
+./usr/X11R7/lib/libxkbcommon-x11_p.a			-unknown-	profile,xorg
+./usr/X11R7/lib/libxkbcommon.a				-unknown-	xorg
+./usr/X11R7/lib/libxkbcommon_p.a			-unknown-	profile,xorg
 ./usr/X11R7/lib/libxkbfile.a				-unknown-	xorg,compatx11file
 ./usr/X11R7/lib/libxkbfile_p.a				-unknown-	profile,xorg,compatx11file
 ./usr/X11R7/lib/libxkbui.a				-unknown-	xorg,compatx11file
@@ -6466,6 +6476,8 @@
 ./usr/X11R7/lib/pkgconfig/xi.pc				-unknown-	xorg
 ./usr/X11R7/lib/pkgconfig/xinerama.pc			-unknown-	xorg
 ./usr/X11R7/lib/pkgconfig/xineramaproto.pc		-unknown-	xorg
+./usr/X11R7/lib/pkgconfig/xkbcommon-x11.pc			-unknown-	xorg
+./usr/X11R7/lib/pkgconfig/xkbcommon.pc			-unknown-	xorg
 ./usr/X11R7/lib/pkgconfig/xkbfile.pc			-unknown-	xorg
 ./usr/X11R7/lib/pkgconfig/xkbui.pc			-unknown-	xorg
 ./usr/X11R7/lib/pkgconfig/xkeyboard-config.pc		-unknown-	xorg

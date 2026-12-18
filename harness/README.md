@@ -409,7 +409,7 @@ Speed on KVM (`mxh bench`, median of 3 runs, 64 MiB with `dd bs=64k`):
 | `regress` | Regression checks. Each check shows the root cause of an issue that was found and fixed. The guest compiles the C programs in `harness/guest/regress` and runs each one for at most 20 seconds. Add a check for each issue that you fix (see `AGENTS.md`). | 1 minute |
 | `dtrace` | DTrace checks. The guest compiles and runs the programs in `harness/guest/dtrace`. | 1 minute |
 | `bash` | GNU bash (`external/gpl3/bash`): language features with system support (process substitution, coprocesses, `read -t`), and an interactive shell on a pseudo-terminal with Ctrl+C, Ctrl+Z, `bg`, `fg` and SIGTTIN. The programs are in `harness/guest/bash`. | 1 minute |
-| `libs` | Libraries for LXQt (amd64): libffi calls, structures, variadic calls and closures; the xcb-util 0.4 libraries. The programs are in `harness/guest/libs`. | 1 minute |
+| `libs` | Libraries for LXQt (amd64): libffi calls, structures, variadic calls and closures; the xcb-util 0.4 libraries; libxkbcommon keymaps. The programs are in `harness/guest/libs`. | 1 minute |
 | `apic` | APIC checks: the guest clock keeps the host time, the kernel runs on each CPU, the local APIC vectors, the I/O APIC entries of the PCI interrupts are level triggered, and a system call causes few VM exits (the KVM statistics of the vCPUs, through QMP). | 1 minute |
 | `posix` | MINIX test programs in `/usr/tests/minix-posix`. Use `--only "1 2 74"` for some tests. | 30 minutes |
 | `kyua` | NetBSD ATF tests in `/usr/tests`. | Hours |

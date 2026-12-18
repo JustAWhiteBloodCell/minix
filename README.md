@@ -83,6 +83,7 @@ libraries. The base system includes:
 * libffi 3.4.6.
 * xcb-util 0.4 (util, image, keysyms, render-util, icccm, ewmh) for the
   XCB platform plugin of Qt 5.
+* libxkbcommon 0.5.0 and libxkbcommon-x11.
 
 ## Features
 
@@ -173,7 +174,7 @@ The harness runs these suites on QEMU nodes:
 | `dtrace` | DTrace checks. |
 | `apic` | Local APIC, I/O APIC, clock and VM exit checks. |
 | `bash` | Bash language features that need system support, and an interactive shell on a terminal. |
-| `libs` | libffi and xcb-util checks. |
+| `libs` | libffi, xcb-util and libxkbcommon checks. |
 | `cmake` | A CMake project, cross-built and run on the node. |
 | `kyua` | The NetBSD ATF tests. |
 

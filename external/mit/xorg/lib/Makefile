@@ -43,7 +43,7 @@ SUBDIR+=libGLU libGLw libXaw6 libXaw libXcursor \
 	libXpresent libXft libglut \
 	.WAIT \
 	libXdmGreet \
-	xcb-util
+	xcb-util libxkbcommon
 SUBDIR+=libgbm
 
 .include <bsd.buildinstall.mk>

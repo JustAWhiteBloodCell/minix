@@ -150,7 +150,7 @@ The work items are in order of dependency. Each estimate is approximate.
 | 5 | `sigaltstack` in PM and libc. **Done.** | Small | — |
 | 6 | Newer LLVM and libc++ (version 11 or later) for MINIX. Build it with the `build.sh` tool chain, then as a native compiler. **Done** on amd64: LLVM 13 (`llvm.md`). | Very large | 2 for `std::thread` |
 | 7 | CMake for the host cross build. Add a MINIX platform file. **Done** (`minix/cmake`, the `cmake` suite). | Small | — |
-| 8 | Libraries: libffi, libxkbcommon, xcb-util 0.3.9 or later (with xcb-renderutil). libffi 3.4.6 and xcb-util 0.4 are done; libxkbcommon is not done. | Medium | 6 |
+| 8 | Libraries: libffi, libxkbcommon, xcb-util 0.3.9 or later (with xcb-renderutil). **Done**: libffi 3.4.6, xcb-util 0.4, libxkbcommon 0.5.0. | Medium | 6 |
 | 9 | Qt 5.15 qtbase, qtsvg, qtx11extras, qttools (`lrelease` only). Use `-no-opengl`. | Large | 2, 6, 8 |
 | 10 | GLib 2.50, D-Bus 1.12, menu-cache, libfm, libfm-qt, libdbusmenu-qt5. | Medium | 2, 8 |
 | 11 | KWindowSystem 5.101, then the minimal LXQt session and Openbox. | Medium | 9, 10 |

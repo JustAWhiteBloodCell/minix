@@ -473,6 +473,13 @@ LIBS_CHECKS = [
      "-lxcb-render-util -lxcb-icccm -lxcb-ewmh -lxcb-render -lxcb-shm -lxcb "
      "-lXau -lXdmcp",
      "./xcbutil"),
+    ("libxkbcommon: compile the us keymap and translate keys",
+     "for p in xkbcommon xkbcommon-x11; "
+     "do test -f /usr/X11R7/lib/pkgconfig/$p.pc || exit 1; done && "
+     "cc -I/usr/X11R7/include -o xkbcommon xkbcommon.c -L/usr/X11R7/lib "
+     "-Wl,-rpath,/usr/X11R7/lib -lxkbcommon -lxkbcommon-x11 -lxcb-xkb -lxcb "
+     "-lXau -lXdmcp",
+     "./xkbcommon"),
 ]
 
 # The checks of the himem suite. Each needs more than 4 GB of memory.

@@ -447,6 +447,12 @@
 ./usr/X11R7/lib/libxcb.so			-unknown-		xorg,compatx11file
 ./usr/X11R7/lib/libxcb.so.2			-unknown-		xorg,compatx11file
 ./usr/X11R7/lib/libxcb.so.2.0			-unknown-		xorg,compatx11file
+./usr/X11R7/lib/libxkbcommon-x11.so		-unknown-		xorg
+./usr/X11R7/lib/libxkbcommon-x11.so.0		-unknown-		xorg
+./usr/X11R7/lib/libxkbcommon-x11.so.0.0		-unknown-		xorg
+./usr/X11R7/lib/libxkbcommon.so		-unknown-		xorg
+./usr/X11R7/lib/libxkbcommon.so.0		-unknown-		xorg
+./usr/X11R7/lib/libxkbcommon.so.0.0		-unknown-		xorg
 ./usr/X11R7/lib/libxkbfile.so			-unknown-		xorg,compatx11file
 ./usr/X11R7/lib/libxkbfile.so.2			-unknown-		xorg,compatx11file
 ./usr/X11R7/lib/libxkbfile.so.2.0		-unknown-		xorg,compatx11file
