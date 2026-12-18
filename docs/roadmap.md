@@ -96,19 +96,18 @@ Ctrl+Z, `jobs`, `bg` and `fg` work. Without a foreground group (no shell
 with job control), Ctrl+Z does nothing.
 
 A process in the background that reads its controlling terminal gets
-`SIGTTIN`; with `TOSTOP`, a process that writes it gets `SIGTTOU` (PM call
-`srv_job_access()`). If the signal stops the process, the terminal driver
-keeps the read or write until the group of the process is the foreground
+`SIGTTIN`. A process that changes the terminal settings, the foreground
+group or the window size, or that writes with `TOSTOP`, gets `SIGTTOU` (PM
+call `srv_job_access()`). If the signal stops the process, the terminal
+driver keeps the request until the group of the process is the foreground
 group. These parts are not complete:
 
 1. A read or write that a stop signal stopped waits until its group is
    the foreground group. After `bg`, the job does not stop again with
    `SIGTTIN`: it waits in the read.
-2. A process in the background that changes the terminal settings
-   (`tcsetattr(3)`) does not get `SIGTTOU`.
-3. A debugger that continues a slot with `ptrace(2)` also continues it
+2. A debugger that continues a slot with `ptrace(2)` also continues it
    when a stop signal stopped the process.
-4. The `kern.proc` sysctl of MIB gives the group of the process as the
+3. The `kern.proc` sysctl of MIB gives the group of the process as the
    foreground group of its terminal (`p_tpgid`).
 
 ## Notes

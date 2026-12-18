@@ -36,8 +36,9 @@ static void tty_icancel(tty_t *tp);
 
 static int do_open(devminor_t minor, int access, endpoint_t user_endpt);
 static int do_close(devminor_t minor);
-static int job_check(tty_t *tp, devminor_t minor, endpoint_t endpt,
-	cp_grant_id_t grant, size_t size, int flags, cdev_id_t id, int write);
+static int job_check(tty_t *tp, int kind, devminor_t minor,
+	endpoint_t endpt, cp_grant_id_t grant, size_t size, int flags,
+	cdev_id_t id, endpoint_t user, unsigned long request);
 static void job_retry(tty_t *tp);
 static void job_fail(tty_t *tp);
 static ssize_t do_read(devminor_t minor, u64_t position, endpoint_t endpt,
@@ -227,29 +228,27 @@ static void tty_startup(void)
 /*===========================================================================*
  *				job_check				     *
  *===========================================================================*/
-static int job_check(tty_t *tp, devminor_t minor, endpoint_t endpt,
-	cp_grant_id_t grant, size_t size, int flags, cdev_id_t id, int write)
+static int job_check(tty_t *tp, int kind, devminor_t minor,
+	endpoint_t endpt, cp_grant_id_t grant, size_t size, int flags,
+	cdev_id_t id, endpoint_t user, unsigned long request)
 {
 /* Job control: a process that is not in the foreground process group of its
- * controlling terminal gets SIGTTIN when it reads, and SIGTTOU when it writes
- * with TOSTOP set (see srv_job_access()). Return OK if the request can
- * continue. If the signal stopped the process group, keep the request until
- * the group is in the foreground, and return EDONTREPLY. Otherwise, return
- * the error of the request.
+ * controlling terminal gets SIGTTIN when it reads, and SIGTTOU when it
+ * changes the terminal or writes with TOSTOP set (see srv_job_access()).
+ * Return OK if the request can continue. If the signal stopped the process
+ * group, keep the request until the group is in the foreground, and return
+ * EDONTREPLY. Otherwise, return the error of the request.
  */
   struct tty_jobwait *jw;
-  endpoint_t user;
   int r;
 
-  if (tp->tty_pgrp == 0 || tp->tty_fgpgrp == 0)
+  if (tp->tty_pgrp == 0 || tp->tty_fgpgrp == 0 || user == NONE)
 	return OK;
-  if (write && !(tp->tty_termios.c_lflag & TOSTOP))
-	return OK;
-  if ((user = chardriver_get_user()) == NONE)
+  if (kind == JOB_WRITE && !(tp->tty_termios.c_lflag & TOSTOP))
 	return OK;
 
   r = srv_job_access(user, tp->tty_pgrp, tp->tty_fgpgrp,
-	write ? SIGTTOU : SIGTTIN);
+	kind == JOB_READ ? SIGTTIN : SIGTTOU);
   if (r == OK || r == EINTR || r == EIO)
 	return r;
   if (r != EAGAIN || (flags & CDEV_NONBLOCK))
@@ -265,7 +264,8 @@ static int job_check(tty_t *tp, devminor_t minor, endpoint_t endpt,
 	jw->jw_size = size;
 	jw->jw_flags = flags;
 	jw->jw_minor = minor;
-	jw->jw_write = write;
+	jw->jw_kind = kind;
+	jw->jw_request = request;
 	return EDONTREPLY;
   }
   return EIO;
@@ -295,14 +295,22 @@ static void job_retry(tty_t *tp)
 	job = *jw;
 	jw->jw_endpt = NONE;
 	if (r == OK) {
-		if (job.jw_write)
-			r = do_write(job.jw_minor, 0, job.jw_endpt,
-			    job.jw_grant, job.jw_size, job.jw_flags,
-			    job.jw_id);
-		else
+		switch (job.jw_kind) {
+		case JOB_READ:
 			r = do_read(job.jw_minor, 0, job.jw_endpt,
 			    job.jw_grant, job.jw_size, job.jw_flags,
 			    job.jw_id);
+			break;
+		case JOB_WRITE:
+			r = do_write(job.jw_minor, 0, job.jw_endpt,
+			    job.jw_grant, job.jw_size, job.jw_flags,
+			    job.jw_id);
+			break;
+		default:
+			r = tty_ioctl(job.jw_minor, job.jw_request,
+			    job.jw_endpt, job.jw_grant, job.jw_flags,
+			    job.jw_user, job.jw_id);
+		}
 	} else
 		r = EIO;
 	if (r != EDONTREPLY)
@@ -341,7 +349,8 @@ static ssize_t do_read(devminor_t minor, u64_t UNUSED(position),
 	return ENXIO;
 
   /* A process in the background stops when it reads. */
-  if ((r = job_check(tp, minor, endpt, grant, size, flags, id, FALSE)) != OK)
+  if ((r = job_check(tp, JOB_READ, minor, endpt, grant, size, flags, id,
+      chardriver_get_user(), 0)) != OK)
 	return r;
 
   /* Check if there is already a process hanging in a read, check if the
@@ -414,7 +423,8 @@ static ssize_t do_write(devminor_t minor, u64_t UNUSED(position),
 	return ENXIO;
 
   /* With TOSTOP, a process in the background stops when it writes. */
-  if ((r = job_check(tp, minor, endpt, grant, size, flags, id, TRUE)) != OK)
+  if ((r = job_check(tp, JOB_WRITE, minor, endpt, grant, size, flags, id,
+      chardriver_get_user(), 0)) != OK)
 	return r;
 
   /* Check if there is already a process hanging in a write, check if the
@@ -466,6 +476,20 @@ int tty_ioctl(devminor_t minor, unsigned long request, endpoint_t endpt,
 
   if ((tp = line2tty(minor)) == NULL)
 	return ENXIO;
+
+  /* A process in the background stops when it changes the terminal. */
+  switch (request) {
+    case TIOCSETA:
+    case TIOCSETAW:
+    case TIOCSETAF:
+    case TIOCDRAIN:
+    case TIOCFLUSH:
+    case TIOCSWINSZ:
+    case TIOCSPGRP:
+	if ((r = job_check(tp, JOB_IOCTL, minor, endpt, grant, 0, flags, id,
+	    user_endpt, request)) != OK)
+		return r;
+  }
 
   r = OK;
   switch (request) {

@@ -1,14 +1,15 @@
 /*
  * Job control on a terminal: a process that is not in the foreground
  * process group of its controlling terminal gets SIGTTIN when it reads the
- * terminal, and SIGTTOU when it writes the terminal with TOSTOP set.
+ * terminal, and SIGTTOU when it changes the terminal settings or writes the
+ * terminal with TOSTOP set.
  *
  * The default action of these signals stops the process group. The stopped
  * read waits, and the terminal stays usable for the foreground group. When
  * the group becomes the foreground group and SIGCONT continues it, the read
  * gets the input. A process that ignores SIGTTIN gets EIO; a process that
  * catches it gets EINTR. Without TOSTOP, a process in the background can
- * write.
+ * write. A process that ignores SIGTTOU can change the settings.
  *
  * Without job control in the terminal driver, a read in the background
  * takes the input of the foreground group, or fails with EIO while the
@@ -141,6 +142,26 @@ write_y(void)
 }
 
 static void
+setattr_job(void)
+{
+	struct termios t;
+
+	signal(SIGTTOU, SIG_DFL);
+	tcgetattr(slave, &t);
+	_exit(tcsetattr(slave, TCSANOW, &t) == 0 ? 0 : 1);
+}
+
+static void
+setattr_ignored(void)
+{
+	struct termios t;
+
+	signal(SIGTTOU, SIG_IGN);
+	tcgetattr(slave, &t);
+	_exit(tcsetattr(slave, TCSANOW, &t) == 0 ? 0 : 1);
+}
+
+static void
 set_tostop(int on)
 {
 	struct termios t;
@@ -223,6 +244,25 @@ session(void)
 	reap(pid);
 	tcsetpgrp(slave, getpgrp());
 	set_tostop(0);
+
+	/* A change of the settings in the background stops the job. */
+	pid = job(setattr_job);
+	check(wait_report(pid, &status, WUNTRACED) == pid &&
+	    WIFSTOPPED(status) && WSTOPSIG(status) == SIGTTOU,
+	    "tcsetattr in the background stops the job with SIGTTOU");
+	tcsetpgrp(slave, pid);
+	kill(pid, SIGCONT);
+	check(wait_report(pid, &status, 0) == pid && WIFEXITED(status) &&
+	    WEXITSTATUS(status) == 0,
+	    "in the foreground, the stopped tcsetattr continues");
+	reap(pid);
+	tcsetpgrp(slave, getpgrp());
+
+	pid = job(setattr_ignored);
+	check(wait_report(pid, &status, WUNTRACED) == pid &&
+	    WIFEXITED(status) && WEXITSTATUS(status) == 0,
+	    "tcsetattr in the background that ignores SIGTTOU does not stop");
+	reap(pid);
 
 	/* Without TOSTOP, a job in the background writes. */
 	pid = job(write_y);
