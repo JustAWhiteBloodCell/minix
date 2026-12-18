@@ -222,6 +222,8 @@
 ./usr/include/clang-3.6/x86intrin.h                     minix-comp      llvmcmds,obsolete
 ./usr/include/clang-3.6/xmmintrin.h                     minix-comp      llvmcmds,obsolete
 ./usr/include/clang-3.6/xopintrin.h                     minix-comp      llvmcmds,obsolete
+./usr/include/ffi.h                                     minix-comp
+./usr/include/ffitarget.h                               minix-comp
 ./usr/include/gcc-4.5/abmintrin.h                       minix-comp      gcccmds,gcc=45,obsolete
 ./usr/include/gcc-4.5/ammintrin.h                       minix-comp      gcccmds,gcc=45,obsolete
 ./usr/include/gcc-4.5/avxintrin.h                       minix-comp      gcccmds,gcc=45,obsolete
@@ -342,3 +344,6 @@
 ./usr/include/x86/sysarch.h                             minix-comp
 ./usr/include/x86/trap.h                                minix-comp
 ./usr/include/x86/via_padlock.h                         minix-comp
+./usr/lib/bc/libffi.a                                   minix-comp      bitcode
+./usr/lib/libffi.a                                      minix-comp
+./usr/lib/libffi_pic.a                                  minix-comp

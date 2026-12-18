@@ -4,6 +4,11 @@
 
 SUBDIR+=	expat lua
 
+# libffi has a configuration for amd64 only.
+.if ${MACHINE_ARCH} == "x86_64"
+SUBDIR+=	libffi
+.endif
+
 .if ${MKX11} != "no"
 SUBDIR+=	xorg
 SUBDIR+=	.WAIT ctwm

@@ -460,6 +460,13 @@ BASH_CHECKS = [
      "cc -o jobctl jobctl.c -lutil", "./jobctl"),
 ]
 
+# Checks of the libraries for LXQt in harness/guest/libs.
+LIBS_CHECKS = [
+    ("libffi: calls, structures, variadic calls and closures",
+     "test -f /usr/lib/pkgconfig/libffi.pc && cc -o ffi ffi.c -lffi",
+     "./ffi"),
+]
+
 # The checks of the himem suite. Each needs more than 4 GB of memory.
 HIMEM_CHECKS = [
     ("processes use physical memory above 4 GB",
@@ -1495,6 +1502,7 @@ SUITES = {
     "kyua": "Run the NetBSD ATF tests with kyua in /usr/tests (hours).",
     "dtrace": "Run the DTrace checks of harness/guest/dtrace.",
     "bash": "Run the checks of GNU bash in harness/guest/bash.",
+    "libs": "Run the checks of the libraries for LXQt in harness/guest/libs (amd64).",
     "apic": "Check the APIC: the clock, the CPUs, the vectors, level-triggered PCI "
             "interrupts, and the VM exits of a system call.",
     "himem": "Check memory above 4 GB; needs a node with more than 4.5 GB (mxh up --memory 6144).",
@@ -1644,6 +1652,8 @@ def run_tests(cfg: Config, node: Node, suite: str, only: str | None,
             status = _guest_checks(cfg, node, log, "dtrace", DTRACE_CHECKS)
         elif suite == "bash":
             status = _guest_checks(cfg, node, log, "bash", BASH_CHECKS)
+        elif suite == "libs":
+            status = _guest_checks(cfg, node, log, "libs", LIBS_CHECKS)
         elif suite == "apic":
             status = _apic(cfg, node, log)
         elif suite == "himem":

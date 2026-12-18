@@ -71,10 +71,14 @@
 ./service/vt6105                                        minix-base
 ./usr/lib/libacpi.a                                     minix-base
 ./usr/lib/libacpi_pic.a                                 minix-base
+./usr/lib/libffi.so                                     minix-base
+./usr/lib/libffi.so.8                                   minix-base
+./usr/lib/libffi.so.8.1                                 minix-base
 ./usr/lib/libvboxfs.a                                   minix-base
 ./usr/lib/libvboxfs_pic.a                               minix-base
 ./usr/lib/libvirtio.a                                   minix-base
 ./usr/lib/libvirtio_pic.a                               minix-base
+./usr/lib/pkgconfig/libffi.pc                           minix-base
 ./usr/libdata/ldscripts/elf_i386.x                      minix-base
 ./usr/libdata/ldscripts/elf_i386.xbn                    minix-base
 ./usr/libdata/ldscripts/elf_i386.xc                     minix-base
