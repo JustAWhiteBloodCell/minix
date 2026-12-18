@@ -53,11 +53,8 @@ complete:
 
 1. `exec` in a process with threads: end the other threads first.
 2. `ptrace` in a thread.
-3. A signal for the process goes to the leader, or to a thread that waits
-   for it in `sigwait`. It must also go to a thread that does not block the
-   signal, if the leader blocks it.
-4. `_lwp_suspend` and `_lwp_continue`.
-5. `dlclose` of a shared object that has registered `thread_local`
+3. `_lwp_suspend` and `_lwp_continue`.
+4. `dlclose` of a shared object that has registered `thread_local`
    destructors is not detected. rtld needs a reference count for each
    object (`__dl_cxa_refcount`).
 

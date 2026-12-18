@@ -317,6 +317,29 @@ sigwait_take(struct mproc *rmp, int signo)
 }
 
 /*===========================================================================*
+ *				sig_thread				     *
+ *===========================================================================*/
+static struct mproc *
+sig_thread(struct mproc *rmp, int signo)
+{
+/* Signal 'signo' for the process of leader slot 'rmp' is blocked in the
+ * leader. A signal for a process goes to a thread that does not block it
+ * (POSIX). Return that thread, or 'rmp' if all threads block the signal.
+ */
+  struct mproc *tmp;
+
+  if (rmp->mp_threads == 0)
+	return rmp;
+  for (tmp = &mproc[0]; tmp < &mproc[NR_PROCS]; tmp++) {
+	if ((tmp->mp_flags & (IN_USE | THREAD | EXITING | THREAD_END)) ==
+	    (IN_USE | THREAD) && tmp->mp_leader == rmp - mproc &&
+	    !sigismember(&tmp->mp_sigmask, signo))
+		return tmp;
+  }
+  return rmp;
+}
+
+/*===========================================================================*
  *				do_sigsuspend                                *
  *===========================================================================*/
 int do_sigsuspend(void)
@@ -715,6 +738,13 @@ sig_deliver(
   if (!(rmp->mp_flags & PRIV_PROC) && sigwait_take(rmp, signo))
 	return;
 
+  /* A signal for the process that the leader blocks goes to another thread.
+   * A signal of the kernel (for example SIGSEGV) is for its slot only.
+   */
+  if (!ksig && !(rmp->mp_flags & (PRIV_PROC | THREAD)) &&
+      sigismember(&rmp->mp_sigmask, signo))
+	rmp = sig_thread(rmp, signo);
+
   if (rmp->mp_flags & (VFS_CALL | EVENT_CALL)) {
 	sigaddset(&rmp->mp_sigpending, signo);
 	if(ksig)
@@ -977,6 +1007,7 @@ check_pending(register struct mproc *rmp)
    * changed.  At each such place, check_pending() should be called to
    * check for newly unblocked signals.
    */
+  struct mproc *leader;
   int i;
   int ksig;
 
@@ -996,6 +1027,28 @@ check_pending(register struct mproc *rmp)
 			assert(rmp->mp_flags & PROC_STOPPED);
 			return;
 		}
+	}
+  }
+
+  /* A thread takes the signals of the process that wait in the leader slot
+   * because the leader blocks them. A signal of the kernel for the leader
+   * slot stays there.
+   */
+  if ((rmp->mp_flags & (IN_USE | THREAD | EXITING | THREAD_END)) ==
+      (IN_USE | THREAD)) {
+	leader = group_leader(rmp);
+	for (i = 1; i < _NSIG; i++) {
+		if (!sigismember(&leader->mp_sigpending, i) ||
+		    sigismember(&leader->mp_ksigpending, i) ||
+		    !sigismember(&leader->mp_sigmask, i) ||
+		    sigismember(&rmp->mp_sigmask, i))
+			continue;
+		sigdelset(&leader->mp_sigpending, i);
+		sig_deliver(rmp, i, FALSE /*trace*/, FALSE /*ksig*/);
+
+		if ((rmp->mp_flags & (IN_USE | EXITING)) != IN_USE ||
+		    (rmp->mp_flags & (VFS_CALL | EVENT_CALL)))
+			return;
 	}
   }
 

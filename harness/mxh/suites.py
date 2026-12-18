@@ -421,6 +421,8 @@ THREAD_CHECKS = [
      "cc -o procdirs procdirs.c -lpthread", "./procdirs"),
     ("the IDs and the session apply to all threads of a process",
      "cc -o thrids thrids.c -lpthread", "./thrids"),
+    ("a signal for the process goes to a thread that does not block it",
+     "cc -o sigthread sigthread.c -lpthread", "./sigthread"),
     ("fork() stops the writes of the other threads (needs 3 CPUs)",
      "cc -o forktlb forktlb.c -lpthread", "./forktlb"),
     ("ptrace(2) stops a process on all CPUs (needs 3 CPUs)",
