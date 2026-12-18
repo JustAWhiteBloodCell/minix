@@ -12,6 +12,8 @@
 #include <signal.h>
 #include "mproc.h"
 
+static void share_ids(struct mproc *rmp);
+
 /*===========================================================================*
  *				do_get					     *
  *===========================================================================*/
@@ -107,6 +109,7 @@ do_set(void)
   int ngroups;
   uid_t uid;
   gid_t gid;
+  gid_t groups[NGROUPS_MAX];
 
   memset(&m, 0, sizeof(m));
 
@@ -184,19 +187,20 @@ do_set(void)
 		if (ngroups > 0 && m_in.m_lc_pm_groups.ptr == 0)
 			return(EFAULT);
 
+		/* Check the groups before the change: an error leaves the
+		 * groups of the process as they are.
+		 */
+		memset(groups, 0, sizeof(groups));
 		r = sys_datacopy(who_e, m_in.m_lc_pm_groups.ptr, SELF,
-			     (vir_bytes) rmp->mp_sgroups,
-			     ngroups * sizeof(gid_t));
+			     (vir_bytes) groups, ngroups * sizeof(gid_t));
 		if (r != OK)
 			return(r);
 
 		for (i = 0; i < ngroups; i++) {
-			if (rmp->mp_sgroups[i] > GID_MAX)
+			if (groups[i] > GID_MAX)
 				return(EINVAL);
 		}
-		for (i = ngroups; i < NGROUPS_MAX; i++) {
-			rmp->mp_sgroups[i] = 0;
-		}
+		memcpy(rmp->mp_sgroups, groups, sizeof(rmp->mp_sgroups));
 		rmp->mp_ngroups = ngroups;
 
 		m.m_type = VFS_PM_SETGROUPS;
@@ -221,7 +225,11 @@ do_set(void)
 		return(EINVAL);
   }
 
-  /* Send the request to VFS */
+  share_ids(rmp);
+
+  /* Send the request to VFS. VFS applies the change to all slots of the
+   * process.
+   */
   tell_vfs(rmp, &m);
 
   /* Do not reply until VFS has processed the request */
@@ -247,6 +255,35 @@ set_procgrp(struct mproc *leader, pid_t session, pid_t procgrp)
 		rmp->mp_session = session;
 		rmp->mp_procgrp = procgrp;
 	}
+  }
+}
+
+/*===========================================================================*
+ *				share_ids				     *
+ *===========================================================================*/
+static void
+share_ids(struct mproc *rmp)
+{
+/* Slot 'rmp' changed the user and group IDs. The IDs belong to the process:
+ * copy them to all slots of the process.
+ */
+  struct mproc *leader, *tmp;
+
+  leader = group_leader(rmp);
+  for (tmp = &mproc[0]; tmp < &mproc[NR_PROCS]; tmp++) {
+	if (tmp == rmp || !(tmp->mp_flags & IN_USE))
+		continue;
+	if (tmp != leader && !((tmp->mp_flags & THREAD) &&
+	    &mproc[tmp->mp_leader] == leader))
+		continue;
+	tmp->mp_realuid = rmp->mp_realuid;
+	tmp->mp_effuid = rmp->mp_effuid;
+	tmp->mp_svuid = rmp->mp_svuid;
+	tmp->mp_realgid = rmp->mp_realgid;
+	tmp->mp_effgid = rmp->mp_effgid;
+	tmp->mp_svgid = rmp->mp_svgid;
+	tmp->mp_ngroups = rmp->mp_ngroups;
+	memcpy(tmp->mp_sgroups, rmp->mp_sgroups, sizeof(tmp->mp_sgroups));
   }
 }
 

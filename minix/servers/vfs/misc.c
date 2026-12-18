@@ -877,19 +877,34 @@ void pm_exit(void)
 }
 
 /*===========================================================================*
+ *				same_process				     *
+ *===========================================================================*/
+static int same_process(const struct fproc *rfp, const struct fproc *tfp)
+{
+/* Tell if slot 'rfp' is a slot of the process of slot 'tfp': the leader or
+ * a thread. The slots of a process share a file descriptor table.
+ */
+  return(rfp->fp_pid != PID_FREE && rfp->fp_fdt == tfp->fp_fdt);
+}
+
+/*===========================================================================*
  *				pm_setgid				     *
  *===========================================================================*/
 void
 pm_setgid(endpoint_t proc_e, int egid, int rgid)
 {
-  register struct fproc *tfp;
+/* The group IDs belong to the process: change them in all its slots. */
+  struct fproc *tfp, *rfp;
   int slot;
 
   okendpt(proc_e, &slot);
   tfp = &fproc[slot];
 
-  tfp->fp_effgid =  egid;
-  tfp->fp_realgid = rgid;
+  for (rfp = &fproc[0]; rfp < &fproc[NR_PROCS]; rfp++) {
+	if (!same_process(rfp, tfp)) continue;
+	rfp->fp_effgid = egid;
+	rfp->fp_realgid = rgid;
+  }
 }
 
 
@@ -899,18 +914,24 @@ pm_setgid(endpoint_t proc_e, int egid, int rgid)
 void
 pm_setgroups(endpoint_t proc_e, int ngroups, gid_t *groups)
 {
-  struct fproc *rfp;
+/* The groups belong to the process: change them in all its slots. */
+  struct fproc *tfp, *rfp;
   int slot;
 
   okendpt(proc_e, &slot);
-  rfp = &fproc[slot];
-  if (ngroups * sizeof(gid_t) > sizeof(rfp->fp_sgroups))
+  tfp = &fproc[slot];
+  if (ngroups * sizeof(gid_t) > sizeof(tfp->fp_sgroups))
 	panic("VFS: pm_setgroups: too much data to copy");
-  if (sys_datacopy_wrapper(who_e, (vir_bytes) groups, SELF, (vir_bytes) rfp->fp_sgroups,
-		   ngroups * sizeof(gid_t)) == OK) {
-	rfp->fp_ngroups = ngroups;
-  } else
+  if (sys_datacopy_wrapper(who_e, (vir_bytes) groups, SELF,
+      (vir_bytes) tfp->fp_sgroups, ngroups * sizeof(gid_t)) != OK)
 	panic("VFS: pm_setgroups: datacopy failed");
+  tfp->fp_ngroups = ngroups;
+
+  for (rfp = &fproc[0]; rfp < &fproc[NR_PROCS]; rfp++) {
+	if (rfp == tfp || !same_process(rfp, tfp)) continue;
+	memcpy(rfp->fp_sgroups, tfp->fp_sgroups, sizeof(rfp->fp_sgroups));
+	rfp->fp_ngroups = ngroups;
+  }
 }
 
 
@@ -920,14 +941,18 @@ pm_setgroups(endpoint_t proc_e, int ngroups, gid_t *groups)
 void
 pm_setuid(endpoint_t proc_e, int euid, int ruid)
 {
-  struct fproc *tfp;
+/* The user IDs belong to the process: change them in all its slots. */
+  struct fproc *tfp, *rfp;
   int slot;
 
   okendpt(proc_e, &slot);
   tfp = &fproc[slot];
 
-  tfp->fp_effuid =  euid;
-  tfp->fp_realuid = ruid;
+  for (rfp = &fproc[0]; rfp < &fproc[NR_PROCS]; rfp++) {
+	if (!same_process(rfp, tfp)) continue;
+	rfp->fp_effuid = euid;
+	rfp->fp_realuid = ruid;
+  }
 }
 
 /*===========================================================================*
@@ -936,16 +961,22 @@ pm_setuid(endpoint_t proc_e, int euid, int ruid)
 void pm_setsid(endpoint_t proc_e)
 {
 /* Perform the VFS side of the SETSID call, i.e. get rid of the controlling
- * terminal of a process, and make the process a session leader.
+ * terminal of a process, and make the process a session leader. The leader
+ * slot of the process is the session leader: when it exits, the session
+ * loses its terminal.
  */
-  struct fproc *rfp;
+  struct fproc *tfp, *rfp;
   int slot;
 
-  /* Make the process a session leader with no controlling tty. */
   okendpt(proc_e, &slot);
-  rfp = &fproc[slot];
-  rfp->fp_flags |= FP_SESLDR;
-  rfp->fp_tty = 0;
+  tfp = &fproc[slot];
+
+  for (rfp = &fproc[0]; rfp < &fproc[NR_PROCS]; rfp++) {
+	if (!same_process(rfp, tfp)) continue;
+	if (!(rfp->fp_flags & FP_THREAD))
+		rfp->fp_flags |= FP_SESLDR;
+	rfp->fp_tty = 0;
+  }
 }
 
 /*===========================================================================*

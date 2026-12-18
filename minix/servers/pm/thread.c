@@ -186,12 +186,6 @@ thread_call(int call_nr)
 		return THREAD_CALL_LEADER;
 	case PM_EXEC:
 	case PM_PTRACE:
-	case PM_SETUID:
-	case PM_SETEUID:
-	case PM_SETGID:
-	case PM_SETEGID:
-	case PM_SETGROUPS:
-	case PM_SETSID:
 	case PM_SRV_FORK:
 	case PM_SRV_KILL:
 	case PM_PROCEVENTMASK:

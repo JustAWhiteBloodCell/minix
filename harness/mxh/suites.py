@@ -419,6 +419,8 @@ THREAD_CHECKS = [
      "cc -o curcpu curcpu.c -lpthread", "./curcpu"),
     ("the working directory and umask apply to all threads of a process",
      "cc -o procdirs procdirs.c -lpthread", "./procdirs"),
+    ("the IDs and the session apply to all threads of a process",
+     "cc -o thrids thrids.c -lpthread", "./thrids"),
     ("fork() stops the writes of the other threads (needs 3 CPUs)",
      "cc -o forktlb forktlb.c -lpthread", "./forktlb"),
     ("ptrace(2) stops a process on all CPUs (needs 3 CPUs)",

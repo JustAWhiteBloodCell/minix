@@ -52,8 +52,7 @@ Kernel threads are a base for most later items. These parts are not
 complete:
 
 1. `exec` in a process with threads: end the other threads first.
-2. Calls that threads cannot do yet: `ptrace`, the calls that set IDs, and
-   `setsid`.
+2. `ptrace` in a thread.
 3. A signal for the process goes to the leader, or to a thread that waits
    for it in `sigwait`. It must also go to a thread that does not block the
    signal, if the leader blocks it.
