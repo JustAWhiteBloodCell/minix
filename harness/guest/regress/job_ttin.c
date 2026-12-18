@@ -8,7 +8,8 @@
  * read waits, and the terminal stays usable for the foreground group. When
  * the group becomes the foreground group and SIGCONT continues it, the read
  * gets the input. A process that ignores SIGTTIN gets EIO; a process that
- * catches it gets EINTR. Without TOSTOP, a process in the background can
+ * catches it gets EINTR. A job that SIGCONT continues in the background
+ * (bg) stops again. Without TOSTOP, a process in the background can
  * write. A process that ignores SIGTTOU can change the settings.
  *
  * Without job control in the terminal driver, a read in the background
@@ -202,6 +203,15 @@ session(void)
 	check(n == 2 && buf[0] == 'a',
 	    "the foreground group reads while a read in the background is "
 	    "stopped");
+
+	/* SIGCONT in the background (bg): the read stops the job again. */
+	kill(pid, SIGCONT);
+	/* The new stop can replace the report of the continue. */
+	if (wait_report(pid, &status, WUNTRACED | WCONTINUED) == pid &&
+	    WIFCONTINUED(status))
+		(void) wait_report(pid, &status, WUNTRACED);
+	check(WIFSTOPPED(status) && WSTOPSIG(status) == SIGTTIN,
+	    "after SIGCONT in the background, the read stops the job again");
 
 	/* In the foreground, the job continues and gets the input. */
 	tcsetpgrp(slave, pid);

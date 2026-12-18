@@ -36,6 +36,8 @@ EXTERN struct mproc {
   pid_t mp_wpid;		/* pid this process is waiting for */
   int mp_woptions;		/* options of the WAIT4 call (WUNTRACED) */
   unsigned char mp_stopsig;	/* leader: signal that stopped the process */
+  endpoint_t mp_job_driver;	/* leader: terminal driver that keeps a
+				 * request of the stopped process, or NONE */
   char mp_execed;		/* leader: the process did exec after fork */
   vir_bytes mp_waddr;		/* struct rusage address while waiting */
   int mp_parent;		/* index of parent process */

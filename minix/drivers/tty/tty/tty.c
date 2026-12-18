@@ -81,8 +81,9 @@ static int do_close(devminor_t minor);
 static int job_check(tty_t *tp, int kind, devminor_t minor,
 	endpoint_t endpt, cp_grant_id_t grant, size_t size, int flags,
 	cdev_id_t id, endpoint_t user, unsigned long request);
-static void job_retry(tty_t *tp);
+static void job_retry(tty_t *tp, int resignal);
 static void job_fail(tty_t *tp);
+static void job_continued(void);
 static ssize_t do_read(devminor_t minor, u64_t position, endpoint_t endpt,
 	cp_grant_id_t grant, size_t size, int flags, cdev_id_t id);
 static ssize_t do_write(devminor_t minor, u64_t position, endpoint_t endpt,
@@ -186,6 +187,10 @@ int main(void)
 			case CLOCK:
 				/* run watchdogs of expired timers */
 				expire_timers(tty_mess.m_notify.timestamp);
+				break;
+			case PM_PROC_NR:
+				/* job control: a stopped process continues */
+				job_continued();
 				break;
 			case HARDWARE: 
 				/* hardware interrupt notification */
@@ -525,23 +530,30 @@ static int job_check(tty_t *tp, int kind, devminor_t minor,
 /*===========================================================================*
  *				job_retry				     *
  *===========================================================================*/
-static void job_retry(tty_t *tp)
+static void job_retry(tty_t *tp, int resignal)
 {
-/* The foreground process group changed. Continue the stopped requests of
- * processes that can now read or write.
+/* Continue the stopped requests of processes that can now read or write:
+ * the foreground process group changed, or ('resignal') SIGCONT continued a
+ * process. With 'resignal', a process that is still in the background gets
+ * the stop signal again, as when it made the request.
  */
   struct tty_jobwait *jw, job;
   ssize_t r;
+  int signo;
 
   for (jw = &tp->tty_jobwait[0]; jw < &tp->tty_jobwait[TTY_JOBWAIT]; jw++) {
 	if (jw->jw_endpt == NONE)
 		continue;
 	r = OK;
+	signo = 0;
+	if (resignal && !(jw->jw_kind == JOB_WRITE &&
+	    !(tp->tty_termios.c_lflag & TOSTOP)))
+		signo = (jw->jw_kind == JOB_READ) ? SIGTTIN : SIGTTOU;
 	if (tp->tty_pgrp != 0 && tp->tty_fgpgrp != 0)
 		r = srv_job_access(jw->jw_user, tp->tty_pgrp, tp->tty_fgpgrp,
-		    0);
+		    signo);
 	if (r == EAGAIN)
-		continue;	/* still in the background */
+		continue;	/* still in the background, or stopped again */
 
 	job = *jw;
 	jw->jw_endpt = NONE;
@@ -562,11 +574,23 @@ static void job_retry(tty_t *tp)
 			    job.jw_endpt, job.jw_grant, job.jw_flags,
 			    job.jw_user, job.jw_id);
 		}
-	} else
+	} else if (r != EINTR)
 		r = EIO;
 	if (r != EDONTREPLY)
 		chardriver_reply_task(job.jw_endpt, job.jw_id, r);
   }
+}
+
+/*===========================================================================*
+ *				job_continued				     *
+ *===========================================================================*/
+static void job_continued(void)
+{
+/* PM tells that SIGCONT continued a process that has a stopped request. */
+  tty_t *tp;
+
+  for (tp = FIRST_TTY; tp < END_TTY; tp++)
+	job_retry(tp, TRUE);
 }
 
 /*===========================================================================*
@@ -849,7 +873,7 @@ static int do_ioctl(devminor_t minor, unsigned long request, endpoint_t endpt,
 	/* Process sets this tty as its controlling tty */
 	tp->tty_pgrp = user_endpt;
 	tp->tty_fgpgrp = 0;
-	job_retry(tp);
+	job_retry(tp, FALSE);
 	break;
 	
     case TIOCGPGRP:
@@ -890,7 +914,7 @@ static int do_ioctl(devminor_t minor, unsigned long request, endpoint_t endpt,
 		break;
 	}
 	tp->tty_fgpgrp = pgrp;
-	job_retry(tp);
+	job_retry(tp, FALSE);
 	break;
 
     default:

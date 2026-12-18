@@ -499,7 +499,15 @@ int do_job_access(void)
   mp = &mproc[0];
   if ((r = check_sig(-pgrp, signo, TRUE /* ksig */)) != OK)
 	return r;
-  return sigismember(&leader->mp_catch, signo) ? EINTR : EAGAIN;
+  if (sigismember(&leader->mp_catch, signo))
+	return EINTR;
+
+  /* The driver keeps the request. When SIGCONT continues the process,
+   * job_continue() tells the driver, which checks the request again: in
+   * the background, the process stops again.
+   */
+  leader->mp_job_driver = who_e;
+  return EAGAIN;
 }
 
 /*===========================================================================*
@@ -1446,6 +1454,14 @@ job_continue(struct mproc *leader)
 		continue;
 	if (!(rmp->mp_flags & (VFS_CALL | EVENT_CALL | EXITING)))
 		check_pending(rmp);
+  }
+
+  /* A terminal driver keeps a request of the process: tell the driver. */
+  if (leader->mp_job_driver != NONE) {
+	if ((r = ipc_notify(leader->mp_job_driver)) != OK)
+		printf("PM: notify of %d failed: %d\n", leader->mp_job_driver,
+		    r);
+	leader->mp_job_driver = NONE;
   }
 
   /* The parent gets the continue from wait4 with WCONTINUED, or SIGCHLD. */

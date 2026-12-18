@@ -91,14 +91,14 @@ A process in the background that reads its controlling terminal gets
 group or the window size, or that writes with `TOSTOP`, gets `SIGTTOU` (PM
 call `srv_job_access()`). If the signal stops the process, the terminal
 driver keeps the request until the group of the process is the foreground
-group. These parts are not complete:
+group. When `SIGCONT` continues the process, PM tells the driver
+(`mp_job_driver`), and the driver checks the request again: in the
+background (`bg`), the process gets the stop signal again. These parts are
+not complete:
 
-1. A read or write that a stop signal stopped waits until its group is
-   the foreground group. After `bg`, the job does not stop again with
-   `SIGTTIN`: it waits in the read.
-2. A debugger that continues a slot with `ptrace(2)` also continues it
+1. A debugger that continues a slot with `ptrace(2)` also continues it
    when a stop signal stopped the process.
-3. The `kern.proc` sysctl of MIB gives the group of the process as the
+2. The `kern.proc` sysctl of MIB gives the group of the process as the
    foreground group of its terminal (`p_tpgid`).
 
 ## Notes
