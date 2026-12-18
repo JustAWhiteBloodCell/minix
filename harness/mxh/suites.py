@@ -622,6 +622,8 @@ REGRESS_CHECKS = [
      "cc -o exec_notreg exec_notreg.c", "./exec_notreg"),
     ("writable MAP_SHARED file mappings: coherence, msync and write-back",
      "cc -o mmap_shared mmap_shared.c", "sh mmap_shared.sh ."),
+    ("a physical page holds more than 255 references (file cache, memory "
+     "object)", "cc -o page_refs page_refs.c", "./page_refs"),
     ("sigaltstack(2) and SA_ONSTACK",
      "cc -o sigaltstack sigaltstack.c -lpthread", "./sigaltstack"),
     ("the return from a system call takes no interrupt in kernel mode",

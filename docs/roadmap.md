@@ -83,8 +83,6 @@ written pages again. These parts are not complete:
    wait for itself: the poke or peek of VM needs the lock of the file
    descriptor that `write(2)` holds. The peek of read-only mappings has
    the same issue.
-5. `refcount` of `struct phys_block` (VM) is 8 bits. More than 255
-   mappings of one cached page make it overflow.
 
 ## Open items of `kqueue`
 

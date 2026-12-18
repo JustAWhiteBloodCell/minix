@@ -51,11 +51,6 @@
 #define MEMOBJ_HOLDERS		8
 #define MEMOBJ_MAX_PAGES	(256 * 1024)	/* 1 GB with pages of 4 KB */
 
-/* A page block has an 8-bit reference count. Keep space for the references
- * that fork and region splits add for a short time.
- */
-#define MEMOBJ_PB_REFS_MAX	200
-
 struct memobj {
 	int		mo_in_use;
 	int		mo_id;		/* identifier for the services */
@@ -525,8 +520,6 @@ static int memobj_pagefault(struct vmproc *vmp, struct vir_region *region,
 			ph->ph->refcount++;);
 			mo->mo_pages[index] = ph->ph;
 		} else {
-			if(pb->refcount >= MEMOBJ_PB_REFS_MAX)
-				return ENOMEM;
 			pb_unreferenced(region, ph, 0);
 			pb_link(ph, pb, ph->offset, region);
 		}
