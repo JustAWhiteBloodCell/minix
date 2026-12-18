@@ -64,22 +64,30 @@ tell how to use it.
 * The nodes are shared by all agents. Use only the nodes that you
   were given:
 
-  | Nodes | User |
-  |---|---|
-  | `node1` | The user (manual work). Do not touch it. |
-  | `node3` | The user (X11). Do not touch it. |
-  | `node2` | The harness agent (interactive work). |
-  | `node4` to `node13` | The `mxh check` runs of the harness agent. |
-  | `node14` to `node16` | A second agent (interactive work and `mxh check`). |
+  | Nodes | User | State directory |
+  |---|---|---|
+  | `node1` | The user (manual work). Do not touch it. | harness worktree |
+  | `node3` | The user (X11). Do not touch it. | harness worktree |
+  | `node2` | The harness agent (interactive work). | harness worktree |
+  | `node4` to `node13` | The `mxh check` runs of the harness agent. | harness worktree |
+  | `node14` to `node16` | A second agent (interactive work and `mxh check`). | main checkout |
+
+  The state directory of the harness worktree is
+  `.claude/worktrees/minix-qemu-harness-fc37a6/.mxh`. The state directory
+  of the main checkout is `.mxh`. Each state directory has its own nodes:
+  a node name in one state directory is not the same node as that name
+  in the other.
 
   Before you use other nodes, agree with the other agents.
-* To use the shared nodes from a git worktree, set
-  `MXH_STATE=<main checkout>/.mxh` for `up`, `exec`, `push`, `pull`,
-  `test` and `check`.
-* To start a shared node with a build of your worktree, copy the
-  snapshot directory (not a link) to `<main checkout>/.mxh/builds` with a
-  unique name, then use `mxh up --build NAME NODE`. A node keeps the
+* To use a node of a different checkout, set `MXH_STATE` to the state
+  directory of that node for `up`, `exec`, `push`, `pull`, `test` and
+  `check`.
+* To start such a node with a build of your checkout, copy the snapshot
+  directory (not a link) to the `builds` directory of that state directory
+  with a unique name, then use `mxh up --build NAME NODE`. A node keeps the
   snapshot that it was created with: use `mxh destroy NODE` first.
+* `mxh destroy` also removes the settings of the node (`--share`,
+  `--cpus`, `--memory`). Give them again to `mxh up`.
 * Test on a node with a new disk: `mxh destroy NODE`, then `mxh up NODE`.
 
 ### Commands on a node
