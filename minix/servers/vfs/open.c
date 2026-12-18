@@ -486,10 +486,15 @@ static int pipe_open(int fd, struct vnode *vp, mode_t bits, int oflags)
 /*  This function is called from common_open. It checks if
  *  there is at least one reader/writer pair for the pipe, if not
  *  it suspends the caller, otherwise it revives all other blocked
- *  processes hanging on the pipe.
+ *  processes hanging on the pipe. A file that is open for read and write
+ *  is a reader and a writer: it is the other end of each open.
  */
 
-  if ((bits & (R_BIT|W_BIT)) == (R_BIT|W_BIT)) return(ENXIO);
+  if ((bits & (R_BIT|W_BIT)) == (R_BIT|W_BIT)) {
+	if (susp_count > 0)
+		release(vp, VFS_OPEN, susp_count);
+	return(OK);
+  }
 
   /* Find the reader/writer at the other end of the pipe */
   if (find_filp(vp, bits & W_BIT ? R_BIT : W_BIT) == NULL) {

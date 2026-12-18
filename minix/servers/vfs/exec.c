@@ -123,8 +123,9 @@ static int get_read_vp(struct vfs_exec_info *execi,
 
 	unlock_vmnt(execi->vmp);
 
+	/* POSIX: EACCES for a file that is not a regular file. */
 	if (!S_ISREG(execi->vp->v_mode))
-		return ENOEXEC;
+		return EACCES;
 	else if ((r = forbidden(fp, execi->vp, X_BIT)) != OK)
 		return r;
 	else

@@ -594,6 +594,10 @@ REGRESS_CHECKS = [
      "cc -o fifo_reopen fifo_reopen.c",
      "mkdir -p /usr/tmp/fifo_reopen && cd /usr/tmp/fifo_reopen && "
      "/tmp/regress/fifo_reopen"),
+    ("a named pipe opens for read and write (O_RDWR)",
+     "cc -o fifo_rdwr fifo_rdwr.c", "./fifo_rdwr"),
+    ("execve of a directory, a FIFO or a device fails with EACCES",
+     "cc -o exec_notreg exec_notreg.c", "./exec_notreg"),
     ("sigaltstack(2) and SA_ONSTACK",
      "cc -o sigaltstack sigaltstack.c -lpthread", "./sigaltstack"),
     ("the return from a system call takes no interrupt in kernel mode",
