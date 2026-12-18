@@ -1339,6 +1339,7 @@ job_stop(struct mproc *leader, int signo)
 	if ((r = sys_trace(T_STOP, rmp->mp_endpoint, 0L, (long *) 0)) != OK)
 		panic("job_stop: sys_trace failed: %d", r);
   }
+  leader->mp_flags &= ~JOB_CONTINUED;
   leader->mp_flags |= JOB_STOPPED | JOB_REPORT;
   leader->mp_stopsig = (unsigned char) signo;
   job_tell_parent(leader);
@@ -1383,9 +1384,7 @@ job_continue(struct mproc *leader)
 		check_pending(rmp);
   }
 
-  /* The parent gets SIGCHLD also when a child continues. */
-  rmp = &mproc[leader->mp_parent];
-  if ((rmp->mp_flags & (IN_USE | EXITING)) == IN_USE &&
-      !(rmp->mp_sigact[SIGCHLD].sa_flags & SA_NOCLDSTOP))
-	sig_proc(rmp, SIGCHLD, TRUE /*trace*/, FALSE /* ksig */);
+  /* The parent gets the continue from wait4 with WCONTINUED, or SIGCHLD. */
+  leader->mp_flags |= JOB_CONTINUED;
+  job_tell_parent(leader);
 }

@@ -5,7 +5,8 @@
  * end it. SIGTSTP does nothing to a process of an orphaned process group.
  * wait4(2) with WUNTRACED reports the stop, and the parent gets SIGCHLD. A
  * stopped process does not run, and the signals that it catches wait until
- * SIGCONT continues it. SIGKILL ends a stopped process.
+ * SIGCONT continues it. wait4(2) with WCONTINUED reports the continue.
+ * SIGKILL ends a stopped process.
  *
  * The children set SIGTSTP to its default action: an interactive shell
  * ignores it, and a program that the shell starts keeps the ignore.
@@ -131,6 +132,16 @@ stop_signal(int sig, const char *name)
 	    "and the caught signal comes", name);
 	check(shared[0] != before && shared[1] == 1, what);
 
+	snprintf(what, sizeof(what), "wait4 with WCONTINUED reports the "
+	    "continue after %s", name);
+	check(wait_report(pid, &status, WCONTINUED) == pid &&
+	    WIFCONTINUED(status) && !WIFSTOPPED(status) &&
+	    !WIFSIGNALED(status) && !WIFEXITED(status), what);
+	snprintf(what, sizeof(what), "wait4 reports the continue after %s "
+	    "once", name);
+	check(waitpid(pid, &status, WCONTINUED | WUNTRACED | WNOHANG) == 0,
+	    what);
+
 	kill(pid, SIGKILL);
 	waitpid(pid, &status, 0);
 }
@@ -154,6 +165,25 @@ main(void)
 
 	stop_signal(SIGSTOP, "SIGSTOP");
 	stop_signal(SIGTSTP, "SIGTSTP");
+
+	/* A parent that waits with WCONTINUED gets the continue. */
+	pid = counter();
+	nap(50);
+	kill(pid, SIGSTOP);
+	wait_report(pid, &status, WUNTRACED);
+	if (fork() == 0) {
+		nap(200);
+		kill(pid, SIGCONT);
+		_exit(0);
+	}
+	alarm(5);
+	check(waitpid(pid, &status, WCONTINUED) == pid && WIFCONTINUED(status),
+	    "a parent that waits with WCONTINUED gets the continue");
+	alarm(0);
+	kill(pid, SIGKILL);
+	waitpid(pid, &status, 0);
+	while (waitpid(-1, &status, WNOHANG) > 0)
+		;
 
 	/* SIGKILL ends a stopped process. */
 	pid = counter();

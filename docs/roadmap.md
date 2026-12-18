@@ -89,7 +89,8 @@ the terminal.
 threads: PM stops each slot in the kernel as for a debugger (`T_STOP`).
 `wait4(2)` with `WUNTRACED` reports the stop, and the parent gets
 `SIGCHLD`. `SIGCONT` continues the process; then the signals that came
-while it was stopped go to it. The terminal stop signals do nothing to a
+while it was stopped go to it. `wait4(2)` with `WCONTINUED` reports the
+continue. The terminal stop signals do nothing to a
 process of an orphaned process group. sh and ksh use job control:
 Ctrl+Z, `jobs`, `bg` and `fg` work. Without a foreground group (no shell
 with job control), Ctrl+Z does nothing.
@@ -105,12 +106,10 @@ group. These parts are not complete:
    `SIGTTIN`: it waits in the read.
 2. A process in the background that changes the terminal settings
    (`tcsetattr(3)`) does not get `SIGTTOU`.
-3. `wait4(2)` does not report a continue: the headers do not have
-   `WCONTINUED`.
-4. A debugger that continues a slot with `ptrace(2)` also continues it
+3. A debugger that continues a slot with `ptrace(2)` also continues it
    when a stop signal stopped the process.
-5. `setpgid(2)` on a child that has done `exec` does not give `EACCES`.
-6. The `kern.proc` sysctl of MIB gives the group of the process as the
+4. `setpgid(2)` on a child that has done `exec` does not give `EACCES`.
+5. The `kern.proc` sysctl of MIB gives the group of the process as the
    foreground group of its terminal (`p_tpgid`).
 
 ## Notes

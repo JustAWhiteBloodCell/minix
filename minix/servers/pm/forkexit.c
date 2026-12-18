@@ -606,6 +606,14 @@ do_wait4(void)
 			    W_STOPCODE(rp->mp_stopsig);
 			return(rp->mp_pid);
 		}
+		if ((options & WCONTINUED) && (rp->mp_flags & JOB_CONTINUED)) {
+			/* This child meets the pid test and SIGCONT
+			 * continued it.
+			 */
+			rp->mp_flags &= ~JOB_CONTINUED;
+			mp->mp_reply.m_pm_lc_wait4.status = W_CONTCODE();
+			return(rp->mp_pid);
+		}
 		if (rp->mp_flags & ZOMBIE) {
 			/* This child meets the pid test and has exited. */
 			waited_for = tell_parent(rp, mp, addr);
@@ -910,20 +918,26 @@ cleanup(
 void
 job_tell_parent(struct mproc *child)
 {
-/* A stop signal stopped process 'child'. If a slot of the parent waits with
- * WUNTRACED for it, give the stop to that slot. Else send SIGCHLD to the
- * parent, unless the parent asked for no SIGCHLD on a stop (SA_NOCLDSTOP).
+/* A stop signal stopped process 'child' (JOB_REPORT), or SIGCONT continued
+ * it (JOB_CONTINUED). If a slot of the parent waits with WUNTRACED for a
+ * stop, or with WCONTINUED for a continue, give the report to that slot.
+ * Else send SIGCHLD to the parent, unless the parent asked for no SIGCHLD
+ * on a stop or a continue (SA_NOCLDSTOP).
  */
   struct mproc *p_mp, *waiter;
+  int stopped;
 
   p_mp = &mproc[child->mp_parent];
   if ((p_mp->mp_flags & (IN_USE | EXITING)) != IN_USE)
 	return;
 
+  stopped = (child->mp_flags & JOB_REPORT) != 0;
   waiter = find_waiter(p_mp, child);
-  if (waiter != NULL && (waiter->mp_woptions & WUNTRACED)) {
-	child->mp_flags &= ~JOB_REPORT;
-	waiter->mp_reply.m_pm_lc_wait4.status = W_STOPCODE(child->mp_stopsig);
+  if (waiter != NULL &&
+      (waiter->mp_woptions & (stopped ? WUNTRACED : WCONTINUED))) {
+	child->mp_flags &= ~(JOB_REPORT | JOB_CONTINUED);
+	waiter->mp_reply.m_pm_lc_wait4.status = stopped ?
+	    W_STOPCODE(child->mp_stopsig) : W_CONTCODE();
 	waiter->mp_flags &= ~WAITING;
 	reply((int) (waiter - mproc), child->mp_pid);
 	return;
