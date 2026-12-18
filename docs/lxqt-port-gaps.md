@@ -38,7 +38,8 @@ changes to the MINIX servers.
 
 ## Results from MINIX
 
-The test programs ran on a node with the `17231890d` build.
+The test programs ran on nodes with amd64 builds. The thread rows were
+checked again on the `5270fa692` build (amd64 SMP).
 
 | Feature | Result | Note |
 |---|---|---|
@@ -54,9 +55,9 @@ The test programs ran on a node with the `17231890d` build.
 | SysV shared memory (`shmget`, `shmat`) | Works | The `ipc` service supplies it. |
 | SysV message queues (`msgget`, `msgsnd`) | Works | The `ipc` service supplies them. |
 | POSIX message queues (`mq_open`, `mq_send`) | Works | The `mqueue` driver supplies them (`/dev/mqueue`). |
-| `__thread` | **Fails** | The process gets SIGSEGV. MINIX has no TLS: libc and `ld.elf_so` do not set up a thread control block, and `%gs` has a base of 0. |
-| Thread preemption | **Fails** | A thread runs only when the running thread yields. |
-| Blocking call in a thread | **Fails** | A blocking `read` stops all threads of the process. |
+| `__thread` | Works | Each kernel thread has its own TLS block. |
+| Thread preemption | Works | The threads are kernel threads; the kernel preempts them. |
+| Blocking call in a thread | Works | A blocking `read` stops only its thread. |
 | `mmap` of a file, `MAP_SHARED`, writable | Partly | Works for the files of SHMFS (`/dev/shm`, `shm_open`, `memfd_create`): each file is a memory object of VM. For the files of other file systems, VM returns `ENXIO`. |
 | `mmap` anonymous `MAP_SHARED` across `fork` | Works | The mapping is a memory object of VM. |
 | `mmap` of a file, `MAP_SHARED`, read-only | Works | |
@@ -74,8 +75,8 @@ The test programs ran on a node with the `17231890d` build.
 
 | Requirement | Status on MINIX |
 |---|---|
-| C++11 compiler | Clang 3.6 is sufficient. |
-| Threads (`features.thread`), with `thread_local` | Gap: threads. The `xcb` and `dbus` features need threads. |
+| C++11 compiler | Clang 13 (amd64). |
+| Threads (`features.thread`), with `thread_local` | Works: kernel threads, `libpthread` and `__thread`. |
 | `std::atomic` for function pointers | Not tested. |
 | 64-bit `std::atomic` | Optional. The CAS test works. |
 | `ppoll`, `pollts`, `poll` or `select` | `poll`, `select`, `pollts` and `pselect` work. `poll` uses `select` in libc. |
