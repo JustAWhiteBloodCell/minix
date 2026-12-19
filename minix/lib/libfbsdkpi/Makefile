@@ -13,23 +13,26 @@ FBSD=	${NETBSDSRCDIR}/sys/external/freebsd/sys
 
 LIB=	fbsdkpi
 
-.PATH:	${FBSD}/kern ${FBSD}/dev/pci ${FBSD}/x86/x86
+.PATH:	${FBSD}/kern ${FBSD}/dev/pci ${FBSD}/x86/x86 ${FBSD}/dev/backlight
 
 # The FreeBSD files.
 FBSD_SRCS=	busdma_machdep.c subr_bus.c subr_bus_dma.c \
 		subr_eventhandler.c subr_hints.c subr_kobj.c subr_rman.c \
 		subr_sbuf.c subr_taskqueue.c
 # The kobj interfaces that makeobjops.awk makes from the .m files.
-FBSD_IFS=	bus_if device_if pci_if
+FBSD_IFS=	bus_if device_if pci_if pci_iov_if backlight_if pcib_if
 # The FreeBSD part of the shim.
-SHIM_SRCS=	busdma.c callout.c kern.c lock.c pci.c stubs.c thread.c
+SHIM_SRCS=	busdma.c callout.c kern.c lock.c pci.c rwsx.c sleepq.c stubs.c \
+		thread.c
 # The host part. host_pci.c uses libsys: only system services use it.
 HOST_SRCS=	host.c host_pci.c
 
 SRCS=		${FBSD_SRCS} ${FBSD_IFS:=.c} ${SHIM_SRCS} ${HOST_SRCS}
 CPPFLAGS.host_pci.c+=	-D_MINIX_SYSTEM=1
-DPSRCS+=	${FBSD_IFS:=.h} machine x86
-CLEANFILES+=	${FBSD_IFS:=.c} ${FBSD_IFS:=.h} machine x86
+# The vnode interface headers that vnode_if.awk makes from vnode_if.src.
+VNODE_IF_HDRS=	vnode_if.h vnode_if_newproto.h vnode_if_typedef.h
+DPSRCS+=	${FBSD_IFS:=.h} ${VNODE_IF_HDRS} machine x86
+CLEANFILES+=	${FBSD_IFS:=.c} ${FBSD_IFS:=.h} ${VNODE_IF_HDRS} machine x86
 
 # The flags for FreeBSD code. The include directory of the shim comes
 # first: its files replace FreeBSD files (machine/pcpu_aux.h). The object
@@ -53,19 +56,20 @@ COPTS.${f}+=	-Wno-error
 # the ck headers are at the top. The shim replaces machine/pcpu_aux.h.
 FBSDKPI_INCSDIR= /usr/include/fbsdkpi
 FBSD_HDRS!=	sed -n 's,^sys/\(.*\.h\)$$,\1,p' ${FBSD}/../FILES
-.for h in ${FBSD_HDRS:Namd64/include/pcpu_aux.h}
+# The headers of LinuxKPI (compat/linuxkpi) are for liblinuxkpi.
+.for h in ${FBSD_HDRS:Namd64/include/pcpu_aux.h:Ncompat/*}
 INCS+=		${FBSD}/${h}
 INCSDIR_${FBSD:C,/,_,g}_${h:C,/,_,g}= ${:U${FBSDKPI_INCSDIR}/${h:H:S,^amd64/include,machine,:S,^x86/include,x86,:C,^contrib/ck/include/?,,}:C,/$,,}
 INCSNAME_${FBSD:C,/,_,g}_${h:C,/,_,g}= ${h:T}
 .endfor
 SHIM_INCS=	fbsdkpi.h fbsdkpi_rename.h machine/pcpu_aux.h opt_bus.h \
-		opt_acpi.h opt_ddb.h opt_iommu.h
+		opt_acpi.h opt_ddb.h opt_iommu.h opt_global.h opt_stack.h
 .for h in ${SHIM_INCS}
 INCS+=		include/${h}
 INCSDIR_include_${h:C,/,_,g}= ${:U${FBSDKPI_INCSDIR}/${h:H:N.}:C,/$,,}
 INCSNAME_include_${h:C,/,_,g}= ${h:T}
 .endfor
-INCS+=		${FBSD_IFS:=.h}
+INCS+=		${FBSD_IFS:=.h} ${VNODE_IF_HDRS}
 INCSDIR=	${FBSDKPI_INCSDIR}
 
 machine:
@@ -80,5 +84,13 @@ x86:
 ${i}.c ${i}.h: ${i}.m ${FBSD}/tools/makeobjops.awk
 	${TOOL_AWK} -f ${FBSD}/tools/makeobjops.awk ${.ALLSRC:M*.m} -c -h
 .endfor
+
+VNODE_IF_AWK=	${FBSD}/tools/vnode_if.awk ${FBSD}/kern/vnode_if.src
+vnode_if.h: ${FBSD}/kern/vnode_if.src ${FBSD}/tools/vnode_if.awk
+	${TOOL_AWK} -f ${VNODE_IF_AWK} -h
+vnode_if_newproto.h: ${FBSD}/kern/vnode_if.src ${FBSD}/tools/vnode_if.awk
+	${TOOL_AWK} -f ${VNODE_IF_AWK} -p
+vnode_if_typedef.h: ${FBSD}/kern/vnode_if.src ${FBSD}/tools/vnode_if.awk
+	${TOOL_AWK} -f ${VNODE_IF_AWK} -q
 
 .include <bsd.lib.mk>

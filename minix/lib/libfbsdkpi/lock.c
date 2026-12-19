@@ -1,5 +1,5 @@
 /*
- * The locks and sleep(9) of libfbsdkpi.
+ * The mutexes and the time functions of libfbsdkpi.
  *
  * mutex(9): the word mtx_lock has the owner thread and the flags, as in
  * FreeBSD, thus mtx_owned() and mtx_assert() of the headers work. A thread
@@ -9,10 +9,7 @@
  * queue and wakes up the waiters. A spin mutex is a sleep mutex here:
  * the threads of a process can sleep at all times.
  *
- * sleep(9): a thread locks the bucket of the sleep channel before it
- * releases its interlock, thus a wakeup(9) after the release finds the
- * thread in the bucket. A wakeup wakes up all threads of the bucket.
- * Signals (PCATCH) have no effect.
+ * sleep(9) is in sleepq.c.
  */
 #include <sys/param.h>
 #include <sys/systm.h>
@@ -55,6 +52,8 @@ struct lock_class lock_class_mtx_spin = {
 struct lock_class *lock_classes[LOCK_CLASS_MAX + 1] = {
 	&lock_class_mtx_spin,
 	&lock_class_mtx_sleep,
+	&lock_class_sx,		/* rwsx.c */
+	&lock_class_rw,
 };
 
 void
@@ -69,8 +68,7 @@ lock_init(struct lock_object *lock, struct lock_class *class,
 	if (i == LOCK_CLASS_MAX)
 		panic("lock_init: lock class %s is not known", class->lc_name);
 	lock->lo_name = name;
-	lock->lo_flags = (flags & LO_CLASSFLAGS) | LO_INITIALIZED |
-	    (i << LO_CLASSSHIFT);
+	lock->lo_flags = flags | LO_INITIALIZED | (i << LO_CLASSSHIFT);
 	lock->lo_data = 0;
 	lock->lo_witness = NULL;
 }
@@ -283,77 +281,6 @@ __mtx_assert(const volatile uintptr_t *c, int what, const char *file __unused,
 }
 
 /* The time of a sbintime_t in nanoseconds. */
-static long long
-sbt_to_ns(sbintime_t sbt)
-{
-
-	return ((long long)(sbt >> 32) * 1000000000LL +
-	    (long long)(((sbt & 0xffffffffLL) * 1000000000LL) >> 32));
-}
-
-int
-_sleep(const void *chan, struct lock_object *lock, int pri,
-    const char *wmesg __unused, sbintime_t sbt, sbintime_t pr __unused,
-    int flags)
-{
-	struct lock_class *class = NULL;
-	uintptr_t how = 0;
-	long long ns;
-	int timedout;
-
-	ns = 0;
-	if (sbt != 0) {
-		if ((flags & C_ABSOLUTE) != 0)
-			sbt -= sbinuptime();
-		ns = sbt_to_ns(sbt);
-		if (ns <= 0)
-			ns = 1;
-	}
-	fbsdkpi_host_wq_lock(FBSDKPI_WQ_SLEEP, chan);
-	if (lock != NULL) {
-		class = LOCK_CLASS(lock);
-		how = class->lc_unlock(lock);
-	}
-	timedout = fbsdkpi_host_wq_wait(FBSDKPI_WQ_SLEEP, chan, ns);
-	fbsdkpi_host_wq_unlock(FBSDKPI_WQ_SLEEP, chan);
-	if (lock != NULL && (pri & PDROP) == 0)
-		class->lc_lock(lock, how);
-	return (timedout ? EWOULDBLOCK : 0);
-}
-
-/* pause(9): a sleep on a channel that no thread wakes up. */
-static char pause_wchan;
-
-int
-pause_sbt(const char *wmesg, sbintime_t sbt, sbintime_t pr, int flags)
-{
-
-	return (_sleep(&pause_wchan, NULL, 0, wmesg, sbt, pr, flags));
-}
-
-void
-wakeup(const void *chan)
-{
-
-	fbsdkpi_host_wq_lock(FBSDKPI_WQ_SLEEP, chan);
-	fbsdkpi_host_wq_wake(FBSDKPI_WQ_SLEEP, chan);
-	fbsdkpi_host_wq_unlock(FBSDKPI_WQ_SLEEP, chan);
-}
-
-void
-wakeup_one(const void *chan)
-{
-
-	wakeup(chan);
-}
-
-void
-wakeup_any(const void *chan)
-{
-
-	wakeup(chan);
-}
-
 /* The uptime is the time since the start of the process. */
 void
 binuptime(struct bintime *bt)

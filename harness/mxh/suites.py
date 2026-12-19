@@ -472,6 +472,9 @@ FBSDKPI_CC = ("cc -nostdinc -ffreestanding -D__FreeBSD__=15 -D_KERNEL -DKLD_MODU
 FBSDKPI_CHECKS = [
     ("kobj, newbus, kthread, mutex, sleep, taskqueue and callout of the FreeBSD driver shim",
      f"{FBSDKPI_CC} -o newbus newbus.c -lfbsdkpi -lpthread", "./newbus"),
+    ("sx, rwlock, condvar, sleep queues and wakeup_one of the FreeBSD driver "
+     "shim; MTX_RECURSE and SX_RECURSE give recursive locks",
+     f"{FBSDKPI_CC} -o locks locks.c -lfbsdkpi -lpthread", "./locks"),
     ("PCI bus of the FreeBSD driver shim: a FreeBSD driver for the edu device "
      "of QEMU in a service (BAR, interrupt thread, detach); a thread that "
      "starts before pci_reserve uses the BAR and the IRQ line",

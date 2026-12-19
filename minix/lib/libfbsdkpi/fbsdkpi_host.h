@@ -26,6 +26,8 @@ void	 fbsdkpi_host_set_self(void *ptr);
 
 /* Threads: a new detached thread runs func(arg); 0 or an error number. */
 int	 fbsdkpi_host_thread_create(void (*func)(void *), void *arg);
+/* Give the CPU to another thread that can run. */
+void	 fbsdkpi_host_yield(void);
 void	 fbsdkpi_host_thread_exit(void) __attribute__((__noreturn__));
 
 /* The time since the start of the process, in nanoseconds. */

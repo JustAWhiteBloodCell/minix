@@ -256,3 +256,18 @@ void
 _epoch_exit_preempt(epoch_t epoch __unused, epoch_tracker_t et __unused)
 {
 }
+
+/* kern_yield(9) and mi_switch(9): give the CPU to another thread. */
+void
+kern_yield(int prio __unused)
+{
+
+	fbsdkpi_host_yield();
+}
+
+void
+mi_switch(int flags __unused)
+{
+
+	fbsdkpi_host_yield();
+}

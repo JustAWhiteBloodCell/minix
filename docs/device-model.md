@@ -200,7 +200,8 @@ The parts that work now:
 | kobj, newbus, devclass, `rman`, `sbuf`, `eventhandler` | The FreeBSD files. `DRIVER_MODULE` registers the driver at once (no kernel linker). |
 | `curthread` | Each POSIX thread gets a `struct thread`. The shim replaces `machine/pcpu_aux.h`: a process has no per-CPU area (`%gs`). |
 | `mutex(9)` | The owner and the flags are in `mtx_lock`, as in FreeBSD. A thread that finds the mutex owned waits in a wait queue of the host part. |
-| `sleep(9)`, `wakeup(9)`, `pause(9)` | Wait queues: a thread locks the queue of the channel before it releases its interlock. |
+| Sleep queues (`sys/sleepqueue.h`), `sleep(9)`, `wakeup(9)`, `pause(9)`, `condvar(9)` | A wait channel has a queue of threads in a chain; the lock of the chain is a wait queue of the host part. `sleepq_signal()` and `sleepq_broadcast()` remove threads from the queue, thus `wakeup_one()` wakes up one thread. `sleep(9)` and `condvar(9)` use the sleep queues, as in FreeBSD. The threads get no signals: an interruptible sleep ends only with a wakeup or at its time limit. |
+| `sx(9)`, `rwlock(9)` | The lock word is as in FreeBSD (the owner, or the number of shared owners). A thread that cannot take the lock sets the waiters bit and waits in the wait queue of the lock word. Shared owners do not wait for exclusive waiters. |
 | `kthread(9)`, `taskqueue(9)`, software interrupts | A POSIX thread for each kernel thread; the FreeBSD `subr_taskqueue.c`. |
 | `callout(9)` | One callout thread, with the rules of FreeBSD for the lock of a callout, `callout_stop` and `callout_drain`. |
 | `malloc(9)` | `malloc(3)` of the process. |
@@ -227,6 +228,20 @@ Then drm-kmod builds without changes to i915:
 The DRM core of drm-kmod replaces `libdrmcore` of `drm.md` for these hosts.
 The `ioctl` interface is the same, so libdrm and Mesa see no difference
 between virtio-gpu and i915.
+
+The core of LinuxKPI is `linux_compat.c`: the other files need it (the
+root device, the lists of PCI drivers, `current`, completions). It uses
+many FreeBSD kernel services: locks, sleep queues, UMA zones, pages and
+`pmap`, character devices and files. The work has these steps:
+
+| Step | Work | Test |
+|---|---|---|
+| L1 | The kernel services in `libfbsdkpi` that the core of LinuxKPI uses: `sx(9)`, `rwlock(9)`, `condvar(9)`, sleep queues, UMA zones on `malloc(3)`, `contigmalloc(9)`, `pmap_kextract()`, `counter(9)`, epochs (`ck_epoch`), `pctrie`, group taskqueues, and the `pci_find_*` functions of the PCI bus. | `fbsdkpi` suite |
+| L2 | `liblinuxkpi`: the core files of LinuxKPI. Character devices, files and the mapping of pages give an error until L4 and L5. | Links |
+| L3 | A Linux PCI driver for the `edu` device: `pci_register_driver()`, `pci_iomap()`, `request_irq()`, `dma_alloc_coherent()`, work queues, `wait_event()`, completions, `hrtimer`, `idr` and `xarray`, kernel threads. | `fbsdkpi` suite |
+| L4 | Character devices: `make_dev(9)` publishes a device of a MINIX-CS character driver; `open`, `read`, `write`, `ioctl`, `poll` and `mmap` go to the `cdevsw` of the driver. | A device of the test driver |
+| L5 | Pages and VM objects for the buffers of DRM (GEM), and their `mmap` through memory objects of VM (`CDEV_MMAP`). | A mapped buffer |
+| L6 | The DRM core of drm-kmod, then i915 on the ThinkPad T480. | `modetest`, then the T480 |
 
 **Sound.** Sound does not use this shim. The HDA host runs the NetBSD HD
 Audio driver and the NetBSD audio layer on a NetBSD kernel shim

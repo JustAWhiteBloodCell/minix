@@ -4,6 +4,7 @@
  */
 #include <errno.h>
 #include <pthread.h>
+#include <sched.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -107,6 +108,13 @@ fbsdkpi_host_thread_create(void (*func)(void *), void *arg)
 	if (error != 0)
 		free(ts);
 	return error;
+}
+
+void
+fbsdkpi_host_yield(void)
+{
+
+	sched_yield();
 }
 
 void
