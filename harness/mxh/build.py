@@ -12,6 +12,7 @@ import os
 import shutil
 import subprocess
 import sys
+import urllib.parse
 from pathlib import Path
 
 from .config import Config, HarnessError
@@ -270,15 +271,9 @@ def usb_image(cfg: Config, arch: str = "i386", smp: bool = False,
     return image
 
 
-# The entries of the boot menu of the network boot: the same entries as
-# the GRUB menu of the USB image (releasetools/x86_usbimage_grub.sh).
-NETBOOT_ENTRIES = [
-    ("all", "root in RAM", "acpi=1 no_apic=0"),
-    ("one", "root in RAM, one CPU", "acpi=1 no_apic=0 no_smp=1"),
-    ("pic", "root in RAM, PIC, one CPU", ""),
-    ("serial", "root in RAM, serial console",
-     "acpi=1 no_apic=0 console=tty00 consdev=com0"),
-]
+# The GRUB modules of the second stage of the network boot (grub.pxe).
+NETBOOT_GRUB_MODULES = ["pxe", "http", "net", "multiboot", "normal", "configfile",
+                        "echo", "test"]
 
 
 def ipxe_image(cfg: Config, url: str) -> Path:
@@ -312,40 +307,61 @@ def netboot(cfg: Config, url: str, arch: str = "i386", smp: bool = False,
             overlay: Path | None = None) -> Path:
     """Make the files of the network boot from the last build, and return their directory.
 
+    The boot has two stages. iPXE (ipxe.usb, from a USB device) gets an
+    address with DHCP and runs the boot script boot.ipxe. The script starts
+    GRUB (grub.pxe), which uses the network of iPXE through PXE. GRUB gets
+    grub.cfg, the menu of the USB image, and loads the kernel and the boot
+    modules over HTTP.
+
+    iPXE alone cannot load a large RAM disk on some computers: it keeps a
+    copy of each file in a heap at the top of the largest memory block
+    below 4 GB, and then copies the files to their multiboot addresses in
+    the same block. Thus it needs two times the size of the files there.
+    GRUB reads each file directly to its address.
+
     The directory (netboot in the state directory) gets the kernel and the
-    boot modules of usb_files(), a boot script (boot.ipxe) with the
-    entries of the GRUB menu, and the iPXE loader (ipxe.usb) that runs
-    the boot script at url. A web server on the host gives the directory
-    at url without boot.ipxe. The boot script uses relative URLs: iPXE
-    gets the kernel and the modules from the same directory.
+    boot modules of usb_files(), grub.cfg, grub.pxe, boot.ipxe and
+    ipxe.usb. A web server on the host gives the directory at url.
     """
+    parts = urllib.parse.urlsplit(url)
+    if parts.scheme != "http" or not parts.hostname:
+        raise HarnessError(f"the netboot URL must be http://HOST:PORT/, not {url}")
+    server = f"{parts.hostname}:{parts.port or 80}"
+    base = parts.path.rstrip("/")
+    pc_dir = grub_pc_dir(cfg)
     usb_dir, _ = usb_files(cfg, arch, smp, x11, sets, overlay)
     out_dir = cfg.state / "netboot"
     out_dir.mkdir(parents=True, exist_ok=True)
     for old in out_dir.glob("mod*"):
         old.unlink()
-    files = sorted((usb_dir / "boot" / "minix").iterdir())
-    for f in files:
+    for f in sorted((usb_dir / "boot" / "minix").iterdir()):
         shutil.copy2(f, out_dir / f.name)
-    mods = [f.name for f in files if f.name.startswith("mod")]
-    lines = ["#!ipxe", f"menu MINIX-CS {arch}{' SMP' if smp else ''}"]
-    lines += [f"item {key} MINIX-CS {arch} ({title})" for key, title, _ in NETBOOT_ENTRIES]
-    # The shell lets a person start a different build from the same
-    # loader: chain http://HOST:PORT/boot.ipxe.
-    lines += ["item --gap", "item shell iPXE shell (for example: chain http://HOST:PORT/boot.ipxe)"]
-    lines += ["choose --default all --timeout 10000 entry || goto all",
-              "goto ${entry}"]
-    for key, _, options in NETBOOT_ENTRIES:
-        lines += [f":{key}", f"set options {options}", "goto boot"]
-    lines += [":shell", "echo Type: chain http://HOST:PORT/boot.ipxe", "shell", "goto all"]
-    lines += [":boot", "imgfree",
-              "kernel kernel bootramdisk=1 disks=no ${options}"]
-    lines += [f"module {m} {m}" for m in mods]
-    lines += ["boot", ""]
-    (out_dir / "boot.ipxe").write_text("\n".join(lines))
-    if not url.endswith("/"):
-        url += "/"
-    ipxe_image(cfg, url + "boot.ipxe")
+    menu = (usb_dir / "boot" / "grub" / "grub.cfg").read_text()
+    (out_dir / "grub.cfg").write_text(menu.replace("/boot/minix/", f"{base}/"))
+    early = out_dir / "grub-early.cfg"
+    early.write_text(f"set root=(http,{server})\nconfigfile {base}/grub.cfg\n")
+    subprocess.run(["grub-mkimage", "-d", str(pc_dir), "-O", "i386-pc-pxe",
+                    "-o", str(out_dir / "grub.pxe"), "-c", str(early),
+                    "-p", f"(http,{server}){base}/", *NETBOOT_GRUB_MODULES], check=True)
+    early.unlink()
+    # The iPXE shell lets a person start the build of a different checkout
+    # with the same loader: chain http://HOST:PORT/boot.ipxe.
+    (out_dir / "boot.ipxe").write_text("\n".join([
+        "#!ipxe",
+        f"menu MINIX-CS {arch}{' SMP' if smp else ''}",
+        "item grub GRUB menu of MINIX-CS",
+        "item shell iPXE shell (for example: chain http://HOST:PORT/boot.ipxe)",
+        "choose --default grub --timeout 5000 entry || goto grub",
+        "goto ${entry}",
+        ":grub",
+        "chain grub.pxe",
+        "goto grub",
+        ":shell",
+        "echo Type: chain http://HOST:PORT/boot.ipxe",
+        "shell",
+        "goto grub",
+        ""]))
+    ipxe_image(cfg, f"http://{server}{base}/boot.ipxe")
     size = sum(f.stat().st_size for f in out_dir.iterdir() if f.is_file())
     print(f"mxh: network boot files in {out_dir} ({size >> 20} MB)")
     return out_dir

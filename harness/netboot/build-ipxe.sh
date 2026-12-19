@@ -10,10 +10,7 @@
 #
 # The zbin tool of iPXE needs liblzma, and the container does not have
 # it. Thus the script compiles liblzma from the xz sources of the tree.
-#
-# MINIX has 12 boot modules, and the kernel and the modules each get a
-# command line with their URL. iPXE has space for 8 modules and 512
-# bytes of command lines: the script makes these limits larger.
+
 set -e
 IPXE=$1 WORK=$2 URL=$3 OUT=$4
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -43,10 +40,6 @@ if [ ! -f "$WORK/lzma/liblzma.a" ]; then
 	ar rcs "$WORK/lzma/liblzma.a" "$WORK"/lzma/*.o
 	cp -r "$XZ/liblzma/api/lzma.h" "$XZ/liblzma/api/lzma" "$WORK/lzma/include/"
 fi
-
-sed -i -e 's/^#define MAX_MODULES 8$/#define MAX_MODULES 32/' \
-    -e 's/^#define MB_MAX_CMDLINE 512$/#define MB_MAX_CMDLINE 4096/' \
-    "$IPXE/src/arch/x86/image/multiboot.c"
 
 # The embedded script: get an address, then run the boot script of the
 # host. Try again until the host answers.

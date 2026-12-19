@@ -293,18 +293,27 @@ failed", and this is correct.
 A new image in the JetKVM storage takes much time: the image is
 approximately 600 MB. The network boot gets each new build from the
 host. The computer starts a small iPXE loader once from the JetKVM, and
-the loader gets the kernel and the boot modules from a web server on the
-host at each start. The computer must have an Ethernet connection to the
-network of the host, with a DHCP server.
+at each start the loader gets the boot files from a web server on the
+host. The computer must have an Ethernet connection to the network of
+the host, with a DHCP server.
+
+The boot has two stages. iPXE gets an address with DHCP and runs the
+boot script `boot.ipxe`. The script starts GRUB (`grub.pxe`), which uses
+the network of iPXE. GRUB shows the menu of the USB image and loads the
+kernel and the boot modules over HTTP. iPXE alone cannot load a large
+RAM disk on some computers ("Requested memory not available"): it keeps
+a copy of each file below 4 GB and then copies it to its multiboot
+address, thus it needs two times the size of the RAM disk below 4 GB.
+GRUB reads each file directly to its address.
 
 1. Clone iPXE into the state directory (one time):
    `git clone --depth 1 https://github.com/ipxe/ipxe.git .mxh/ipxe`.
 2. Make the files: `mxh build --arch amd64 --smp`, then
    `mxh build netboot --arch amd64 --smp --url http://HOST:8770/`. HOST
    is the address of the host on the network of the computer. The files
-   go to `.mxh/netboot`: the kernel, the boot modules, the boot script
-   `boot.ipxe` with the entries of the GRUB menu, and the loader
-   `ipxe.usb`. The loader has the URL of the boot script in it.
+   go to `.mxh/netboot`: the kernel, the boot modules, `grub.cfg`,
+   `grub.pxe`, `boot.ipxe` and the loader `ipxe.usb`. The loader and
+   `grub.pxe` have the address of the server in them.
 3. Start a web server on the host: `python3 -m http.server 8770` in
    `.mxh/netboot`. The firewall of the host must let the computer connect
    to the port.
@@ -312,26 +321,26 @@ network of the host, with a DHCP server.
    above). The image is small (approximately 500 KB). Make it again only
    when the URL changes.
 5. Start the computer from the USB device of the JetKVM (steps 4 and 5
-   above). iPXE gets an address with DHCP, gets the boot script and
-   shows a menu. If the web server does not answer, iPXE tries again
-   every 5 seconds.
+   above). If the web server does not answer, iPXE tries again every 5
+   seconds.
 
-The menu also has an iPXE shell. To start the build of a different
+For each new build, do step 2 again, then restart the computer. The
+loader stays in the JetKVM. The RAM disk is the largest file
+(approximately 900 MB). GRUB loads it more slowly than iPXE: in QEMU it
+took approximately 2 minutes. The loader is for a BIOS (legacy boot), as
+the USB image is. iPXE needs a driver for the network card of the
+computer: iPXE has drivers for most Intel and Realtek cards.
+
+The iPXE menu also has a shell. To start the build of a different
 checkout with the same loader, start a web server for its files on a
 different port, select the shell, and type
 `chain http://HOST:PORT/boot.ipxe`.
 
-For each new build, do step 2 again, then restart the computer. The
-loader stays in the JetKVM. The RAM disk is the largest file
-(approximately 900 MB): on a 1 Gbit/s network it takes approximately 10
-seconds. The loader is for a BIOS (legacy boot), as the USB image is.
-iPXE needs a driver for the network card of the computer: iPXE has
-drivers for most Intel and Realtek cards.
-
-To try the network boot in QEMU, make the files with the URL
-`http://10.0.2.2:8770/` (the host in the user network of QEMU), start
-the web server, and start QEMU with `ipxe.usb` as a disk, an e1000
-network card, and 3 GB of memory.
+To try the network boot in QEMU, start QEMU with `ipxe.usb` as a disk,
+an e1000 network card and 3 GB of memory. In the user network of QEMU,
+the address of the host on its network works. To try a computer with
+little memory below 4 GB, give QEMU `-machine pc,max-ram-below-4g=1G`
+and more memory (for example `-m 6G`).
 
 ## 5. Nodes
 
