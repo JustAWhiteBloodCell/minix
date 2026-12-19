@@ -6,7 +6,7 @@
 SUBDIR=	bind byacc dhcpcd \
 	fetch file flex less \
 	libarchive libevent libpcap mdocml \
-	openresolv tcpdump tmux top
+	openrc openresolv tcpdump tmux top
 
 .if (${MKATF} != "no")
 SUBDIR+= atf

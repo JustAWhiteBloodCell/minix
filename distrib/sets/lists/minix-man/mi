@@ -844,7 +844,7 @@
 ./usr/man/man3/addstr.3                                 minix-man
 ./usr/man/man3/affinity.3                               minix-man
 ./usr/man/man3/alarm.3                                  minix-man
-./usr/man/man3/aligned_alloc.3                           minix-man
+./usr/man/man3/aligned_alloc.3                          minix-man
 ./usr/man/man3/alloca.3                                 minix-man
 ./usr/man/man3/allocaddrinfo.3                          minix-man
 ./usr/man/man3/alphasort.3                              minix-man
@@ -2082,8 +2082,8 @@
 ./usr/man/man3/keyname.3                                minix-man
 ./usr/man/man3/keypad.3                                 minix-man
 ./usr/man/man3/killchar.3                               minix-man
-./usr/man/man3/kinfo_getvmmap.3                         minix-man
 ./usr/man/man3/killpg.3                                 minix-man
+./usr/man/man3/kinfo_getvmmap.3                         minix-man
 ./usr/man/man3/kvm.3                                    minix-man
 ./usr/man/man3/kvm_close.3                              minix-man
 ./usr/man/man3/kvm_dump.3                               minix-man
@@ -3076,6 +3076,7 @@
 ./usr/man/man3/strcasestr.3                             minix-man
 ./usr/man/man3/strcat.3                                 minix-man
 ./usr/man/man3/strchr.3                                 minix-man
+./usr/man/man3/strchrnul.3                              minix-man
 ./usr/man/man3/strcmp.3                                 minix-man
 ./usr/man/man3/strcoll.3                                minix-man
 ./usr/man/man3/strcpy.3                                 minix-man
@@ -3209,7 +3210,7 @@
 ./usr/man/man3/timeoff.3                                minix-man
 ./usr/man/man3/timeout.3                                minix-man
 ./usr/man/man3/times.3                                  minix-man
-./usr/man/man3/timespec_get.3                            minix-man
+./usr/man/man3/timespec_get.3                           minix-man
 ./usr/man/man3/timezone.3                               minix-man
 ./usr/man/man3/tiparm.3                                 minix-man
 ./usr/man/man3/tmpfile.3                                minix-man
@@ -3658,6 +3659,8 @@
 ./usr/man/man8/nonamed.8                                minix-man       obsolete
 ./usr/man/man8/nsec3hash.8                              minix-man
 ./usr/man/man8/nslookup.8                               minix-man
+./usr/man/man8/openrc-run.8                             minix-man
+./usr/man/man8/openrc.8                                 minix-man
 ./usr/man/man8/ossdevlinks.8                            minix-man       obsolete
 ./usr/man/man8/part.8                                   minix-man
 ./usr/man/man8/partition.8                              minix-man
@@ -3671,6 +3674,9 @@
 ./usr/man/man8/pwdauth.8                                minix-man       obsolete
 ./usr/man/man8/rarpd.8                                  minix-man       obsolete
 ./usr/man/man8/rawspeed.8                               minix-man
+./usr/man/man8/rc-service.8                             minix-man
+./usr/man/man8/rc-status.8                              minix-man
+./usr/man/man8/rc-update.8                              minix-man
 ./usr/man/man8/rc.8                                     minix-man
 ./usr/man/man8/rc.d.8                                   minix-man
 ./usr/man/man8/rc.local.8                               minix-man
@@ -3699,7 +3705,9 @@
 ./usr/man/man8/sprofalyze.8                             minix-man
 ./usr/man/man8/sprofdiff.8                              minix-man
 ./usr/man/man8/srccrc.8                                 minix-man
+./usr/man/man8/start-stop-daemon.8                      minix-man
 ./usr/man/man8/strfile.8                                minix-man
+./usr/man/man8/supervise-daemon.8                       minix-man
 ./usr/man/man8/sync.8                                   minix-man
 ./usr/man/man8/sysctl.8                                 minix-man
 ./usr/man/man8/syslogd.8                                minix-man

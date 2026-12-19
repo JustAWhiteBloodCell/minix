@@ -34,6 +34,21 @@ static int lookup(struct vnode *dirp, struct lookup *resolve,
 	node_details_t *node, struct fproc *rfp);
 
 /*===========================================================================*
+ *				start_dir				     *
+ *===========================================================================*/
+static struct vnode *
+start_dir(struct lookup *resolve, struct fproc *rfp)
+{
+/* Give the directory where the lookup of a path starts: the root directory
+ * for an absolute path, else the start directory of the lookup (set by the
+ * *at calls), else the working directory.
+ */
+  if (resolve->l_path[0] == '/') return(rfp->fp_rd);
+  if (resolve->l_start != NULL) return(resolve->l_start);
+  return(rfp->fp_wd);
+}
+
+/*===========================================================================*
  *				advance					     *
  *===========================================================================*/
 struct vnode *
@@ -135,10 +150,7 @@ struct vnode *
 eat_path(struct lookup *resolve, struct fproc *rfp)
 {
 /* Resolve path to a vnode. advance does the actual work. */
-  struct vnode *start_dir;
-
-  start_dir = (resolve->l_path[0] == '/' ? rfp->fp_rd : rfp->fp_wd);
-  return advance(start_dir, resolve, rfp);
+  return advance(start_dir(resolve, rfp), resolve, rfp);
 }
 
 /*===========================================================================*
@@ -159,7 +171,7 @@ last_dir(struct lookup *resolve, struct fproc *rfp)
   size_t len;
   char *cp;
   char dir_entry[NAME_MAX+1];
-  struct vnode *start_dir, *res_vp, *sym_vp, *sym_vp_l, *loop_start;
+  struct vnode *dir_vp, *res_vp, *sym_vp, *sym_vp_l, *loop_start;
   struct vmnt *sym_vmp = NULL;
   int r, symloop = 0, ret_on_symlink = 0;
   struct lookup symlink;
@@ -172,13 +184,13 @@ last_dir(struct lookup *resolve, struct fproc *rfp)
   ret_on_symlink = !!(resolve->l_flags & PATH_RET_SYMLINK);
 
   do {
-	/* Is the path absolute or relative? Initialize 'start_dir'
+	/* Is the path absolute or relative? Initialize 'dir_vp'
 	 * accordingly. Use loop_start in case we're looping.
 	 */
 	if (loop_start != NULL)
-		start_dir = loop_start;
+		dir_vp = loop_start;
 	else
-		start_dir = (resolve->l_path[0] == '/' ? rfp->fp_rd:rfp->fp_wd);
+		dir_vp = start_dir(resolve, rfp);
 
 	len = strlen(resolve->l_path);
 
@@ -236,7 +248,7 @@ last_dir(struct lookup *resolve, struct fproc *rfp)
 	 * not the last directory.
 	 */
 	resolve->l_flags &= ~PATH_RET_SYMLINK;
-	if ((res_vp = advance(start_dir, resolve, rfp)) == NULL) {
+	if ((res_vp = advance(dir_vp, resolve, rfp)) == NULL) {
 		break;
 	}
 
@@ -585,6 +597,9 @@ lookup_init(struct lookup *resolve, char *path, int flags, struct vmnt **vmp, st
   resolve->l_vnode = vp;
   resolve->l_vmnt_lock = TLL_NONE;
   resolve->l_vnode_lock = TLL_NONE;
+  /* A relative path starts in the first directory of a VFS_AT call, or else
+   * in the working directory. */
+  resolve->l_start = (self != NULL ? self->w_at_dir[0] : NULL);
   *vmp = NULL;	/* Initialize lookup result to NULL */
   *vp = NULL;
 }

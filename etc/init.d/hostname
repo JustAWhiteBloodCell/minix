@@ -1,0 +1,22 @@
+#!/sbin/openrc-run
+# Set the host name from /etc/hostname.file (netconf(8) writes this file).
+
+description="Sets the hostname of the machine."
+
+depend()
+{
+	keyword -prefix
+}
+
+start()
+{
+	local h
+
+	if ! read -r h _ 2>/dev/null </etc/hostname.file || [ -z "$h" ]; then
+		einfo "Using the default hostname"
+		return 0
+	fi
+	ebegin "Setting the hostname to $h"
+	hostname "$h"
+	eend $? "Failed to set the hostname"
+}

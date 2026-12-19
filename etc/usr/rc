@@ -52,27 +52,6 @@ disabled()
     return 1
 }
 
-daemonize()
-{
-    # Function to start a daemon, if it exists.
-    local IFS=':'
-    local name="$1"
-
-    for dir in $PATH
-    do
-	if [ -f "$dir/$1" ]
-	then
-
-            # check if this service is disabled at the boot monitor.
-            if disabled $name; then return; fi
-
-	    echo -n " $name"
-	    "$@" &
-	    return
-	fi
-    done
-}
-
 up()
 {
     # Function to dynamically start a system service
@@ -305,20 +284,13 @@ start)
 
     echo .
 
-    echo -n "Starting daemons:"
-    daemonize update
-
-    # Ugly error message when starting cron from CD.
-    # (and cron unnecessary then so..)
-    if [ ! -f /CD ]
-    then	daemonize cron
-    else	mkdir /tmp/log
+    # OpenRC starts the daemons (see /etc/rc). On a CD, /var/log is in /tmp.
+    if [ -f /CD ]
+    then	mkdir /tmp/log
     		rm -f /var/log || true
 		ln -s /tmp/log /var/log || true
 		. /etc/rc.cd
     fi
-
-    echo .
 
     # i2c only supported on ARM at the moment
     if [ $ARCH = earm ]
@@ -448,9 +420,6 @@ start)
 
 	echo .
     fi
-
-    # Load the stored hostname into the sysctl database.
-    test -r /etc/hostname.file && hostname $(cat /etc/hostname.file)
 
     # Recover files being edited when the system crashed.
     test -f /usr/bin/elvprsv && elvprsv /usr/tmp/elv*

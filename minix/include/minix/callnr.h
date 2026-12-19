@@ -151,7 +151,8 @@
 #define VFS_KQUEUE		(VFS_BASE + 64)
 #define VFS_KEVENT		(VFS_BASE + 65)
 #define VFS_RLIMIT		(VFS_BASE + 66)	/* RLIMIT_NOFILE */
+#define VFS_AT			(VFS_BASE + 67)	/* openat(2) and the other *at calls */
 
-#define NR_VFS_CALLS		67	/* highest number from base plus one */
+#define NR_VFS_CALLS		68	/* highest number from base plus one */
 
 #endif /* !_MINIX_CALLNR_H */

@@ -83,6 +83,7 @@ def _smoke(node: Node, log) -> int:
     log(f"{'PASS' if passed else 'FAIL'}  the boot scripts have no I/O errors\n"
         + "".join(f"{line}\n" for line in errors))
 
+    failures += _smoke_services(node, log)
     failures += _smoke_cancel(node, log)
     failures += _smoke_no_newline(node, log)
     failures += _smoke_uptime_format(node, log)
@@ -96,6 +97,33 @@ def _smoke(node: Node, log) -> int:
     failures += _smoke_framebuffer(node, log)
     if node.share() is not None:
         failures += _smoke_virtiofs(node, node.share(), log)
+    return failures
+
+
+def _smoke_services(node: Node, log) -> int:
+    """Check that OpenRC started the services and the network at boot time."""
+    # (title, command)
+    checks = [
+        ("rc-status shows the networking service as started",
+         "rc-status -C default; "
+         "rc-status -C default | grep -Eq '^ *networking +\\[ *started *\\]'"),
+        ("no service of the boot and default runlevels is stopped or crashed",
+         "s=$(rc-status -C boot; rc-status -C default); echo \"$s\"; "
+         "! echo \"$s\" | grep -Eq 'stopped|crashed|failed'"),
+        # The first network card uses QEMU user networking. Its DHCP server
+        # gives the address 10.0.2.15. No command configured the interface:
+        # the networking service started dhcpcd at boot time.
+        ("em0 has an inet address from DHCP at boot time",
+         "ifconfig em0; ifconfig em0 | grep -q 'inet 10\\.0\\.2\\.'"),
+        ("the default route goes to the DHCP router",
+         "route -n get default | grep -q 'gateway: 10\\.0\\.2\\.2'"),
+    ]
+    failures = 0
+    for title, command in checks:
+        result = node.run(command, timeout=60)
+        passed = result.status == 0
+        failures += not passed
+        log(f"{'PASS' if passed else 'FAIL'}  {title}\n{result.output}\n")
     return failures
 
 
@@ -625,6 +653,14 @@ REGRESS_CHECKS = [
      "cc -o posix_fallocate posix_fallocate.c", "./posix_fallocate"),
     ("fchmodat is in libc",
      "cc -o fchmodat fchmodat.c", "./fchmodat"),
+    ("the *at calls start a relative path in the directory of the descriptor",
+     "cc -o at_calls at_calls.c", "./at_calls"),
+    ("clock_nanosleep sleeps for an interval or until a time on a clock",
+     "cc -o clock_nanosleep clock_nanosleep.c", "./clock_nanosleep"),
+    ("a session leader without a terminal sends no SIGHUP when it exits",
+     "cc -o setsid_hup setsid_hup.c -lutil", "./setsid_hup"),
+    ("sh: arithmetic expansion knows the POSIX operators (=, +=, ? :)",
+     "true", "sh sh_arith.sh"),
     ("sh: wait gives the status of a background job that ended",
      "true", "sh sh_wait.sh"),
     ("backup(1) copies files with paths longer than 255 bytes",

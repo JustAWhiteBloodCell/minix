@@ -1,0 +1,17 @@
+#!/sbin/openrc-run
+# Set the sysctl(7) variables of /etc/sysctl.conf.
+
+description="Sets the kernel parameters of /etc/sysctl.conf."
+
+depend()
+{
+	keyword -prefix
+}
+
+start()
+{
+	[ -r /etc/sysctl.conf ] || return 0
+	ebegin "Setting the kernel parameters"
+	sysctl -q -f /etc/sysctl.conf
+	eend $? "Failed to set some kernel parameters"
+}

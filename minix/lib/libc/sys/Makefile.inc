@@ -2,7 +2,7 @@
 
 SRCS+= 	accept.c access.c adjtime.c bind.c brk.c sbrk.c m_closefrom.c getsid.c getpgid.c modctl.c \
 	chdir.c chmod.c fchmod.c chown.c fchown.c chroot.c close.c \
-	clock_getres.c clock_gettime.c clock_settime.c \
+	clock_getres.c clock_gettime.c clock_nanosleep.c clock_settime.c \
 	connect.c dup.c dup2.c execve.c fcntl.c flock.c fpathconf.c fork.c \
 	fstatfs.c fstatvfs.c fsync.c ftruncate.c gcov_flush_sys.c getdents.c \
 	getegid.c getgid.c \
@@ -21,7 +21,7 @@ SRCS+= 	accept.c access.c adjtime.c bind.c brk.c sbrk.c m_closefrom.c getsid.c g
 	symlink.c \
 	sync.c syscall.c truncate.c umask.c unlink.c \
 	wait4.c write.c \
-	utimensat.c utimes.c futimes.c lutimes.c futimens.c \
+	utimes.c futimes.c lutimes.c futimens.c \
 	_exit.c _ucontext.c environ.c __getcwd.c vfork.c sizeup.c init.c \
 	getrusage.c setrlimit.c setpgid.c __sysctl.c _lwp_create.c _lwp_private.c \
 	_lwp_park.c _lwp_self.c _lwp_ctl.c scheduler.c \
@@ -29,7 +29,7 @@ SRCS+= 	accept.c access.c adjtime.c bind.c brk.c sbrk.c m_closefrom.c getsid.c g
 
 # The wrappers of NetBSD for the sigtimedwait system call.
 SRCS+=	sigtimedwait.c sigwait.c sigwaitinfo.c
-SRCS+=	fchmodat.c madvise.c posix_fallocate.c
+SRCS+=	at.c madvise.c posix_fallocate.c
 
 # Minix specific syscalls / utils.
 SRCS+= kernel_utils.c sprofile.c stack_utils.c _mcontext.c

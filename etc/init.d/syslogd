@@ -1,0 +1,14 @@
+#!/sbin/openrc-run
+# The system log daemon, syslogd(8).
+
+description="System log daemon"
+command=/usr/sbin/syslogd
+command_args="${syslogd_args--s}"
+pidfile=/var/run/syslogd.pid
+required_files=/etc/syslog.conf
+
+depend()
+{
+	provide logger
+	keyword -prefix
+}

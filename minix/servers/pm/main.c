@@ -418,6 +418,9 @@ handle_vfs_reply(void)
   case VFS_PM_EXIT_REPLY:
 	assert(rmp->mp_flags & EXITING);
 
+	if (m_in.VFS_PM_CTTY)
+		exit_hangup(rmp);
+
 	/* Publish the exit event. Continue exiting the process after that. */
 	publish_event(rmp);
 

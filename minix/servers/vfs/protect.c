@@ -11,6 +11,7 @@
 #include "fs.h"
 #include <sys/stat.h>
 #include <unistd.h>
+#include <fcntl.h>
 #include <assert.h>
 #include <minix/callnr.h>
 #include "file.h"
@@ -256,8 +257,15 @@ int forbidden(struct fproc *rfp, struct vnode *vp, mode_t access_desired)
 
   /* Isolate the relevant rwx bits from the mode. */
   bits = vp->v_mode;
-  uid = (job_call_nr == VFS_ACCESS ? rfp->fp_realuid : rfp->fp_effuid);
-  gid = (job_call_nr == VFS_ACCESS ? rfp->fp_realgid : rfp->fp_effgid);
+  /* access(2) checks with the real ids, faccessat(2) with AT_EACCESS and all
+   * other calls with the effective ids. */
+  if (job_call_nr == VFS_ACCESS && !(self->w_at_flags & AT_EACCESS)) {
+	uid = rfp->fp_realuid;
+	gid = rfp->fp_realgid;
+  } else {
+	uid = rfp->fp_effuid;
+	gid = rfp->fp_effgid;
+  }
 
   if (uid == SU_UID) {
 	/* Grant read and write permission.  Grant search permission for

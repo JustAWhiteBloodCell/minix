@@ -1,16 +1,11 @@
 #!/bin/sh
 
 # Recovery script for LWIP.  Aside from restarting the LWIP service itself, the
-# script aims to restart all of networking.  This includes in particular any
-# network daemons: these daemons typically have open (listening) sockets that
-# will now have become invalid, and the daemons typically do not know how to
-# deal with that.  Unfortunately, there is no reliable way to determine the
-# list of rc scripts that concern network daemons, so for now we hardcode a
-# list of known ones here: this is the list of network-related rc.d scripts.
-# FIXME: since we are not yet done importing etc/rc.d from NetBSD, this list is
-# still incomplete and should be extended as more scripts are imported!
-RC_SCRIPTS="dhclient dhcpcd dhcpd dhcrelay ftpd inetd named network rtadvd \
-    sshd staticroute syslogd"
+# script restarts all of networking.  This includes the network daemons: their
+# open (listening) sockets become invalid when LWIP restarts, and the daemons
+# do not know how to recover from that.  OpenRC restarts the loopback service,
+# and thus all started services that depend on it: the networking service
+# (lo0, dhcpcd and the routes) and the services that need the network.
 
 exec < /dev/console
 exec > /dev/console
@@ -18,9 +13,6 @@ exec 2> /dev/console
 
 export HOME=/
 export PATH=/sbin:/usr/sbin:/bin:/usr/bin
-
-. /etc/rc.subr
-. /etc/rc.conf
 
 # Restart the LWIP service.
 
@@ -42,23 +34,9 @@ sysctl -qw net.inet.tcp.isn_secret=`dd if=$TCPISN_FILE bs=$TCPISN_LEN \
 # Let LWIP find all network drivers before performing initialization.
 sleep 1
 
-# Restart all network daemons.
-
-# Start with dhcpcd, which may be launched directly from ifconfig.if(5) scripts
-# and therefore may not be enabled in, and thus stopped by, rc.d scripts below.
-service dhcpcd onestop >/dev/null 2>&1
-
-# Then stop and start all known network daemons using their rc.d scripts.
-regex='/('"$(echo $RC_SCRIPTS | tr ' ' '|')"')$'
-scripts=$(for rcd in ${rc_directories:-/etc/rc.d}; do
-	test -d ${rcd} && echo ${rcd}/*; done)
-files=$(rcorder ${scripts} | grep -E "$regex")
-
-for _rc_elem in $(reverse_list $files); do
-	# We have already stopped dhcpcd if it was running, so skip it here.
-	[ $_rc_elem != /etc/rc.d/dhcpcd ] && run_rc_script $_rc_elem stop
-done
-
-for _rc_elem in $files; do
-	run_rc_script $_rc_elem start
-done
+# Restart all network services.  OpenRC also restarts the started services that
+# need the loopback service.  If the loopback service is not started (for
+# example, early at boot time), the boot starts the services later.
+if rc-service -q loopback status >/dev/null 2>&1; then
+	rc-service loopback restart
+fi

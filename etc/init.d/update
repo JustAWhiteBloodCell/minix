@@ -1,0 +1,13 @@
+#!/sbin/openrc-run
+# The MINIX update(8) daemon: it writes the dirty blocks of the file system
+# caches to the disks each 30 seconds.
+
+description="Writes the file system caches to the disks"
+command=/usr/bin/update
+command_background=yes
+pidfile=/var/run/update.pid
+
+depend()
+{
+	keyword -prefix
+}

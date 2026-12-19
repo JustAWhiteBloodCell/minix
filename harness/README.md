@@ -290,8 +290,8 @@ libvirt (see section 12). Each node has these parts:
 | `xfer.img` | `c1d0` (virtio-blk) | Transfer disk for `push` and `pull` (512 MiB). |
 | Serial port 1 | `tty00` | System console, with a login prompt. |
 | Serial port 2 | `tty01` | Agent: a root shell for harness commands. |
-| Network card 1 | e1000 | QEMU user network. Host port to guest port 22. |
-| Network card 2 | e1000 | Private network between the nodes (multicast socket). |
+| Network card 1 | e1000 (`em0`) | QEMU user network. Host port to guest port 22. At boot time, dhcpcd gets the address 10.0.2.15 from QEMU. |
+| Network card 2 | e1000 (`em1`) | Private network between the nodes (multicast socket). It has no DHCP server: dhcpcd gives it a link-local address (169.254.0.0/16). |
 | Shared directory (optional) | `vhost-user-fs-pci` | Host directory on `/mnt/host`, through virtiofs. See section 7. |
 
 QEMU loads the kernel and the boot modules directly (multiboot), so the
@@ -502,7 +502,7 @@ Speed on KVM (`mxh bench`, median of 3 runs, 64 MiB with `dd bs=64k`):
 
 | Suite | Contents | Time |
 |---|---|---|
-| `smoke` | Harness and basic guest tools: agent, exit status, compiler, file transfer, keyboard and mouse input, framebuffer. With a shared directory, also virtiofs read, write, names and coherence. | 1 minute |
+| `smoke` | Harness and basic guest tools: agent, exit status, compiler, file transfer, the OpenRC services and the network at boot time (`rc-status`, the DHCP address of `em0`, the default route), keyboard and mouse input, framebuffer. With a shared directory, also virtiofs read, write, names and coherence. | 1 minute |
 | `threads` | TLS and thread checks. The guest compiles the C programs in `harness/guest/threads` and runs each one for at most 20 seconds. See `docs/kernel-threads.md`. | 1 minute |
 | `regress` | Regression checks. Each check shows the root cause of an issue that was found and fixed. The guest compiles the C programs in `harness/guest/regress` and runs each one for at most 20 seconds. Add a check for each issue that you fix (see `AGENTS.md`). | 1 minute |
 | `dtrace` | DTrace checks. The guest compiles and runs the programs in `harness/guest/dtrace`. | 1 minute |
@@ -751,7 +751,6 @@ saved address past the `hlt`.
 
 - The MFS reader and the FUSE mount are read-only.
 - The virtiofs server shows no symbolic links and no special files.
-- The guest network is not configured automatically.
 
 ## 14. Source files
 

@@ -24,7 +24,7 @@ SUBDIR= arp \
 	\
 	rdate \
 	\
-	service services_mkdb \
+	services_mkdb \
 	\
 	syslogd \
 	traceroute \

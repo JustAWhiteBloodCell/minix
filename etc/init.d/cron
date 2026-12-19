@@ -1,0 +1,13 @@
+#!/sbin/openrc-run
+# The clock daemon, cron(8). cron stays in the foreground.
+
+description="Clock daemon"
+command=/usr/bin/cron
+command_args="${cron_args}"
+command_background=yes
+pidfile=/var/run/cron.pid
+
+depend()
+{
+	use logger
+}

@@ -41,6 +41,7 @@
 ./bin/printroot                                         minix-base
 ./bin/ps                                                minix-base
 ./bin/pwd                                               minix-base
+./bin/rc-status                                         minix-base
 ./bin/rcmd                                              minix-base
 ./bin/rcp                                               minix-base
 ./bin/read                                              minix-base      obsolete
@@ -86,12 +87,16 @@
 ./etc/X11/xserver                                       minix-base      xorg
 ./etc/X11/xsm                                           minix-base      xorg
 ./etc/boot.cfg.default                                  minix-base
+./etc/conf.d                                            minix-base
+./etc/conf.d/inetd                                      minix-base
+./etc/conf.d/networking                                 minix-base
+./etc/conf.d/syslogd                                    minix-base
 ./etc/csh.cshrc                                         minix-base
 ./etc/csh.login                                         minix-base
 ./etc/csh.logout                                        minix-base
-./etc/defaults                                          minix-base
-./etc/defaults/minix.rc.conf                            minix-base
-./etc/defaults/rc.conf                                  minix-base
+./etc/defaults                                          minix-base      obsolete
+./etc/defaults/minix.rc.conf                            minix-base      obsolete
+./etc/defaults/rc.conf                                  minix-base      obsolete
 ./etc/devmand                                           minix-base
 ./etc/devmand/scripts                                   minix-base
 ./etc/devmand/scripts/block                             minix-base
@@ -108,7 +113,20 @@
 ./etc/hosts                                             minix-base
 ./etc/inet.conf                                         minix-base      obsolete
 ./etc/inetd.conf                                        minix-base
+./etc/init.d                                            minix-base
+./etc/init.d/cron                                       minix-base
+./etc/init.d/hostname                                   minix-base
+./etc/init.d/inetd                                      minix-base
+./etc/init.d/local                                      minix-base
+./etc/init.d/loopback                                   minix-base
+./etc/init.d/networking                                 minix-base
+./etc/init.d/savecache                                  minix-base
+./etc/init.d/sysctl                                     minix-base
+./etc/init.d/sysdb                                      minix-base
+./etc/init.d/syslogd                                    minix-base
+./etc/init.d/update                                     minix-base
 ./etc/kyua                                              minix-tests     kyua
+./etc/local.d                                           minix-base
 ./etc/man.conf                                          minix-base
 ./etc/master.passwd                                     minix-base
 ./etc/mk.conf                                           minix-base
@@ -139,39 +157,39 @@
 ./etc/rc.cd                                             minix-base
 ./etc/rc.conf                                           minix-base
 ./etc/rc.d                                              minix-base
-./etc/rc.d/DAEMON                                       minix-base
-./etc/rc.d/DISKS                                        minix-base
-./etc/rc.d/LOGIN                                        minix-base
-./etc/rc.d/NETWORKING                                   minix-base
-./etc/rc.d/SERVERS                                      minix-base
-./etc/rc.d/blacklistd                                   minix-base
-./etc/rc.d/bootconf.sh                                  minix-base
-./etc/rc.d/dhclient                                     minix-base
-./etc/rc.d/dhcpcd                                       minix-base
-./etc/rc.d/dhcpd                                        minix-base
-./etc/rc.d/dhcrelay                                     minix-base
-./etc/rc.d/downinterfaces                               minix-base
-./etc/rc.d/fsck                                         minix-base
-./etc/rc.d/ftpd                                         minix-base
-./etc/rc.d/inetd                                        minix-base
-./etc/rc.d/ipfilter                                     minix-base
-./etc/rc.d/ipsec                                        minix-base
-./etc/rc.d/local                                        minix-base
-./etc/rc.d/minixrc                                      minix-base
-./etc/rc.d/mountcritlocal                               minix-base
-./etc/rc.d/mountcritremote                              minix-base
-./etc/rc.d/named                                        minix-base
-./etc/rc.d/network                                      minix-base
-./etc/rc.d/npf                                          minix-base
-./etc/rc.d/pwcheck                                      minix-base
-./etc/rc.d/root                                         minix-base
-./etc/rc.d/rtadvd                                       minix-base
-./etc/rc.d/staticroute                                  minix-base
-./etc/rc.d/sysctl                                       minix-base
-./etc/rc.d/sysdb                                        minix-base
-./etc/rc.d/syslogd                                      minix-base
-./etc/rc.d/ttys                                         minix-base
-./etc/rc.d/wscons                                       minix-base
+./etc/rc.d/DAEMON                                       minix-base      obsolete
+./etc/rc.d/DISKS                                        minix-base      obsolete
+./etc/rc.d/LOGIN                                        minix-base      obsolete
+./etc/rc.d/NETWORKING                                   minix-base      obsolete
+./etc/rc.d/SERVERS                                      minix-base      obsolete
+./etc/rc.d/blacklistd                                   minix-base      obsolete
+./etc/rc.d/bootconf.sh                                  minix-base      obsolete
+./etc/rc.d/dhclient                                     minix-base      obsolete
+./etc/rc.d/dhcpcd                                       minix-base      obsolete
+./etc/rc.d/dhcpd                                        minix-base      obsolete
+./etc/rc.d/dhcrelay                                     minix-base      obsolete
+./etc/rc.d/downinterfaces                               minix-base      obsolete
+./etc/rc.d/fsck                                         minix-base      obsolete
+./etc/rc.d/ftpd                                         minix-base      obsolete
+./etc/rc.d/inetd                                        minix-base      obsolete
+./etc/rc.d/ipfilter                                     minix-base      obsolete
+./etc/rc.d/ipsec                                        minix-base      obsolete
+./etc/rc.d/local                                        minix-base      obsolete
+./etc/rc.d/minixrc                                      minix-base      obsolete
+./etc/rc.d/mountcritlocal                               minix-base      obsolete
+./etc/rc.d/mountcritremote                              minix-base      obsolete
+./etc/rc.d/named                                        minix-base      obsolete
+./etc/rc.d/network                                      minix-base      obsolete
+./etc/rc.d/npf                                          minix-base      obsolete
+./etc/rc.d/pwcheck                                      minix-base      obsolete
+./etc/rc.d/root                                         minix-base      obsolete
+./etc/rc.d/rtadvd                                       minix-base      obsolete
+./etc/rc.d/staticroute                                  minix-base      obsolete
+./etc/rc.d/sysctl                                       minix-base      obsolete
+./etc/rc.d/sysdb                                        minix-base      obsolete
+./etc/rc.d/syslogd                                      minix-base      obsolete
+./etc/rc.d/ttys                                         minix-base      obsolete
+./etc/rc.d/wscons                                       minix-base      obsolete
 ./etc/rc.daemons.dist                                   minix-base      obsolete
 ./etc/rc.minix                                          minix-base
 ./etc/rc.shutdown                                       minix-base
@@ -180,6 +198,24 @@
 ./etc/rs.inet                                           minix-base      obsolete
 ./etc/rs.lwip                                           minix-base
 ./etc/rs.single                                         minix-base
+./etc/runlevels                                         minix-base
+./etc/runlevels/boot                                    minix-base
+./etc/runlevels/boot/hostname                           minix-base
+./etc/runlevels/boot/loopback                           minix-base
+./etc/runlevels/boot/sysctl                             minix-base
+./etc/runlevels/boot/sysdb                              minix-base
+./etc/runlevels/boot/update                             minix-base
+./etc/runlevels/default                                 minix-base
+./etc/runlevels/default/cron                            minix-base
+./etc/runlevels/default/inetd                           minix-base
+./etc/runlevels/default/local                           minix-base
+./etc/runlevels/default/networking                      minix-base
+./etc/runlevels/default/syslogd                         minix-base
+./etc/runlevels/nonetwork                               minix-base
+./etc/runlevels/nonetwork/local                         minix-base
+./etc/runlevels/shutdown                                minix-base
+./etc/runlevels/shutdown/savecache                      minix-base
+./etc/runlevels/sysinit                                 minix-base
 ./etc/saslc.d                                           minix-base      crypto
 ./etc/saslc.d/postfix                                   minix-base      crypto
 ./etc/saslc.d/postfix/mech                              minix-base      crypto
@@ -198,9 +234,9 @@
 ./etc/syslog.conf                                       minix-base
 ./etc/system.conf                                       minix-base
 ./etc/system.conf.d                                     minix-base
+./etc/system.conf.d/dtrace                              minix-base
 ./etc/system.conf.d/hello                               minix-base
 ./etc/system.conf.d/inet                                minix-base      obsolete
-./etc/system.conf.d/dtrace                              minix-base
 ./etc/system.conf.d/ipc                                 minix-base
 ./etc/system.conf.d/lwip                                minix-base
 ./etc/system.conf.d/mqueue                              minix-base
@@ -230,6 +266,75 @@
 ./libexec/dhcpcd-hooks/30-hostname                      minix-base
 ./libexec/dhcpcd-hooks/50-ntp.conf                      minix-base
 ./libexec/dhcpcd-run-hooks                              minix-base
+./libexec/rc                                            minix-base
+./libexec/rc/bin                                        minix-base
+./libexec/rc/bin/checkpath                              minix-base
+./libexec/rc/bin/do_unmount                             minix-base
+./libexec/rc/bin/ebegin                                 minix-base
+./libexec/rc/bin/eend                                   minix-base
+./libexec/rc/bin/eerror                                 minix-base
+./libexec/rc/bin/eerrorn                                minix-base
+./libexec/rc/bin/eindent                                minix-base
+./libexec/rc/bin/einfo                                  minix-base
+./libexec/rc/bin/einfon                                 minix-base
+./libexec/rc/bin/eoutdent                               minix-base
+./libexec/rc/bin/esyslog                                minix-base
+./libexec/rc/bin/eval_ecolors                           minix-base
+./libexec/rc/bin/ewaitfile                              minix-base
+./libexec/rc/bin/ewarn                                  minix-base
+./libexec/rc/bin/ewarnn                                 minix-base
+./libexec/rc/bin/ewend                                  minix-base
+./libexec/rc/bin/fstabinfo                              minix-base
+./libexec/rc/bin/get_options                            minix-base
+./libexec/rc/bin/is_newer_than                          minix-base
+./libexec/rc/bin/is_older_than                          minix-base
+./libexec/rc/bin/mountinfo                              minix-base
+./libexec/rc/bin/rc-depend                              minix-base
+./libexec/rc/bin/save_options                           minix-base
+./libexec/rc/bin/service_crashed                        minix-base
+./libexec/rc/bin/service_export                         minix-base
+./libexec/rc/bin/service_get_value                      minix-base
+./libexec/rc/bin/service_hotplugged                     minix-base
+./libexec/rc/bin/service_inactive                       minix-base
+./libexec/rc/bin/service_set_value                      minix-base
+./libexec/rc/bin/service_started                        minix-base
+./libexec/rc/bin/service_started_daemon                 minix-base
+./libexec/rc/bin/service_starting                       minix-base
+./libexec/rc/bin/service_stopped                        minix-base
+./libexec/rc/bin/service_stopping                       minix-base
+./libexec/rc/bin/service_wasinactive                    minix-base
+./libexec/rc/bin/shell_var                              minix-base
+./libexec/rc/bin/vebegin                                minix-base
+./libexec/rc/bin/veend                                  minix-base
+./libexec/rc/bin/veindent                               minix-base
+./libexec/rc/bin/veinfo                                 minix-base
+./libexec/rc/bin/veoutdent                              minix-base
+./libexec/rc/bin/vewarn                                 minix-base
+./libexec/rc/bin/vewend                                 minix-base
+./libexec/rc/init.d                                     minix-base
+./libexec/rc/sbin                                       minix-base
+./libexec/rc/sbin/mark_service_crashed                  minix-base
+./libexec/rc/sbin/mark_service_failed                   minix-base
+./libexec/rc/sbin/mark_service_hotplugged               minix-base
+./libexec/rc/sbin/mark_service_inactive                 minix-base
+./libexec/rc/sbin/mark_service_started                  minix-base
+./libexec/rc/sbin/mark_service_starting                 minix-base
+./libexec/rc/sbin/mark_service_stopped                  minix-base
+./libexec/rc/sbin/mark_service_stopping                 minix-base
+./libexec/rc/sbin/mark_service_wasinactive              minix-base
+./libexec/rc/sbin/rc-abort                              minix-base
+./libexec/rc/sbin/swclock                               minix-base
+./libexec/rc/sh                                         minix-base
+./libexec/rc/sh/functions.sh                            minix-base
+./libexec/rc/sh/gendepends.sh                           minix-base
+./libexec/rc/sh/init.sh                                 minix-base
+./libexec/rc/sh/openrc-run.sh                           minix-base
+./libexec/rc/sh/rc-functions.sh                         minix-base
+./libexec/rc/sh/runit.sh                                minix-base
+./libexec/rc/sh/s6.sh                                   minix-base
+./libexec/rc/sh/start-stop-daemon.sh                    minix-base
+./libexec/rc/sh/supervise-daemon.sh                     minix-base
+./libexec/rc/version                                    minix-base
 ./libexec/resolvconf                                    minix-base
 ./libexec/resolvconf/dnsmasq                            minix-base
 ./libexec/resolvconf/libc                               minix-base
@@ -264,20 +369,27 @@
 ./sbin/newfs_udf                                        minix-base
 ./sbin/newfs_v7fs                                       minix-base
 ./sbin/nologin                                          minix-base
+./sbin/openrc-run                                       minix-base
+./sbin/openrc                                           minix-base
 ./sbin/ping                                             minix-base
 ./sbin/ping6                                            minix-base      use_inet6
 ./sbin/poweroff                                         minix-base
 ./sbin/printconfig                                      minix-base
+./sbin/rc-service                                       minix-base
+./sbin/rc-update                                        minix-base
 ./sbin/rcorder                                          minix-base
 ./sbin/reboot                                           minix-base
 ./sbin/resolvconf                                       minix-base
 ./sbin/route                                            minix-base
 ./sbin/shutdown                                         minix-base
+./sbin/start-stop-daemon                                minix-base
+./sbin/supervise-daemon                                 minix-base
 ./sbin/sysctl                                           minix-base
 ./service                                               minix-base
 ./service/asr                                           minix-base
 ./service/devman                                        minix-base
 ./service/ds                                            minix-base
+./service/dtrace                                        minix-base
 ./service/ext2                                          minix-base
 ./service/hello                                         minix-base
 ./service/inet                                          minix-base      obsolete
@@ -287,7 +399,6 @@
 ./service/isofs                                         minix-base
 ./service/log                                           minix-base
 ./service/lwip                                          minix-base
-./service/dtrace                                        minix-base
 ./service/memory                                        minix-base
 ./service/mfs                                           minix-base
 ./service/mib                                           minix-base
@@ -297,10 +408,10 @@
 ./service/procfs                                        minix-base
 ./service/pty                                           minix-base
 ./service/ptyfs                                         minix-base
-./service/shmfs                                         minix-base
 ./service/readclock.drv                                 minix-base
 ./service/rs                                            minix-base
 ./service/sched                                         minix-base
+./service/shmfs                                         minix-base
 ./service/tty                                           minix-base
 ./service/uds                                           minix-base
 ./service/usb_hub                                       minix-base
@@ -878,8 +989,8 @@
 ./usr/lib/libelf.so                                     minix-base
 ./usr/lib/libelf.so.0.0                                 minix-base      obsolete
 ./usr/lib/libelf.so.0                                   minix-base      obsolete
-./usr/lib/libelf.so.1                                   minix-base      obsolete
 ./usr/lib/libelf.so.1.0                                 minix-base      obsolete
+./usr/lib/libelf.so.1                                   minix-base      obsolete
 ./usr/lib/libelf.so.2                                   minix-base
 ./usr/lib/libelf.so.2.0                                 minix-base
 ./usr/lib/libevent.so                                   minix-base
@@ -1081,6 +1192,9 @@
 ./usr/libdata/debug/bin                                 minix-base
 ./usr/libdata/debug/lib                                 minix-base
 ./usr/libdata/debug/libexec                             minix-base
+./usr/libdata/debug/libexec/rc                          minix-base
+./usr/libdata/debug/libexec/rc/bin                      minix-base
+./usr/libdata/debug/libexec/rc/sbin                     minix-base
 ./usr/libdata/debug/sbin                                minix-base
 ./usr/libdata/debug/service                             minix-base
 ./usr/libdata/debug/usr                                 minix-base
@@ -3972,6 +4086,8 @@
 ./usr/var/db/pkg                                        minix-base
 ./usr/var/run                                           minix-base
 ./var                                                   minix-base
+./var/cache                                             minix-base
+./var/cache/rc                                          minix-base
 ./var/chroot                                            minix-base
 ./var/chroot/named                                      minix-base
 ./var/chroot/named/dev                                  minix-base

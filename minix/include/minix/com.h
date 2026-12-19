@@ -578,6 +578,11 @@
 /* Additional parameter for PM_EXIT and PM_DUMPCORE */
 #  define VFS_PM_WSTATUS	m7_i4	/* the status that wait(2) gives */
 
+/* Additional parameter for PM_EXIT_REPLY and PM_CORE_REPLY */
+#  define VFS_PM_CTTY		m7_i3	/* 1 if the process was the
+					 * controlling process of a terminal
+					 */
+
 /* Additional parameter for PM_SIGNAL */
 #  define VFS_PM_SIGNO		m7_i2	/* the signal */
 

@@ -1,0 +1,50 @@
+#!/sbin/openrc-run
+# Make the system databases again when their source files changed: the
+# device database, the utmp files, the services, netgroup and password
+# databases.
+
+description="Builds the system databases."
+
+depend()
+{
+	keyword -prefix
+}
+
+# Run the command "$@" if the database $2 is older than its source $1.
+check_file()
+{
+	local src="$1" db="$2"
+
+	shift 2
+	[ -e "$src" ] || return 0
+	if [ ! -f "$db" ] || [ "$src" -nt "$db" ]; then
+		veinfo "Building ${db}"
+		"$@"
+	fi
+}
+
+start()
+{
+	local i
+
+	ebegin "Building the system databases"
+	check_file /dev /var/run/dev.db dev_mkdb
+	check_file /dev /var/run/dev.cdb dev_mkdb
+	for i in "" x; do
+		[ -f /var/run/utmp$i ] ||
+		    install -c -m 664 -g utmp /dev/null /var/run/utmp$i
+	done
+	check_file /etc/services /var/db/services.cdb services_mkdb -q
+	check_file /etc/netgroup /var/db/netgroup.db netgroup_mkdb
+	check_file /etc/master.passwd /etc/spwd.db pwd_mkdb -w \
+	    /etc/master.passwd
+	eend 0
+
+	# vipw(8) and chpass(1) remove this lock file when they stop.
+	if [ -f /etc/ptmp ]; then
+		ewarn "/etc/ptmp exists: the password file can be incorrect"
+		logger -p auth.err \
+		    "password file may be incorrect -- /etc/ptmp exists"
+	fi
+	return 0
+}

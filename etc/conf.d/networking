@@ -1,0 +1,11 @@
+# Settings of the networking service (/etc/init.d/networking).
+
+# The time in seconds that the start waits for the first address from DHCP.
+# After this time, dhcpcd continues in the background.
+#dhcpcd_wait=10
+
+# More arguments of dhcpcd(8), for example "-4" for IPv4 only.
+#dhcpcd_args=""
+
+# The default route, if DHCP does not give it. /etc/mygate can also give it.
+#defaultroute=""

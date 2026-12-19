@@ -1,0 +1,22 @@
+#!/sbin/openrc-run
+# The internet super-server, inetd(8).
+
+description="Internet super-server"
+command=/usr/sbin/inetd
+command_args="${inetd_args--l}"
+pidfile=/var/run/inetd.pid
+required_files=/etc/inetd.conf
+extra_started_commands="reload"
+
+depend()
+{
+	need net
+	use logger
+}
+
+reload()
+{
+	ebegin "Reloading ${RC_SVCNAME}"
+	start-stop-daemon --signal HUP --pidfile "${pidfile}"
+	eend $?
+}

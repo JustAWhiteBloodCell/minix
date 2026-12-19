@@ -317,7 +317,6 @@ exit_proc(
  */
   register int proc_nr, proc_nr_e;
   int r;
-  pid_t procgrp;
   clock_t user_time, sys_time;
   message m;
 
@@ -343,9 +342,6 @@ exit_proc(
 
   proc_nr = (int) (rmp - mproc);	/* get process slot number */
   proc_nr_e = rmp->mp_endpoint;
-
-  /* Remember a session leader's process group. */
-  procgrp = (rmp->mp_pid == rmp->mp_session) ? rmp->mp_procgrp : 0;
 
   /* If the exited process has a timer pending, kill it. */
   if (rmp->mp_flags & ALARM_ON) set_alarm(rmp, (clock_t) 0);
@@ -459,9 +455,28 @@ exit_proc(
 			check_parent(rmp, TRUE /*try_cleanup*/);
 	}
   }
+}
 
-  /* Send a hangup to the process' process group if it was a session leader. */
-  if (procgrp != 0) check_sig(-procgrp, SIGHUP, FALSE /* ksig */);
+/*===========================================================================*
+ *				exit_hangup				     *
+ *===========================================================================*/
+void exit_hangup(struct mproc *rmp)
+{
+/* The exited process 'rmp' was the controlling process of a terminal. As
+ * POSIX tells, its process group gets SIGHUP. VFS tells PM which session
+ * leader had a controlling terminal: a daemon that called setsid() has none,
+ * and its exit sends no signal to the processes that it started.
+ */
+  struct mproc *caller;
+
+  if (rmp->mp_pid != rmp->mp_session)
+	return;
+
+  /* Send the signal with the permissions of the exited process. */
+  caller = mp;
+  mp = rmp;
+  check_sig(-rmp->mp_procgrp, SIGHUP, FALSE /* ksig */);
+  mp = caller;
 }
 
 /*===========================================================================*

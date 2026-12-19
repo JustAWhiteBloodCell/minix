@@ -861,6 +861,21 @@ typedef struct {
 } mess_lc_vfs_kevent;
 _ASSERT_MSG_SIZE(mess_lc_vfs_kevent);
 
+/* VFS_AT: a path call (VFS_OPEN, VFS_STAT, ...) whose relative paths start
+ * in the directories of open file descriptors, for openat(2) and the other
+ * *at calls. 'msg' is the request message of the path call in the memory of
+ * the caller. The first path of the call starts in 'dirfd1', the second path
+ * (of VFS_LINK and VFS_RENAME) in 'dirfd2'. AT_FDCWD is the working directory.
+ */
+typedef struct {
+	int call;		/* the path call, for example VFS_OPEN */
+	int dirfd1;		/* start directory of the first path */
+	int dirfd2;		/* start directory of the second path */
+	int flags;		/* AT_EACCESS, AT_SYMLINK_FOLLOW */
+	vir_bytes msg;		/* message * of the path call */
+} mess_lc_vfs_at;
+_ASSERT_MSG_SIZE(mess_lc_vfs_at);
+
 typedef struct {
 	int fd;
 	vir_bytes buf;		/* void * */
@@ -2429,6 +2444,7 @@ typedef struct noxfer_message {
 		mess_lc_vfs_readwrite	m_lc_vfs_readwrite;
 		mess_lc_vfs_select	m_lc_vfs_select;
 		mess_lc_vfs_kevent	m_lc_vfs_kevent;
+		mess_lc_vfs_at		m_lc_vfs_at;
 		mess_lc_vfs_kqueue	m_lc_vfs_kqueue;
 		mess_vfs_pm_kqsig	m_vfs_pm_kqsig;
 		mess_pm_vfs_exec	m_pm_vfs_exec;

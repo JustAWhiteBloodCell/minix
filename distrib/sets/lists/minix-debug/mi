@@ -94,7 +94,7 @@
 ./usr/lib/libminixfs_g.a                                minix-debug     debuglib
 ./usr/lib/libmj_g.a                                     minix-debug     debuglib
 ./usr/lib/libmthread_g.a                                minix-debug     debuglib
-./usr/lib/libnbkpi_g.a                                   minix-debug     debuglib
+./usr/lib/libnbkpi_g.a                                  minix-debug     debuglib
 ./usr/lib/libnetdriver_g.a                              minix-debug     debuglib
 ./usr/lib/libnetpgp_g.a                                 minix-debug     debuglib
 ./usr/lib/libnetpgpverify_g.a                           minix-debug     debuglib
@@ -153,6 +153,7 @@
 ./usr/libdata/debug/bin/printroot.debug                 minix-debug     debug
 ./usr/libdata/debug/bin/ps.debug                        minix-debug     debug
 ./usr/libdata/debug/bin/pwd.debug                       minix-debug     debug
+./usr/libdata/debug/bin/rc-status.debug                 minix-debug     debug
 ./usr/libdata/debug/bin/rcmd.debug                      minix-debug     debug
 ./usr/libdata/debug/bin/rcp.debug                       minix-debug     debug
 ./usr/libdata/debug/bin/readclock.debug                 minix-debug     debug
@@ -168,6 +169,19 @@
 ./usr/libdata/debug/bin/umount.debug                    minix-debug     debug
 ./usr/libdata/debug/lib                                 minix-debug
 ./usr/libdata/debug/libexec                             minix-debug
+./usr/libdata/debug/libexec/rc/bin/checkpath.debug      minix-debug     debug
+./usr/libdata/debug/libexec/rc/bin/einfo.debug          minix-debug     debug
+./usr/libdata/debug/libexec/rc/bin/fstabinfo.debug      minix-debug     debug
+./usr/libdata/debug/libexec/rc/bin/is_newer_than.debug  minix-debug     debug
+./usr/libdata/debug/libexec/rc/bin/is_older_than.debug  minix-debug     debug
+./usr/libdata/debug/libexec/rc/bin/mountinfo.debug      minix-debug     debug
+./usr/libdata/debug/libexec/rc/bin/rc-depend.debug      minix-debug     debug
+./usr/libdata/debug/libexec/rc/bin/service_get_value.debug minix-debug     debug
+./usr/libdata/debug/libexec/rc/bin/service_started.debug minix-debug     debug
+./usr/libdata/debug/libexec/rc/bin/shell_var.debug      minix-debug     debug
+./usr/libdata/debug/libexec/rc/sbin/mark_service_started.debug minix-debug     debug
+./usr/libdata/debug/libexec/rc/sbin/rc-abort.debug      minix-debug     debug
+./usr/libdata/debug/libexec/rc/sbin/swclock.debug       minix-debug     debug
 ./usr/libdata/debug/sbin                                minix-debug
 ./usr/libdata/debug/sbin/blacklistctl.debug             minix-debug     debug
 ./usr/libdata/debug/sbin/blacklistd.debug               minix-debug     debug
@@ -185,17 +199,24 @@
 ./usr/libdata/debug/sbin/newfs_msdos.debug              minix-debug     debug
 ./usr/libdata/debug/sbin/newfs_udf.debug                minix-debug     debug
 ./usr/libdata/debug/sbin/newfs_v7fs.debug               minix-debug     debug
+./usr/libdata/debug/sbin/openrc-run.debug               minix-debug     debug
+./usr/libdata/debug/sbin/openrc.debug                   minix-debug     debug
 ./usr/libdata/debug/sbin/ping.debug                     minix-debug     debug
 ./usr/libdata/debug/sbin/ping6.debug                    minix-debug     use_inet6,debug
 ./usr/libdata/debug/sbin/printconfig.debug              minix-debug     debug
+./usr/libdata/debug/sbin/rc-service.debug               minix-debug     debug
+./usr/libdata/debug/sbin/rc-update.debug                minix-debug     debug
 ./usr/libdata/debug/sbin/rcorder.debug                  minix-debug     debug
 ./usr/libdata/debug/sbin/reboot.debug                   minix-debug     debug
 ./usr/libdata/debug/sbin/route.debug                    minix-debug     debug
 ./usr/libdata/debug/sbin/shutdown.debug                 minix-debug     debug
+./usr/libdata/debug/sbin/start-stop-daemon.debug        minix-debug     debug
+./usr/libdata/debug/sbin/supervise-daemon.debug         minix-debug     debug
 ./usr/libdata/debug/sbin/sysctl.debug                   minix-debug     debug
 ./usr/libdata/debug/service                             minix-debug
 ./usr/libdata/debug/service/devman.debug                minix-debug     debug
 ./usr/libdata/debug/service/ds.debug                    minix-debug     debug
+./usr/libdata/debug/service/dtrace.debug                minix-debug     debug
 ./usr/libdata/debug/service/ext2.debug                  minix-debug     debug
 ./usr/libdata/debug/service/hello.debug                 minix-debug     debug
 ./usr/libdata/debug/service/inet.debug                  minix-debug     debug,obsolete
@@ -205,11 +226,10 @@
 ./usr/libdata/debug/service/isofs.debug                 minix-debug     debug
 ./usr/libdata/debug/service/log.debug                   minix-debug     debug
 ./usr/libdata/debug/service/lwip.debug                  minix-debug     debug
-./usr/libdata/debug/service/dtrace.debug                minix-debug     debug
 ./usr/libdata/debug/service/memory.debug                minix-debug     debug
 ./usr/libdata/debug/service/mfs.debug                   minix-debug     debug
 ./usr/libdata/debug/service/mib.debug                   minix-debug     debug
-./usr/libdata/debug/service/mqueue.debug               minix-debug     debug
+./usr/libdata/debug/service/mqueue.debug                minix-debug     debug
 ./usr/libdata/debug/service/pfs.debug                   minix-debug     debug
 ./usr/libdata/debug/service/pm.debug                    minix-debug     debug
 ./usr/libdata/debug/service/procfs.debug                minix-debug     debug

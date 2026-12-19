@@ -36,7 +36,8 @@
 .Dt STRCHR 3
 .Os
 .Sh NAME
-.Nm strchr
+.Nm strchr ,
+.Nm strchrnul
 .Nd locate character in string
 .Sh LIBRARY
 .Lb libc
@@ -44,6 +45,8 @@
 .In string.h
 .Ft char *
 .Fn strchr "const char *s" "int c"
+.Ft char *
+.Fn strchrnul "const char *s" "int c"
 .Sh DESCRIPTION
 The
 .Fn strchr
@@ -61,6 +64,17 @@ is
 .Fn strchr
 locates the terminating
 .Ql \e0 .
+.Pp
+The
+.Fn strchrnul
+function is the same as
+.Fn strchr ,
+but if
+.Ar c
+is not in the string, it returns a pointer to the terminating
+.Ql \e0
+and not
+.Dv NULL .
 .Sh RETURN VALUES
 The function
 .Fn strchr
@@ -96,3 +110,6 @@ The
 function
 conforms to
 .St -ansiC .
+The
+.Fn strchrnul
+function is an extension from glibc.

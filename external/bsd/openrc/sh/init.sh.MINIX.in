@@ -1,0 +1,19 @@
+#!@SHELL@
+# The start of the sysinit runlevel on MINIX-CS.
+#
+# MINIX-CS has no tmpfs for the state directory of OpenRC ($RC_SVCDIR): it
+# is a directory of the root file system. /etc/rc removes the state of the
+# last boot from it before OpenRC starts. This script restores the saved
+# dependency cache, and records the runlevel.
+
+: ${RC_LIBEXECDIR:=@LIBEXECDIR@}
+: ${RC_SVCDIR:=@LIBEXECDIR@/init.d}
+. "$RC_LIBEXECDIR"/sh/functions.sh
+
+mkdir -p "$RC_SVCDIR" || exit 1
+if [ -d "$RC_CACHEDIR" ]; then
+	cp -pr "$RC_CACHEDIR"/* "$RC_SVCDIR" 2>/dev/null
+fi
+
+echo sysinit >"$RC_SVCDIR"/softlevel
+exit 0

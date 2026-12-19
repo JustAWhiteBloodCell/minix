@@ -13,6 +13,7 @@
 
 #include "fs.h"
 #include <sys/stat.h>
+#include <fcntl.h>
 #include <string.h>
 #include <minix/com.h>
 #include <minix/callnr.h>
@@ -42,7 +43,11 @@ int do_link(void)
   vname2 = job_m_in.m_lc_vfs_link.name2;
   vname2_length = job_m_in.m_lc_vfs_link.len2;
 
+  /* link(2) follows a symbolic link in 'name1'. linkat(2) follows it only
+   * with AT_SYMLINK_FOLLOW. */
   lookup_init(&resolve, fullpath, PATH_NOFLAGS, &vmp1, &vp);
+  if (self->w_at_call && !(self->w_at_flags & AT_SYMLINK_FOLLOW))
+	resolve.l_flags |= PATH_RET_SYMLINK;
   resolve.l_vmnt_lock = VMNT_WRITE;
   resolve.l_vnode_lock = VNODE_READ;
 
@@ -52,6 +57,7 @@ int do_link(void)
 
   /* Does the final directory of 'name2' exist? */
   lookup_init(&resolve, fullpath, PATH_NOFLAGS, &vmp2, &dirp);
+  resolve.l_start = self->w_at_dir[1];
   resolve.l_vmnt_lock = VMNT_READ;
   resolve.l_vnode_lock = VNODE_WRITE;
   if (fetch_name(vname2, vname2_length, fullpath) != OK)
@@ -268,6 +274,7 @@ int do_rename(void)
 
   /* See if 'name2' (new name) exists.  Get dir inode */
   lookup_init(&resolve, fullpath, PATH_RET_SYMLINK, &newvmp, &new_dirp_l);
+  resolve.l_start = self->w_at_dir[1];
   resolve.l_vmnt_lock = VMNT_READ;
   resolve.l_vnode_lock = VNODE_WRITE;
   if (fetch_name(vname2, vname2_length, fullpath) != OK) r = err_code;

@@ -33,6 +33,9 @@ struct worker_thread {
   endpoint_t w_task;
   struct dmap *w_dmap;
   struct worker_thread *w_next;
+  int w_at_call;		/* the call came in a VFS_AT request */
+  struct vnode *w_at_dir[2];	/* start directories of a VFS_AT call */
+  int w_at_flags;		/* AT_ flags of a VFS_AT call */
 };
 
 #endif

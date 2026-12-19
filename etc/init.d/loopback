@@ -1,0 +1,66 @@
+#!/sbin/openrc-run
+# Configure the loopback interface lo0, and add the reject routes for
+# addresses that must not go on the wire.
+
+description="Configures the loopback interface and the reject routes."
+
+depend()
+{
+	keyword -prefix
+}
+
+# The IPv4 and IPv6 prefixes that must not leave the computer
+# (RFC 1122, RFC 3849, RFC 4291, RFC 3964). A packet to one of these
+# prefixes goes to a reject route.
+reject_routes="
+	-inet 127.0.0.0 -netmask 0xff000000 127.0.0.1
+	-inet6 fe80:: -prefixlen 10 ::1
+	-inet6 2001:db8:: -prefixlen 32 ::1
+	-inet6 ::ffff:0.0.0.0 -prefixlen 96 ::1
+	-inet6 ::224.0.0.0 -prefixlen 100 ::1
+	-inet6 ::127.0.0.0 -prefixlen 104 ::1
+	-inet6 ::0.0.0.0 -prefixlen 104 ::1
+	-inet6 ::255.0.0.0 -prefixlen 104 ::1
+	-inet6 2002:e000:: -prefixlen 20 ::1
+	-inet6 2002:7f00:: -prefixlen 24 ::1
+	-inet6 2002:0000:: -prefixlen 24 ::1
+	-inet6 2002:ff00:: -prefixlen 24 ::1
+	-inet6 ::0.0.0.0 -prefixlen 96 ::1"
+
+start()
+{
+	local IFS route
+
+	ebegin "Bringing up network interface lo0"
+	ifconfig lo0 inet 127.0.0.1
+	eend $? || return 1
+
+	IFS='
+'
+	for route in $reject_routes; do
+		IFS=' 	'
+		route -q add $route -reject
+	done
+
+	# The IPv6 mode is "host": no forwarding and no router
+	# advertisements. dhcpcd (see the networking service) does
+	# IPv6 autoconfiguration by itself.
+	sysctl -qw net.inet6.ip6.forwarding=0
+	sysctl -qw net.inet6.ip6.accept_rtadv=0
+	return 0
+}
+
+stop()
+{
+	local IFS route
+
+	ebegin "Bringing down network interface lo0"
+	IFS='
+'
+	for route in $reject_routes; do
+		IFS=' 	'
+		route -q delete $route
+	done
+	ifconfig lo0 inet 127.0.0.1 delete
+	eend 0
+}
