@@ -127,6 +127,9 @@ sq_wait(const void *wchan)
 	long long ns;
 	int error = 0;
 
+	if (td->td_critnest != 0)
+		panic("sleep on \"%s\" in a critical section", td->td_wmesg);
+	TD_SET_SLEEPING(td);
 	while (td->td_wchan != NULL) {
 		ns = 0;
 		if (td->td_sleeptimo != 0) {
@@ -139,6 +142,7 @@ sq_wait(const void *wchan)
 		}
 		fbsdkpi_host_wq_wait(FBSDKPI_WQ_SLEEP, sc, ns);
 	}
+	TD_CLR_SLEEPING(td);
 	td->td_sleeptimo = 0;
 	if (error == 0)
 		error = td->td_intrval;

@@ -478,10 +478,15 @@ FBSDKPI_CHECKS = [
     ("kernel memory of the FreeBSD driver shim: malloc(9) blocks in one "
      "page, contigmalloc(9), UMA zones, counter(9)",
      f"{FBSDKPI_CC} -o kmem kmem.c -lfbsdkpi -lpthread", "./kmem"),
+    ("virtual CPU of the FreeBSD driver shim: critical sections exclude "
+     "each other, PCPU and DPCPU, mi_switch, ck_epoch, pctrie, group "
+     "taskqueues",
+     f"{FBSDKPI_CC} -o kserv kserv.c -lfbsdkpi -lpthread", "./kserv"),
     ("PCI bus of the FreeBSD driver shim: a FreeBSD driver for the edu device "
      "of QEMU in a service (BAR, interrupt thread, bus_dma, detach); a "
      "thread that starts before pci_reserve uses the BAR and the IRQ line; "
-     "malloc(9) memory has physical pages before the first access",
+     "malloc(9) memory has physical pages before the first access; "
+     "pci_find_bsf, pci_find_class_from and pci_find_bar",
      f"{FBSDKPI_CC} -c edu.c && cc -static -D_MINIX_SYSTEM=1 -o edu_drv "
      "edu_main.c edu.o -lfbsdkpi -lsys -lpthread", "sh edu.sh"),
 ]

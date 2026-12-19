@@ -1,7 +1,10 @@
 /*
- * libfbsdkpi: the shim gives the current thread. A process does not have
- * the per-CPU area (%gs) of the FreeBSD kernel. This file replaces
- * sys/amd64/include/pcpu_aux.h.
+ * libfbsdkpi: the per-CPU data. A process does not have the per-CPU area
+ * (%gs) of the FreeBSD kernel. The shim shows FreeBSD code one virtual CPU
+ * (CPU 0): PCPU_GET() and DPCPU_GET() address one static struct pcpu, and
+ * curthread is the struct thread of the POSIX thread. A critical section
+ * (critical_enter()) excludes the other threads, as on a kernel with one
+ * CPU. This file replaces sys/amd64/include/pcpu_aux.h.
  */
 #ifndef _MACHINE_PCPU_AUX_H_
 #define	_MACHINE_PCPU_AUX_H_
@@ -10,7 +13,19 @@
 #error "Do not include machine/pcpu_aux.h directly"
 #endif
 
+extern struct pcpu fbsdkpi_pcpu;
 struct thread	*fbsdkpi_curthread(void) __pure2;
+
+#undef	get_pcpu
+#undef	PCPU_GET
+#undef	PCPU_ADD
+#undef	PCPU_PTR
+#undef	PCPU_SET
+#define	get_pcpu()		(&fbsdkpi_pcpu)
+#define	PCPU_PTR(member)	(&fbsdkpi_pcpu.pc_ ## member)
+#define	PCPU_GET(member)	(fbsdkpi_pcpu.pc_ ## member)
+#define	PCPU_ADD(member, val)	(fbsdkpi_pcpu.pc_ ## member += (val))
+#define	PCPU_SET(member, val)	(fbsdkpi_pcpu.pc_ ## member = (val))
 
 #define	curthread		(fbsdkpi_curthread())
 #define	curpcb			(&curthread->td_md.md_pcb)

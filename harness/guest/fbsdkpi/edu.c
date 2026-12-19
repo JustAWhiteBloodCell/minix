@@ -4,6 +4,8 @@
  * runs it as a system service. The driver checks the PCI bus of the shim:
  *   - probe and attach by vendor and device (pci_get_vendor/device),
  *   - the configuration space (pci_read_config) and a capability list,
+ *   - the lookup functions: pci_find_bsf(), pci_find_class_from(),
+ *     pci_find_base_class_from(), pci_find_bar() and is_pci_device(),
  *   - a memory BAR as a bus_space resource: the identification, the
  *     liveness and the factorial registers of the device,
  *   - an interrupt: the device raises it (register 0x60), the handler runs
@@ -361,6 +363,34 @@ out_mem:
 }
 
 static void
+edu_check_find(device_t dev)
+{
+	struct pci_map *pm;
+
+	if (!is_pci_device(dev) || is_pci_device(device_get_parent(dev)))
+		FAIL("is_pci_device is wrong\n");
+	if (pci_find_bsf(pci_get_bus(dev), pci_get_slot(dev),
+	    pci_get_function(dev)) != dev)
+		FAIL("pci_find_bsf(%d, %d, %d) does not find the device\n",
+		    pci_get_bus(dev), pci_get_slot(dev), pci_get_function(dev));
+	if (pci_find_dbsf(0, pci_get_bus(dev), pci_get_slot(dev),
+	    pci_get_function(dev) + 1) != NULL)
+		FAIL("pci_find_dbsf finds a device that is not there\n");
+	if (pci_find_class_from(0x00, 0xff, NULL) != dev ||
+	    pci_find_class_from(0x00, 0xff, dev) != NULL)
+		FAIL("pci_find_class_from is wrong\n");
+	if (pci_find_base_class_from(0x00, NULL) != dev ||
+	    pci_find_base_class_from(PCIC_DISPLAY, NULL) != NULL)
+		FAIL("pci_find_base_class_from is wrong\n");
+	pm = pci_find_bar(dev, PCIR_BAR(0));
+	if (pm == NULL || !PCI_BAR_MEM(pm->pm_value) ||
+	    pm->pm_size != edu_bar_size)
+		FAIL("pci_find_bar of BAR 0 is wrong\n");
+	if (pci_find_bar(dev, PCIR_BAR(5)) != NULL)
+		FAIL("pci_find_bar finds a BAR that is not there\n");
+}
+
+static void
 edu_check_kmem(struct edu_softc *sc)
 {
 	static const size_t sizes[] = { 2000, 3 * PAGE_SIZE };
@@ -441,6 +471,7 @@ edu_attach(device_t dev)
 	edu_bar_phys = rman_get_start(sc->mem);
 	edu_bar_size = rman_get_size(sc->mem);
 	edu_check_registers(sc);
+	edu_check_find(dev);
 
 	sc->irq_rid = 0;
 	sc->irq = bus_alloc_resource_any(dev, SYS_RES_IRQ, &sc->irq_rid,

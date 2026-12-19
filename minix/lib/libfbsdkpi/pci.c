@@ -8,6 +8,10 @@
  * lines): this driver reads them from the PCI server and does not do the
  * work of dev/pci/pci.c of FreeBSD.
  *
+ * The functions pci_find_bsf(), pci_find_dbsf(), pci_find_class_from()
+ * and pci_find_base_class_from() find the children of the bus. The PCI
+ * server does not give the bridges: pci_find_pcie_root_port() gives NULL.
+ *
  * Resources: SYS_RES_MEMORY with the rid PCIR_BAR(n) maps a memory BAR
  * into the process (bus space tag X86_BUS_SPACE_MEM); SYS_RES_IRQ with
  * rid 0 is the IRQ line of the device. I/O port BARs and MSI are not
@@ -44,6 +48,8 @@ struct fbsdkpi_pci_dev {
 	int		devind;		/* index in the PCI server */
 	uint16_t	vendor, device, subvendor, subdevice;
 	uint8_t		class, subclass, progif, revid, intpin, irq;
+	uint8_t		bus, slot, func;
+	STAILQ_HEAD(, pci_map) maps;	/* the BARs */
 };
 
 struct fbsdkpi_pci_softc {
@@ -93,11 +99,37 @@ fbsdkpi_pci_probe(device_t dev)
 	return BUS_PROBE_GENERIC;
 }
 
+/* A pci_map for each BAR that the PCI server gives. */
+static void
+add_bars(struct fbsdkpi_pci_dev *pd)
+{
+	unsigned long long base, size;
+	struct pci_map *pm;
+	int io, reg;
+
+	STAILQ_INIT(&pd->maps);
+	for (reg = PCIR_BAR(0); reg <= PCIR_BAR(5); reg += 4) {
+		if (fbsdkpi_host_pci_bar(pd->devind, reg, &base, &size,
+		    &io) != 0)
+			continue;
+		pm = malloc(sizeof(*pm), M_FBSDKPI_PCI, M_WAITOK | M_ZERO);
+		pm->pm_reg = reg;
+		pm->pm_size = size;
+		pm->pm_value = fbsdkpi_host_pci_read(pd->devind, reg, 4);
+		if (PCI_BAR_MEM(pm->pm_value) &&
+		    (pm->pm_value & PCIM_BAR_MEM_TYPE) == PCIM_BAR_MEM_64)
+			pm->pm_value |= (pci_addr_t)fbsdkpi_host_pci_read(
+			    pd->devind, reg + 4, 4) << 32;
+		STAILQ_INSERT_TAIL(&pd->maps, pm, pm_link);
+	}
+}
+
 static void
 add_device(device_t dev, int devind, unsigned int vid, unsigned int did)
 {
 	struct fbsdkpi_pci_dev *pd;
 	device_t child;
+	int bus, slot, func;
 
 	if (fbsdkpi_host_pci_reserve(devind) != 0) {
 		device_printf(dev, "device %04x:%04x is in use\n", vid, did);
@@ -116,6 +148,12 @@ add_device(device_t dev, int devind, unsigned int vid, unsigned int did)
 	pd->intpin = fbsdkpi_host_pci_read(devind, PCIR_INTPIN, 1);
 	/* The PCI server writes the IRQ line of the device here. */
 	pd->irq = fbsdkpi_host_pci_read(devind, PCIR_INTLINE, 1);
+	if (fbsdkpi_host_pci_slot(devind, &bus, &slot, &func) == 0) {
+		pd->bus = bus;
+		pd->slot = slot;
+		pd->func = func;
+	}
+	add_bars(pd);
 
 	child = device_add_child(dev, NULL, DEVICE_UNIT_ANY);
 	device_set_ivars(child, pd);
@@ -184,8 +222,10 @@ fbsdkpi_pci_read_ivar(device_t dev, device_t child, int which,
 	case PCI_IVAR_DOMAIN:
 		*result = 0;
 		break;
+	case PCI_IVAR_BUS:		*result = pd->bus; break;
+	case PCI_IVAR_SLOT:		*result = pd->slot; break;
+	case PCI_IVAR_FUNCTION:		*result = pd->func; break;
 	default:
-		/* The PCI server does not give the bus address. */
 		return ENOENT;
 	}
 	return 0;
@@ -648,4 +688,152 @@ fbsdkpi_pci_init(void)
 	}
 	return device_find_child(root_bus, "pci", DEVICE_UNIT_ANY) != NULL ?
 	    0 : ENXIO;
+}
+
+/* The PCI bus of the shim (the device "pci0"), or NULL. */
+static device_t
+pci_bus(void)
+{
+	devclass_t dc;
+
+	if ((dc = devclass_find("pci")) == NULL)
+		return (NULL);
+	return (devclass_get_device(dc, 0));
+}
+
+bool
+is_pci_device(device_t dev)
+{
+	device_t parent;
+
+	return (dev != NULL && (parent = device_get_parent(dev)) != NULL &&
+	    parent == pci_bus());
+}
+
+/*
+ * Find the first child after 'from' (or the first child if 'from' is NULL)
+ * for which match() is true.
+ */
+static device_t
+pci_find_child(device_t from, bool (*match)(device_t, const void *),
+    const void *arg)
+{
+	device_t bus, *children, found = NULL;
+	int i, n;
+
+	if ((bus = pci_bus()) == NULL ||
+	    device_get_children(bus, &children, &n) != 0)
+		return (NULL);
+	i = 0;
+	if (from != NULL) {
+		while (i < n && children[i] != from)
+			i++;
+		i++;
+	}
+	for (; i < n; i++)
+		if (match(children[i], arg)) {
+			found = children[i];
+			break;
+		}
+	free(children, M_TEMP);
+	return (found);
+}
+
+struct pci_bsf {
+	uint32_t	domain;
+	uint8_t		bus, slot, func;
+};
+
+static bool
+match_bsf(device_t dev, const void *arg)
+{
+	const struct pci_bsf *b = arg;
+
+	return (pci_get_domain(dev) == b->domain && pci_get_bus(dev) == b->bus &&
+	    pci_get_slot(dev) == b->slot && pci_get_function(dev) == b->func);
+}
+
+device_t
+pci_find_dbsf(uint32_t domain, uint8_t bus, uint8_t slot, uint8_t func)
+{
+	struct pci_bsf b = { domain, bus, slot, func };
+
+	return (pci_find_child(NULL, match_bsf, &b));
+}
+
+device_t
+pci_find_bsf(uint8_t bus, uint8_t slot, uint8_t func)
+{
+
+	return (pci_find_dbsf(0, bus, slot, func));
+}
+
+struct pci_class {
+	int	class, subclass;	/* subclass -1: any */
+};
+
+static bool
+match_class(device_t dev, const void *arg)
+{
+	const struct pci_class *c = arg;
+
+	return (pci_get_class(dev) == c->class &&
+	    (c->subclass < 0 || pci_get_subclass(dev) == c->subclass));
+}
+
+device_t
+pci_find_class_from(uint8_t class, uint8_t subclass, device_t from)
+{
+	struct pci_class c = { class, subclass };
+
+	return (pci_find_child(from, match_class, &c));
+}
+
+device_t
+pci_find_class(uint8_t class, uint8_t subclass)
+{
+
+	return (pci_find_class_from(class, subclass, NULL));
+}
+
+device_t
+pci_find_base_class_from(uint8_t class, device_t from)
+{
+	struct pci_class c = { class, -1 };
+
+	return (pci_find_child(from, match_class, &c));
+}
+
+device_t
+pci_find_pcie_root_port(device_t dev __unused)
+{
+
+	return (NULL);
+}
+
+struct pci_map *
+pci_find_bar(device_t dev, int reg)
+{
+	struct pci_map *pm;
+
+	if (!is_pci_device(dev))
+		return (NULL);
+	STAILQ_FOREACH(pm, &pci_dev(dev)->maps, pm_link)
+		if (pm->pm_reg == reg)
+			return (pm);
+	return (NULL);
+}
+
+struct pci_map *
+pci_first_bar(device_t dev)
+{
+
+	return (is_pci_device(dev) ? STAILQ_FIRST(&pci_dev(dev)->maps) : NULL);
+}
+
+struct pci_map *
+pci_next_bar(struct pci_map *pm)
+{
+
+	return (STAILQ_NEXT(pm, pm_link));
 }

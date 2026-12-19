@@ -6,8 +6,9 @@
  * takes a free mutex with an atomic operation. A thread that finds the
  * mutex owned sets MTX_CONTESTED and waits in the wait queue of the
  * mutex (fbsdkpi_host.h); the owner then frees the mutex in the wait
- * queue and wakes up the waiters. A spin mutex is a sleep mutex here:
- * the threads of a process can sleep at all times.
+ * queue and wakes up the waiters. A thread takes a spin mutex in a
+ * critical section, as in FreeBSD: it holds the virtual CPU (kern.c), thus
+ * no other thread holds a spin mutex at that time.
  *
  * sleep(9) is in sleepq.c.
  */
@@ -40,13 +41,16 @@ struct lock_class lock_class_mtx_sleep = {
 	.lc_unlock = unlock_mtx,
 };
 
+static void	lock_spin(struct lock_object *, uintptr_t);
+static uintptr_t unlock_spin(struct lock_object *);
+
 struct lock_class lock_class_mtx_spin = {
 	.lc_name = "spin mutex",
 	.lc_flags = LC_SPINLOCK | LC_RECURSABLE,
 	.lc_assert = assert_mtx,
-	.lc_lock = lock_mtx,
+	.lc_lock = lock_spin,
 	.lc_owner = owner_mtx,
-	.lc_unlock = unlock_mtx,
+	.lc_unlock = unlock_spin,
 };
 
 struct lock_class *lock_classes[LOCK_CLASS_MAX + 1] = {
@@ -189,11 +193,27 @@ __mtx_unlock_flags(volatile uintptr_t *c, int opts __unused,
 	mtx_release(mtxlock2mtx(c), curthread);
 }
 
+/* A spin lock holds the virtual CPU (kern.c). */
+void
+spinlock_enter(void)
+{
+
+	critical_enter();
+}
+
+void
+spinlock_exit(void)
+{
+
+	critical_exit();
+}
+
 void
 __mtx_lock_spin_flags(volatile uintptr_t *c, int opts __unused,
     const char *file __unused, int line __unused)
 {
 
+	spinlock_enter();
 	mtx_take(mtxlock2mtx(c), curthread);
 }
 
@@ -203,6 +223,7 @@ __mtx_unlock_spin_flags(volatile uintptr_t *c, int opts __unused,
 {
 
 	mtx_release(mtxlock2mtx(c), curthread);
+	spinlock_exit();
 }
 
 int
@@ -230,7 +251,11 @@ __mtx_trylock_spin_flags(volatile uintptr_t *c, int opts, const char *file,
     int line)
 {
 
-	return (_mtx_trylock_flags_(c, opts, file, line));
+	spinlock_enter();
+	if (_mtx_trylock_flags_(c, opts, file, line))
+		return (1);
+	spinlock_exit();
+	return (0);
 }
 
 static void
@@ -250,6 +275,24 @@ unlock_mtx(struct lock_object *lock)
 		panic("mutex %s: sleep with a recursed mutex", lock->lo_name);
 	mtx_release(m, curthread);
 	return (0);
+}
+
+static void
+lock_spin(struct lock_object *lock, uintptr_t how __unused)
+{
+
+	spinlock_enter();
+	mtx_take((struct mtx *)lock, curthread);
+}
+
+static uintptr_t
+unlock_spin(struct lock_object *lock)
+{
+	uintptr_t how;
+
+	how = unlock_mtx(lock);
+	spinlock_exit();
+	return (how);
 }
 
 static int

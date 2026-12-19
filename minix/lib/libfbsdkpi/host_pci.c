@@ -86,6 +86,19 @@ fbsdkpi_host_pci_bar(int devind, int reg, unsigned long long *base,
 	return 0;
 }
 
+int
+fbsdkpi_host_pci_slot(int devind, int *bus, int *slot, int *func)
+{
+	char *name;
+	int domain;
+
+	/* The PCI server gives "domain.bus.slot.function". */
+	if ((name = pci_slot_name(devind)) == NULL ||
+	    sscanf(name, "%d.%d.%d.%d", &domain, bus, slot, func) != 4)
+		return EINVAL;
+	return 0;
+}
+
 void *
 fbsdkpi_host_map_phys(unsigned long long base, unsigned long size)
 {

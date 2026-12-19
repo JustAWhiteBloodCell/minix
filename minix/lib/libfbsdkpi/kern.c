@@ -14,6 +14,7 @@
 #include <sys/module.h>
 #include <sys/pcpu.h>
 #include <sys/proc.h>
+#include <sys/sched.h>
 #include <sys/smp.h>
 #include <sys/stdarg.h>
 
@@ -442,27 +443,98 @@ fbsdkpi_curthread(void)
 	return (td);
 }
 
-/* The threads of a process are not bound to a CPU: a critical section
- * only counts its depth.
+/*
+ * The virtual CPU (machine/pcpu_aux.h of the shim). The per-CPU data of
+ * CPU 0 (DPCPU) is the data set itself: the offset of CPU 0 is 0.
  */
-void
-critical_enter_KBI(void)
-{
-
-	curthread->td_critnest++;
-}
-
-void
-critical_exit_KBI(void)
-{
-
-	curthread->td_critnest--;
-}
+struct pcpu fbsdkpi_pcpu;
+struct pcpu *cpuid_to_pcpu[MAXCPU] = { &fbsdkpi_pcpu };
+uintptr_t dpcpu_off[MAXCPU];
+int mp_ncpus = 1;
+u_int mp_maxid = 0;
 
 /* An element of the per-CPU data set: the linker then gives the limits of
  * the set, which sys/pcpu.h refers to.
  */
 DPCPU_DEFINE_STATIC(int, fbsdkpi_dpcpu);
+
+struct pcpu *
+pcpu_find(u_int cpuid)
+{
+
+	return (cpuid == 0 ? &fbsdkpi_pcpu : NULL);
+}
+
+/*
+ * A critical section holds the virtual CPU: the first critical_enter() of
+ * a thread takes the CPU lock of the host part, and the last
+ * critical_exit() releases it. A thread must not sleep in a critical
+ * section (sleepq.c makes sure).
+ */
+void
+critical_enter_KBI(void)
+{
+	struct thread *td = curthread;
+
+	if (td->td_critnest++ == 0)
+		fbsdkpi_host_cpu_lock();
+}
+
+void
+critical_exit_KBI(void)
+{
+	struct thread *td = curthread;
+
+	if (td->td_critnest == 0)
+		panic("critical_exit: not in a critical section");
+	if (--td->td_critnest == 0)
+		fbsdkpi_host_cpu_unlock();
+}
+
+/* There is one CPU: a rendezvous runs the functions in this thread. */
+void
+smp_no_rendezvous_barrier(void *arg __unused)
+{
+}
+
+void
+smp_rendezvous(void (*setup)(void *), void (*action)(void *),
+    void (*teardown)(void *), void *arg)
+{
+
+	critical_enter();
+	if (setup != NULL && setup != smp_no_rendezvous_barrier)
+		setup(arg);
+	if (action != NULL)
+		action(arg);
+	if (teardown != NULL && teardown != smp_no_rendezvous_barrier)
+		teardown(arg);
+	critical_exit();
+}
+
+/* A thread can be bound only to CPU 0 (TDF_SCHED0: bound). */
+void
+sched_bind(struct thread *td, int cpu)
+{
+
+	if (cpu != 0)
+		panic("sched_bind: there is no CPU %d", cpu);
+	td->td_flags |= TDF_SCHED0;
+}
+
+void
+sched_unbind(struct thread *td)
+{
+
+	td->td_flags &= ~TDF_SCHED0;
+}
+
+int
+sched_is_bound(struct thread *td)
+{
+
+	return ((td->td_flags & TDF_SCHED0) != 0);
+}
 
 /*
  * The modules. The shim has no kernel linker: DECLARE_MODULE() registers

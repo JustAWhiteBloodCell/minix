@@ -13,12 +13,13 @@ FBSD=	${NETBSDSRCDIR}/sys/external/freebsd/sys
 
 LIB=	fbsdkpi
 
-.PATH:	${FBSD}/kern ${FBSD}/dev/pci ${FBSD}/x86/x86 ${FBSD}/dev/backlight
+.PATH:	${FBSD}/kern ${FBSD}/dev/pci ${FBSD}/x86/x86 ${FBSD}/dev/backlight \
+	${FBSD}/contrib/ck/src
 
 # The FreeBSD files.
-FBSD_SRCS=	busdma_machdep.c subr_bus.c subr_bus_dma.c \
-		subr_eventhandler.c subr_hints.c subr_kobj.c subr_rman.c \
-		subr_sbuf.c subr_taskqueue.c
+FBSD_SRCS=	busdma_machdep.c ck_epoch.c subr_bus.c subr_bus_dma.c \
+		subr_eventhandler.c subr_gtaskqueue.c subr_hints.c subr_kobj.c \
+		subr_pctrie.c subr_rman.c subr_sbuf.c subr_taskqueue.c
 # The kobj interfaces that makeobjops.awk makes from the .m files.
 FBSD_IFS=	bus_if device_if pci_if pci_iov_if backlight_if pcib_if
 # The FreeBSD part of the shim.

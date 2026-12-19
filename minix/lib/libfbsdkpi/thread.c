@@ -265,9 +265,11 @@ kern_yield(int prio __unused)
 	fbsdkpi_host_yield();
 }
 
+/* The caller holds the thread lock; mi_switch() releases it, as in FreeBSD. */
 void
 mi_switch(int flags __unused)
 {
 
+	thread_unlock(curthread);
 	fbsdkpi_host_yield();
 }

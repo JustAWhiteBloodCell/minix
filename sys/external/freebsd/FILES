@@ -493,6 +493,7 @@ sys/compat/linuxkpi/dummy/include/video/nomodeset.h
 sys/compat/linuxkpi/dummy/include/video/of_display_timing.h
 sys/compat/linuxkpi/dummy/include/video/of_videomode.h
 sys/compat/linuxkpi/dummy/include/video/videomode.h
+sys/contrib/ck/include/ck_backoff.h
 sys/contrib/ck/include/ck_cc.h
 sys/contrib/ck/include/ck_epoch.h
 sys/contrib/ck/include/ck_limits.h
@@ -503,10 +504,12 @@ sys/contrib/ck/include/ck_stack.h
 sys/contrib/ck/include/ck_stdbool.h
 sys/contrib/ck/include/ck_stddef.h
 sys/contrib/ck/include/ck_stdint.h
+sys/contrib/ck/include/ck_string.h
 sys/contrib/ck/include/gcc/ck_cc.h
 sys/contrib/ck/include/gcc/ck_pr.h
 sys/contrib/ck/include/gcc/x86_64/ck_f_pr.h
 sys/contrib/ck/include/gcc/x86_64/ck_pr.h
+sys/contrib/ck/src/ck_epoch.c
 sys/ddb/ddb.h
 sys/dev/backlight/backlight.h
 sys/dev/backlight/backlight_if.m
@@ -526,8 +529,10 @@ sys/kern/device_if.m
 sys/kern/subr_bus.c
 sys/kern/subr_bus_dma.c
 sys/kern/subr_eventhandler.c
+sys/kern/subr_gtaskqueue.c
 sys/kern/subr_hints.c
 sys/kern/subr_kobj.c
+sys/kern/subr_pctrie.c
 sys/kern/subr_rman.c
 sys/kern/subr_sbuf.c
 sys/kern/subr_taskqueue.c
@@ -713,6 +718,7 @@ sys/sys/signal.h
 sys/sys/signalvar.h
 sys/sys/sleepqueue.h
 sys/sys/smp.h
+sys/sys/smr.h
 sys/sys/smr_types.h
 sys/sys/sockbuf.h
 sys/sys/socket.h

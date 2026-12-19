@@ -433,6 +433,7 @@
 ./usr/include/fbsdkpi/bsm                               minix-comp
 ./usr/include/fbsdkpi/bsm/audit.h                       minix-comp
 ./usr/include/fbsdkpi/bus_if.h                          minix-comp
+./usr/include/fbsdkpi/ck_backoff.h                      minix-comp
 ./usr/include/fbsdkpi/ck_cc.h                           minix-comp
 ./usr/include/fbsdkpi/ck_epoch.h                        minix-comp
 ./usr/include/fbsdkpi/ck_limits.h                       minix-comp
@@ -443,6 +444,7 @@
 ./usr/include/fbsdkpi/ck_stdbool.h                      minix-comp
 ./usr/include/fbsdkpi/ck_stddef.h                       minix-comp
 ./usr/include/fbsdkpi/ck_stdint.h                       minix-comp
+./usr/include/fbsdkpi/ck_string.h                       minix-comp
 ./usr/include/fbsdkpi/ddb                               minix-comp
 ./usr/include/fbsdkpi/ddb/ddb.h                         minix-comp
 ./usr/include/fbsdkpi/dev                               minix-comp
@@ -706,6 +708,7 @@
 ./usr/include/fbsdkpi/sys/signalvar.h                   minix-comp
 ./usr/include/fbsdkpi/sys/sleepqueue.h                  minix-comp
 ./usr/include/fbsdkpi/sys/smp.h                         minix-comp
+./usr/include/fbsdkpi/sys/smr.h                         minix-comp
 ./usr/include/fbsdkpi/sys/smr_types.h                   minix-comp
 ./usr/include/fbsdkpi/sys/sockbuf.h                     minix-comp
 ./usr/include/fbsdkpi/sys/socket.h                      minix-comp

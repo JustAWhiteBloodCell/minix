@@ -34,6 +34,9 @@ void	 fbsdkpi_host_set_self(void *ptr);
 
 /* Threads: a new detached thread runs func(arg); 0 or an error number. */
 int	 fbsdkpi_host_thread_create(void (*func)(void *), void *arg);
+/* The lock of the virtual CPU (critical sections). */
+void	 fbsdkpi_host_cpu_lock(void);
+void	 fbsdkpi_host_cpu_unlock(void);
 /* Give the CPU to another thread that can run. */
 void	 fbsdkpi_host_yield(void);
 void	 fbsdkpi_host_thread_exit(void) __attribute__((__noreturn__));
@@ -77,6 +80,8 @@ int	 fbsdkpi_host_pci_first(int *devind, unsigned int *vid,
 int	 fbsdkpi_host_pci_next(int *devind, unsigned int *vid,
 	    unsigned int *did);
 int	 fbsdkpi_host_pci_reserve(int devind);
+/* The bus, slot (device) and function numbers of a device. */
+int	 fbsdkpi_host_pci_slot(int devind, int *bus, int *slot, int *func);
 /* Configuration space; 'width' is 1, 2 or 4 bytes. */
 unsigned int fbsdkpi_host_pci_read(int devind, int reg, int width);
 void	 fbsdkpi_host_pci_write(int devind, int reg, unsigned int val,

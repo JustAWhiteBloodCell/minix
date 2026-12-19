@@ -86,6 +86,22 @@ fbsdkpi_host_thread_create(void (*func)(void *), void *arg)
 	return error;
 }
 
+static pthread_mutex_t cpu_lock = PTHREAD_MUTEX_INITIALIZER;
+
+void
+fbsdkpi_host_cpu_lock(void)
+{
+
+	pthread_mutex_lock(&cpu_lock);
+}
+
+void
+fbsdkpi_host_cpu_unlock(void)
+{
+
+	pthread_mutex_unlock(&cpu_lock);
+}
+
 void
 fbsdkpi_host_yield(void)
 {
