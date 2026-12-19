@@ -19,6 +19,7 @@
 ./etc/system.conf.d/es1371                              minix-base
 ./etc/system.conf.d/fxp                                 minix-base
 ./etc/system.conf.d/hdaudio                              minix-base
+./etc/system.conf.d/i915                                 minix-base
 ./etc/system.conf.d/ip1000                              minix-base
 ./etc/system.conf.d/lance                               minix-base
 ./etc/system.conf.d/printer                             minix-base
@@ -52,6 +53,7 @@
 ./service/floppy                                        minix-base
 ./service/fxp                                           minix-base
 ./service/hdaudio                                        minix-base
+./service/i915                                           minix-base
 ./service/ip1000                                        minix-base
 ./service/lance                                         minix-base
 ./service/nvme                                          minix-base

@@ -1,0 +1,31 @@
+/*
+ * The Intel graphics driver process: the i915 driver of drm-kmod
+ * (libi915kpi) on the DRM core (libdrmkpi), LinuxKPI and the FreeBSD driver
+ * shim. The device files are those of the DRM core, with the major number
+ * DRM_MAJOR: the minor of a device is its DRM minor (/dev/dri/card0 is 0,
+ * /dev/dri/renderD128 is 128), with the fixed minors of the shim.
+ */
+#include <minix/drivers.h>
+
+#include <fbsdkpi/fbsdkpi.h>
+
+int
+main(void)
+{
+	int r;
+
+	sef_startup();
+
+	if ((r = fbsdkpi_cdev_fixed_minors("drm/", 256)) != 0)
+		panic("i915: fbsdkpi_cdev_fixed_minors gives %d", r);
+
+	/* The SYSINITs of module_init() start the DRM core and register
+	 * i915. The PCI bus of the shim then attaches the GPUs that the PCI
+	 * server gives to the process.
+	 */
+	fbsdkpi_init();
+	if ((r = fbsdkpi_pci_init()) != 0)
+		panic("i915: the PCI bus of the shim gives %d", r);
+	fbsdkpi_cdev_task();
+	return 0;
+}

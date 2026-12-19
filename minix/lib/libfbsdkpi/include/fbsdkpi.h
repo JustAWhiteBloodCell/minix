@@ -34,6 +34,17 @@ int	fbsdkpi_cdev_minor(struct cdev *dev);
 int	fbsdkpi_cdev_name_minor(const char *name);
 
 /*
+ * Keep the minors 0 to n-1 for the devices "PREFIX0" to "PREFIX(n-1)", for
+ * example the Linux devices of a major ("drm/0" has minor 0). The other
+ * devices and the aliases get minors from n. Call it before fbsdkpi_init().
+ * Gives 0 or an error number.
+ */
+int	fbsdkpi_cdev_fixed_minors(const char *prefix, int n);
+
+/* The name of the device of the minor (not of an alias), or NULL. */
+const char *fbsdkpi_cdev_minor_name(int minor);
+
+/*
  * Run the character driver of the process: VFS sends the requests of the
  * devices (make_dev(9)) to the process. The calling thread receives the
  * messages of the process; call it after the start of SEF. It does not
