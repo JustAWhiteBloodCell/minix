@@ -1,9 +1,10 @@
 /* t40g.c
  *
- * Test select on character driver that does not support select
+ * Test select on a character driver that has no select hook.
  *
- * We use /dev/zero for this right now.  If the memory driver ever implements
- * select support, this test should be changed to use another character driver.
+ * Such a device is always ready for read and write, as with seltrue(9) of
+ * NetBSD. The test uses /dev/zero: the memory driver has no select hook.
+ * If the memory driver gets a select hook, use a different driver.
  */
 
 #include <stdio.h>
@@ -24,7 +25,7 @@
 int
 main(int argc, char **argv)
 {
-	fd_set set;
+	fd_set rset, wset;
 	int fd, retval;
 
 	/* Get subtest number */
@@ -34,19 +35,21 @@ main(int argc, char **argv)
 	}
 
 	/*
-	 * Do a select on /dev/zero, with the expectation that it will fail
-	 * with an EBADF error code.
+	 * Do a select on /dev/zero with no time-out: it must return at once,
+	 * with the descriptor ready for read and write.
 	 */
-	fd = open("/dev/zero", O_RDONLY);
+	fd = open("/dev/zero", O_RDWR);
 	if (fd < 0) em(1, "unable to open /dev/zero");
 
-	FD_ZERO(&set);
-	FD_SET(fd, &set);
+	FD_ZERO(&rset);
+	FD_ZERO(&wset);
+	FD_SET(fd, &rset);
+	FD_SET(fd, &wset);
 
-	retval = select(fd + 1, &set, NULL, NULL, NULL);
-	if (retval != -1) em(2, "select call was expected to fail");
-	if (errno != EBADF) em(3, "error code other than EBADF returned");
-	if (!FD_ISSET(fd, &set)) em(4, "file descriptor set was modified");
+	retval = select(fd + 1, &rset, &wset, NULL, NULL);
+	if (retval != 2) em(2, "select call was expected to return 2");
+	if (!FD_ISSET(fd, &rset)) em(3, "descriptor not ready for read");
+	if (!FD_ISSET(fd, &wset)) em(4, "descriptor not ready for write");
 
 	exit(errct);
 }

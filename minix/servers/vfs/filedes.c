@@ -411,6 +411,26 @@ unlock_filps(struct filp *filp1, struct filp *filp2)
 }
 
 /*===========================================================================*
+ *				other_filp				     *
+ *===========================================================================*/
+static int
+other_filp(struct vnode * vp, struct filp * f, mode_t bits)
+{
+/* Tell if a filp other than 'f' refers to the vnode 'vp' with one of the
+ * mode bits 'bits'.
+ */
+  struct filp *g;
+
+  for (g = &filp[0]; g < &filp[NR_FILPS]; g++) {
+	if (g != f && g->filp_count != 0 && g->filp_vno == vp &&
+	    (g->filp_mode & bits))
+		return(TRUE);
+  }
+
+  return(FALSE);
+}
+
+/*===========================================================================*
  *				close_filp				     *
  *===========================================================================*/
 int
@@ -424,6 +444,7 @@ close_filp(struct filp * f, int may_suspend)
  * error code, for reasons explained below.
  */
   int r, rw;
+  mode_t bits;
   dev_t dev;
   struct vnode *vp;
 
@@ -493,10 +514,19 @@ close_filp(struct filp * f, int may_suspend)
 	}
   }
 
-  /* If the inode being closed is a pipe, release everyone hanging on it. */
+  /* If the last reader of a pipe goes, the writers get EPIPE. If the last
+   * writer goes, the readers get the end of the file. Then release the
+   * processes that wait or select on the other end. If a different
+   * descriptor (after dup or fork) or a different filp (of a FIFO) still
+   * gives the same access, the other end does not change: a select on it
+   * must not return.
+   */
   if (S_ISFIFO(vp->v_mode)) {
-	rw = (f->filp_mode & R_BIT ? VFS_WRITE : VFS_READ);
-	release(vp, rw, susp_count);
+	bits = (f->filp_mode & R_BIT) ? R_BIT : W_BIT;
+	if (f->filp_count == 1 && !other_filp(vp, f, bits)) {
+		rw = (bits == R_BIT) ? VFS_WRITE : VFS_READ;
+		release(vp, rw, susp_count);
+	}
   }
 
   if (--f->filp_count == 0) {
