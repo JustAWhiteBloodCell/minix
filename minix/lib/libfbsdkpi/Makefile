@@ -26,13 +26,14 @@ FBSD_IFS=	bus_if device_if pci_if pci_iov_if backlight_if pcib_if
 # The FreeBSD part of the shim.
 SHIM_SRCS=	busdma.c callout.c cdev.c clock.c counter.c kern.c lock.c \
 		machdep.c notyet.c pci.c proc.c rwsx.c sleepq.c stubs.c \
-		thread.c uma.c vmdata.c
+		thread.c uma.c vmdata.c vmpage.c
 # The host part. host_cdev.c and host_pci.c use libsys: only system
 # services use them.
-HOST_SRCS=	host.c host_cdev.c host_mem.c host_pci.c
+HOST_SRCS=	host.c host_cdev.c host_mem.c host_page.c host_pci.c
 
 SRCS=		${FBSD_SRCS} ${FBSD_IFS:=.c} ${SHIM_SRCS} ${HOST_SRCS}
 CPPFLAGS.host_cdev.c+=	-D_MINIX_SYSTEM=1
+CPPFLAGS.host_page.c+=	-D_MINIX_SYSTEM=1
 CPPFLAGS.host_pci.c+=	-D_MINIX_SYSTEM=1
 # The vnode interface headers that vnode_if.awk makes from vnode_if.src.
 VNODE_IF_HDRS=	vnode_if.h vnode_if_newproto.h vnode_if_typedef.h
@@ -60,12 +61,13 @@ COPTS.${f}+=	-Wno-error
 # The headers for FreeBSD code, in /usr/include/fbsdkpi with the paths that
 # FreeBSD code uses: machine/ is amd64/include, x86/ is x86/include, and
 # the ck headers are at the top. The shim replaces machine/counter.h and
-# machine/pcpu_aux.h. Its machine/atomic.h includes the FreeBSD header as
-# amd64/include/atomic.h.
+# machine/pcpu_aux.h. Its machine/atomic.h and machine/vmparam.h include
+# the FreeBSD headers as amd64/include/atomic.h and
+# amd64/include/vmparam.h.
 FBSDKPI_INCSDIR= /usr/include/fbsdkpi
 FBSD_HDRS!=	sed -n 's,^sys/\(.*\.h\)$$,\1,p' ${FBSD}/../FILES
 # The headers of LinuxKPI (compat/linuxkpi) are for liblinuxkpi.
-.for h in ${FBSD_HDRS:Namd64/include/pcpu_aux.h:Namd64/include/counter.h:Namd64/include/atomic.h:Ncompat/*}
+.for h in ${FBSD_HDRS:Namd64/include/pcpu_aux.h:Namd64/include/counter.h:Namd64/include/atomic.h:Namd64/include/vmparam.h:Ncompat/*}
 INCS+=		${FBSD}/${h}
 INCSDIR_${FBSD:C,/,_,g}_${h:C,/,_,g}= ${:U${FBSDKPI_INCSDIR}/${h:H:S,^amd64/include,machine,:S,^x86/include,x86,:C,^contrib/ck/include/?,,}:C,/$,,}
 INCSNAME_${FBSD:C,/,_,g}_${h:C,/,_,g}= ${h:T}
@@ -73,8 +75,11 @@ INCSNAME_${FBSD:C,/,_,g}_${h:C,/,_,g}= ${h:T}
 INCS+=		${FBSD}/amd64/include/atomic.h
 INCSDIR_${FBSD:C,/,_,g}_amd64_include_atomic.h= ${FBSDKPI_INCSDIR}/amd64/include
 INCSNAME_${FBSD:C,/,_,g}_amd64_include_atomic.h= atomic.h
+INCS+=		${FBSD}/amd64/include/vmparam.h
+INCSDIR_${FBSD:C,/,_,g}_amd64_include_vmparam.h= ${FBSDKPI_INCSDIR}/amd64/include
+INCSNAME_${FBSD:C,/,_,g}_amd64_include_vmparam.h= vmparam.h
 SHIM_INCS=	fbsdkpi.h fbsdkpi_rename.h machine/atomic.h machine/counter.h \
-		machine/pcpu_aux.h \
+		machine/pcpu_aux.h machine/vmparam.h \
 		opt_bus.h \
 		opt_acpi.h opt_ddb.h opt_iommu.h opt_global.h opt_stack.h
 .for h in ${SHIM_INCS}

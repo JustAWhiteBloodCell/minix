@@ -1,7 +1,7 @@
 /*
- * The data of the VM system and the VFS that LinuxKPI refers to. A process
- * has no direct map of the physical memory (dmaplimit is 0) and no kernel
- * VM object with pages; the vnode operations of notyet.c use the vnode
+ * The data of the VM system and the VFS that LinuxKPI refers to. The direct
+ * map of the shim does not use dmaplimit (machine/vmparam.h). The kernel
+ * VM object has no pages; the vnode operations of notyet.c use the vnode
  * operation descriptions.
  */
 #include <sys/param.h>

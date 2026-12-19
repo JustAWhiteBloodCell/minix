@@ -343,16 +343,7 @@ int dupvm(struct fproc *rfp, int pfd, int *vmfd, struct filp **newfilp)
 		return EBADF;
 	}
 
-	if(!(f->filp_vno->v_vmnt->m_fs_flags & RES_HASPEEK)) {
-		unlock_filp(f);
-#if 0	/* Noisy diagnostic for mmap() by ld.so */
-		printf("VFS dupvm: no peek available\n");
-#endif
-		return EINVAL;
-	}
-
 	assert(f->filp_vno);
-	assert(f->filp_vno->v_vmnt);
 
 	if (!S_ISREG(f->filp_vno->v_mode) && !S_ISBLK(f->filp_vno->v_mode) &&
 	    !S_ISCHR(f->filp_vno->v_mode)) {
@@ -360,6 +351,21 @@ int dupvm(struct fproc *rfp, int pfd, int *vmfd, struct filp **newfilp)
 			(unsigned long long)f->filp_vno->v_dev, (unsigned long long)f->filp_vno->v_inode_nr, f->filp_vno->v_mode);
 		unlock_filp(f);
 		return EINVAL;
+	}
+
+	/* VM reads files and block devices through the file system (peek).
+	 * The driver of a character device gives a memory object, and the
+	 * vnode of a clone device has no mount.
+	 */
+	if (!S_ISCHR(f->filp_vno->v_mode)) {
+		assert(f->filp_vno->v_vmnt);
+		if (!(f->filp_vno->v_vmnt->m_fs_flags & RES_HASPEEK)) {
+			unlock_filp(f);
+#if 0	/* Noisy diagnostic for mmap() by ld.so */
+			printf("VFS dupvm: no peek available\n");
+#endif
+			return EINVAL;
+		}
 	}
 
 	/* get free FD in VM */

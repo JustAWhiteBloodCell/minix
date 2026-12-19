@@ -70,6 +70,21 @@ int vm_memobj_share(int id, endpoint_t ep)
 	return vm_memobj(&m, VM_MEMOBJ_SHARE);
 }
 
+/*
+ * Give a hold on an object to process 'ep' for its next mmap(2) of the
+ * device of the caller: the mapping takes the place of the hold. Then the
+ * driver can release its hold before VM maps the object.
+ */
+int vm_memobj_give(int id, endpoint_t ep)
+{
+	message m;
+
+	memset(&m, 0, sizeof(m));
+	m.m_lsys_vm_memobj.id = id;
+	m.m_lsys_vm_memobj.ep = ep;
+	return vm_memobj(&m, VM_MEMOBJ_GIVE);
+}
+
 /* Release a hold. VM frees the object when nothing refers to it. */
 int vm_memobj_release(int id)
 {
@@ -125,6 +140,27 @@ int vm_memobj_link(int id, off_t offset, int src_id, off_t src_offset,
 	m.m_lsys_vm_memobj.addr = (vir_bytes) src_offset;
 	m.m_lsys_vm_memobj.len = len;
 	return vm_memobj(&m, VM_MEMOBJ_LINK);
+}
+
+/*
+ * The pages of 'len' bytes at 'offset' of the object become new, clear
+ * pages at once. 'flags' can have MAP_CONTIG (physically contiguous),
+ * MAP_ALIGNMENT_64KB (contiguous pages that start at a multiple of 64 KB)
+ * and MAP_LOWER4G (below 4 GB). If 'high' is not 0, all bytes of the pages
+ * are at or below physical address 'high'.
+ */
+int vm_memobj_alloc(int id, off_t offset, size_t len, int flags,
+	phys_bytes high)
+{
+	message m;
+
+	memset(&m, 0, sizeof(m));
+	m.m_lsys_vm_memobj.id = id;
+	m.m_lsys_vm_memobj.offset = offset;
+	m.m_lsys_vm_memobj.len = len;
+	m.m_lsys_vm_memobj.flags = flags;
+	m.m_lsys_vm_memobj.addr = high;
+	return vm_memobj(&m, VM_MEMOBJ_ALLOC);
 }
 
 /* Remove the file binding of an object. */

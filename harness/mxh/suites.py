@@ -532,6 +532,7 @@ FBSDKPI_CHECKS = [
      "of QEMU in a service (BAR, interrupt thread, bus_dma, detach); a "
      "thread that starts before pci_reserve uses the BAR and the IRQ line; "
      "malloc(9) memory has physical pages before the first access; "
+     "contigmalloc(9) of 1 MB below the DMA limit of 256 MB; "
      "pci_find_bsf, pci_find_class_from and pci_find_bar",
      f"{FBSDKPI_CC} -c edu.c && cc -static -D_MINIX_SYSTEM=1 -o edu_drv "
      "edu_main.c edu.o -lfbsdkpi -lsys -lpthread", "sh edu.sh"),
@@ -542,12 +543,20 @@ FBSDKPI_CHECKS = [
      f"{LINUXKPI_CC} -c lkpi_edu.c && cc -static -D_MINIX_SYSTEM=1 -o "
      "lkpi_edu_drv lkpi_edu_main.c lkpi_edu.o -llinuxkpi -lfbsdkpi -lsys "
      "-lpthread", "sh edu.sh lkpi_edu_drv"),
-    ("a driver sets the pages of a memory object for mmap: a RAM page of "
-     "another object (VM_MEMOBJ_LINK) and device memory of the edu device "
-     "(VM_MEMOBJ_SETPHYS); VM refuses memory that the driver may not use",
+    ("a driver sets the pages of a memory object for mmap from a thread: a "
+     "RAM page of another object (VM_MEMOBJ_LINK) and device memory of the "
+     "edu device (VM_MEMOBJ_SETPHYS); VM refuses memory that the driver may "
+     "not use",
      "cc -static -D_MINIX_SYSTEM=1 -o memobj_phys_drv memobj_phys_drv.c "
-     "-lchardriver -lsys && cc -o memobj_phys memobj_phys.c",
+     "-lchardriver -lsys -lpthread && cc -o memobj_phys memobj_phys.c",
      "sh memobj_phys.sh"),
+    ("mmap of a device of the shim: the pages of a VM object of a FreeBSD "
+     "driver (the direct map of the shim), device memory through a device "
+     "pager and d_mmap(); the pages that a process maps stay with it when "
+     "the driver frees them; contiguous pages",
+     f"{FBSDKPI_CC} -c vmmap_drv.c && cc -static -D_MINIX_SYSTEM=1 -o "
+     "vmmap_drv vmmap_main.c vmmap_drv.o -lfbsdkpi -lchardriver -lsys "
+     "-lpthread && cc -o vmmap_test vmmap_test.c", "sh vmmap.sh"),
     ("character devices of the shim: a FreeBSD cdevsw driver in a service "
      "with fbsdkpi_cdev_task(): private data of each open, read and write "
      "with uiomove, ioctl with copyout, O_NONBLOCK, select, a signal that "
@@ -722,7 +731,8 @@ REGRESS_CHECKS = [
      "cc -o mprotect mprotect.c", "./mprotect"),
     ("shm_open, memfd_create and memory objects of VM",
      "cc -o shm shm.c", "./shm"),
-    ("mmap of a character device (CDEV_MMAP)",
+    ("mmap of a character device (CDEV_MMAP), also of a clone device and "
+     "of an object that the driver gives to the process",
      "true", "sh memobj_dev.sh"),
     ("RS gives a static service the aux vector for its TLS (AT_PHDR)",
      "true", "sh rs_tls.sh"),

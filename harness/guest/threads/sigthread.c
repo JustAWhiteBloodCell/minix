@@ -7,6 +7,10 @@
  *    runs the handler in the other thread.
  * 2. All threads block SIGUSR2: kill() makes the signal pending. When a
  *    thread unblocks it, the handler runs in that thread.
+ *
+ * The handler knows the worker by a thread-local flag that the worker sets
+ * first: the worker can take a signal before pthread_create() returns in
+ * the main thread and sets the thread ID.
  */
 #include <pthread.h>
 #include <signal.h>
@@ -15,6 +19,7 @@
 
 static int failures;
 static pthread_t worker;
+static __thread volatile sig_atomic_t is_worker;
 static volatile sig_atomic_t usr1_in_worker, usr1_in_main;
 static volatile sig_atomic_t usr2_in_worker, usr2_in_main;
 static volatile int stop;
@@ -30,7 +35,7 @@ check(int ok, const char *title)
 static void
 handler(int signo)
 {
-	int in_worker = pthread_equal(pthread_self(), worker);
+	int in_worker = is_worker;
 
 	if (signo == SIGUSR1) {
 		if (in_worker) usr1_in_worker = 1; else usr1_in_main = 1;
@@ -44,6 +49,7 @@ spin(void *arg)
 {
 	sigset_t s, u;
 
+	is_worker = 1;
 	/* The thread gets the mask of the main thread: it blocks SIGUSR2,
 	 * and does not block SIGUSR1.
 	 */

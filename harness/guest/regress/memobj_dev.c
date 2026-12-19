@@ -2,6 +2,15 @@
  * Check mmap(2) of a character device (CDEV_MMAP). memobj_drv.c gives a
  * memory object of two pages; the process and the driver must see the
  * same pages.
+ *
+ * mmap(2) of a clone device (an open that gives CDEV_CLONED, as the
+ * FreeBSD driver shim does) must work also. The vnode of a clone device is
+ * a node of PFS without a mount (v_vmnt is NULL); VFS read the flags of the
+ * mount before it examined the file type, and stopped with a page fault.
+ *
+ * A driver can release an object before VM maps it, if it gives a hold to
+ * the process (vm_memobj_give()): a driver of the FreeBSD driver shim
+ * drops its VM object at the end of the mmap request.
  */
 #include <sys/mman.h>
 
@@ -12,6 +21,7 @@
 #include <unistd.h>
 
 #define DEV	"/dev/mobjtest"
+#define CLONE	"/dev/mobjclone"
 
 static int failures;
 
@@ -67,6 +77,21 @@ int main(void)
 		check("mmap of a device without mmap fails with ENODEV",
 		    mmap(NULL, 4096, PROT_READ, MAP_SHARED, rfd, 0) ==
 		    MAP_FAILED && errno == ENODEV);
+		close(rfd);
+	}
+
+	q = mmap(NULL, 4096, PROT_READ, MAP_SHARED, fd, 0x100000);
+	check("mmap of an object that the driver gave and released",
+	    q != MAP_FAILED && !strcmp(q, "given page"));
+	if (q != MAP_FAILED)
+		munmap(q, 4096);
+
+	if ((rfd = open(CLONE, O_RDWR)) < 0)
+		check("open the clone device", 0);
+	else {
+		q = mmap(NULL, 4096, PROT_READ, MAP_SHARED, rfd, 0);
+		check("mmap of a clone device",
+		    q != MAP_FAILED && !strcmp(q, "device page 0"));
 		close(rfd);
 	}
 

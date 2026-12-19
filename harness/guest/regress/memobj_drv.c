@@ -1,7 +1,11 @@
 /*
  * A test character driver for CDEV_MMAP. It holds a memory object of two
  * pages, and gives it for mmap(2). read(2) of the device returns the bytes
- * of the object, as the driver sees them through its own mapping.
+ * of the object, as the driver sees them through its own mapping. An open
+ * of minor 1 makes a clone device (CDEV_CLONED) with minor 2. mmap(2) at
+ * GIVE_OFFSET gives a new object of one page: the driver gives a hold to
+ * the process (vm_memobj_give()) and releases its own hold before VM maps
+ * the object.
  */
 #include <minix/drivers.h>
 #include <minix/chardriver.h>
@@ -10,12 +14,15 @@
 #include <string.h>
 
 #define OBJ_SIZE	(2 * 4096)
+#define GIVE_OFFSET	0x100000
 
 static int obj;
 static char *obj_map;
 
 static int drv_open(devminor_t minor, int access, endpoint_t user)
 {
+	if (minor == 1)
+		return CDEV_CLONED | 2;
 	return OK;
 }
 
@@ -42,6 +49,25 @@ static ssize_t drv_read(devminor_t minor, u64_t pos, endpoint_t endpt,
 static int drv_mmap(devminor_t minor, u64_t offset, size_t len, int access,
 	endpoint_t user, int *memobj, u64_t *memobj_offset)
 {
+	void *p;
+	int id, r;
+
+	if (offset == GIVE_OFFSET) {
+		if (len > 4096)
+			return EINVAL;
+		if ((r = vm_memobj_create(4096, 0, &id)) != OK)
+			return r;
+		if ((r = vm_memobj_map(id, sef_self(), NULL, 4096, 0,
+		    PROT_READ | PROT_WRITE, MAP_SHARED, &p)) == OK) {
+			strcpy(p, "given page");
+			munmap(p, 4096);
+			r = vm_memobj_give(id, user);
+		}
+		vm_memobj_release(id);
+		*memobj = id;
+		*memobj_offset = 0;
+		return r;
+	}
 	if (offset > OBJ_SIZE || len > OBJ_SIZE - offset)
 		return EINVAL;
 	*memobj = obj;

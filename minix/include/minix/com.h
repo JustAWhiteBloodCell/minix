@@ -798,6 +798,8 @@
 #	define VM_MEMOBJ_UNBIND		7	/* remove the file binding */
 #	define VM_MEMOBJ_SETPHYS	8	/* pages of device memory */
 #	define VM_MEMOBJ_LINK		9	/* pages of another object */
+#	define VM_MEMOBJ_ALLOC		10	/* new pages at once */
+#	define VM_MEMOBJ_GIVE		11	/* a hold for the next mmap */
 
 /* Write back the changes of shared file mappings: msync(2). Uses m_mmap
  * (addr, len, flags).

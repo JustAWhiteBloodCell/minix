@@ -27,4 +27,11 @@ void	fbsdkpi_thread_uninterrupt(struct thread *td);
 int	fbsdkpi_cdev_copy(const void *uaddr, void *kaddr, unsigned long len,
 	    int to, int *error);
 
+/*
+ * cdev.c: give the memory object and the offset of the mmap request of
+ * the thread (vm_mmap_object()). Give ENODEV if the thread runs no mmap
+ * request.
+ */
+int	fbsdkpi_cdev_mmap_result(int memobj, unsigned long long offset);
+
 #endif /* !_FBSDKPI_SHIM_H_ */

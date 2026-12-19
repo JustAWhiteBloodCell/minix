@@ -11,15 +11,17 @@
  * CDEV_CLONE_BASE), as devfs makes a file: d_fdopen() of the driver can
  * replace the file operations (LinuxKPI does), else the file operations
  * are devfs_ops_f, which call the cdevsw of the device. The requests of the
- * file go to fo_read(), fo_write(), fo_ioctl() and fo_poll(), with
- * td_fpop set to the file (devfs_get_cdevpriv()). The close of the open
+ * file go to fo_read(), fo_write(), fo_ioctl(), fo_poll() and fo_mmap(),
+ * with td_fpop set to the file (devfs_get_cdevpriv()). The close of the open
  * file releases its reference; the last reference calls fo_close() and the
  * destructor of the private data of the file.
  *
  * Worker threads run the requests. For read and write, the "user" address
  * of the uio is an offset in the grant of the request; for ioctl, the data
  * goes through the grant, and the addresses in the data are addresses of
- * the user process (copyin(9), copyout(9)).
+ * the user process (copyin(9), copyout(9)). An mmap ends in
+ * vm_mmap_object() (vmpage.c), which gives the memory object for the
+ * reply.
  */
 #include <sys/param.h>
 #include <sys/systm.h>
@@ -32,6 +34,7 @@
 #include <sys/kthread.h>
 #include <sys/lock.h>
 #include <sys/malloc.h>
+#include <sys/mman.h>
 #include <sys/mutex.h>
 #include <sys/poll.h>
 #include <sys/proc.h>
@@ -41,6 +44,15 @@
 #include <sys/stat.h>
 #include <sys/uio.h>
 #include <sys/vnode.h>
+
+#include <sys/pctrie.h>
+#include <sys/rwlock.h>
+
+#include <vm/vm.h>
+#include <vm/vm_extern.h>
+#include <vm/vm_object.h>
+#include <vm/vm_page.h>
+#include <vm/vm_pager.h>
 
 #include <sys/stdarg.h>
 
@@ -138,6 +150,94 @@ make_dev_args_init_impl(struct make_dev_args *args, size_t sz)
 	args->mda_size = sz;
 }
 
+/* The functions of a cdevsw that the driver does not give (prep_cdevsw). */
+static int
+cdev_null_open(struct cdev *dev __unused, int oflags __unused,
+    int devtype __unused, struct thread *td __unused)
+{
+
+	return (0);
+}
+
+static int
+cdev_null_close(struct cdev *dev __unused, int fflag __unused,
+    int devtype __unused, struct thread *td __unused)
+{
+
+	return (0);
+}
+
+static int
+cdev_no_rw(struct cdev *dev __unused, struct uio *uio __unused,
+    int ioflag __unused)
+{
+
+	return (ENODEV);
+}
+
+static int
+cdev_no_ioctl(struct cdev *dev __unused, u_long cmd __unused,
+    caddr_t data __unused, int fflag __unused, struct thread *td __unused)
+{
+
+	return (ENODEV);
+}
+
+static int
+cdev_no_poll(struct cdev *dev __unused, int events, struct thread *td __unused)
+{
+
+	/* As poll_no_poll(): the device is always ready. */
+	if ((events & ~POLLSTANDARD) != 0)
+		return (POLLNVAL);
+	return (events & (POLLIN | POLLOUT | POLLRDNORM | POLLWRNORM));
+}
+
+static int
+cdev_no_mmap(struct cdev *dev __unused, vm_ooffset_t offset __unused,
+    vm_paddr_t *paddr __unused, int nprot __unused,
+    vm_memattr_t *memattr __unused)
+{
+
+	return (ENODEV);
+}
+
+static int
+cdev_no_mmap_single(struct cdev *dev __unused, vm_ooffset_t *offset __unused,
+    vm_size_t size __unused, struct vm_object **object __unused,
+    int nprot __unused)
+{
+
+	return (ENODEV);
+}
+
+static void
+cdev_prep_cdevsw(struct cdevsw *dsw)
+{
+
+	dev_lock();
+	if ((dsw->d_flags & D_INIT) == 0) {
+		if (dsw->d_open == NULL && dsw->d_fdopen == NULL)
+			dsw->d_open = cdev_null_open;
+		if (dsw->d_close == NULL)
+			dsw->d_close = cdev_null_close;
+		if (dsw->d_read == NULL)
+			dsw->d_read = cdev_no_rw;
+		if (dsw->d_write == NULL)
+			dsw->d_write = cdev_no_rw;
+		if (dsw->d_ioctl == NULL)
+			dsw->d_ioctl = cdev_no_ioctl;
+		if (dsw->d_poll == NULL)
+			dsw->d_poll = cdev_no_poll;
+		if (dsw->d_mmap == NULL)
+			dsw->d_mmap = cdev_no_mmap;
+		if (dsw->d_mmap_single == NULL)
+			dsw->d_mmap_single = cdev_no_mmap_single;
+		dsw->d_flags |= D_INIT;
+	}
+	dev_unlock();
+}
+
 static int __printflike(3, 0)
 make_dev_sv(struct make_dev_args *args, struct cdev **cdevp,
     const char *fmt, va_list ap)
@@ -158,6 +258,7 @@ make_dev_sv(struct make_dev_args *args, struct cdev **cdevp,
 	}
 	cs->vnode.v_type = VCHR;
 	cs->vnode.v_rdev = dev;
+	cdev_prep_cdevsw(args->mda_devsw);
 	dev->si_devsw = args->mda_devsw;
 	dev->si_drv0 = args->mda_unit;
 	dev->si_drv1 = args->mda_si_drv1;
@@ -536,12 +637,44 @@ devfs_close_f(struct file *fp, struct thread *td)
 	return (0);
 }
 
+/* As vm_mmap_cdev(): d_mmap_single(), else the pager of d_mmap(). */
+static int
+devfs_mmap_f(struct file *fp, vm_map_t map, vm_offset_t *addr,
+    vm_size_t size, vm_prot_t prot, vm_prot_t maxprot, int flags,
+    vm_ooffset_t foff, struct thread *td)
+{
+	struct cdev *dev = fp->f_data;
+	struct vm_object *object;
+	int error;
+
+	if ((flags & MAP_SHARED) == 0)
+		return (EINVAL);
+	if ((prot & VM_PROT_WRITE) != 0 && (fp->f_flag & FWRITE) == 0)
+		return (EACCES);
+	error = dev->si_devsw->d_mmap_single(dev, &foff, size, &object, prot);
+	if (error == ENODEV) {
+		if (dev->si_devsw->d_mmap == cdev_no_mmap)
+			return (ENODEV);
+		object = vm_pager_allocate(OBJT_DEVICE, dev, size, prot, foff,
+		    td->td_ucred);
+		error = object == NULL ? EINVAL : 0;
+	}
+	if (error != 0)
+		return (error);
+	error = vm_mmap_object(map, addr, size, prot, maxprot, flags, object,
+	    foff, FALSE, td);
+	if (error != 0)
+		vm_object_deallocate(object);
+	return (error);
+}
+
 static struct fileops devfs_ops_f = {
 	.fo_read = devfs_read_f,
 	.fo_write = devfs_write_f,
 	.fo_ioctl = devfs_ioctl_f,
 	.fo_poll = devfs_poll_f,
 	.fo_close = devfs_close_f,
+	.fo_mmap = devfs_mmap_f,
 };
 
 /*
@@ -804,6 +937,49 @@ cdev_do_ioctl(struct fbsdkpi_cdev_req *req, struct thread *td, struct file *fp)
 	return (-error);
 }
 
+/* The mmap request of the thread (vm_mmap_object()). */
+static __thread struct fbsdkpi_cdev_req *cdev_mmap_req;
+
+int
+fbsdkpi_cdev_mmap_result(int memobj, unsigned long long offset)
+{
+	struct fbsdkpi_cdev_req *req = cdev_mmap_req;
+	int error;
+
+	if (req == NULL)
+		return (ENODEV);
+	/* The mapping keeps the object also if the driver releases it. */
+	if ((error = cdev_host->mmap_give(memobj, req->user)) != 0)
+		return (error);
+	req->memobj = memobj;
+	req->memobj_offset = offset;
+	cdev_mmap_req = NULL;
+	return (0);
+}
+
+static long
+cdev_do_mmap(struct fbsdkpi_cdev_req *req, struct thread *td, struct file *fp)
+{
+	vm_offset_t addr = 0;
+	vm_prot_t prot = VM_PROT_READ;
+	int error;
+
+	if ((req->flags & FBSDKPI_CDEV_FREAD) == 0)
+		return (-EACCES);
+	if ((req->flags & FBSDKPI_CDEV_FWRITE) != 0)
+		prot |= VM_PROT_WRITE;
+	if (req->size == 0 || (req->pos & PAGE_MASK) != 0)
+		return (-EINVAL);
+	cdev_mmap_req = req;
+	error = fo_mmap(fp, NULL, &addr, round_page(req->size), prot,
+	    VM_PROT_ALL, MAP_SHARED, req->pos, td);
+	/* The file operations must end in vm_mmap_object(). */
+	if (error == 0 && cdev_mmap_req != NULL)
+		error = ENODEV;
+	cdev_mmap_req = NULL;
+	return (-error);
+}
+
 static long
 cdev_run(struct fbsdkpi_cdev_req *req, struct thread *td)
 {
@@ -823,6 +999,8 @@ cdev_run(struct fbsdkpi_cdev_req *req, struct thread *td)
 	td->td_fpop = fp;
 	if (req->type == FBSDKPI_CDEV_IOCTL)
 		r = cdev_do_ioctl(req, td, fp);
+	else if (req->type == FBSDKPI_CDEV_MMAP)
+		r = cdev_do_mmap(req, td, fp);
 	else
 		r = cdev_do_rw(req, td, fp);
 	td->td_fpop = NULL;

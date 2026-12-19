@@ -81,6 +81,9 @@ int vm_memobj_unbind(int id);
 int vm_memobj_setphys(int id, off_t offset, phys_bytes phys, size_t len);
 int vm_memobj_link(int id, off_t offset, int src_id, off_t src_offset,
 	size_t len);
+int vm_memobj_alloc(int id, off_t offset, size_t len, int flags,
+	phys_bytes high);
+int vm_memobj_give(int id, endpoint_t ep);
 int vm_procctl_handlemem(endpoint_t ep, vir_bytes m1, vir_bytes m2, int wr);
 
 int vm_set_cacheblock(void *block, dev_t dev, off_t dev_offset,

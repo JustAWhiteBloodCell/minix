@@ -20,6 +20,8 @@ fbsdkpi_host_pci_first(int *devind, unsigned int *vid, unsigned int *did)
 
 	if (!init_done) {
 		pci_init();
+		/* A driver of a device gives physical addresses of pages. */
+		fbsdkpi_service_pages_init();
 		init_done = 1;
 	}
 	if ((r = pci_first_dev(devind, &v, &d)) == 0)

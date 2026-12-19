@@ -9,13 +9,16 @@
  * to a worker thread of the FreeBSD part and does not reply. VFS accepts
  * replies only from the endpoint of the driver, thus the leader sends all
  * replies: a worker puts its result on the done queue and notifies the
- * leader. A select runs on the leader: it does not wait.
+ * leader. A select runs on the leader: it does not wait. An mmap goes to a
+ * worker also: the driver can make pages, and the pages of a device pager
+ * can wait.
  *
  * Each open of a device makes a clone device (CDEV_CLONED) with a minor of
  * its own, thus the minor of a request after the open tells the open file.
  */
 #include <minix/drivers.h>
 #include <minix/chardriver.h>
+#include <minix/vm.h>
 #include <sys/ioccom.h>
 #include <errno.h>
 #include <pthread.h>
@@ -187,6 +190,20 @@ cdev_open(devminor_t minor, int access, endpoint_t user)
 }
 
 static int
+cdev_mmap(devminor_t minor, u64_t offset, size_t len, int access,
+    endpoint_t user, int *memobj, u64_t *memobj_offset)
+{
+	int flags = 0;
+
+	if (access & CDEV_R_BIT)
+		flags |= FBSDKPI_CDEV_FREAD;
+	if (access & CDEV_W_BIT)
+		flags |= FBSDKPI_CDEV_FWRITE;
+	return cdev_queue(FBSDKPI_CDEV_MMAP, minor, flags, VFS_PROC_NR, user,
+	    chardriver_get_id(), GRANT_INVALID, len, offset, 0);
+}
+
+static int
 cdev_close(devminor_t minor)
 {
 	size_t i;
@@ -305,6 +322,9 @@ cdev_reply(struct fbsdkpi_cdev_req *req)
 
 	if (req->type == FBSDKPI_CDEV_OPEN)
 		chardriver_reply_open(req->endpt, req->id, r);
+	else if (req->type == FBSDKPI_CDEV_MMAP)
+		chardriver_reply_mmap(req->endpt, req->id, r, req->memobj,
+		    req->memobj_offset);
 	else
 		chardriver_reply_task(req->endpt, req->id, r);
 }
@@ -368,11 +388,20 @@ cdev_other(message *m, int ipc_status)
 	 */
 }
 
+static int
+host_mmap_give(int memobj, int user)
+{
+	int r;
+
+	return (r = vm_memobj_give(memobj, user)) < 0 ? -r : r;
+}
+
 static const struct fbsdkpi_cdev_host cdev_host = {
 	.done		= host_cdev_done,
 	.selwake	= host_cdev_selwake,
 	.copy_grant	= host_copy_grant,
 	.copy_user	= host_copy_user,
+	.mmap_give	= host_mmap_give,
 };
 
 static const struct chardriver cdev_driver = {
@@ -381,6 +410,7 @@ static const struct chardriver cdev_driver = {
 	.cdr_read	= cdev_read,
 	.cdr_write	= cdev_write,
 	.cdr_ioctl	= cdev_ioctl,
+	.cdr_mmap	= cdev_mmap,
 	.cdr_cancel	= cdev_cancel,
 	.cdr_select	= cdev_select,
 	.cdr_other	= cdev_other,
@@ -394,6 +424,7 @@ fbsdkpi_cdev_task(void)
 
 	leader = pthread_self();
 	leader_ep = sef_self();
+	fbsdkpi_service_pages_init();
 	fbsdkpi_cdev_init(&cdev_host);
 	chardriver_announce();
 	for (;;) {

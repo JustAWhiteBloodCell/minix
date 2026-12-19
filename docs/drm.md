@@ -124,8 +124,20 @@ VM gets a new capability: **memory objects**.
     memory ranges of its privilege structure, as for `vm_map_phys()`).
     VM does not free device memory.
 
+  * `vm_memobj_alloc()` (`VM_MEMOBJ_ALLOC`): new, clear pages at once.
+    The pages can be contiguous (`MAP_CONTIG`), aligned to 64 KB
+    (`MAP_ALIGNMENT_64KB`), below 4 GB (`MAP_LOWER4G`), and at or below a
+    physical address that the holder gives (the DMA limit of a device).
+
   A process that maps a page already keeps its old page. The test is
   `harness/guest/fbsdkpi/memobj_phys.c` (`fbsdkpi` suite).
+* A holder is a process: all threads of the process act for it.
+* For `mmap(2)` of a character device, the driver gives an object and an
+  offset in it (`CDEV_MMAP`). The driver can give a hold to the process
+  that maps (`vm_memobj_give()`, `VM_MEMOBJ_GIVE`): the mapping takes the
+  place of that hold. Thus the driver can release the object before VM
+  maps it. The test is `harness/guest/regress/memobj_dev.c` (`regress`
+  suite).
 
 DRM uses memory objects as follows:
 

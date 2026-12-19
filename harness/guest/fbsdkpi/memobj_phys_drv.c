@@ -11,6 +11,11 @@
  * text of "ram" as the driver sees it. VM must refuse MEMOBJ_SETPHYS for
  * memory that the kernel does not let the driver use; the driver writes
  * "FAIL" to the file of its first argument if VM accepts it, else "ready".
+ *
+ * The main thread makes the objects, and a second thread sets the pages: a
+ * thread of a process has an endpoint of its own, and VM must take it as
+ * the process that holds the objects. The FreeBSD driver shim sets pages
+ * from its worker threads.
  */
 #include <minix/drivers.h>
 #include <minix/chardriver.h>
@@ -18,6 +23,7 @@
 #include <machine/pci.h>
 #include <sys/mman.h>
 #include <fcntl.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
@@ -102,10 +108,29 @@ static int find_edu(phys_bytes *bar)
 	return OK;
 }
 
+static phys_bytes edu_bar;
+
+/* Set the pages of "mix" (a thread that is not the main thread). */
+static void *set_pages(void *arg)
+{
+	static int r;
+
+	if ((r = vm_memobj_link(mix_obj, 0, ram_obj, 0, PAGE)) != OK) {
+		report("FAIL: vm_memobj_link from a thread\n");
+		return &r;
+	}
+	if ((r = vm_memobj_setphys(mix_obj, PAGE, edu_bar, PAGE)) != OK) {
+		report("FAIL: vm_memobj_setphys of the BAR from a thread\n");
+		return &r;
+	}
+	return &r;
+}
+
 static int drv_init(int type, sef_init_info_t *info)
 {
 	phys_bytes bar;
-	void *p;
+	pthread_t tid;
+	void *p, *res;
 	int r;
 
 	if ((r = find_edu(&bar)) != OK) {
@@ -124,14 +149,14 @@ static int drv_init(int type, sef_init_info_t *info)
 	}
 	ram_map = p;
 	strcpy(ram_map, "ram page of the driver");
-	if ((r = vm_memobj_link(mix_obj, 0, ram_obj, 0, PAGE)) != OK) {
-		report("FAIL: vm_memobj_link\n");
-		return r;
+	edu_bar = bar;
+	if ((r = pthread_create(&tid, NULL, set_pages, NULL)) != 0) {
+		report("FAIL: pthread_create\n");
+		return EGENERIC;
 	}
-	if ((r = vm_memobj_setphys(mix_obj, PAGE, bar, PAGE)) != OK) {
-		report("FAIL: vm_memobj_setphys of the BAR\n");
+	pthread_join(tid, &res);
+	if ((r = *(int *)res) != OK)
 		return r;
-	}
 	/* Page 1 of RAM is not memory of the driver. */
 	if (vm_memobj_setphys(mix_obj, PAGE, PAGE, PAGE) != EPERM)
 		report("FAIL: VM accepts MEMOBJ_SETPHYS of RAM\n");

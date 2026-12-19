@@ -177,6 +177,33 @@ void chardriver_reply_open(endpoint_t endpt, cdev_id_t id, int r)
 }
 
 /*===========================================================================*
+ *				chardriver_reply_mmap			     *
+ *===========================================================================*/
+void chardriver_reply_mmap(endpoint_t endpt, cdev_id_t id, int r, int memobj,
+	u64_t memobj_offset)
+{
+/* Reply to an mmap request for which the mmap hook gave EDONTREPLY. If 'r'
+ * is OK, the reply gives the memory object and the offset in it.
+ */
+  message m_reply;
+
+  if (r == EDONTREPLY || r == SUSPEND)
+	panic("chardriver: bad mmap reply: %d", r);
+
+  memset(&m_reply, 0, sizeof(m_reply));
+  m_reply.m_type = CDEV_REPLY;
+  m_reply.m_lchardriver_vfs_mmap.status = r;
+  m_reply.m_lchardriver_vfs_mmap.id = id;
+  if (r == OK) {
+	m_reply.m_lchardriver_vfs_mmap.memobj = memobj;
+	m_reply.m_lchardriver_vfs_mmap.memobj_offset = memobj_offset;
+  }
+
+  if ((r = asynsend3(endpt, &m_reply, AMF_NOREPLY)) != OK)
+	printf("chardriver_reply_mmap: send to %d failed: %d\n", endpt, r);
+}
+
+/*===========================================================================*
  *				chardriver_reply_select			     *
  *===========================================================================*/
 void chardriver_reply_select(endpoint_t endpt, devminor_t minor, int r)
@@ -227,9 +254,10 @@ static void chardriver_reply(message *mess, int ipc_status, int r)
   message reply_mess;
 
   /* If the EDONTREPLY pseudo-reply is given, we do not reply. This is however
-   * allowed only for blocking task calls, and for open and close: then the
-   * driver replies later with chardriver_reply_open() or
-   * chardriver_reply_task(). Perform a sanity check.
+   * allowed only for blocking task calls, and for open, close and mmap:
+   * then the driver replies later with chardriver_reply_open(),
+   * chardriver_reply_mmap() or chardriver_reply_task(). Perform a sanity
+   * check.
    */
   if (r == EDONTREPLY) {
 	switch (mess->m_type) {
@@ -248,6 +276,7 @@ static void chardriver_reply(message *mess, int ipc_status, int r)
 		/*fall-through*/
 	case CDEV_OPEN:
 	case CDEV_CLOSE:
+	case CDEV_MMAP:
 	case CDEV_CANCEL:
 		return;	/* alright */
 	default:
@@ -331,6 +360,7 @@ static int do_mmap(const struct chardriver *cdp, message *m_ptr)
 
   mmap_memobj = 0;
   mmap_memobj_offset = 0;
+  opcl_id = m_ptr->m_vfs_lchardriver_mmap.id;
   return cdp->cdr_mmap(m_ptr->m_vfs_lchardriver_mmap.minor,
 	m_ptr->m_vfs_lchardriver_mmap.offset,
 	m_ptr->m_vfs_lchardriver_mmap.len,
@@ -394,9 +424,9 @@ static int do_close(const struct chardriver *cdp, message *m_ptr)
  *===========================================================================*/
 cdev_id_t chardriver_get_id(void)
 {
-/* Give the ID of the open or close request that the driver handles now.
- * Call it only from the open or close hook: a hook that gives EDONTREPLY
- * replies later with this ID.
+/* Give the ID of the open, close or mmap request that the driver handles
+ * now. Call it only from the open, close or mmap hook: a hook that gives
+ * EDONTREPLY replies later with this ID.
  */
   return opcl_id;
 }

@@ -433,6 +433,26 @@ edu_check_kmem(struct edu_softc *sc)
 	    edu_dma(sc, pa0, 1) == 0 && (bad = edu_compare(p, 4)) >= 0)
 		FAIL("DMA with contigmalloc memory: byte %d\n", bad);
 	free(p, M_DEVBUF);
+
+	/*
+	 * The limit of contigmalloc(9) is the DMA limit of the device, not a
+	 * lower limit of VM: the first 16 MB of memory hold the boot image
+	 * and do not have 1 MB of free contiguous memory.
+	 */
+	p = contigmalloc(1024 * 1024, M_DEVBUF, M_NOWAIT, 0, EDU_DMA_MASK,
+	    PAGE_SIZE, 0);
+	if (p == NULL) {
+		FAIL("contigmalloc of 1 MB below 0x%lx fails\n",
+		    EDU_DMA_MASK);
+		return;
+	}
+	pa0 = vtophys(p);
+	if (vtophys(p + 1024 * 1024 - PAGE_SIZE) !=
+	    pa0 + 1024 * 1024 - PAGE_SIZE ||
+	    pa0 + 1024 * 1024 - 1 > EDU_DMA_MASK)
+		FAIL("contigmalloc of 1 MB: 0x%jx is not contiguous or is "
+		    "above the limit\n", (uintmax_t)pa0);
+	free(p, M_DEVBUF);
 }
 
 static int

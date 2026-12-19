@@ -21,6 +21,15 @@ void	*fbsdkpi_host_alloc_contig(unsigned long size, unsigned long long high,
 	    unsigned long align, unsigned long long boundary);
 unsigned long fbsdkpi_host_alloc_size(void *ptr);
 void	 fbsdkpi_host_free(void *ptr);
+/*
+ * Physically contiguous pages at or below the physical address 'high',
+ * aligned to 64 KB if 'align64k' is not 0, mapped into the process: the
+ * mapping keeps them. A system service sets this function (host_page.c);
+ * it can use any limit. Without it, fbsdkpi_host_alloc_contig() uses the
+ * limits of mmap(2): 1 MB, 16 MB and 4 GB.
+ */
+extern void *(*fbsdkpi_host_contig_pages)(unsigned long size,
+	    unsigned long long high, int align64k);
 
 /* Console output (standard error) and the end of the process. */
 void	 fbsdkpi_host_write(const char *buf, unsigned long len);
@@ -138,6 +147,7 @@ int	 fbsdkpi_host_vtophys(void *va, unsigned long len,
 #define FBSDKPI_CDEV_READ	3
 #define FBSDKPI_CDEV_WRITE	4
 #define FBSDKPI_CDEV_IOCTL	5
+#define FBSDKPI_CDEV_MMAP	6	/* 'result' is 0, and memobj */
 
 /* 'flags' of a request. */
 #define FBSDKPI_CDEV_FREAD	0x01	/* open: for read */
@@ -164,6 +174,8 @@ struct fbsdkpi_cdev_req {
 	unsigned long long pos;		/* read and write: the position */
 	unsigned long	 cmd;		/* ioctl: the command */
 	long		 result;
+	int		 memobj;	/* mmap: the memory object */
+	unsigned long long memobj_offset; /* mmap: the offset in it */
 	void		*td;		/* FreeBSD part: the worker */
 };
 
@@ -187,7 +199,56 @@ struct fbsdkpi_cdev_host {
 		    void *buf, unsigned long len, int to);
 	int	(*copy_user)(int user, unsigned long addr, void *buf,
 		    unsigned long len, int to);
+	/*
+	 * mmap: give a hold on memory object 'memobj' to process 'user' for
+	 * its mapping (vm_memobj_give(3)). Give 0 or an error.
+	 */
+	int	(*mmap_give)(int memobj, int user);
 };
+
+/*
+ * Pages (host_page.c and vmpage.c). The FreeBSD part keeps its pages
+ * (vm_page) in chunks. Each chunk is a memory object of VM that the
+ * process maps, thus the pages can go to the mmap(2) of a device. A
+ * system service gives the functions of the host part with
+ * fbsdkpi_page_init() (host_pci.c and host_cdev.c do this). Other
+ * programs get chunks of anonymous memory without physical addresses, and
+ * no memory objects.
+ */
+#define FBSDKPI_PAGE_CONTIG	0x01	/* physically contiguous */
+#define FBSDKPI_PAGE_LOWER4G	0x02	/* below 4 GB */
+
+struct fbsdkpi_page_host {
+	/*
+	 * Make a chunk of 'npages' clear pages: its memory object, its
+	 * address in the process and the physical address of each page.
+	 */
+	int	(*chunk_alloc)(unsigned long npages, int flags, int *obj,
+		    void **va, unsigned long long *pa);
+	/*
+	 * Put a new, clear page at page 'index' of a chunk: processes that
+	 * map the old page keep it. Give the physical address of the new page.
+	 */
+	int	(*chunk_renew)(int obj, void *va, unsigned long index,
+		    unsigned long long *pa);
+	/* Memory objects for mmap(2) (see vm_memobj_create(3)). */
+	int	(*obj_create)(unsigned long long size, int *obj);
+	int	(*obj_resize)(int obj, unsigned long long size);
+	int	(*obj_link)(int obj, unsigned long long off, int src,
+		    unsigned long long src_off, unsigned long len);
+	int	(*obj_setphys)(int obj, unsigned long long off,
+		    unsigned long long pa, unsigned long len);
+	void	(*obj_release)(int obj);
+};
+
+/* FreeBSD part: use the page functions of a system service. */
+void	 fbsdkpi_page_init(const struct fbsdkpi_page_host *host);
+/* The page functions of a system service (host_page.c). */
+extern const struct fbsdkpi_page_host fbsdkpi_service_pages;
+/* Use the page functions of the system service. */
+void	 fbsdkpi_service_pages_init(void);
+/* The chunks of other programs (host_mem.c). */
+void	*fbsdkpi_host_anon_chunk(unsigned long npages, int flags);
 
 /* FreeBSD part: start the character driver with the host functions. */
 void	 fbsdkpi_cdev_init(const struct fbsdkpi_cdev_host *host);

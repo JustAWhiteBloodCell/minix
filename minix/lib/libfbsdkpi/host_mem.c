@@ -46,6 +46,9 @@ struct kpage {
 	int		 kind;		/* the size class, or KP_* */
 };
 
+void *(*fbsdkpi_host_contig_pages)(unsigned long size,
+    unsigned long long high, int align64k);
+
 static pthread_mutex_t kmem_lock = PTHREAD_MUTEX_INITIALIZER;
 static struct kpage *kpages[NBUCKETS];
 static void *freelist[NCLASSES];
@@ -155,15 +158,12 @@ alloc_small(unsigned long size)
 	return p;
 }
 
+/* Record pages at 'va' as a block of kind 'kind'. */
 static void *
-alloc_pages(unsigned long size, int kind, int flags)
+add_pages(void *va, unsigned long size, int kind)
 {
-	void *va;
 	int r;
 
-	size = round_page(size);
-	if ((va = map_pages(size, flags)) == NULL)
-		return NULL;
 	pthread_mutex_lock(&kmem_lock);
 	r = kpage_add((uintptr_t)va, size, kind);
 	pthread_mutex_unlock(&kmem_lock);
@@ -172,6 +172,17 @@ alloc_pages(unsigned long size, int kind, int flags)
 		return NULL;
 	}
 	return va;
+}
+
+static void *
+alloc_pages(unsigned long size, int kind, int flags)
+{
+	void *va;
+
+	size = round_page(size);
+	if ((va = map_pages(size, flags)) == NULL)
+		return NULL;
+	return add_pages(va, size, kind);
 }
 
 void *
@@ -213,6 +224,16 @@ fbsdkpi_host_alloc_contig(unsigned long size, unsigned long long high,
 		if (size > 64 * 1024 || boundary < 64 * 1024)
 			return NULL;
 		flags |= MAP_ALIGNMENT_64KB;
+	}
+	/* Contiguous pages below a limit that mmap(2) does not have. */
+	if (fbsdkpi_host_contig_pages != NULL && high < 0xffffffffULL &&
+	    high != 0xffffffULL && high != 0xfffffULL) {
+		void *va;
+
+		va = fbsdkpi_host_contig_pages(size, high,
+		    (flags & MAP_ALIGNMENT_64KB) != 0);
+		if (va != NULL)
+			return add_pages(va, size, KP_CONTIG);
 	}
 	/* The lowest limit of the VM that is not above 'high'. */
 	if (high >= 0xffffffffULL) {
@@ -283,4 +304,20 @@ fbsdkpi_host_free(void *p)
 	kpage_remove(kp);
 	pthread_mutex_unlock(&kmem_lock);
 	munmap(p, size);
+}
+
+/*
+ * A chunk of pages for a program that is not a system service (vmpage.c):
+ * anonymous memory, without a memory object.
+ */
+void *
+fbsdkpi_host_anon_chunk(unsigned long npages, int flags)
+{
+	int mflags = 0;
+
+	if (flags & FBSDKPI_PAGE_CONTIG)
+		mflags |= MAP_CONTIG;
+	if (flags & FBSDKPI_PAGE_LOWER4G)
+		mflags |= MAP_LOWER4G;
+	return map_pages(npages * PAGE_SIZE, mflags);
 }

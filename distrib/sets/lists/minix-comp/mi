@@ -432,6 +432,7 @@
 ./usr/include/fbsdkpi/amd64                             minix-comp
 ./usr/include/fbsdkpi/amd64/include                     minix-comp
 ./usr/include/fbsdkpi/amd64/include/atomic.h            minix-comp
+./usr/include/fbsdkpi/amd64/include/vmparam.h           minix-comp
 ./usr/include/fbsdkpi/backlight_if.h                    minix-comp
 ./usr/include/fbsdkpi/bsm                               minix-comp
 ./usr/include/fbsdkpi/bsm/audit.h                       minix-comp

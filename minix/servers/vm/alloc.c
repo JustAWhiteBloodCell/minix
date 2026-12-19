@@ -52,7 +52,7 @@ static phys_bytes mem_low, mem_high;
  * no page. NO_MEM must keep its value through each assignment.
  */
 static void free_pages(phys_clicks pageno, int pages);
-static phys_clicks alloc_pages(int pages, int flags);
+static phys_clicks alloc_pages(int pages, int flags, phys_clicks limit);
 
 /* Memory reserve. User processes cannot allocate the last free pages, so
  * that system processes (servers and drivers) get the memory for their page
@@ -275,6 +275,15 @@ void alloc_cycle(void)
  *===========================================================================*/
 phys_clicks alloc_mem(phys_clicks clicks, u32_t memflags)
 {
+	return alloc_mem_below(clicks, memflags, NO_MEM);
+}
+
+/*===========================================================================*
+ *				alloc_mem_below				     *
+ *===========================================================================*/
+phys_clicks alloc_mem_below(phys_clicks clicks, u32_t memflags,
+	phys_clicks limit)
+{
 /* Allocate a block of memory from the free list using first fit. The block
  * consists of a sequence of contiguous bytes, whose length in clicks is
  * given by 'clicks'.  A pointer to the block is returned.  The block is
@@ -296,7 +305,7 @@ phys_clicks alloc_mem(phys_clicks clicks, u32_t memflags)
 	    free_page_count - (int) clicks < reserve_pages)
 		mem = NO_MEM;	/* only system processes use the reserve */
 	else
-		mem = alloc_pages(clicks, memflags);
+		mem = alloc_pages(clicks, memflags, limit);
   } while(mem == NO_MEM && cache_freepages(clicks) > 0);
 
   if(mem == NO_MEM)
@@ -446,8 +455,11 @@ static phys_clicks findbit(int low, int startscan, int pages, int memflags,
 /*===========================================================================*
  *				alloc_pages				     *
  *===========================================================================*/
-static phys_clicks alloc_pages(int pages, int memflags)
+static phys_clicks alloc_pages(int pages, int memflags, phys_clicks limit)
 {
+/* Allocate 'pages' pages below page 'limit' and below the limit of the
+ * PAF_LOWER* flags.
+ */
 	phys_clicks boundary16 = 16 * 1024 * 1024 / VM_PAGE_SIZE;
 	phys_clicks boundary1  =  1 * 1024 * 1024 / VM_PAGE_SIZE;
 	phys_clicks mem = NO_MEM, i;	/* page number */
@@ -455,13 +467,17 @@ static phys_clicks alloc_pages(int pages, int memflags)
 	static int lastscan = -1;
 	int startscan, run_length;
 
+	if(limit == 0)
+		return NO_MEM;
 	if(memflags & PAF_LOWER16MB)
 		maxpage = boundary16 - 1;
 	else if(memflags & PAF_LOWER1MB)
 		maxpage = boundary1 - 1;
 	else if(memflags & PAF_LOWER4GB)
 		maxpage = MIN(LOWER4G_PAGES, page_limit) - 1;
-	else {
+	else if(limit < (phys_clicks) page_limit) {
+		/* The limit applies below. */
+	} else {
 		/* no position restrictions: check page cache */
 		if(pages == 1) {
 			while(free_page_cache_size > 0) {
@@ -477,6 +493,9 @@ static phys_clicks alloc_pages(int pages, int memflags)
 			}
 		}
 	}
+
+	if(limit <= (phys_clicks) maxpage)
+		maxpage = limit - 1;
 
 	if(lastscan < maxpage && lastscan >= 0)
 		startscan = lastscan;

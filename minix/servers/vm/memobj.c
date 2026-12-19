@@ -12,7 +12,10 @@
  *
  * Holders: the service that makes an object holds it. It can give a hold to
  * another service (MEMOBJ_SHARE). Only a holder can map, resize or bind the
- * object. When a holder exits, VM removes its holds.
+ * object. When a holder exits, VM removes its holds. A holder is a
+ * process: its threads act for it. A driver can give a hold to the process
+ * that maps its device (MEMOBJ_GIVE): the mapping takes the place of the
+ * hold. Then the driver can release the object before VM maps it.
  *
  * Binding: a file server binds an object to a file (device and inode). Then
  * mmap(2) of the file maps the object, also as a writable shared mapping.
@@ -20,8 +23,9 @@
  * Devices: for mmap(2) of a character device, VFS asks the driver
  * (CDEV_MMAP). The driver gives an object that it holds, and VM maps it.
  * A holder can set the pages of an object: device memory that the kernel
- * lets it use (MEMOBJ_SETPHYS), or the pages of another object that it
- * holds (MEMOBJ_LINK). VM does not free device memory (PBF_DEVICE). A
+ * lets it use (MEMOBJ_SETPHYS), the pages of another object that it
+ * holds (MEMOBJ_LINK), or new pages that VM allocates at once, if
+ * necessary contiguous or below 4 GB (MEMOBJ_ALLOC). VM does not free device memory (PBF_DEVICE). A
  * process that maps a page already keeps its old page.
  *
  * Shared anonymous memory (MAP_SHARED | MAP_ANON) is an object without
@@ -65,6 +69,8 @@ struct memobj {
 	struct {
 		endpoint_t	ep;
 		int		count;
+		int		pending;	/* holds for the next mmap(2)
+						 * of a device (MEMOBJ_GIVE) */
 	} mo_holders[MEMOBJ_HOLDERS];
 	int		mo_bound;	/* bound to a file */
 	dev_t		mo_dev;
@@ -121,11 +127,24 @@ static struct memobj *memobj_get(int id)
 /*===========================================================================*
  *				memobj_holder				     *
  *===========================================================================*/
+static endpoint_t memobj_process(endpoint_t ep)
+{
+/* The holders of objects are processes: a thread acts for the process that
+ * owns its address space.
+ */
+	int n;
+
+	if(vm_isokendpt(ep, &n) != OK)
+		return ep;
+	return vm_space(&vmproc[n])->vm_endpoint;
+}
+
 static int memobj_holder(struct memobj *mo, endpoint_t ep)
 {
 /* Give the index of holder 'ep' of 'mo', or -1. */
 	int i;
 
+	ep = memobj_process(ep);
 	for(i = 0; i < MEMOBJ_HOLDERS; i++)
 		if(mo->mo_holders[i].count > 0 && mo->mo_holders[i].ep == ep)
 			return i;
@@ -145,7 +164,7 @@ static int memobj_hold(struct memobj *mo, endpoint_t ep)
 	}
 	for(i = 0; i < MEMOBJ_HOLDERS; i++) {
 		if(mo->mo_holders[i].count == 0) {
-			mo->mo_holders[i].ep = ep;
+			mo->mo_holders[i].ep = memobj_process(ep);
 			mo->mo_holders[i].count = 1;
 			return OK;
 		}
@@ -314,19 +333,36 @@ int memobj_mmap_device(struct vmproc *vmp, endpoint_t driver, int id,
 	int prot, vir_bytes *retaddr)
 {
 /* mmap(2) of a character device. The driver gave object 'id' and the
- * offset of the mapping in it. The driver must hold the object.
+ * offset of the mapping in it. The driver must hold the object, or must
+ * have given a hold to the process (MEMOBJ_GIVE). The mapping takes the
+ * place of a given hold, also if it fails.
  */
 	struct memobj *mo;
+	int i, r;
 
-	if((mo = memobj_get(id)) == NULL || memobj_holder(mo, driver) < 0)
+	if((mo = memobj_get(id)) == NULL)
 		return ENODEV;
-	if(!(fdmode & R_BIT))
-		return EACCES;
-	if((prot & PROT_WRITE) && !(mflags & MAP_PRIVATE) && !(fdmode & W_BIT))
-		return EACCES;
+	i = memobj_holder(mo, vm_space(vmp)->vm_endpoint);
+	if(i >= 0 && mo->mo_holders[i].pending == 0)
+		i = -1;
+	if(i < 0 && memobj_holder(mo, driver) < 0)
+		return ENODEV;
 
-	return memobj_map_region(mo, vmp, addr, mflags, len, offset, prot,
-	    !!(fdmode & W_BIT), retaddr);
+	if(!(fdmode & R_BIT))
+		r = EACCES;
+	else if((prot & PROT_WRITE) && !(mflags & MAP_PRIVATE) &&
+	    !(fdmode & W_BIT))
+		r = EACCES;
+	else
+		r = memobj_map_region(mo, vmp, addr, mflags, len, offset, prot,
+		    !!(fdmode & W_BIT), retaddr);
+
+	if(i >= 0) {
+		mo->mo_holders[i].pending--;
+		mo->mo_holders[i].count--;
+		memobj_check_free(mo);
+	}
+	return r;
 }
 
 /*===========================================================================*
@@ -408,13 +444,69 @@ static int memobj_setphys(struct memobj *mo, endpoint_t caller,
 		return r;
 	if(phys % VM_PAGE_SIZE)
 		return EINVAL;
-	if(sys_privquery_mem(caller, phys, len) != OK)
+	if(sys_privquery_mem(memobj_process(caller), phys, len) != OK)
 		return EPERM;
 	n = len / VM_PAGE_SIZE;
 	for(i = 0; i < n; i++) {
 		if((pb = pb_new(phys + i * VM_PAGE_SIZE)) == NULL)
 			return ENOMEM;
 		USE(pb, pb->flags |= PBF_DEVICE;);
+		memobj_set_page(mo, offset / VM_PAGE_SIZE + i, pb);
+	}
+	return OK;
+}
+
+/*===========================================================================*
+ *				memobj_alloc				     *
+ *===========================================================================*/
+static int memobj_alloc(struct memobj *mo, u64_t offset, size_t len,
+	int mflags, phys_bytes high)
+{
+/* The pages at 'offset' become new, clear pages. MAP_CONTIG makes them
+ * physically contiguous, MAP_ALIGNMENT_64KB aligns contiguous pages to
+ * 64 KB, MAP_LOWER4G puts them below 4 GB. If 'high' is not 0, all bytes
+ * of the pages are at or below physical address 'high'.
+ */
+	struct phys_block *pb;
+	phys_clicks page_cl, limit = NO_MEM;
+	u32_t paf = PAF_CLEAR;
+	size_t i, n;
+	int r;
+
+	if((r = memobj_range(mo, offset, len)) != OK)
+		return r;
+	if(mflags & ~(MAP_CONTIG | MAP_LOWER4G | MAP_ALIGNMENT_64KB))
+		return EINVAL;
+	if((mflags & MAP_ALIGNMENT_64KB) && !(mflags & MAP_CONTIG))
+		return EINVAL;
+	if(mflags & MAP_LOWER4G)
+		paf |= PAF_LOWER4GB;
+	if(mflags & MAP_ALIGNMENT_64KB)
+		paf |= PAF_ALIGN64K;
+	if(high != 0 && high + 1 != 0)
+		limit = (high + 1) / VM_PAGE_SIZE;
+	n = len / VM_PAGE_SIZE;
+	if(mflags & MAP_CONTIG) {
+		if((page_cl = alloc_mem_below(n, paf | PAF_CONTIG, limit)) ==
+		    NO_MEM)
+			return ENOMEM;
+		for(i = 0; i < n; i++) {
+			if((pb = pb_new(CLICK2ABS(page_cl + i))) == NULL) {
+				/* The pages that have no block yet. */
+				free_mem(page_cl + i, n - i);
+				return ENOMEM;
+			}
+			memobj_set_page(mo, offset / VM_PAGE_SIZE + i, pb);
+		}
+		return OK;
+	}
+	for(i = 0; i < n; i++) {
+		if((page_cl = alloc_mem_below(1, paf, limit)) == NO_MEM)
+			return ENOMEM;
+		if((pb = pb_new(CLICK2ABS(page_cl))) == NULL) {
+			free_mem(page_cl, 1);
+			return ENOMEM;
+		}
 		memobj_set_page(mo, offset / VM_PAGE_SIZE + i, pb);
 	}
 	return OK;
@@ -489,6 +581,7 @@ void memobj_exit(endpoint_t ep)
 		if(!mo->mo_in_use || (i = memobj_holder(mo, ep)) < 0)
 			continue;
 		mo->mo_holders[i].count = 0;
+		mo->mo_holders[i].pending = 0;
 		/* A service that exits does not keep its file bindings. */
 		mo->mo_bound = FALSE;
 		memobj_check_free(mo);
@@ -544,6 +637,15 @@ int do_memobj(message *m)
 			return EINVAL;
 		return memobj_hold(mo, m->m_lsys_vm_memobj.ep);
 
+	case VM_MEMOBJ_GIVE:
+		if(vm_isokendpt(m->m_lsys_vm_memobj.ep, &n) != OK)
+			return EINVAL;
+		if((r = memobj_hold(mo, m->m_lsys_vm_memobj.ep)) != OK)
+			return r;
+		mo->mo_holders[memobj_holder(mo,
+		    m->m_lsys_vm_memobj.ep)].pending++;
+		return OK;
+
 	case VM_MEMOBJ_RELEASE:
 		mo->mo_holders[i].count--;
 		memobj_check_free(mo);
@@ -567,6 +669,11 @@ int do_memobj(message *m)
 		return memobj_setphys(mo, caller, m->m_lsys_vm_memobj.offset,
 		    (phys_bytes) m->m_lsys_vm_memobj.addr,
 		    m->m_lsys_vm_memobj.len);
+
+	case VM_MEMOBJ_ALLOC:
+		return memobj_alloc(mo, m->m_lsys_vm_memobj.offset,
+		    m->m_lsys_vm_memobj.len, m->m_lsys_vm_memobj.flags,
+		    m->m_lsys_vm_memobj.addr);
 
 	case VM_MEMOBJ_LINK: {
 		struct memobj *src;
