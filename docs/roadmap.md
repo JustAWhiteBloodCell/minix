@@ -36,7 +36,7 @@ it are complete, if it does not need them.
 | DTrace (`dtrace.md`) | Design done | Tracing on running nodes, harness checks, flight recorder in captures, performance work |
 | Memory objects of VM, SHMFS, `shm_open`, `memfd_create`, `CDEV_MMAP` | Done (dma-buf descriptors open) | Graphics, Wayland, Qt, zero-copy IPC |
 | DRM and graphics (`drm.md`) | Design done | LXQt with acceleration, Wayland |
-| Device model and FreeBSD driver shim (`device-model.md`) | In work: registry events and PCI tree done | i915 and HDA on the ThinkPad T480 |
+| Device model and FreeBSD driver shim (`device-model.md`) | In work: registry events and PCI tree done; `libfbsdkpi` with kobj, newbus, mutexes, sleep, kernel threads, taskqueues and callouts | i915 and HDA on the ThinkPad T480 |
 | NVM Express driver (`minix/drivers/storage/nvme`) | Done: one I/O queue, 8 commands at the same time, PRP lists, pin interrupt; a node can boot from it (`mxh up --root-bus nvme`) | The SSD of the T480 and of new computers |
 | USB image with the root file system in RAM (`mxh build usb`) | Done: GRUB for BIOS, no disk driver (`disks=no`) | First tests on the T480 |
 | Sound: NetBSD HD Audio and `audio(4)` (`audio.md`) | In work: play, record, mixing and select work in QEMU (steps 1-3); the T480 (step 4) next | Sound on the T480 and in QEMU |

@@ -1,0 +1,220 @@
+/*
+ * The host part of libfbsdkpi: the services of MINIX-CS that the FreeBSD
+ * part uses (see fbsdkpi_host.h). This file uses the headers of MINIX-CS.
+ */
+#include <errno.h>
+#include <pthread.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <unistd.h>
+
+#include "fbsdkpi_host.h"
+
+void *
+fbsdkpi_host_alloc(unsigned long size, int zero)
+{
+
+	/* malloc(9) gives memory for a size of 0. */
+	if (size == 0)
+		size = 1;
+	return zero ? calloc(1, size) : malloc(size);
+}
+
+void *
+fbsdkpi_host_realloc(void *ptr, unsigned long size)
+{
+
+	return realloc(ptr, size == 0 ? 1 : size);
+}
+
+void
+fbsdkpi_host_free(void *ptr)
+{
+
+	free(ptr);
+}
+
+void
+fbsdkpi_host_write(const char *buf, unsigned long len)
+{
+	ssize_t r;
+
+	while (len > 0) {
+		r = write(STDERR_FILENO, buf, len);
+		if (r <= 0)
+			return;
+		buf += r;
+		len -= (unsigned long)r;
+	}
+}
+
+void
+fbsdkpi_host_abort(void)
+{
+
+	abort();
+}
+
+static __thread void *self;
+
+void *
+fbsdkpi_host_get_self(void)
+{
+
+	return self;
+}
+
+void
+fbsdkpi_host_set_self(void *ptr)
+{
+
+	self = ptr;
+}
+
+struct thread_start {
+	void	(*func)(void *);
+	void	*arg;
+};
+
+static void *
+thread_main(void *arg)
+{
+	struct thread_start ts = *(struct thread_start *)arg;
+
+	free(arg);
+	ts.func(ts.arg);
+	return NULL;
+}
+
+int
+fbsdkpi_host_thread_create(void (*func)(void *), void *arg)
+{
+	struct thread_start *ts;
+	pthread_attr_t attr;
+	pthread_t thread;
+	int error;
+
+	if ((ts = malloc(sizeof(*ts))) == NULL)
+		return ENOMEM;
+	ts->func = func;
+	ts->arg = arg;
+	pthread_attr_init(&attr);
+	pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+	error = pthread_create(&thread, &attr, thread_main, ts);
+	pthread_attr_destroy(&attr);
+	if (error != 0)
+		free(ts);
+	return error;
+}
+
+void
+fbsdkpi_host_thread_exit(void)
+{
+
+	pthread_exit(NULL);
+}
+
+static struct timespec start;
+
+long long
+fbsdkpi_host_uptime_ns(void)
+{
+	struct timespec now;
+
+	clock_gettime(CLOCK_MONOTONIC, &now);
+	return (long long)(now.tv_sec - start.tv_sec) * 1000000000LL +
+	    (now.tv_nsec - start.tv_nsec);
+}
+
+#define WQ_TABLES	2
+#define WQ_BUCKETS	64		/* a power of 2 */
+
+struct wq_bucket {
+	pthread_mutex_t	lock;
+	pthread_cond_t	cv;
+};
+
+static struct wq_bucket wq[WQ_TABLES][WQ_BUCKETS];
+static pthread_once_t wq_once = PTHREAD_ONCE_INIT;
+
+static void
+wq_init(void)
+{
+	pthread_condattr_t attr;
+	int t, b;
+
+	clock_gettime(CLOCK_MONOTONIC, &start);
+	pthread_condattr_init(&attr);
+	pthread_condattr_setclock(&attr, CLOCK_MONOTONIC);
+	for (t = 0; t < WQ_TABLES; t++) {
+		for (b = 0; b < WQ_BUCKETS; b++) {
+			pthread_mutex_init(&wq[t][b].lock, NULL);
+			pthread_cond_init(&wq[t][b].cv, &attr);
+		}
+	}
+	pthread_condattr_destroy(&attr);
+}
+
+/* A constructor makes the tables before main() and before other threads
+ * exist; pthread_once() covers a call from a different constructor.
+ */
+static void __attribute__((__constructor__))
+wq_start(void)
+{
+
+	pthread_once(&wq_once, wq_init);
+}
+
+static struct wq_bucket *
+wq_bucket(int table, const volatile void *chan)
+{
+	uintptr_t a = (uintptr_t)chan;
+
+	pthread_once(&wq_once, wq_init);
+	a ^= a >> 6;
+	a ^= a >> 12;
+	return &wq[table][a & (WQ_BUCKETS - 1)];
+}
+
+void
+fbsdkpi_host_wq_lock(int table, const volatile void *chan)
+{
+
+	pthread_mutex_lock(&wq_bucket(table, chan)->lock);
+}
+
+void
+fbsdkpi_host_wq_unlock(int table, const volatile void *chan)
+{
+
+	pthread_mutex_unlock(&wq_bucket(table, chan)->lock);
+}
+
+int
+fbsdkpi_host_wq_wait(int table, const volatile void *chan, long long ns)
+{
+	struct wq_bucket *b = wq_bucket(table, chan);
+	struct timespec ts;
+
+	if (ns <= 0) {
+		pthread_cond_wait(&b->cv, &b->lock);
+		return 0;
+	}
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	ts.tv_sec += (time_t)(ns / 1000000000LL);
+	ts.tv_nsec += (long)(ns % 1000000000LL);
+	if (ts.tv_nsec >= 1000000000L) {
+		ts.tv_sec++;
+		ts.tv_nsec -= 1000000000L;
+	}
+	return pthread_cond_timedwait(&b->cv, &b->lock, &ts) == ETIMEDOUT;
+}
+
+void
+fbsdkpi_host_wq_wake(int table, const volatile void *chan)
+{
+
+	pthread_cond_broadcast(&wq_bucket(table, chan)->cv);
+}

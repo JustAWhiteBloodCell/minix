@@ -165,6 +165,50 @@ FreeBSD kernel programming interface on MINIX-CS:
 | `make_dev`, `cdevsw` | libchardriver; `d_ioctl`, `d_read`, `d_write`, `d_poll`, `d_mmap_single` map to the requests of VFS. |
 | Firmware (`firmware(9)`) | Files in `/boot/firmware`, read by the host. |
 
+**The implementation.** `minix/lib/libfbsdkpi` has two parts:
+
+* The FreeBSD part: the FreeBSD files (`subr_kobj.c`, `subr_bus.c`,
+  `subr_taskqueue.c`, `subr_rman.c`, `subr_sbuf.c`, `subr_hints.c`,
+  `subr_eventhandler.c`) and the files of the shim that use the FreeBSD
+  kernel headers (`kern.c`, `lock.c`, `thread.c`, `callout.c`, `stubs.c`).
+  They are compiled as a FreeBSD kernel module (`_KERNEL`, `KLD_MODULE`,
+  `__FreeBSD__`) with the FreeBSD headers only (`-nostdinc`). The FreeBSD
+  files do not change.
+* The host part (`host.c`): memory, output, POSIX threads and wait
+  queues, with the headers of MINIX-CS. `fbsdkpi_host.h` is the interface
+  between the two parts. It uses only the basic C types.
+
+Some FreeBSD kernel functions have the name of a libc function with
+different arguments, for example `malloc(9)` and `printf`. The compiler
+includes `fbsdkpi_rename.h` before each FreeBSD file. It gives these
+functions a different symbol name (`#pragma redefine_extname`), thus libc
+keeps its own functions in the same process.
+
+The FreeBSD files are in `sys/external/freebsd/sys`, with the same paths
+as in FreeBSD. `sys/external/freebsd/FILES` lists them, and `import.sh`
+copies them from a FreeBSD source tree (`VERSION` gives the version).
+The library installs the headers in `/usr/include/fbsdkpi`, with the paths
+that FreeBSD code uses (`machine/` for `amd64/include`). A program calls
+`fbsdkpi_init()` first: it runs the `SYSINIT` functions in their order.
+`harness/mxh/suites.py` (`FBSDKPI_CC`) gives the compiler flags.
+
+The parts that work now:
+
+| Part | How |
+|---|---|
+| kobj, newbus, devclass, `rman`, `sbuf`, `eventhandler` | The FreeBSD files. `DRIVER_MODULE` registers the driver at once (no kernel linker). |
+| `curthread` | Each POSIX thread gets a `struct thread`. The shim replaces `machine/pcpu_aux.h`: a process has no per-CPU area (`%gs`). |
+| `mutex(9)` | The owner and the flags are in `mtx_lock`, as in FreeBSD. A thread that finds the mutex owned waits in a wait queue of the host part. |
+| `sleep(9)`, `wakeup(9)`, `pause(9)` | Wait queues: a thread locks the queue of the channel before it releases its interlock. |
+| `kthread(9)`, `taskqueue(9)`, software interrupts | A POSIX thread for each kernel thread; the FreeBSD `subr_taskqueue.c`. |
+| `callout(9)` | One callout thread, with the rules of FreeBSD for the lock of a callout, `callout_stop` and `callout_drain`. |
+| `malloc(9)` | `malloc(3)` of the process. |
+
+These parts are not done yet: `sysctl(9)` nodes are not published, the
+kernel environment and the device hints are empty, `devctl` events and
+`make_dev(9)` devices are not published, and `epoch(9)` sections have no
+effect. The `fbsdkpi` suite of the harness checks the parts that work.
+
 **LinuxKPI.** The i915 driver of drm-kmod is Linux code. FreeBSD runs it on
 LinuxKPI (`sys/compat/linuxkpi`), which is written on top of the FreeBSD KPI.
 The shim builds LinuxKPI from the FreeBSD sources on top of `libfbsdkpi`.

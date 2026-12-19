@@ -1,0 +1,402 @@
+/*
+ * The basic FreeBSD kernel functions of libfbsdkpi: malloc(9), the console
+ * output, panic(9), the current thread, and the start of the FreeBSD code
+ * (SYSINIT and the modules).
+ *
+ * This file is compiled with the FreeBSD kernel headers. It uses the host
+ * part of the shim (fbsdkpi_host.h) for the services of MINIX-CS.
+ */
+#include <sys/param.h>
+#include <sys/systm.h>
+#include <sys/kernel.h>
+#include <sys/linker_set.h>
+#include <sys/malloc.h>
+#include <sys/module.h>
+#include <sys/pcpu.h>
+#include <sys/proc.h>
+#include <sys/smp.h>
+#include <sys/stdarg.h>
+
+#include <fbsdkpi.h>
+#include "fbsdkpi_host.h"
+
+MALLOC_DEFINE(M_DEVBUF, "devbuf", "device driver memory");
+MALLOC_DEFINE(M_TEMP, "temp", "misc temporary data buffers");
+
+int bootverbose;
+int hz = 1000;
+sbintime_t tick_sbt = SBT_1S / 1000;
+cpuset_t all_cpus = CPUSET_T_INITIALIZER(1);
+
+/*
+ * malloc(9). The memory comes from malloc(3) of the process. The type and
+ * the flags other than M_ZERO have no effect: an allocation with M_NOWAIT
+ * can fail, and one with M_WAITOK fails only when the process has no
+ * memory, which is a panic.
+ */
+void
+malloc_init(void *data __unused)
+{
+}
+
+void
+malloc_uninit(void *data __unused)
+{
+}
+
+void *
+(malloc)(size_t size, struct malloc_type *type __unused, int flags)
+{
+	void *p;
+
+	p = fbsdkpi_host_alloc(size, (flags & M_ZERO) != 0);
+	if (p == NULL && (flags & M_WAITOK) != 0)
+		panic("malloc: no memory for %zu bytes", size);
+	return (p);
+}
+
+void *
+malloc_domainset(size_t size, struct malloc_type *type,
+    struct domainset *ds __unused, int flags)
+{
+
+	return ((malloc)(size, type, flags));
+}
+
+void *
+mallocarray(size_t nmemb, size_t size, struct malloc_type *type, int flags)
+{
+
+	if (size != 0 && nmemb > SIZE_MAX / size)
+		panic("mallocarray: %zu items of %zu bytes", nmemb, size);
+	return ((malloc)(nmemb * size, type, flags));
+}
+
+void
+free(void *addr, struct malloc_type *type __unused)
+{
+
+	fbsdkpi_host_free(addr);
+}
+
+void
+zfree(void *addr, struct malloc_type *type __unused)
+{
+
+	/* The size of the memory is not known here: the memory is not
+	 * cleared.
+	 */
+	fbsdkpi_host_free(addr);
+}
+
+void *
+realloc(void *addr, size_t size, struct malloc_type *type __unused, int flags)
+{
+	void *p;
+
+	p = fbsdkpi_host_realloc(addr, size);
+	if (p == NULL && (flags & M_WAITOK) != 0)
+		panic("realloc: no memory for %zu bytes", size);
+	return (p);
+}
+
+void *
+reallocf(void *addr, size_t size, struct malloc_type *type, int flags)
+{
+	void *p;
+
+	p = realloc(addr, size, type, flags);
+	if (p == NULL)
+		fbsdkpi_host_free(addr);
+	return (p);
+}
+
+char *
+strdup_flags(const char *__restrict s, struct malloc_type *type, int flags)
+{
+	size_t len;
+	char *p;
+
+	len = strlen(s) + 1;
+	p = (malloc)(len, type, flags);
+	if (p != NULL)
+		memcpy(p, s, len);
+	return (p);
+}
+
+char *
+strdup(const char *__restrict s, struct malloc_type *type)
+{
+
+	return (strdup_flags(s, type, M_WAITOK));
+}
+
+char *
+strndup(const char *__restrict s, size_t maxlen, struct malloc_type *type)
+{
+	size_t len;
+	char *p;
+
+	len = strnlen(s, maxlen);
+	p = (malloc)(len + 1, type, M_WAITOK);
+	memcpy(p, s, len);
+	p[len] = '\0';
+	return (p);
+}
+
+/*
+ * The console output. The formats are those of vsnprintf(3) of libc; the
+ * FreeBSD kernel formats %b and %D are not available.
+ */
+int
+vprintf(const char *fmt, va_list ap)
+{
+	char buf[256], *p;
+	va_list ap2;
+	int len;
+
+	va_copy(ap2, ap);
+	len = vsnprintf(buf, sizeof(buf), fmt, ap2);
+	va_end(ap2);
+	if (len < 0)
+		return (len);
+	if ((size_t)len < sizeof(buf)) {
+		fbsdkpi_host_write(buf, len);
+		return (len);
+	}
+	p = fbsdkpi_host_alloc(len + 1, 0);
+	if (p == NULL)
+		return (-1);
+	vsnprintf(p, len + 1, fmt, ap);
+	fbsdkpi_host_write(p, len);
+	fbsdkpi_host_free(p);
+	return (len);
+}
+
+int
+printf(const char *fmt, ...)
+{
+	va_list ap;
+	int len;
+
+	va_start(ap, fmt);
+	len = vprintf(fmt, ap);
+	va_end(ap);
+	return (len);
+}
+
+void
+vlog(int level __unused, const char *fmt, va_list ap)
+{
+
+	vprintf(fmt, ap);
+}
+
+void
+log(int level, const char *fmt, ...)
+{
+	va_list ap;
+
+	va_start(ap, fmt);
+	vlog(level, fmt, ap);
+	va_end(ap);
+}
+
+int
+vasprintf(char **ret, struct malloc_type *type, const char *fmt, va_list ap)
+{
+	va_list ap2;
+	int len;
+
+	va_copy(ap2, ap);
+	len = vsnprintf(NULL, 0, fmt, ap2);
+	va_end(ap2);
+	*ret = NULL;
+	if (len < 0)
+		return (len);
+	*ret = (malloc)(len + 1, type, M_NOWAIT);
+	if (*ret == NULL)
+		return (-1);
+	vsnprintf(*ret, len + 1, fmt, ap);
+	return (len);
+}
+
+int
+asprintf(char **ret, struct malloc_type *type, const char *fmt, ...)
+{
+	va_list ap;
+	int len;
+
+	va_start(ap, fmt);
+	len = vasprintf(ret, type, fmt, ap);
+	va_end(ap);
+	return (len);
+}
+
+/* kvprintf(9) for the output functions of sbuf(9) and others. The radix
+ * argument has no effect: it is for %r, which vsnprintf(3) does not have.
+ */
+int
+kvprintf(char const *fmt, void (*func)(int, void *), void *arg,
+    int radix __unused, va_list ap)
+{
+	char buf[256], *p;
+	va_list ap2;
+	int i, len;
+
+	va_copy(ap2, ap);
+	len = vsnprintf(buf, sizeof(buf), fmt, ap2);
+	va_end(ap2);
+	if (len < 0)
+		return (len);
+	p = buf;
+	if ((size_t)len >= sizeof(buf)) {
+		p = fbsdkpi_host_alloc(len + 1, 0);
+		if (p == NULL)
+			return (-1);
+		vsnprintf(p, len + 1, fmt, ap);
+	}
+	for (i = 0; i < len; i++)
+		func((unsigned char)p[i], arg);
+	if (p != buf)
+		fbsdkpi_host_free(p);
+	return (len);
+}
+
+void
+vpanic(const char *fmt, va_list ap)
+{
+
+	printf("panic: ");
+	vprintf(fmt, ap);
+	printf("\n");
+	fbsdkpi_host_abort();
+}
+
+void
+panic(const char *fmt, ...)
+{
+	va_list ap;
+
+	va_start(ap, fmt);
+	vpanic(fmt, ap);
+}
+
+/* random(9): a xorshift generator. It is not for cryptography. */
+u_long
+random(void)
+{
+	static uint64_t state = 0x9e3779b97f4a7c15ULL;
+	uint64_t x;
+
+	x = state;
+	x ^= x << 13;
+	x ^= x >> 7;
+	x ^= x << 17;
+	state = x;
+	return ((u_long)(x >> 33));
+}
+
+/*
+ * The current thread. Each POSIX thread that runs FreeBSD code gets a
+ * struct thread when it first asks for it. All threads have the same
+ * struct proc.
+ */
+struct proc proc0;
+static volatile u_int next_tid = 100000;
+
+struct thread *
+fbsdkpi_curthread(void)
+{
+	struct thread *td;
+
+	td = fbsdkpi_host_get_self();
+	if (td == NULL) {
+		td = fbsdkpi_host_alloc(sizeof(*td), 1);
+		if (td == NULL)
+			panic("fbsdkpi_curthread: no memory");
+		td->td_proc = &proc0;
+		td->td_tid = atomic_fetchadd_int(&next_tid, 1);
+		strlcpy(td->td_name, "fbsdkpi", sizeof(td->td_name));
+		fbsdkpi_host_set_self(td);
+	}
+	return (td);
+}
+
+/* The threads of a process are not bound to a CPU: a critical section
+ * only counts its depth.
+ */
+void
+critical_enter_KBI(void)
+{
+
+	curthread->td_critnest++;
+}
+
+void
+critical_exit_KBI(void)
+{
+
+	curthread->td_critnest--;
+}
+
+/* An element of the per-CPU data set: the linker then gives the limits of
+ * the set, which sys/pcpu.h refers to.
+ */
+DPCPU_DEFINE_STATIC(int, fbsdkpi_dpcpu);
+
+/*
+ * The modules. The shim has no kernel linker: DECLARE_MODULE() registers
+ * the module and sends MOD_LOAD at once.
+ */
+void
+module_register_init(const void *arg)
+{
+	const moduledata_t *data = arg;
+	int error;
+
+	if (data->evhand == NULL)
+		return;
+	error = data->evhand(NULL, MOD_LOAD, data->priv);
+	if (error != 0)
+		printf("module %s: load error %d\n", data->name, error);
+}
+
+/* SYSINIT: the functions run in the order of their subsystem and their
+ * order in the subsystem, as in mi_startup().
+ */
+SET_DECLARE(sysinit_set, struct sysinit);
+
+static int
+sysinit_before(const struct sysinit *a, const struct sysinit *b)
+{
+
+	if (a->subsystem != b->subsystem)
+		return (a->subsystem < b->subsystem);
+	return (a->order < b->order);
+}
+
+void
+fbsdkpi_init(void)
+{
+	struct sysinit **list, **sipp, *si;
+	int i, j, n;
+
+	n = SET_COUNT(sysinit_set);
+	if (n == 0)
+		return;
+	list = (malloc)(n * sizeof(*list), M_TEMP, M_WAITOK);
+	i = 0;
+	SET_FOREACH(sipp, sysinit_set)
+		list[i++] = *sipp;
+	/* Insertion sort: it keeps the order of the set for equal keys. */
+	for (i = 1; i < n; i++) {
+		si = list[i];
+		for (j = i; j > 0 && sysinit_before(si, list[j - 1]); j--)
+			list[j] = list[j - 1];
+		list[j] = si;
+	}
+	for (i = 0; i < n; i++)
+		list[i]->func(list[i]->udata);
+	free(list, M_TEMP);
+}

@@ -64,6 +64,7 @@
 ./usr/lib/libexec_g.a                                   minix-debug     debuglib
 ./usr/lib/libexecinfo_g.a                               minix-debug     debuglib
 ./usr/lib/libexpat_g.a                                  minix-debug     debuglib
+./usr/lib/libfbsdkpi_g.a                                minix-debug     debuglib
 ./usr/lib/libfetch_g.a                                  minix-debug     debuglib
 ./usr/lib/libfl_g.a                                     minix-debug     debuglib
 ./usr/lib/libform_g.a                                   minix-debug     debuglib
