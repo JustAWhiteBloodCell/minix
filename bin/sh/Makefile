@@ -7,7 +7,7 @@ PROG=	sh
 SHSRCS=	alias.c cd.c echo.c error.c eval.c exec.c expand.c \
 	histedit.c input.c jobs.c mail.c main.c memalloc.c miscbltin.c \
 	mystring.c options.c parser.c redir.c show.c trap.c output.c var.c \
-	test.c kill.c syntax.c arith.c
+	test.c kill.c syntax.c arithmetic.c
 GENSRCS=builtins.c init.c nodes.c
 GENHDRS=builtins.h nodes.h token.h
 SRCS=	${SHSRCS} ${GENSRCS}
