@@ -1,0 +1,3 @@
+# Settings of inetd(8) (/etc/init.d/inetd). The default is "-l": log each
+# connection.
+#inetd_args="-l"

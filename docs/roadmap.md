@@ -45,6 +45,7 @@ it are complete, if it does not need them.
 | `kqueue` | Done (open items below) | LXQt (GLib, libevent), Debian |
 | Job control: process groups in sessions, the foreground process group of a terminal | In work: `setpgid`, `tcsetpgrp`, Ctrl+C, Ctrl+Z and stop signals work (open items below) | ksh, bash, Debian |
 | `epoll`, on top of `kqueue` | Not started | Linux programs, Debian |
+| Service manager: OpenRC 0.64 (`external/bsd/openrc`) | Done: `/etc/rc` starts the MINIX system services through RS, then OpenRC starts the daemons (runlevels `boot` and `default`); the `networking` service starts dhcpcd on each Ethernet interface; the directory-relative calls (`openat`, `fstatat`, `unlinkat` and the other `*at` calls) through the VFS call `VFS_AT` (open items below) | Daemons of LXQt and Debian, networking at boot on real computers |
 | Packages and updates (`packaging.md`) | Design done: stage 1 (sets, pkgsrc and `minix-update`), then stage 2 (dpkg and APT) | Updates on real computers, Debian |
 | A C library and toolchain that Debian can use | Not started | Debian, stage 2 of the packages |
 | Hardware virtualization (VT-x, AMD-V) and IOMMU (VT-d, AMD-Vi) | Not started | Linux driver domains |
@@ -81,6 +82,24 @@ written pages again. These parts are not complete:
    wait for itself: the poke or peek of VM needs the lock of the file
    descriptor that `write(2)` holds. The peek of read-only mappings has
    the same issue.
+
+## Open items of OpenRC
+
+OpenRC starts the daemons and the user-level services. The MINIX system
+services (servers, drivers, lwip) stay with RS and `minix-service`:
+`/etc/rc.minix` starts them before OpenRC. The service scripts are in
+`/etc/init.d`, their settings in `/etc/conf.d`. These parts are not
+complete:
+
+1. The state directory of OpenRC (`/libexec/rc/init.d`) is on the root
+   file system. MINIX-CS has no tmpfs: `/etc/rc` removes the state of the
+   last boot.
+2. `supervise-daemon` and `rc_logger` are not tested.
+3. The pkgsrc daemons have NetBSD `rc.d` scripts. `/etc/rc.subr` and
+   `rcorder` stay for them, but the boot does not start them. A daemon
+   from pkgsrc needs an OpenRC script in `/etc/init.d`.
+4. `/etc/rc.local` and `/etc/rc.shutdown.local` are not read. Put local
+   commands in `/etc/local.d/NAME.start` and `/etc/local.d/NAME.stop`.
 
 ## Open items of `kqueue`
 

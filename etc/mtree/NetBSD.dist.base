@@ -37,12 +37,13 @@
 ./etc/X11/xserver
 ./etc/X11/xsm
 ./etc/atf
-./etc/defaults
+./etc/conf.d
 ./etc/devmand
 ./etc/devmand/scripts
 ./etc/fonts
 ./etc/fonts/conf.avail
 ./etc/fonts/conf.d
+./etc/init.d
 ./etc/kyua
 ./etc/mtree
 ./etc/namedb
@@ -50,7 +51,14 @@
 ./etc/openssl/certs
 ./etc/openssl/misc
 ./etc/openssl/private		mode=0700
+./etc/local.d
 ./etc/rc.d
+./etc/runlevels
+./etc/runlevels/boot
+./etc/runlevels/default
+./etc/runlevels/nonetwork
+./etc/runlevels/shutdown
+./etc/runlevels/sysinit
 ./etc/saslc.d
 ./etc/saslc.d/postfix
 ./etc/saslc.d/postfix/mech
@@ -62,6 +70,11 @@
 ./lib
 ./libexec
 ./libexec/dhcpcd-hooks
+./libexec/rc
+./libexec/rc/bin
+./libexec/rc/init.d
+./libexec/rc/sbin
+./libexec/rc/sh
 ./libexec/resolvconf
 ./mnt
 ./proc
@@ -209,6 +222,9 @@
 ./usr/libdata/debug/bin
 ./usr/libdata/debug/lib
 ./usr/libdata/debug/libexec
+./usr/libdata/debug/libexec/rc
+./usr/libdata/debug/libexec/rc/bin
+./usr/libdata/debug/libexec/rc/sbin
 ./usr/libdata/debug/sbin
 ./usr/libdata/debug/service
 ./usr/libdata/debug/usr
@@ -773,6 +789,8 @@
 ./usr/var/db/pkg
 ./usr/var/run
 ./var
+./var/cache
+./var/cache/rc
 ./var/chroot
 ./var/chroot/named
 ./var/chroot/named/dev

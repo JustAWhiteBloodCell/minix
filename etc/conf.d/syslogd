@@ -1,0 +1,3 @@
+# Settings of syslogd(8) (/etc/init.d/syslogd). The default is "-s": no
+# messages from the network.
+#syslogd_args="-s"

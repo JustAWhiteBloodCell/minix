@@ -1,0 +1,159 @@
+#!/sbin/openrc-run
+# Bring up the network interfaces.
+#
+# An interface with the file /etc/ifconfig.IF gets the configuration of
+# that file (see ifconfig.if(5); netconf(8) writes these files). dhcpcd(8)
+# configures all other Ethernet interfaces with DHCP and IPv6 router
+# advertisements. The start waits until one interface has an address, but
+# not more than $dhcpcd_wait seconds; then dhcpcd continues in the
+# background. Then the default route of $defaultroute or /etc/mygate and
+# the static routes of /etc/route.conf are added.
+
+description="Configures the network interfaces."
+dhcpcd_pidfile=/var/run/dhcpcd.pid
+
+depend()
+{
+	provide net
+	need loopback
+	after hostname
+	keyword -prefix
+}
+
+# Write the names of the network interfaces of the hardware: all interfaces
+# that are not instances of a cloner (lo0, ...).
+hardware_interfaces()
+{
+	local int cloner cloners
+
+	cloners=$(ifconfig -C)
+	for int in $(ifconfig -l); do
+		for cloner in $cloners; do
+			case $int in
+			${cloner}[0-9]*)
+				continue 2
+				;;
+			esac
+		done
+		echo $int
+	done
+}
+
+# Configure the interface $1 from /etc/ifconfig.$1. A line that starts with
+# "!" is a shell command ($int is the interface), "dhcp" starts dhcpcd for
+# the interface, and each other line gives the arguments of ifconfig(8).
+ifconfig_file()
+{
+	local int="$1" args rc=0
+
+	while read -r args; do
+		case "$args" in
+		""|"#"*|create)
+			;;
+		"!"*)
+			( eval "${args#!}" ) || rc=1
+			;;
+		dhcp)
+			dhcpcd -q ${dhcpcd_args} $int || rc=1
+			;;
+		*)
+			( set -o noglob; eval set -- $args; ifconfig $int "$@" ) ||
+			    rc=1
+			;;
+		esac
+	done </etc/ifconfig.$int
+	return $rc
+}
+
+# Add the routes of /etc/route.conf: "+command" or "!command" lines are
+# shell commands, other lines are arguments of "route add".
+static_routes()
+{
+	local args rc=0
+
+	[ -s /etc/route.conf ] || return 0
+	while read -r args; do
+		case "$args" in
+		""|"#"*|"-"*)
+			;;
+		"+"*)
+			eval "${args#+}" || rc=1
+			;;
+		"!"*)
+			eval "${args#!}" || rc=1
+			;;
+		*)
+			eval "route -q add -$args" || rc=1
+			;;
+		esac
+	done </etc/route.conf
+	return $rc
+}
+
+start()
+{
+	local int auto= files= gateway
+
+	for int in $(hardware_interfaces); do
+		if [ -f /etc/ifconfig.$int ]; then
+			files="$files $int"
+		else
+			auto="$auto $int"
+		fi
+	done
+
+	if [ -n "$auto" ]; then
+		ebegin "Starting DHCP on$auto"
+		start-stop-daemon --start --exec /sbin/dhcpcd \
+		    --pidfile "$dhcpcd_pidfile" -- \
+		    -q -M -w -t "${dhcpcd_wait:-10}" ${dhcpcd_args} $auto
+		eend $? "dhcpcd failed to start"
+	fi
+
+	for int in $files; do
+		ebegin "Configuring $int from /etc/ifconfig.$int"
+		ifconfig_file $int
+		eend $?
+	done
+
+	gateway="${defaultroute}"
+	if [ -z "$gateway" ] && [ -f /etc/mygate ]; then
+		read -r gateway _ </etc/mygate
+	fi
+	if [ -n "$gateway" ]; then
+		ebegin "Adding the default route to $gateway"
+		route -q add default "$gateway"
+		eend $?
+	fi
+
+	if [ -s /etc/route.conf ]; then
+		ebegin "Adding the static routes of /etc/route.conf"
+		static_routes
+		eend $?
+	fi
+	return 0
+}
+
+stop()
+{
+	local pidfile int
+
+	if [ -f "$dhcpcd_pidfile" ]; then
+		ebegin "Stopping dhcpcd"
+		start-stop-daemon --stop --exec /sbin/dhcpcd \
+		    --pidfile "$dhcpcd_pidfile"
+		eend $?
+	fi
+
+	# A "dhcp" line of /etc/ifconfig.IF starts a dhcpcd for one
+	# interface, with the pidfile /var/run/dhcpcd-IF.pid.
+	for pidfile in /var/run/dhcpcd-*.pid; do
+		[ -f "$pidfile" ] || continue
+		int=${pidfile#/var/run/dhcpcd-}
+		int=${int%.pid}
+		ebegin "Stopping dhcpcd on $int"
+		dhcpcd -q -x $int
+		eend $?
+	done
+	return 0
+}

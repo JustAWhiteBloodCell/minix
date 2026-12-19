@@ -478,7 +478,7 @@ install-etc-files-safe: .PHONY .MAKE check_DESTDIR MAKEDEV
 	${INSTALL_FILE} -m ${BINMODE} -o ${BINOWN} -g ${BINGRP} ${NETBSDSRCDIR}/etc/rc.capes/* ${DESTDIR}/etc/rc.capes
 	${INSTALL_FILE} -m ${BINMODE} -o ${BINOWN} -g ${BINGRP} ${NETBSDSRCDIR}/minix/drivers/usb/usbd/usbd.conf ${DESTDIR}/etc/system.conf.d/usbd
 .endif # Minix/earm specific
-.for subdir in . defaults mtree namedb rc.d root skel
+.for subdir in . conf.d init.d mtree namedb root skel
 	${MAKEDIRTARGET} ${subdir} configinstall
 .endfor
 	${MAKEDIRTARGET} ${NETBSDSRCDIR}/external/bsd/dhcpcd/sbin/dhcpcd configinstall
@@ -805,7 +805,7 @@ clean:
 .if !defined(__MINIX)
 SUBDIR=	defaults rc.d mtree
 .else
-SUBDIR=	devmand defaults mtree
+SUBDIR=	devmand init.d mtree
 .endif # !defined(__MINIX)
 
 .include <bsd.prog.mk>

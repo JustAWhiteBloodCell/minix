@@ -3659,6 +3659,8 @@
 ./usr/man/man8/nonamed.8                                minix-man       obsolete
 ./usr/man/man8/nsec3hash.8                              minix-man
 ./usr/man/man8/nslookup.8                               minix-man
+./usr/man/man8/openrc-run.8                             minix-man
+./usr/man/man8/openrc.8                                 minix-man
 ./usr/man/man8/ossdevlinks.8                            minix-man       obsolete
 ./usr/man/man8/part.8                                   minix-man
 ./usr/man/man8/partition.8                              minix-man
@@ -3672,6 +3674,9 @@
 ./usr/man/man8/pwdauth.8                                minix-man       obsolete
 ./usr/man/man8/rarpd.8                                  minix-man       obsolete
 ./usr/man/man8/rawspeed.8                               minix-man
+./usr/man/man8/rc-service.8                             minix-man
+./usr/man/man8/rc-status.8                              minix-man
+./usr/man/man8/rc-update.8                              minix-man
 ./usr/man/man8/rc.8                                     minix-man
 ./usr/man/man8/rc.d.8                                   minix-man
 ./usr/man/man8/rc.local.8                               minix-man
@@ -3700,7 +3705,9 @@
 ./usr/man/man8/sprofalyze.8                             minix-man
 ./usr/man/man8/sprofdiff.8                              minix-man
 ./usr/man/man8/srccrc.8                                 minix-man
+./usr/man/man8/start-stop-daemon.8                      minix-man
 ./usr/man/man8/strfile.8                                minix-man
+./usr/man/man8/supervise-daemon.8                       minix-man
 ./usr/man/man8/sync.8                                   minix-man
 ./usr/man/man8/sysctl.8                                 minix-man
 ./usr/man/man8/syslogd.8                                minix-man

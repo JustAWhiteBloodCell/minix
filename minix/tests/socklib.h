@@ -12,7 +12,7 @@
 /* These address should simply eat all packets. */
 /*
  * IMPORTANT: the ::2 address works only if there is a route for ::/64.  This
- * route is supposed to be added by /etc/rc.d/network, and is not present by
+ * route is supposed to be added by /etc/init.d/loopback, and is not present by
  * default.  As a result, the tests will pass only when regular system/network
  * initialization is not skipped.  We cannot add the route ourselves, since not
  * all tests run as root.
