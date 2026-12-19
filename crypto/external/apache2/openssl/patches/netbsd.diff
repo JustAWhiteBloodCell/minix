@@ -1,0 +1,2167 @@
+diff -ruN a/apps/include/apps.h b/apps/include/apps.h
+--- a/apps/include/apps.h
++++ b/apps/include/apps.h
+@@ -226,7 +226,7 @@
+ 
+ extern int do_updatedb(CA_DB *db, time_t *now);
+ 
+-void app_bail_out(char *fmt, ...);
++void app_bail_out(const char *fmt, ...);
+ void *app_malloc(size_t sz, const char *what);
+ 
+ /* load_serial, save_serial, and rotate_serial are also used for CRL numbers */
+diff -ruN a/apps/lib/apps.c b/apps/lib/apps.c
+--- a/apps/lib/apps.c
++++ b/apps/lib/apps.c
+@@ -625,7 +625,7 @@
+     return load_keyparams_suppress(uri, format, maybe_stdin, keytype, desc, 0);
+ }
+ 
+-void app_bail_out(char *fmt, ...)
++void app_bail_out(const char *fmt, ...)
+ {
+     va_list args;
+ 
+@@ -964,7 +964,7 @@
+ 
+     if ((input_type = format2string(format)) != NULL) {
+         itp[0] = OSSL_PARAM_construct_utf8_string(OSSL_STORE_PARAM_INPUT_TYPE,
+-            (char *)input_type, 0);
++            (char *)(intptr_t)input_type, 0);
+         itp[1] = OSSL_PARAM_construct_end();
+         params = itp;
+     }
+diff -ruN a/apps/lib/opt.c b/apps/lib/opt.c
+--- a/apps/lib/opt.c
++++ b/apps/lib/opt.c
+@@ -411,7 +411,7 @@
+              app_get0_propq()))
+             != NULL
+         || (opt_legacy_okay()
+-            && (c = (EVP_CIPHER *)EVP_get_cipherbyname(name)) != NULL)) {
++            && (c = (EVP_CIPHER *)(intptr_t)EVP_get_cipherbyname(name)) != NULL)) {
+         ERR_pop_to_mark();
+         if (cipherp != NULL) {
+             EVP_CIPHER_free(*cipherp);
+@@ -470,7 +470,7 @@
+     ERR_set_mark();
+     if ((md = EVP_MD_fetch(app_get0_libctx(), name, app_get0_propq())) != NULL
+         || (opt_legacy_okay()
+-            && (md = (EVP_MD *)EVP_get_digestbyname(name)) != NULL)) {
++            && (md = (EVP_MD *)(intptr_t)EVP_get_digestbyname(name)) != NULL)) {
+         ERR_pop_to_mark();
+         if (mdp != NULL) {
+             EVP_MD_free(*mdp);
+@@ -563,8 +563,8 @@
+ {
+     size_t i = 0;
+     struct strstr_pair_st {
+-        char *prefix;
+-        char *name;
++        const char *prefix;
++        const char *name;
+     } b[] = {
+         { "0x", "a hexadecimal" },
+         { "0X", "a hexadecimal" },
+diff -ruN a/crypto/aes/asm/aes-riscv64.pl b/crypto/aes/asm/aes-riscv64.pl
+--- a/crypto/aes/asm/aes-riscv64.pl
++++ b/crypto/aes/asm/aes-riscv64.pl
+@@ -813,7 +813,7 @@
+     sd      $T0,0($KEYP)
+     sd      $T2,8($KEYP)
+ 
+-    # if bits == 128
++    # bits == 128
+     # jump into loop
+     beq     $BITS,$T8,1f
+ 
+@@ -821,7 +821,7 @@
+     srli    $T5,$T4,32
+     sd      $T4,16($KEYP)
+ 
+-    # if bits == 192
++    # bits == 192
+     # jump into loop
+     beq     $BITS,$T9,2f
+ 
+diff -ruN a/crypto/aria/aria.c b/crypto/aria/aria.c
+--- a/crypto/aria/aria.c
++++ b/crypto/aria/aria.c
+@@ -32,8 +32,10 @@
+ #define rotl32(v, r) (((uint32_t)(v) << (r)) | ((uint32_t)(v) >> (32 - r)))
+ #define rotr32(v, r) (((uint32_t)(v) >> (r)) | ((uint32_t)(v) << (32 - r)))
+ 
++#ifndef bswap32
+ #define bswap32(v) \
+     (((v) << 24) ^ ((v) >> 24) ^ (((v) & 0x0000ff00) << 8) ^ (((v) & 0x00ff0000) >> 8))
++#endif
+ 
+ #define GET_U8_BE(X, Y) ((uint8_t)((X) >> ((3 - Y) * 8)))
+ #define GET_U32_BE(X, Y) ( \
+diff -ruN a/crypto/arm_arch.h b/crypto/arm_arch.h
+--- a/crypto/arm_arch.h
++++ b/crypto/arm_arch.h
+@@ -18,7 +18,7 @@
+ #else
+ #define __ARMEL__
+ #endif
+-#elif defined(__GNUC__)
++#elif defined(__GNUC__) || defined(__lint__)
+ #if defined(__aarch64__)
+ #define __ARM_ARCH__ 8
+ /*
+diff -ruN a/crypto/bn/bn_exp.c b/crypto/bn/bn_exp.c
+--- a/crypto/bn/bn_exp.c
++++ b/crypto/bn/bn_exp.c
+@@ -18,9 +18,13 @@
+ #define alloca _alloca
+ #endif
+ #elif defined(__GNUC__)
+-#ifndef alloca
+-#define alloca(s) __builtin_alloca((s))
+-#endif
++# ifndef __SSP__
++#  ifndef alloca
++#   define alloca(s) __builtin_alloca((s))
++#  endif
++# else
++#   undef alloca
++# endif
+ #elif defined(__sun)
+ #include <alloca.h>
+ #endif
+diff -ruN a/crypto/chacha/chacha_riscv.c b/crypto/chacha/chacha_riscv.c
+--- a/crypto/chacha/chacha_riscv.c
++++ b/crypto/chacha/chacha_riscv.c
+@@ -40,6 +40,9 @@
+ #include "crypto/chacha.h"
+ #include "crypto/riscv_arch.h"
+ 
++void ChaCha20_ctr32_c(unsigned char *out, const unsigned char *inp,
++                      size_t len, const unsigned int key[8],
++		      const unsigned int counter[4]);
+ void ChaCha20_ctr32_v_zbb_zvkb(unsigned char *out, const unsigned char *inp,
+     size_t len, const unsigned int key[8],
+     const unsigned int counter[4]);
+diff -ruN a/crypto/evp/e_camellia.c b/crypto/evp/e_camellia.c
+--- a/crypto/evp/e_camellia.c
++++ b/crypto/evp/e_camellia.c
+@@ -43,7 +43,7 @@
+ /* Attribute operation for Camellia */
+ #define data(ctx) EVP_C_DATA(EVP_CAMELLIA_KEY, ctx)
+ 
+-#if defined(AES_ASM) && (defined(__sparc) || defined(__sparc__))
++#if defined(AES_ASM) && defined(CMLL_ASM) && (defined(__sparc) || defined(__sparc__))
+ /* ---------^^^ this is not a typo, just a way to detect that
+  * assembler support was in general requested... */
+ #include "crypto/sparc_arch.h"
+diff -ruN a/crypto/info.c b/crypto/info.c
+--- a/crypto/info.c
++++ b/crypto/info.c
+@@ -167,7 +167,7 @@
+     if (RISCV_HAS_V())
+         BIO_snprintf(ossl_cpu_info_str + strlen(ossl_cpu_info_str),
+             sizeof(ossl_cpu_info_str) - strlen(ossl_cpu_info_str),
+-            " vlen:%lu", riscv_vlen());
++            " vlen:%zu", riscv_vlen());
+     if ((env = getenv("OPENSSL_riscvcap")) != NULL)
+         BIO_snprintf(ossl_cpu_info_str + strlen(ossl_cpu_info_str),
+             sizeof(ossl_cpu_info_str) - strlen(ossl_cpu_info_str),
+diff -ruN a/crypto/modes/asm/aes-gcm-ppc-v1.pl b/crypto/modes/asm/aes-gcm-ppc-v1.pl
+--- a/crypto/modes/asm/aes-gcm-ppc-v1.pl
++++ b/crypto/modes/asm/aes-gcm-ppc-v1.pl
+@@ -0,0 +1,1438 @@
++#! /usr/bin/env perl
++# Copyright 2014-2022 The OpenSSL Project Authors. All Rights Reserved.
++# Copyright 2021- IBM Inc. All rights reserved
++#
++# Licensed under the Apache License 2.0 (the "License").  You may not use
++# this file except in compliance with the License.  You can obtain a copy
++# in the file LICENSE in the source distribution or at
++# https://www.openssl.org/source/license.html
++#
++#===================================================================================
++# Written by Danny Tsen <dtsen@us.ibm.com> for OpenSSL Project,
++#
++# GHASH is based on the Karatsuba multiplication method.
++#
++#    Xi xor X1
++#
++#    X1 * H^4 + X2 * H^3 + x3 * H^2 + X4 * H =
++#      (X1.h * H4.h + xX.l * H4.l + X1 * H4) +
++#      (X2.h * H3.h + X2.l * H3.l + X2 * H3) +
++#      (X3.h * H2.h + X3.l * H2.l + X3 * H2) +
++#      (X4.h * H.h + X4.l * H.l + X4 * H)
++#
++# Xi = v0
++# H Poly = v2
++# Hash keys = v3 - v14
++#     ( H.l, H, H.h)
++#     ( H^2.l, H^2, H^2.h)
++#     ( H^3.l, H^3, H^3.h)
++#     ( H^4.l, H^4, H^4.h)
++#
++# v30 is IV
++# v31 - counter 1
++#
++# AES used,
++#     vs0 - vs14 for round keys
++#     v15, v16, v17, v18, v19, v20, v21, v22 for 8 blocks (encrypted)
++#
++# This implementation uses stitched AES-GCM approach to improve overall performance.
++# AES is implemented with 8x blocks and GHASH is using 2 4x blocks.
++#
++# Current large block (16384 bytes) performance per second with 128 bit key --
++#
++#                        Encrypt  Decrypt
++# Power10[le] (3.5GHz)   5.32G    5.26G
++#
++# ===================================================================================
++#
++# $output is the last argument if it looks like a file (it has an extension)
++# $flavour is the first argument if it doesn't look like a file
++$output = $#ARGV >= 0 && $ARGV[$#ARGV] =~ m|\.\w+$| ? pop : undef;
++$flavour = $#ARGV >= 0 && $ARGV[0] !~ m|\.| ? shift : undef;
++
++if ($flavour =~ /64/) {
++	$SIZE_T=8;
++	$LRSAVE=2*$SIZE_T;
++	$STU="stdu";
++	$POP="ld";
++	$PUSH="std";
++	$UCMP="cmpld";
++	$SHRI="srdi";
++} elsif ($flavour =~ /32/) {
++	$SIZE_T=4;
++	$LRSAVE=$SIZE_T;
++	$STU="stwu";
++	$POP="lwz";
++	$PUSH="stw";
++	$UCMP="cmplw";
++	$SHRI="srwi";
++} else { die "nonsense $flavour"; }
++
++$sp="r1";
++$FRAME=6*$SIZE_T+13*16;	# 13*16 is for v20-v31 offload
++
++$0 =~ m/(.*[\/\\])[^\/\\]+$/; $dir=$1;
++( $xlate="${dir}ppc-xlate.pl" and -f $xlate ) or
++( $xlate="${dir}../../perlasm/ppc-xlate.pl" and -f $xlate) or
++die "can't locate ppc-xlate.pl";
++
++open STDOUT,"| $^X $xlate $flavour \"$output\""
++    or die "can't call $xlate: $!";
++
++$code=<<___;
++.machine        "any"
++.text
++
++# 4x loops
++# v15 - v18 - input states
++# vs1 - vs9 - round keys
++#
++.macro Loop_aes_middle4x
++	xxlor	19+32, 1, 1
++	xxlor	20+32, 2, 2
++	xxlor	21+32, 3, 3
++	xxlor	22+32, 4, 4
++
++	vcipher	15, 15, 19
++	vcipher	16, 16, 19
++	vcipher	17, 17, 19
++	vcipher	18, 18, 19
++
++	vcipher	15, 15, 20
++	vcipher	16, 16, 20
++	vcipher	17, 17, 20
++	vcipher	18, 18, 20
++
++	vcipher	15, 15, 21
++	vcipher	16, 16, 21
++	vcipher	17, 17, 21
++	vcipher	18, 18, 21
++
++	vcipher	15, 15, 22
++	vcipher	16, 16, 22
++	vcipher	17, 17, 22
++	vcipher	18, 18, 22
++
++	xxlor	19+32, 5, 5
++	xxlor	20+32, 6, 6
++	xxlor	21+32, 7, 7
++	xxlor	22+32, 8, 8
++
++	vcipher	15, 15, 19
++	vcipher	16, 16, 19
++	vcipher	17, 17, 19
++	vcipher	18, 18, 19
++
++	vcipher	15, 15, 20
++	vcipher	16, 16, 20
++	vcipher	17, 17, 20
++	vcipher	18, 18, 20
++
++	vcipher	15, 15, 21
++	vcipher	16, 16, 21
++	vcipher	17, 17, 21
++	vcipher	18, 18, 21
++
++	vcipher	15, 15, 22
++	vcipher	16, 16, 22
++	vcipher	17, 17, 22
++	vcipher	18, 18, 22
++
++	xxlor	23+32, 9, 9
++	vcipher	15, 15, 23
++	vcipher	16, 16, 23
++	vcipher	17, 17, 23
++	vcipher	18, 18, 23
++.endm
++
++# 8x loops
++# v15 - v22 - input states
++# vs1 - vs9 - round keys
++#
++.macro Loop_aes_middle8x
++	xxlor	23+32, 1, 1
++	xxlor	24+32, 2, 2
++	xxlor	25+32, 3, 3
++	xxlor	26+32, 4, 4
++
++	vcipher	15, 15, 23
++	vcipher	16, 16, 23
++	vcipher	17, 17, 23
++	vcipher	18, 18, 23
++	vcipher	19, 19, 23
++	vcipher	20, 20, 23
++	vcipher	21, 21, 23
++	vcipher	22, 22, 23
++
++	vcipher	15, 15, 24
++	vcipher	16, 16, 24
++	vcipher	17, 17, 24
++	vcipher	18, 18, 24
++	vcipher	19, 19, 24
++	vcipher	20, 20, 24
++	vcipher	21, 21, 24
++	vcipher	22, 22, 24
++
++	vcipher	15, 15, 25
++	vcipher	16, 16, 25
++	vcipher	17, 17, 25
++	vcipher	18, 18, 25
++	vcipher	19, 19, 25
++	vcipher	20, 20, 25
++	vcipher	21, 21, 25
++	vcipher	22, 22, 25
++
++	vcipher	15, 15, 26
++	vcipher	16, 16, 26
++	vcipher	17, 17, 26
++	vcipher	18, 18, 26
++	vcipher	19, 19, 26
++	vcipher	20, 20, 26
++	vcipher	21, 21, 26
++	vcipher	22, 22, 26
++
++	xxlor	23+32, 5, 5
++	xxlor	24+32, 6, 6
++	xxlor	25+32, 7, 7
++	xxlor	26+32, 8, 8
++
++	vcipher	15, 15, 23
++	vcipher	16, 16, 23
++	vcipher	17, 17, 23
++	vcipher	18, 18, 23
++	vcipher	19, 19, 23
++	vcipher	20, 20, 23
++	vcipher	21, 21, 23
++	vcipher	22, 22, 23
++
++	vcipher	15, 15, 24
++	vcipher	16, 16, 24
++	vcipher	17, 17, 24
++	vcipher	18, 18, 24
++	vcipher	19, 19, 24
++	vcipher	20, 20, 24
++	vcipher	21, 21, 24
++	vcipher	22, 22, 24
++
++	vcipher	15, 15, 25
++	vcipher	16, 16, 25
++	vcipher	17, 17, 25
++	vcipher	18, 18, 25
++	vcipher	19, 19, 25
++	vcipher	20, 20, 25
++	vcipher	21, 21, 25
++	vcipher	22, 22, 25
++
++	vcipher	15, 15, 26
++	vcipher	16, 16, 26
++	vcipher	17, 17, 26
++	vcipher	18, 18, 26
++	vcipher	19, 19, 26
++	vcipher	20, 20, 26
++	vcipher	21, 21, 26
++	vcipher	22, 22, 26
++
++	xxlor	23+32, 9, 9
++	vcipher	15, 15, 23
++	vcipher	16, 16, 23
++	vcipher	17, 17, 23
++	vcipher	18, 18, 23
++	vcipher	19, 19, 23
++	vcipher	20, 20, 23
++	vcipher	21, 21, 23
++	vcipher	22, 22, 23
++.endm
++
++#
++# Compute 4x hash values based on Karatsuba method.
++#
++ppc_aes_gcm_ghash:
++	vxor		15, 15, 0
++
++	xxlxor		29, 29, 29
++
++	vpmsumd		23, 12, 15		# H4.L * X.L
++	vpmsumd		24, 9, 16
++	vpmsumd		25, 6, 17
++	vpmsumd		26, 3, 18
++
++	vxor		23, 23, 24
++	vxor		23, 23, 25
++	vxor		23, 23, 26		# L
++
++	vpmsumd		24, 13, 15		# H4.L * X.H + H4.H * X.L
++	vpmsumd		25, 10, 16		# H3.L * X1.H + H3.H * X1.L
++	vpmsumd		26, 7, 17
++	vpmsumd		27, 4, 18
++
++	vxor		24, 24, 25
++	vxor		24, 24, 26
++	vxor		24, 24, 27		# M
++
++	# sum hash and reduction with H Poly
++	vpmsumd		28, 23, 2		# reduction
++
++	xxlor		29+32, 29, 29
++	vsldoi		26, 24, 29, 8		# mL
++	vsldoi		29, 29, 24, 8		# mH
++	vxor		23, 23, 26		# mL + L
++
++	vsldoi		23, 23, 23, 8		# swap
++	vxor		23, 23, 28
++
++	vpmsumd		24, 14, 15		# H4.H * X.H
++	vpmsumd		25, 11, 16
++	vpmsumd		26, 8, 17
++	vpmsumd		27, 5, 18
++
++	vxor		24, 24, 25
++	vxor		24, 24, 26
++	vxor		24, 24, 27
++
++	vxor		24, 24, 29
++
++	# sum hash and reduction with H Poly
++	vsldoi		27, 23, 23, 8		# swap
++	vpmsumd		23, 23, 2
++	vxor		27, 27, 24
++	vxor		23, 23, 27
++
++	xxlor		32, 23+32, 23+32		# update hash
++
++	blr
++
++#
++# Combine two 4x ghash
++# v15 - v22 - input blocks
++#
++.macro ppc_aes_gcm_ghash2_4x
++	# first 4x hash
++	vxor		15, 15, 0		# Xi + X
++
++	xxlxor		29, 29, 29
++
++	vpmsumd		23, 12, 15		# H4.L * X.L
++	vpmsumd		24, 9, 16
++	vpmsumd		25, 6, 17
++	vpmsumd		26, 3, 18
++
++	vxor		23, 23, 24
++	vxor		23, 23, 25
++	vxor		23, 23, 26		# L
++
++	vpmsumd		24, 13, 15		# H4.L * X.H + H4.H * X.L
++	vpmsumd		25, 10, 16		# H3.L * X1.H + H3.H * X1.L
++	vpmsumd		26, 7, 17
++	vpmsumd		27, 4, 18
++
++	vxor		24, 24, 25
++	vxor		24, 24, 26
++
++	# sum hash and reduction with H Poly
++	vpmsumd		28, 23, 2		# reduction
++
++	xxlor		29+32, 29, 29
++
++	vxor		24, 24, 27		# M
++	vsldoi		26, 24, 29, 8		# mL
++	vsldoi		29, 29, 24, 8		# mH
++	vxor		23, 23, 26		# mL + L
++
++	vsldoi		23, 23, 23, 8		# swap
++	vxor		23, 23, 28
++
++	vpmsumd		24, 14, 15		# H4.H * X.H
++	vpmsumd		25, 11, 16
++	vpmsumd		26, 8, 17
++	vpmsumd		27, 5, 18
++
++	vxor		24, 24, 25
++	vxor		24, 24, 26
++	vxor		24, 24, 27		# H
++
++	vxor		24, 24, 29		# H + mH
++
++	# sum hash and reduction with H Poly
++	vsldoi		27, 23, 23, 8		# swap
++	vpmsumd		23, 23, 2
++	vxor		27, 27, 24
++	vxor		27, 23, 27		# 1st Xi
++
++	# 2nd 4x hash
++	vpmsumd		24, 9, 20
++	vpmsumd		25, 6, 21
++	vpmsumd		26, 3, 22
++	vxor		19, 19, 27		# Xi + X
++	vpmsumd		23, 12, 19		# H4.L * X.L
++
++	vxor		23, 23, 24
++	vxor		23, 23, 25
++	vxor		23, 23, 26		# L
++
++	vpmsumd		24, 13, 19		# H4.L * X.H + H4.H * X.L
++	vpmsumd		25, 10, 20		# H3.L * X1.H + H3.H * X1.L
++	vpmsumd		26, 7, 21
++	vpmsumd		27, 4, 22
++
++	vxor		24, 24, 25
++	vxor		24, 24, 26
++
++	# sum hash and reduction with H Poly
++	vpmsumd		28, 23, 2		# reduction
++
++	xxlor		29+32, 29, 29
++
++	vxor		24, 24, 27		# M
++	vsldoi		26, 24, 29, 8		# mL
++	vsldoi		29, 29, 24, 8		# mH
++	vxor		23, 23, 26		# mL + L
++
++	vsldoi		23, 23, 23, 8		# swap
++	vxor		23, 23, 28
++
++	vpmsumd		24, 14, 19		# H4.H * X.H
++	vpmsumd		25, 11, 20
++	vpmsumd		26, 8, 21
++	vpmsumd		27, 5, 22
++
++	vxor		24, 24, 25
++	vxor		24, 24, 26
++	vxor		24, 24, 27		# H
++
++	vxor		24, 24, 29		# H + mH
++
++	# sum hash and reduction with H Poly
++	vsldoi		27, 23, 23, 8		# swap
++	vpmsumd		23, 23, 2
++	vxor		27, 27, 24
++	vxor		23, 23, 27
++
++	xxlor		32, 23+32, 23+32		# update hash
++
++.endm
++
++#
++# Compute update single hash
++#
++.macro ppc_update_hash_1x
++	vxor		28, 28, 0
++
++	vxor		19, 19, 19
++
++	vpmsumd		22, 3, 28		# L
++	vpmsumd		23, 4, 28		# M
++	vpmsumd		24, 5, 28		# H
++
++	vpmsumd		27, 22, 2		# reduction
++
++	vsldoi		25, 23, 19, 8		# mL
++	vsldoi		26, 19, 23, 8		# mH
++	vxor		22, 22, 25		# LL + LL
++	vxor		24, 24, 26		# HH + HH
++
++	vsldoi		22, 22, 22, 8		# swap
++	vxor		22, 22, 27
++
++	vsldoi		20, 22, 22, 8		# swap
++	vpmsumd		22, 22, 2		# reduction
++	vxor		20, 20, 24
++	vxor		22, 22, 20
++
++	vmr		0, 22			# update hash
++
++.endm
++
++#
++# ppc_aes_gcm_encrypt (const void *inp, void *out, size_t len,
++#               const AES_KEY *key, unsigned char iv[16],
++#               void *Xip);
++#
++#    r3 - inp
++#    r4 - out
++#    r5 - len
++#    r6 - AES round keys
++#    r7 - iv
++#    r8 - Xi, HPoli, hash keys
++#
++.global ppc_aes_gcm_encrypt
++.align 5
++ppc_aes_gcm_encrypt:
++_ppc_aes_gcm_encrypt:
++
++	stdu 1,-512(1)
++	mflr 0
++
++	std	14,112(1)
++	std	15,120(1)
++	std	16,128(1)
++	std	17,136(1)
++	std	18,144(1)
++	std	19,152(1)
++	std	20,160(1)
++	std	21,168(1)
++	li	9, 256
++	stvx	20, 9, 1
++	addi	9, 9, 16
++	stvx	21, 9, 1
++	addi	9, 9, 16
++	stvx	22, 9, 1
++	addi	9, 9, 16
++	stvx	23, 9, 1
++	addi	9, 9, 16
++	stvx	24, 9, 1
++	addi	9, 9, 16
++	stvx	25, 9, 1
++	addi	9, 9, 16
++	stvx	26, 9, 1
++	addi	9, 9, 16
++	stvx	27, 9, 1
++	addi	9, 9, 16
++	stvx	28, 9, 1
++	addi	9, 9, 16
++	stvx	29, 9, 1
++	addi	9, 9, 16
++	stvx	30, 9, 1
++	addi	9, 9, 16
++	stvx	31, 9, 1
++	std	0, 528(1)
++
++	# Load Xi
++	lxvb16x	32, 0, 8	# load Xi
++
++	# load Hash - h^4, h^3, h^2, h
++	li	10, 32
++	lxvd2x	2+32, 10, 8	# H Poli
++	li	10, 48
++	lxvd2x	3+32, 10, 8	# Hl
++	li	10, 64
++	lxvd2x	4+32, 10, 8	# H
++	li	10, 80
++	lxvd2x	5+32, 10, 8	# Hh
++
++	li	10, 96
++	lxvd2x	6+32, 10, 8	# H^2l
++	li	10, 112
++	lxvd2x	7+32, 10, 8	# H^2
++	li	10, 128
++	lxvd2x	8+32, 10, 8	# H^2h
++
++	li	10, 144
++	lxvd2x	9+32, 10, 8	# H^3l
++	li	10, 160
++	lxvd2x	10+32, 10, 8	# H^3
++	li	10, 176
++	lxvd2x	11+32, 10, 8	# H^3h
++
++	li	10, 192
++	lxvd2x	12+32, 10, 8	# H^4l
++	li	10, 208
++	lxvd2x	13+32, 10, 8	# H^4
++	li	10, 224
++	lxvd2x	14+32, 10, 8	# H^4h
++
++	# initialize ICB: GHASH( IV ), IV - r7
++	lxvb16x	30+32, 0, 7	# load IV  - v30
++
++	mr	12, 5		# length
++	li	11, 0		# block index
++
++	# counter 1
++	vxor	31, 31, 31
++	vspltisb 22, 1
++	vsldoi	31, 31, 22,1	# counter 1
++
++	# load round key to VSR
++	lxv	0, 0(6)
++	lxv	1, 0x10(6)
++	lxv	2, 0x20(6)
++	lxv	3, 0x30(6)
++	lxv	4, 0x40(6)
++	lxv	5, 0x50(6)
++	lxv	6, 0x60(6)
++	lxv	7, 0x70(6)
++	lxv	8, 0x80(6)
++	lxv	9, 0x90(6)
++	lxv	10, 0xa0(6)
++
++	# load rounds - 10 (128), 12 (192), 14 (256)
++	lwz	9,240(6)
++
++	#
++	# vxor	state, state, w # addroundkey
++	xxlor	32+29, 0, 0
++	vxor	15, 30, 29	# IV + round key - add round key 0
++
++	cmpdi	9, 10
++	beq	Loop_aes_gcm_8x
++
++	# load 2 more round keys (v11, v12)
++	lxv	11, 0xb0(6)
++	lxv	12, 0xc0(6)
++
++	cmpdi	9, 12
++	beq	Loop_aes_gcm_8x
++
++	# load 2 more round keys (v11, v12, v13, v14)
++	lxv	13, 0xd0(6)
++	lxv	14, 0xe0(6)
++	cmpdi	9, 14
++	beq	Loop_aes_gcm_8x
++
++	b	aes_gcm_out
++
++.align 5
++Loop_aes_gcm_8x:
++	mr	14, 3
++	mr	9, 4
++
++	# n blocks
++	li	10, 128
++	divdu	10, 5, 10	# n 128 bytes-blocks
++	cmpdi	10, 0
++	beq	Loop_last_block
++
++	vaddudm	30, 30, 31	# IV + counter
++	vxor	16, 30, 29
++	vaddudm	30, 30, 31
++	vxor	17, 30, 29
++	vaddudm	30, 30, 31
++	vxor	18, 30, 29
++	vaddudm	30, 30, 31
++	vxor	19, 30, 29
++	vaddudm	30, 30, 31
++	vxor	20, 30, 29
++	vaddudm	30, 30, 31
++	vxor	21, 30, 29
++	vaddudm	30, 30, 31
++	vxor	22, 30, 29
++
++	mtctr	10
++
++	li	15, 16
++	li	16, 32
++	li	17, 48
++	li	18, 64
++	li	19, 80
++	li	20, 96
++	li	21, 112
++
++	lwz	10, 240(6)
++
++Loop_8x_block:
++
++	lxvb16x		15, 0, 14	# load block
++	lxvb16x		16, 15, 14	# load block
++	lxvb16x		17, 16, 14	# load block
++	lxvb16x		18, 17, 14	# load block
++	lxvb16x		19, 18, 14	# load block
++	lxvb16x		20, 19, 14	# load block
++	lxvb16x		21, 20, 14	# load block
++	lxvb16x		22, 21, 14	# load block
++	addi		14, 14, 128
++
++	Loop_aes_middle8x
++
++	xxlor	23+32, 10, 10
++
++	cmpdi	10, 10
++	beq	Do_next_ghash
++
++	# 192 bits
++	xxlor	24+32, 11, 11
++
++	vcipher	15, 15, 23
++	vcipher	16, 16, 23
++	vcipher	17, 17, 23
++	vcipher	18, 18, 23
++	vcipher	19, 19, 23
++	vcipher	20, 20, 23
++	vcipher	21, 21, 23
++	vcipher	22, 22, 23
++
++	vcipher	15, 15, 24
++	vcipher	16, 16, 24
++	vcipher	17, 17, 24
++	vcipher	18, 18, 24
++	vcipher	19, 19, 24
++	vcipher	20, 20, 24
++	vcipher	21, 21, 24
++	vcipher	22, 22, 24
++
++	xxlor	23+32, 12, 12
++
++	cmpdi	10, 12
++	beq	Do_next_ghash
++
++	# 256 bits
++	xxlor	24+32, 13, 13
++
++	vcipher	15, 15, 23
++	vcipher	16, 16, 23
++	vcipher	17, 17, 23
++	vcipher	18, 18, 23
++	vcipher	19, 19, 23
++	vcipher	20, 20, 23
++	vcipher	21, 21, 23
++	vcipher	22, 22, 23
++
++	vcipher	15, 15, 24
++	vcipher	16, 16, 24
++	vcipher	17, 17, 24
++	vcipher	18, 18, 24
++	vcipher	19, 19, 24
++	vcipher	20, 20, 24
++	vcipher	21, 21, 24
++	vcipher	22, 22, 24
++
++	xxlor	23+32, 14, 14
++
++	cmpdi	10, 14
++	beq	Do_next_ghash
++	b	aes_gcm_out
++
++Do_next_ghash:
++
++	#
++	# last round
++	vcipherlast     15, 15, 23
++	vcipherlast     16, 16, 23
++
++	xxlxor		47, 47, 15
++	stxvb16x        47, 0, 9	# store output
++	xxlxor		48, 48, 16
++	stxvb16x        48, 15, 9	# store output
++
++	vcipherlast     17, 17, 23
++	vcipherlast     18, 18, 23
++
++	xxlxor		49, 49, 17
++	stxvb16x        49, 16, 9	# store output
++	xxlxor		50, 50, 18
++	stxvb16x        50, 17, 9	# store output
++
++	vcipherlast     19, 19, 23
++	vcipherlast     20, 20, 23
++
++	xxlxor		51, 51, 19
++	stxvb16x        51, 18, 9	# store output
++	xxlxor		52, 52, 20
++	stxvb16x        52, 19, 9	# store output
++
++	vcipherlast     21, 21, 23
++	vcipherlast     22, 22, 23
++
++	xxlxor		53, 53, 21
++	stxvb16x        53, 20, 9	# store output
++	xxlxor		54, 54, 22
++	stxvb16x        54, 21, 9	# store output
++
++	addi		9, 9, 128
++
++	# ghash here
++	ppc_aes_gcm_ghash2_4x
++
++	xxlor	27+32, 0, 0
++	vaddudm 30, 30, 31		# IV + counter
++	vmr	29, 30
++	vxor    15, 30, 27		# add round key
++	vaddudm 30, 30, 31
++	vxor    16, 30, 27
++	vaddudm 30, 30, 31
++	vxor    17, 30, 27
++	vaddudm 30, 30, 31
++	vxor    18, 30, 27
++	vaddudm 30, 30, 31
++	vxor    19, 30, 27
++	vaddudm 30, 30, 31
++	vxor    20, 30, 27
++	vaddudm 30, 30, 31
++	vxor    21, 30, 27
++	vaddudm 30, 30, 31
++	vxor    22, 30, 27
++
++	addi    12, 12, -128
++	addi    11, 11, 128
++
++	bdnz	Loop_8x_block
++
++	vmr	30, 29
++
++Loop_last_block:
++	cmpdi   12, 0
++	beq     aes_gcm_out
++
++	# loop last few blocks
++	li      10, 16
++	divdu   10, 12, 10
++
++	mtctr   10
++
++	lwz	10, 240(6)
++
++	cmpdi   12, 16
++	blt     Final_block
++
++.macro Loop_aes_middle_1x
++	xxlor	19+32, 1, 1
++	xxlor	20+32, 2, 2
++	xxlor	21+32, 3, 3
++	xxlor	22+32, 4, 4
++
++	vcipher 15, 15, 19
++	vcipher 15, 15, 20
++	vcipher 15, 15, 21
++	vcipher 15, 15, 22
++
++	xxlor	19+32, 5, 5
++	xxlor	20+32, 6, 6
++	xxlor	21+32, 7, 7
++	xxlor	22+32, 8, 8
++
++	vcipher 15, 15, 19
++	vcipher 15, 15, 20
++	vcipher 15, 15, 21
++	vcipher 15, 15, 22
++
++	xxlor	19+32, 9, 9
++	vcipher 15, 15, 19
++.endm
++
++Next_rem_block:
++	lxvb16x 15, 0, 14		# load block
++
++	Loop_aes_middle_1x
++
++	xxlor	23+32, 10, 10
++
++	cmpdi	10, 10
++	beq	Do_next_1x
++
++	# 192 bits
++	xxlor	24+32, 11, 11
++
++	vcipher	15, 15, 23
++	vcipher	15, 15, 24
++
++	xxlor	23+32, 12, 12
++
++	cmpdi	10, 12
++	beq	Do_next_1x
++
++	# 256 bits
++	xxlor	24+32, 13, 13
++
++	vcipher	15, 15, 23
++	vcipher	15, 15, 24
++
++	xxlor	23+32, 14, 14
++
++	cmpdi	10, 14
++	beq	Do_next_1x
++
++Do_next_1x:
++	vcipherlast     15, 15, 23
++
++	xxlxor		47, 47, 15
++	stxvb16x	47, 0, 9	# store output
++	addi		14, 14, 16
++	addi		9, 9, 16
++
++	vmr		28, 15
++	ppc_update_hash_1x
++
++	addi		12, 12, -16
++	addi		11, 11, 16
++	xxlor		19+32, 0, 0
++	vaddudm		30, 30, 31		# IV + counter
++	vxor		15, 30, 19		# add round key
++
++	bdnz	Next_rem_block
++
++	cmpdi	12, 0
++	beq	aes_gcm_out
++
++Final_block:
++	Loop_aes_middle_1x
++
++	xxlor	23+32, 10, 10
++
++	cmpdi	10, 10
++	beq	Do_final_1x
++
++	# 192 bits
++	xxlor	24+32, 11, 11
++
++	vcipher	15, 15, 23
++	vcipher	15, 15, 24
++
++	xxlor	23+32, 12, 12
++
++	cmpdi	10, 12
++	beq	Do_final_1x
++
++	# 256 bits
++	xxlor	24+32, 13, 13
++
++	vcipher	15, 15, 23
++	vcipher	15, 15, 24
++
++	xxlor	23+32, 14, 14
++
++	cmpdi	10, 14
++	beq	Do_final_1x
++
++Do_final_1x:
++	vcipherlast     15, 15, 23
++
++	lxvb16x	15, 0, 14		# load last block
++	xxlxor	47, 47, 15
++
++	# create partial block mask
++	li	15, 16
++	sub	15, 15, 12		# index to the mask
++
++	vspltisb	16, -1		# first 16 bytes - 0xffff...ff
++	vspltisb	17, 0		# second 16 bytes - 0x0000...00
++	li	10, 192
++	stvx	16, 10, 1
++	addi	10, 10, 16
++	stvx	17, 10, 1
++
++	addi	10, 1, 192
++	lxvb16x	16, 15, 10		# load partial block mask
++	xxland	47, 47, 16
++
++	vmr	28, 15
++	ppc_update_hash_1x
++
++	# * should store only the remaining bytes.
++	bl	Write_partial_block
++
++	b aes_gcm_out
++
++#
++# Write partial block
++# r9 - output
++# r12 - remaining bytes
++# v15 - partial input data
++#
++Write_partial_block:
++	li		10, 192
++	stxvb16x	15+32, 10, 1		# last block
++
++	#add		10, 9, 11		# Output
++	addi		10, 9, -1
++	addi		16, 1, 191
++
++        mtctr		12			# remaining bytes
++	li		15, 0
++
++Write_last_byte:
++        lbzu		14, 1(16)
++	stbu		14, 1(10)
++        bdnz		Write_last_byte
++	blr
++
++aes_gcm_out:
++	# out = state
++	stxvb16x	32, 0, 8		# write out Xi
++	add	3, 11, 12		# return count
++
++	li	9, 256
++	lvx	20, 9, 1
++	addi	9, 9, 16
++	lvx	21, 9, 1
++	addi	9, 9, 16
++	lvx	22, 9, 1
++	addi	9, 9, 16
++	lvx	23, 9, 1
++	addi	9, 9, 16
++	lvx	24, 9, 1
++	addi	9, 9, 16
++	lvx	25, 9, 1
++	addi	9, 9, 16
++	lvx	26, 9, 1
++	addi	9, 9, 16
++	lvx	27, 9, 1
++	addi	9, 9, 16
++	lvx	28, 9, 1
++	addi	9, 9, 16
++	lvx	29, 9, 1
++	addi	9, 9, 16
++	lvx	30, 9, 1
++	addi	9, 9, 16
++	lvx	31, 9, 1
++
++	ld	0, 528(1)
++	ld      14,112(1)
++	ld      15,120(1)
++	ld      16,128(1)
++	ld      17,136(1)
++	ld      18,144(1)
++	ld      19,152(1)
++	ld      20,160(1)
++	ld	21,168(1)
++
++	mtlr	0
++	addi	1, 1, 512
++	blr
++
++#
++# 8x Decrypt
++#
++.global ppc_aes_gcm_decrypt
++.align 5
++ppc_aes_gcm_decrypt:
++_ppc_aes_gcm_decrypt:
++
++	stdu 1,-512(1)
++	mflr 0
++
++	std	14,112(1)
++	std	15,120(1)
++	std	16,128(1)
++	std	17,136(1)
++	std	18,144(1)
++	std	19,152(1)
++	std	20,160(1)
++	std	21,168(1)
++	li	9, 256
++	stvx	20, 9, 1
++	addi	9, 9, 16
++	stvx	21, 9, 1
++	addi	9, 9, 16
++	stvx	22, 9, 1
++	addi	9, 9, 16
++	stvx	23, 9, 1
++	addi	9, 9, 16
++	stvx	24, 9, 1
++	addi	9, 9, 16
++	stvx	25, 9, 1
++	addi	9, 9, 16
++	stvx	26, 9, 1
++	addi	9, 9, 16
++	stvx	27, 9, 1
++	addi	9, 9, 16
++	stvx	28, 9, 1
++	addi	9, 9, 16
++	stvx	29, 9, 1
++	addi	9, 9, 16
++	stvx	30, 9, 1
++	addi	9, 9, 16
++	stvx	31, 9, 1
++	std	0, 528(1)
++
++	# Load Xi
++	lxvb16x	32, 0, 8	# load Xi
++
++	# load Hash - h^4, h^3, h^2, h
++	li	10, 32
++	lxvd2x	2+32, 10, 8	# H Poli
++	li	10, 48
++	lxvd2x	3+32, 10, 8	# Hl
++	li	10, 64
++	lxvd2x	4+32, 10, 8	# H
++	li	10, 80
++	lxvd2x	5+32, 10, 8	# Hh
++
++	li	10, 96
++	lxvd2x	6+32, 10, 8	# H^2l
++	li	10, 112
++	lxvd2x	7+32, 10, 8	# H^2
++	li	10, 128
++	lxvd2x	8+32, 10, 8	# H^2h
++
++	li	10, 144
++	lxvd2x	9+32, 10, 8	# H^3l
++	li	10, 160
++	lxvd2x	10+32, 10, 8	# H^3
++	li	10, 176
++	lxvd2x	11+32, 10, 8	# H^3h
++
++	li	10, 192
++	lxvd2x	12+32, 10, 8	# H^4l
++	li	10, 208
++	lxvd2x	13+32, 10, 8	# H^4
++	li	10, 224
++	lxvd2x	14+32, 10, 8	# H^4h
++
++	# initialize ICB: GHASH( IV ), IV - r7
++	lxvb16x	30+32, 0, 7	# load IV  - v30
++
++	mr	12, 5		# length
++	li	11, 0		# block index
++
++	# counter 1
++	vxor	31, 31, 31
++	vspltisb 22, 1
++	vsldoi	31, 31, 22,1	# counter 1
++
++	# load round key to VSR
++	lxv	0, 0(6)
++	lxv	1, 0x10(6)
++	lxv	2, 0x20(6)
++	lxv	3, 0x30(6)
++	lxv	4, 0x40(6)
++	lxv	5, 0x50(6)
++	lxv	6, 0x60(6)
++	lxv	7, 0x70(6)
++	lxv	8, 0x80(6)
++	lxv	9, 0x90(6)
++	lxv	10, 0xa0(6)
++
++	# load rounds - 10 (128), 12 (192), 14 (256)
++	lwz	9,240(6)
++
++	#
++	# vxor	state, state, w # addroundkey
++	xxlor	32+29, 0, 0
++	vxor	15, 30, 29	# IV + round key - add round key 0
++
++	cmpdi	9, 10
++	beq	Loop_aes_gcm_8x_dec
++
++	# load 2 more round keys (v11, v12)
++	lxv	11, 0xb0(6)
++	lxv	12, 0xc0(6)
++
++	cmpdi	9, 12
++	beq	Loop_aes_gcm_8x_dec
++
++	# load 2 more round keys (v11, v12, v13, v14)
++	lxv	13, 0xd0(6)
++	lxv	14, 0xe0(6)
++	cmpdi	9, 14
++	beq	Loop_aes_gcm_8x_dec
++
++	b	aes_gcm_out
++
++.align 5
++Loop_aes_gcm_8x_dec:
++	mr	14, 3
++	mr	9, 4
++
++	# n blocks
++	li	10, 128
++	divdu	10, 5, 10	# n 128 bytes-blocks
++	cmpdi	10, 0
++	beq	Loop_last_block_dec
++
++	vaddudm	30, 30, 31	# IV + counter
++	vxor	16, 30, 29
++	vaddudm	30, 30, 31
++	vxor	17, 30, 29
++	vaddudm	30, 30, 31
++	vxor	18, 30, 29
++	vaddudm	30, 30, 31
++	vxor	19, 30, 29
++	vaddudm	30, 30, 31
++	vxor	20, 30, 29
++	vaddudm	30, 30, 31
++	vxor	21, 30, 29
++	vaddudm	30, 30, 31
++	vxor	22, 30, 29
++
++	mtctr	10
++
++	li	15, 16
++	li	16, 32
++	li	17, 48
++	li	18, 64
++	li	19, 80
++	li	20, 96
++	li	21, 112
++
++	lwz	10, 240(6)
++
++Loop_8x_block_dec:
++
++	lxvb16x		15, 0, 14	# load block
++	lxvb16x		16, 15, 14	# load block
++	lxvb16x		17, 16, 14	# load block
++	lxvb16x		18, 17, 14	# load block
++	lxvb16x		19, 18, 14	# load block
++	lxvb16x		20, 19, 14	# load block
++	lxvb16x		21, 20, 14	# load block
++	lxvb16x		22, 21, 14	# load block
++	addi		14, 14, 128
++
++	Loop_aes_middle8x
++
++	xxlor	23+32, 10, 10
++
++	cmpdi	10, 10
++	beq	Do_last_aes_dec
++
++	# 192 bits
++	xxlor	24+32, 11, 11
++
++	vcipher	15, 15, 23
++	vcipher	16, 16, 23
++	vcipher	17, 17, 23
++	vcipher	18, 18, 23
++	vcipher	19, 19, 23
++	vcipher	20, 20, 23
++	vcipher	21, 21, 23
++	vcipher	22, 22, 23
++
++	vcipher	15, 15, 24
++	vcipher	16, 16, 24
++	vcipher	17, 17, 24
++	vcipher	18, 18, 24
++	vcipher	19, 19, 24
++	vcipher	20, 20, 24
++	vcipher	21, 21, 24
++	vcipher	22, 22, 24
++
++	xxlor	23+32, 12, 12
++
++	cmpdi	10, 12
++	beq	Do_last_aes_dec
++
++	# 256 bits
++	xxlor	24+32, 13, 13
++
++	vcipher	15, 15, 23
++	vcipher	16, 16, 23
++	vcipher	17, 17, 23
++	vcipher	18, 18, 23
++	vcipher	19, 19, 23
++	vcipher	20, 20, 23
++	vcipher	21, 21, 23
++	vcipher	22, 22, 23
++
++	vcipher	15, 15, 24
++	vcipher	16, 16, 24
++	vcipher	17, 17, 24
++	vcipher	18, 18, 24
++	vcipher	19, 19, 24
++	vcipher	20, 20, 24
++	vcipher	21, 21, 24
++	vcipher	22, 22, 24
++
++	xxlor	23+32, 14, 14
++
++	cmpdi	10, 14
++	beq	Do_last_aes_dec
++	b	aes_gcm_out
++
++Do_last_aes_dec:
++
++	#
++	# last round
++	vcipherlast     15, 15, 23
++	vcipherlast     16, 16, 23
++
++	xxlxor		47, 47, 15
++	stxvb16x        47, 0, 9	# store output
++	xxlxor		48, 48, 16
++	stxvb16x        48, 15, 9	# store output
++
++	vcipherlast     17, 17, 23
++	vcipherlast     18, 18, 23
++
++	xxlxor		49, 49, 17
++	stxvb16x        49, 16, 9	# store output
++	xxlxor		50, 50, 18
++	stxvb16x        50, 17, 9	# store output
++
++	vcipherlast     19, 19, 23
++	vcipherlast     20, 20, 23
++
++	xxlxor		51, 51, 19
++	stxvb16x        51, 18, 9	# store output
++	xxlxor		52, 52, 20
++	stxvb16x        52, 19, 9	# store output
++
++	vcipherlast     21, 21, 23
++	vcipherlast     22, 22, 23
++
++	xxlxor		53, 53, 21
++	stxvb16x        53, 20, 9	# store output
++	xxlxor		54, 54, 22
++	stxvb16x        54, 21, 9	# store output
++
++	addi		9, 9, 128
++
++	xxlor		15+32, 15, 15
++	xxlor		16+32, 16, 16
++	xxlor		17+32, 17, 17
++	xxlor		18+32, 18, 18
++	xxlor		19+32, 19, 19
++	xxlor		20+32, 20, 20
++	xxlor		21+32, 21, 21
++	xxlor		22+32, 22, 22
++
++	# ghash here
++	ppc_aes_gcm_ghash2_4x
++
++	xxlor	27+32, 0, 0
++	vaddudm 30, 30, 31		# IV + counter
++	vmr	29, 30
++	vxor    15, 30, 27		# add round key
++	vaddudm 30, 30, 31
++	vxor    16, 30, 27
++	vaddudm 30, 30, 31
++	vxor    17, 30, 27
++	vaddudm 30, 30, 31
++	vxor    18, 30, 27
++	vaddudm 30, 30, 31
++	vxor    19, 30, 27
++	vaddudm 30, 30, 31
++	vxor    20, 30, 27
++	vaddudm 30, 30, 31
++	vxor    21, 30, 27
++	vaddudm 30, 30, 31
++	vxor    22, 30, 27
++	addi    12, 12, -128
++	addi    11, 11, 128
++
++	bdnz	Loop_8x_block_dec
++
++	vmr	30, 29
++
++Loop_last_block_dec:
++	cmpdi   12, 0
++	beq     aes_gcm_out
++
++	# loop last few blocks
++	li      10, 16
++	divdu   10, 12, 10
++
++	mtctr   10
++
++	lwz	10,240(6)
++
++	cmpdi   12, 16
++	blt     Final_block_dec
++
++Next_rem_block_dec:
++	lxvb16x 15, 0, 14		# load block
++
++	Loop_aes_middle_1x
++
++	xxlor	23+32, 10, 10
++
++	cmpdi	10, 10
++	beq	Do_next_1x_dec
++
++	# 192 bits
++	xxlor	24+32, 11, 11
++
++	vcipher	15, 15, 23
++	vcipher	15, 15, 24
++
++	xxlor	23+32, 12, 12
++
++	cmpdi	10, 12
++	beq	Do_next_1x_dec
++
++	# 256 bits
++	xxlor	24+32, 13, 13
++
++	vcipher	15, 15, 23
++	vcipher	15, 15, 24
++
++	xxlor	23+32, 14, 14
++
++	cmpdi	10, 14
++	beq	Do_next_1x_dec
++
++Do_next_1x_dec:
++	vcipherlast     15, 15, 23
++
++	xxlxor  47, 47, 15
++	stxvb16x        47, 0, 9	# store output
++	addi	14, 14, 16
++	addi	9, 9, 16
++
++	xxlor	28+32, 15, 15
++	ppc_update_hash_1x
++
++	addi    12, 12, -16
++	addi    11, 11, 16
++	xxlor	19+32, 0, 0
++	vaddudm 30, 30, 31		# IV + counter
++	vxor	15, 30, 19		# add round key
++
++	bdnz	Next_rem_block_dec
++
++	cmpdi	12, 0
++	beq	aes_gcm_out
++
++Final_block_dec:
++	Loop_aes_middle_1x
++
++	xxlor	23+32, 10, 10
++
++	cmpdi	10, 10
++	beq	Do_final_1x_dec
++
++	# 192 bits
++	xxlor	24+32, 11, 11
++
++	vcipher	15, 15, 23
++	vcipher	15, 15, 24
++
++	xxlor	23+32, 12, 12
++
++	cmpdi	10, 12
++	beq	Do_final_1x_dec
++
++	# 256 bits
++	xxlor	24+32, 13, 13
++
++	vcipher	15, 15, 23
++	vcipher	15, 15, 24
++
++	xxlor	23+32, 14, 14
++
++	cmpdi	10, 14
++	beq	Do_final_1x_dec
++
++Do_final_1x_dec:
++	vcipherlast     15, 15, 23
++
++	lxvb16x	15, 0, 14		# load block
++	xxlxor	47, 47, 15
++
++	# create partial block mask
++	li	15, 16
++	sub	15, 15, 12		# index to the mask
++
++	vspltisb	16, -1		# first 16 bytes - 0xffff...ff
++	vspltisb	17, 0		# second 16 bytes - 0x0000...00
++	li	10, 192
++	stvx	16, 10, 1
++	addi	10, 10, 16
++	stvx	17, 10, 1
++
++	addi	10, 1, 192
++	lxvb16x	16, 15, 10		# load block mask
++	xxland	47, 47, 16
++
++	xxlor	28+32, 15, 15
++	ppc_update_hash_1x
++
++	# * should store only the remaining bytes.
++	bl	Write_partial_block
++
++	b aes_gcm_out
++
++
++___
++
++foreach (split("\n",$code)) {
++	s/\`([^\`]*)\`/eval $1/geo;
++
++	if ($flavour =~ /le$/o) {	# little-endian
++	    s/le\?//o		or
++	    s/be\?/#be#/o;
++	} else {
++	    s/le\?/#le#/o	or
++	    s/be\?//o;
++	}
++	print $_,"\n";
++}
++
++close STDOUT or die "error closing STDOUT: $!"; # enforce flush
+diff -ruN a/crypto/modes/gcm128.c b/crypto/modes/gcm128.c
+--- a/crypto/modes/gcm128.c
++++ b/crypto/modes/gcm128.c
+@@ -386,11 +386,13 @@
+ #endif
+ #elif defined(__sparc__) || defined(__sparc)
+ #include "crypto/sparc_arch.h"
++#if defined(__arch64__)
+ #define GHASH_ASM_SPARC
+ void gcm_init_vis3(u128 Htable[16], const u64 Xi[2]);
+ void gcm_gmult_vis3(u64 Xi[2], const u128 Htable[16]);
+ void gcm_ghash_vis3(u64 Xi[2], const u128 Htable[16], const u8 *inp,
+     size_t len);
++#endif
+ #elif defined(OPENSSL_CPUID_OBJ) && (defined(__powerpc__) || defined(__POWERPC__) || defined(_ARCH_PPC))
+ #include "crypto/ppc_arch.h"
+ #define GHASH_ASM_PPC
+diff -ruN a/crypto/ppccap.c b/crypto/ppccap.c
+--- a/crypto/ppccap.c
++++ b/crypto/ppccap.c
+@@ -26,6 +26,10 @@
+ #include <sys/types.h>
+ #include <sys/sysctl.h>
+ #endif
++#if defined(__NetBSD__)
++# include <sys/param.h>
++# include <sys/sysctl.h>
++#endif
+ #include <openssl/crypto.h>
+ #include "internal/cryptlib.h"
+ #include "crypto/ppc_arch.h"
+@@ -276,6 +280,20 @@
+     sigaction(SIGILL, &ill_act, &ill_oact);
+ 
+ #ifndef OSSL_IMPLEMENT_GETAUXVAL
++# ifdef __NetBSD__
++    int error, val;
++    size_t len = sizeof(val);
++
++    /*
++     * If machdep.fpu_present == 0, FPU is absent and emulated by
++     * software.  In that case, using FPU instructions hurts rather
++     * than helps performance, and the software is unlikely to run in
++     * constant time so it would expose us to timing side channel
++     * attacks.  So don't do it!
++     */
++    error = sysctlbyname("machdep.fpu_present", &val, &len, NULL, 0);
++    if (error != 0 || (error == 0 && val != 0))
++# endif
+     if (sigsetjmp(ill_jmp, 1) == 0) {
+         OPENSSL_fpu_probe();
+         OPENSSL_ppccap_P |= PPC_FPU;
+diff -ruN a/crypto/sparccpuid.S b/crypto/sparccpuid.S
+--- a/crypto/sparccpuid.S
++++ b/crypto/sparccpuid.S
+@@ -47,10 +47,14 @@
+ 	subcc	%g0,1,%o0
+ 	! Following is V9 "rd %ccr,%o0" instruction. However! V8
+ 	! specification says that it ("rd %asr2,%o0" in V8 terms) does
+-	! not cause illegal_instruction trap. It therefore can be used
+-	! to determine if the CPU the code is executing on is V8- or
+-	! V9-compliant, as V9 returns a distinct value of 0x99,
+-	! "negative" and "borrow" bits set in both %icc and %xcc.
++	! not cause illegal_instruction trap, however it may read from
++	! the %y register. It therefore can be used to determine if the
++	! CPU the code is executing on is V8- or V9-compliant, as V9
++	! returns a distinct value of 0x99, "negative" and "borrow"
++	! bits set in both %icc and %xcc. The %y register needs to be
++	! set away from 0x99 to avoid false-positives matches.
++	! 
++	wr	0, %y
+ 	.word	0x91408000	!rd	%ccr,%o0
+ 	cmp	%o0,0x99
+ 	bne	.v8
+@@ -178,6 +182,7 @@
+ OPENSSL_atomic_add:
+ #ifndef ABI64
+ 	subcc	%g0,1,%o2
++	wr	0, %y
+ 	.word	0x95408000	!rd	%ccr,%o2, see comment above
+ 	cmp	%o2,0x99
+ 	be	.v9
+@@ -226,7 +231,8 @@
+ .align	32
+ _sparcv9_rdtick:
+ 	subcc	%g0,1,%o0
+-	.word	0x91408000	!rd	%ccr,%o0
++	wr	0, %y
++	.word	0x91408000	!rd	%ccr,%o0, see comment above
+ 	cmp	%o0,0x99
+ 	bne	.notick
+ 	xor	%o0,%o0,%o0
+@@ -388,7 +394,8 @@
+ #ifndef ABI64
+ 	subcc	%g0,1,%g1
+ 	! see above for explanation
+-	.word	0x83408000	!rd	%ccr,%g1
++	wr	0, %y
++	.word	0x83408000	!rd	%ccr,%g1, see comment above
+ 	cmp	%g1,0x99
+ 	bne	.v8lot
+ 	nop
+diff -ruN a/crypto/thread/api.c b/crypto/thread/api.c
+--- a/crypto/thread/api.c
++++ b/crypto/thread/api.c
+@@ -62,6 +62,15 @@
+     tdata = OSSL_LIB_CTX_GET_THREADS(ctx);
+     if (tdata == NULL)
+         return 0;
++#ifdef __NetBSD__
++    /*
++     * Applications must link against libpthread in order to enable
++     * openssl thread support.
++     */
++    extern int __isthreaded;	/* XXX */
++    if (!__isthreaded)
++        return 0;
++#endif
+ 
+     ossl_crypto_mutex_lock(tdata->lock);
+     tdata->max_threads = max_threads;
+diff -ruN a/crypto/threads_pthread.c b/crypto/threads_pthread.c
+--- a/crypto/threads_pthread.c
++++ b/crypto/threads_pthread.c
+@@ -773,7 +773,8 @@
+ 
+ int CRYPTO_atomic_add(int *val, int amount, int *ret, CRYPTO_RWLOCK *lock)
+ {
+-#if defined(__GNUC__) && defined(__ATOMIC_ACQ_REL) && !defined(BROKEN_CLANG_ATOMICS)
++#if defined(__GNUC__) && defined(__ATOMIC_ACQ_REL) && !defined(BROKEN_CLANG_ATOMICS) \
++    && !defined(USE_ATOMIC_FALLBACKS)
+     if (__atomic_is_lock_free(sizeof(*val), val)) {
+         *ret = __atomic_add_fetch(val, amount, __ATOMIC_ACQ_REL);
+         return 1;
+@@ -800,7 +801,8 @@
+ int CRYPTO_atomic_add64(uint64_t *val, uint64_t op, uint64_t *ret,
+     CRYPTO_RWLOCK *lock)
+ {
+-#if defined(__GNUC__) && defined(__ATOMIC_ACQ_REL) && !defined(BROKEN_CLANG_ATOMICS)
++#if defined(__GNUC__) && defined(__ATOMIC_ACQ_REL) && !defined(BROKEN_CLANG_ATOMICS) \
++    && !defined(USE_ATOMIC_FALLBACKS)
+     if (__atomic_is_lock_free(sizeof(*val), val)) {
+         *ret = __atomic_add_fetch(val, op, __ATOMIC_ACQ_REL);
+         return 1;
+@@ -826,7 +828,8 @@
+ int CRYPTO_atomic_and(uint64_t *val, uint64_t op, uint64_t *ret,
+     CRYPTO_RWLOCK *lock)
+ {
+-#if defined(__GNUC__) && defined(__ATOMIC_ACQ_REL) && !defined(BROKEN_CLANG_ATOMICS)
++#if defined(__GNUC__) && defined(__ATOMIC_ACQ_REL) && !defined(BROKEN_CLANG_ATOMICS) \
++    && !defined(USE_ATOMIC_FALLBACKS)
+     if (__atomic_is_lock_free(sizeof(*val), val)) {
+         *ret = __atomic_and_fetch(val, op, __ATOMIC_ACQ_REL);
+         return 1;
+@@ -852,7 +855,8 @@
+ int CRYPTO_atomic_or(uint64_t *val, uint64_t op, uint64_t *ret,
+     CRYPTO_RWLOCK *lock)
+ {
+-#if defined(__GNUC__) && defined(__ATOMIC_ACQ_REL) && !defined(BROKEN_CLANG_ATOMICS)
++#if defined(__GNUC__) && defined(__ATOMIC_ACQ_REL) && !defined(BROKEN_CLANG_ATOMICS) \
++    && !defined(USE_ATOMIC_FALLBACKS)
+     if (__atomic_is_lock_free(sizeof(*val), val)) {
+         *ret = __atomic_or_fetch(val, op, __ATOMIC_ACQ_REL);
+         return 1;
+@@ -877,7 +881,8 @@
+ 
+ int CRYPTO_atomic_load(uint64_t *val, uint64_t *ret, CRYPTO_RWLOCK *lock)
+ {
+-#if defined(__GNUC__) && defined(__ATOMIC_ACQ_REL) && !defined(BROKEN_CLANG_ATOMICS)
++#if defined(__GNUC__) && defined(__ATOMIC_ACQ_REL) && !defined(BROKEN_CLANG_ATOMICS) \
++    && !defined(USE_ATOMIC_FALLBACKS)
+     if (__atomic_is_lock_free(sizeof(*val), val)) {
+         __atomic_load(val, ret, __ATOMIC_ACQUIRE);
+         return 1;
+@@ -900,7 +905,8 @@
+ 
+ int CRYPTO_atomic_store(uint64_t *dst, uint64_t val, CRYPTO_RWLOCK *lock)
+ {
+-#if defined(__GNUC__) && defined(__ATOMIC_ACQ_REL) && !defined(BROKEN_CLANG_ATOMICS)
++#if defined(__GNUC__) && defined(__ATOMIC_ACQ_REL) && !defined(BROKEN_CLANG_ATOMICS) \
++    && !defined(USE_ATOMIC_FALLBACKS)
+     if (__atomic_is_lock_free(sizeof(*dst), dst)) {
+         __atomic_store(dst, &val, __ATOMIC_RELEASE);
+         return 1;
+@@ -923,7 +929,8 @@
+ 
+ int CRYPTO_atomic_load_int(int *val, int *ret, CRYPTO_RWLOCK *lock)
+ {
+-#if defined(__GNUC__) && defined(__ATOMIC_ACQ_REL) && !defined(BROKEN_CLANG_ATOMICS)
++#if defined(__GNUC__) && defined(__ATOMIC_ACQ_REL) && !defined(BROKEN_CLANG_ATOMICS) \
++    && !defined(USE_ATOMIC_FALLBACKS)
+     if (__atomic_is_lock_free(sizeof(*val), val)) {
+         __atomic_load(val, ret, __ATOMIC_ACQUIRE);
+         return 1;
+diff -ruN a/crypto/uid.c b/crypto/uid.c
+--- a/crypto/uid.c
++++ b/crypto/uid.c
+@@ -17,7 +17,7 @@
+     return 0;
+ }
+ 
+-#elif defined(__OpenBSD__) || (defined(__FreeBSD__) && __FreeBSD__ > 2) || defined(__DragonFly__) || (defined(__GLIBC__) && defined(__FreeBSD_kernel__))
++#elif defined(__OpenBSD__) || (defined(__FreeBSD__) && __FreeBSD__ > 2) || defined(__DragonFly__) || (defined(__GLIBC__) && defined(__FreeBSD_kernel__)) || defined(__NetBSD__)
+ 
+ #include <unistd.h>
+ 
+diff -ruN a/include/crypto/sha.h b/include/crypto/sha.h
+--- a/include/crypto/sha.h
++++ b/include/crypto/sha.h
+@@ -17,6 +17,8 @@
+ int ossl_sha256_192_init(SHA256_CTX *c);
+ int sha512_224_init(SHA512_CTX *);
+ int sha512_256_init(SHA512_CTX *);
++int sha512_224_final(unsigned char *, SHA512_CTX *); /* XXX NetBSD libc sha2 */
++int sha512_256_final(unsigned char *, SHA512_CTX *); /* XXX NetBSD libc sha2 */
+ int ossl_sha1_ctrl(SHA_CTX *ctx, int cmd, int mslen, void *ms);
+ unsigned char *ossl_sha1(const unsigned char *d, size_t n, unsigned char *md);
+ 
+diff -ruN a/include/internal/common.h b/include/internal/common.h
+--- a/include/internal/common.h
++++ b/include/internal/common.h
+@@ -26,6 +26,10 @@
+ #define ossl_unlikely(x) (x)
+ #endif
+ 
++/* XXX; machine/param.h sometimes defines this */
++#include <sys/param.h>
++#undef ALIGN32
++#undef ALIGN64
+ #if defined(__GNUC__) || defined(__clang__)
+ #define ALIGN32 __attribute((aligned(32)))
+ #define ALIGN64 __attribute((aligned(64)))
+diff -ruN a/include/internal/tsan_assist.h b/include/internal/tsan_assist.h
+--- a/include/internal/tsan_assist.h
++++ b/include/internal/tsan_assist.h
+@@ -52,7 +52,7 @@
+ #pragma once
+ 
+ #if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L \
+-    && !defined(__STDC_NO_ATOMICS__)
++    && !defined(__STDC_NO_ATOMICS__) && !defined(__lint__)
+ #include <stdatomic.h>
+ 
+ #if defined(ATOMIC_POINTER_LOCK_FREE) \
+diff -ruN a/include/openssl/bio.h.in b/include/openssl/bio.h.in
+--- a/include/openssl/bio.h.in
++++ b/include/openssl/bio.h.in
+@@ -561,7 +561,7 @@
+ int BIO_read_filename(BIO *b, const char *name);
+ #else
+ #define BIO_read_filename(b, name) (int)BIO_ctrl(b, BIO_C_SET_FILENAME, \
+-    BIO_CLOSE | BIO_FP_READ, (char *)(name))
++    BIO_CLOSE | BIO_FP_READ, (char *)(intptr_t)(name))
+ #endif
+ #define BIO_write_filename(b, name) (int)BIO_ctrl(b, BIO_C_SET_FILENAME, \
+     BIO_CLOSE | BIO_FP_WRITE, name)
+diff -ruN a/include/openssl/sha.h b/include/openssl/sha.h
+--- a/include/openssl/sha.h
++++ b/include/openssl/sha.h
+@@ -66,16 +66,16 @@
+     unsigned int num, md_len;
+ } SHA256_CTX;
+ 
+-OSSL_DEPRECATEDIN_3_0 int SHA224_Init(SHA256_CTX *c);
++OSSL_DEPRECATEDIN_3_0 int SHA224_Init(SHA256_CTX *c) __RENAME(_OpenSSL_SHA224_Init);
+ OSSL_DEPRECATEDIN_3_0 int SHA224_Update(SHA256_CTX *c,
+-    const void *data, size_t len);
+-OSSL_DEPRECATEDIN_3_0 int SHA224_Final(unsigned char *md, SHA256_CTX *c);
+-OSSL_DEPRECATEDIN_3_0 int SHA256_Init(SHA256_CTX *c);
++    const void *data, size_t len) __RENAME(_OpenSSL_SHA224_Update);
++OSSL_DEPRECATEDIN_3_0 int SHA224_Final(unsigned char *md, SHA256_CTX *c) __RENAME(_OpenSSL_SHA224_Final);
++OSSL_DEPRECATEDIN_3_0 int SHA256_Init(SHA256_CTX *c) __RENAME(_OpenSSL_SHA256_Init);
+ OSSL_DEPRECATEDIN_3_0 int SHA256_Update(SHA256_CTX *c,
+-    const void *data, size_t len);
+-OSSL_DEPRECATEDIN_3_0 int SHA256_Final(unsigned char *md, SHA256_CTX *c);
++    const void *data, size_t len) __RENAME(_OpenSSL_SHA256_Update);
++OSSL_DEPRECATEDIN_3_0 int SHA256_Final(unsigned char *md, SHA256_CTX *c) __RENAME(_OpenSSL_SHA256_Final);
+ OSSL_DEPRECATEDIN_3_0 void SHA256_Transform(SHA256_CTX *c,
+-    const unsigned char *data);
++    const unsigned char *data) __RENAME(_OpenSSL_SHA256_Transform);
+ #endif
+ 
+ unsigned char *SHA224(const unsigned char *d, size_t n, unsigned char *md);
+@@ -117,16 +117,16 @@
+     unsigned int num, md_len;
+ } SHA512_CTX;
+ 
+-OSSL_DEPRECATEDIN_3_0 int SHA384_Init(SHA512_CTX *c);
++OSSL_DEPRECATEDIN_3_0 int SHA384_Init(SHA512_CTX *c) __RENAME(_OpenSSL_SHA384_Init);
+ OSSL_DEPRECATEDIN_3_0 int SHA384_Update(SHA512_CTX *c,
+-    const void *data, size_t len);
+-OSSL_DEPRECATEDIN_3_0 int SHA384_Final(unsigned char *md, SHA512_CTX *c);
+-OSSL_DEPRECATEDIN_3_0 int SHA512_Init(SHA512_CTX *c);
++    const void *data, size_t len) __RENAME(_OpenSSL_SHA384_Update);
++OSSL_DEPRECATEDIN_3_0 int SHA384_Final(unsigned char *md, SHA512_CTX *c) __RENAME(_OpenSSL_SHA384_Final);
++OSSL_DEPRECATEDIN_3_0 int SHA512_Init(SHA512_CTX *c) __RENAME(_OpenSSL_SHA512_Init);
+ OSSL_DEPRECATEDIN_3_0 int SHA512_Update(SHA512_CTX *c,
+-    const void *data, size_t len);
+-OSSL_DEPRECATEDIN_3_0 int SHA512_Final(unsigned char *md, SHA512_CTX *c);
++    const void *data, size_t len) __RENAME(_OpenSSL_SHA512_Update);
++OSSL_DEPRECATEDIN_3_0 int SHA512_Final(unsigned char *md, SHA512_CTX *c) __RENAME(_OpenSSL_SHA512_Final);
+ OSSL_DEPRECATEDIN_3_0 void SHA512_Transform(SHA512_CTX *c,
+-    const unsigned char *data);
++    const unsigned char *data) __RENAME(_OpenSSL_SHA512_Transform);
+ #endif
+ 
+ unsigned char *SHA384(const unsigned char *d, size_t n, unsigned char *md);
+diff -ruN a/test/destest.c b/test/destest.c
+--- a/test/destest.c
++++ b/test/destest.c
+@@ -817,7 +817,7 @@
+ 
+ static int test_des_weak_keys(int n)
+ {
+-    const_DES_cblock *key = (unsigned char (*)[8])weak_keys[n].key;
++    const_DES_cblock *key = (unsigned char (*)[8])(intptr_t)weak_keys[n].key;
+ 
+     return TEST_int_eq(DES_is_weak_key(key), weak_keys[n].expect);
+ }
+@@ -843,7 +843,7 @@
+ 
+ static int test_des_check_bad_parity(int n)
+ {
+-    const_DES_cblock *key = (unsigned char (*)[8])bad_parity_keys[n].key;
++    const_DES_cblock *key = (unsigned char (*)[8])(intptr_t)bad_parity_keys[n].key;
+ 
+     return TEST_int_eq(DES_check_key_parity(key), bad_parity_keys[n].expect);
+ }
+diff -ruN a/test/evp_test.c b/test/evp_test.c
+--- a/test/evp_test.c
++++ b/test/evp_test.c
+@@ -1188,7 +1188,7 @@
+         OSSL_PARAM params[2];
+ 
+         params[0] = OSSL_PARAM_construct_utf8_string(OSSL_CIPHER_PARAM_CTS_MODE,
+-            (char *)expected->cts_mode,
++            (char *)(intptr_t)expected->cts_mode,
+             0);
+         params[1] = OSSL_PARAM_construct_end();
+         if (!EVP_CIPHER_CTX_set_params(ctx_base, params)) {
+@@ -3789,8 +3789,8 @@
+             expected->cipher, 0);
+     if (expected->digest != NULL)
+         *p++ = OSSL_PARAM_construct_utf8_string(OSSL_DRBG_PARAM_DIGEST,
+-            expected->digest, 0);
+-    *p++ = OSSL_PARAM_construct_utf8_string(OSSL_DRBG_PARAM_MAC, "HMAC", 0);
++	    expected->digest, 0);
++    *p++ = OSSL_PARAM_construct_utf8_string(OSSL_DRBG_PARAM_MAC, (char *)(intptr_t)"HMAC", 0);
+     *p = OSSL_PARAM_construct_end();
+     if (!EVP_RAND_CTX_set_params(expected->ctx, params)) {
+         if (t->expect_unapproved == 0) {
+@@ -3807,10 +3807,10 @@
+         item = expected->data + i;
+ 
+         p = params;
+-        z = item->entropy != NULL ? item->entropy : (unsigned char *)"";
++        z = item->entropy != NULL ? item->entropy : (unsigned char *)(intptr_t)"";
+         *p++ = OSSL_PARAM_construct_octet_string(OSSL_RAND_PARAM_TEST_ENTROPY,
+-            z, item->entropy_len);
+-        z = item->nonce != NULL ? item->nonce : (unsigned char *)"";
++	    z, item->entropy_len);
++        z = item->nonce != NULL ? item->nonce : (unsigned char *)(intptr_t)"";
+         *p++ = OSSL_PARAM_construct_octet_string(OSSL_RAND_PARAM_TEST_NONCE,
+             z, item->nonce_len);
+         *p = OSSL_PARAM_construct_end();
+@@ -3818,7 +3818,7 @@
+                 0, NULL, 0, params)))
+             goto err;
+ 
+-        z = item->pers != NULL ? item->pers : (unsigned char *)"";
++        z = item->pers != NULL ? item->pers : (unsigned char *)(intptr_t)"";
+         if (!TEST_true(EVP_RAND_instantiate(expected->ctx, strength,
+                 expected->prediction_resistance, z,
+                 item->pers_len, NULL)))
+@@ -5326,7 +5326,7 @@
+         pp++;
+         goto start;
+     } else if (strcmp(pp->key, "FIPSversion") == 0) {
+-        if (prov_available("fips")) {
++        if (prov_available((char *)(intptr_t)"fips")) {
+             j = fips_provider_version_match(libctx, pp->value);
+             if (j < 0) {
+                 TEST_info("Line %d: error matching FIPS versions\n", t->s.curr);
+diff -ruN a/test/hmactest.c b/test/hmactest.c
+--- a/test/hmactest.c
++++ b/test/hmactest.c
+@@ -84,6 +84,9 @@
+ 
+ static char *pt(unsigned char *md, unsigned int len);
+ 
++#define UC(a)	((const unsigned char *)(a))
++
++
+ #ifndef OPENSSL_NO_MD5
+ static int test_hmac_md5(int idx)
+ {
+@@ -97,7 +100,7 @@
+ 
+     p = pt(HMAC(EVP_md5(),
+                test[idx].key, test[idx].key_len,
+-               test[idx].data, test[idx].data_len, NULL, NULL),
++               UC(test[idx].data), test[idx].data_len, NULL, NULL),
+         MD5_DIGEST_LENGTH);
+ 
+     return TEST_ptr(p) && TEST_str_eq(p, test[idx].digest);
+@@ -113,9 +116,9 @@
+     if (!TEST_ptr(ctx)
+         || !TEST_ptr_null(HMAC_CTX_get_md(ctx))
+         || !TEST_false(HMAC_Init_ex(ctx, NULL, 0, NULL, NULL))
+-        || !TEST_false(HMAC_Update(ctx, test[4].data, test[4].data_len))
++        || !TEST_false(HMAC_Update(ctx,  UC(test[4].data), test[4].data_len))
+         || !TEST_false(HMAC_Init_ex(ctx, NULL, 0, EVP_sha1(), NULL))
+-        || !TEST_false(HMAC_Update(ctx, test[4].data, test[4].data_len)))
++        || !TEST_false(HMAC_Update(ctx, UC(test[4].data), test[4].data_len)))
+         goto err;
+ 
+     ret = 1;
+@@ -139,12 +142,12 @@
+     if (!TEST_ptr(ctx)
+         || !TEST_ptr_null(HMAC_CTX_get_md(ctx))
+         || !TEST_false(HMAC_Init_ex(ctx, NULL, 0, NULL, NULL))
+-        || !TEST_false(HMAC_Update(ctx, test[4].data, test[4].data_len))
++        || !TEST_false(HMAC_Update(ctx, UC(test[4].data), test[4].data_len))
+         || !TEST_false(HMAC_Init_ex(ctx, test[4].key, -1, EVP_sha1(), NULL)))
+         goto err;
+ 
+     if (!TEST_true(HMAC_Init_ex(ctx, test[4].key, test[4].key_len, EVP_sha1(), NULL))
+-        || !TEST_true(HMAC_Update(ctx, test[4].data, test[4].data_len))
++        || !TEST_true(HMAC_Update(ctx, UC(test[4].data), test[4].data_len))
+         || !TEST_true(HMAC_Final(ctx, buf, &len)))
+         goto err;
+ 
+@@ -157,7 +160,7 @@
+ 
+     if (!TEST_true(HMAC_Init_ex(ctx, test[5].key, test[5].key_len, EVP_sha256(), NULL))
+         || !TEST_ptr_eq(HMAC_CTX_get_md(ctx), EVP_sha256())
+-        || !TEST_true(HMAC_Update(ctx, test[5].data, test[5].data_len))
++        || !TEST_true(HMAC_Update(ctx, UC(test[5].data), test[5].data_len))
+         || !TEST_true(HMAC_Final(ctx, buf, &len)))
+         goto err;
+ 
+@@ -166,7 +169,7 @@
+         goto err;
+ 
+     if (!TEST_true(HMAC_Init_ex(ctx, test[6].key, test[6].key_len, NULL, NULL))
+-        || !TEST_true(HMAC_Update(ctx, test[6].data, test[6].data_len))
++        || !TEST_true(HMAC_Update(ctx, UC(test[6].data), test[6].data_len))
+         || !TEST_true(HMAC_Final(ctx, buf, &len)))
+         goto err;
+     p = pt(buf, len);
+@@ -175,7 +178,7 @@
+ 
+     /* Test reusing a key */
+     if (!TEST_true(HMAC_Init_ex(ctx, NULL, 0, NULL, NULL))
+-        || !TEST_true(HMAC_Update(ctx, test[6].data, test[6].data_len))
++        || !TEST_true(HMAC_Update(ctx, UC(test[6].data), test[6].data_len))
+         || !TEST_true(HMAC_Final(ctx, buf, &len)))
+         goto err;
+     p = pt(buf, len);
+@@ -187,7 +190,7 @@
+      * last time
+      */
+     if (!TEST_true(HMAC_Init_ex(ctx, NULL, 0, EVP_sha256(), NULL))
+-        || !TEST_true(HMAC_Update(ctx, test[6].data, test[6].data_len))
++        || !TEST_true(HMAC_Update(ctx, UC(test[6].data), test[6].data_len))
+         || !TEST_true(HMAC_Final(ctx, buf, &len)))
+         goto err;
+     p = pt(buf, len);
+@@ -252,7 +255,7 @@
+         goto err;
+ 
+     if (!TEST_true(HMAC_Init_ex(ctx, test[7].key, test[7].key_len, EVP_sha1(), NULL))
+-        || !TEST_true(HMAC_Update(ctx, test[7].data, test[7].data_len))
++        || !TEST_true(HMAC_Update(ctx, UC(test[7].data), test[7].data_len))
+         || !TEST_true(HMAC_CTX_copy(ctx2, ctx))
+         || !TEST_true(HMAC_Final(ctx2, buf, &len)))
+         goto err;
+diff -ruN a/test/testutil/driver.c b/test/testutil/driver.c
+--- a/test/testutil/driver.c
++++ b/test/testutil/driver.c
+@@ -184,8 +184,9 @@
+     OPTION_CHOICE_DEFAULT o;
+     int value;
+     int ret = -1;
+-    char *flag_test = "";
+-    char *flag_iter = "";
++    char empty[] = "";
++    char *flag_test = empty;
++    char *flag_iter = empty;
+     char *testname = NULL;
+ 
+     opt_begin();
+diff -ruN a/test/testutil/fake_random.c b/test/testutil/fake_random.c
+--- a/test/testutil/fake_random.c
++++ b/test/testutil/fake_random.c
+@@ -138,8 +138,8 @@
+ };
+ 
+ static const OSSL_ALGORITHM fake_rand_rand[] = {
+-    { "FAKE", "provider=fake", fake_rand_functions },
+-    { NULL, NULL, NULL }
++    { "FAKE", "provider=fake", fake_rand_functions, NULL },
++    { NULL, NULL, NULL, NULL }
+ };
+ 
+ static const OSSL_ALGORITHM *fake_rand_query(void *provctx,
+diff -ruN a/test/testutil/tests.c b/test/testutil/tests.c
+--- a/test/testutil/tests.c
++++ b/test/testutil/tests.c
+@@ -71,6 +71,7 @@
+     const char *fmt, ...)
+     PRINTF_FORMAT(8, 9);
+ 
++PRINTF_FORMAT(8, 0)
+ static void test_fail_message_va(const char *prefix, const char *file,
+     int line, const char *type,
+     const char *left, const char *right,
+diff -ruN a/test/threadstest.c b/test/threadstest.c
+--- a/test/threadstest.c
++++ b/test/threadstest.c
+@@ -891,7 +891,7 @@
+     for (i = 0; i < 5; i++) {
+         if (!TEST_true(EVP_EncryptInit_ex(cipherctx, ciph, NULL, key, iv))
+             || !TEST_true(EVP_EncryptUpdate(cipherctx, out, &ciphoutl,
+-                (unsigned char *)message,
++                (unsigned char *)(intptr_t)message,
+                 messlen))
+             || !TEST_true(EVP_EncryptFinal(cipherctx, out, &ciphoutl)))
+             goto err;
+@@ -931,7 +931,7 @@
+ 
+ static void thread_shared_evp_pkey(void)
+ {
+-    char *msg = "Hello World";
++    const char *msg = "Hello World";
+     unsigned char ctbuf[256];
+     unsigned char ptbuf[256];
+     size_t ptlen, ctlen = sizeof(ctbuf);
+@@ -950,7 +950,7 @@
+ 
+         if (!TEST_int_ge(EVP_PKEY_encrypt_init(ctx), 0)
+             || !TEST_int_ge(EVP_PKEY_encrypt(ctx, ctbuf, &ctlen,
+-                                (unsigned char *)msg, strlen(msg)),
++                                (unsigned char *)(intptr_t)msg, strlen(msg)),
+                 0))
+             goto err;
+ 
+@@ -1120,7 +1120,7 @@
+     return testresult;
+ }
+ 
+-static char *multi_load_provider = "legacy";
++static const char *multi_load_provider = "legacy";
+ /*
+  * This test attempts to load several providers at the same time, and if
+  * run with a thread sanitizer, should crash if the core provider code
