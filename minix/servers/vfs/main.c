@@ -744,11 +744,24 @@ void replycode(endpoint_t whom, int result)
 }
 
 /*===========================================================================*
+ *				is_controlling_process			     *
+ *===========================================================================*/
+static int is_controlling_process(const struct fproc *rfp)
+{
+/* A session leader with a controlling terminal is the controlling process of
+ * that terminal. When it exits, PM sends SIGHUP to its process group. A
+ * session leader without a terminal (a daemon after setsid()) causes no
+ * signal.
+ */
+  return (rfp->fp_flags & FP_SESLDR) && rfp->fp_tty != 0;
+}
+
+/*===========================================================================*
  *				service_pm_postponed			     *
  *===========================================================================*/
 void service_pm_postponed(void)
 {
-  int r, term_signal;
+  int r, term_signal, ctty;
   vir_bytes core_path;
   vir_bytes exec_path, stack_frame, pc, newsp, ps_str;
   size_t exec_path_len, stack_frame_len;
@@ -791,11 +804,12 @@ void service_pm_postponed(void)
 
 	if (!(fp->fp_flags & FP_THREAD))
 		kqueue_proc_exit(fp->fp_pid, job_m_in.VFS_PM_WSTATUS);
+	ctty = is_controlling_process(fp);
 	pm_exit();
 
-	/* Reply dummy status to PM for synchronization */
 	m_out.m_type = VFS_PM_EXIT_REPLY;
 	m_out.VFS_PM_ENDPT = proc_e;
+	m_out.VFS_PM_CTTY = ctty;
 
 	break;
 
@@ -816,12 +830,14 @@ void service_pm_postponed(void)
 
 	if (!(fp->fp_flags & FP_THREAD))
 		kqueue_proc_exit(fp->fp_pid, job_m_in.VFS_PM_WSTATUS);
+	ctty = is_controlling_process(fp);
 	r = pm_dumpcore(term_signal, core_path);
 
 	/* Reply status to PM */
 	m_out.m_type = VFS_PM_CORE_REPLY;
 	m_out.VFS_PM_ENDPT = proc_e;
 	m_out.VFS_PM_STATUS = r;
+	m_out.VFS_PM_CTTY = ctty;
 
 	break;
 

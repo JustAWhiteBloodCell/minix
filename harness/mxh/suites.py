@@ -623,6 +623,8 @@ REGRESS_CHECKS = [
      "cc -o at_calls at_calls.c", "./at_calls"),
     ("clock_nanosleep sleeps for an interval or until a time on a clock",
      "cc -o clock_nanosleep clock_nanosleep.c", "./clock_nanosleep"),
+    ("a session leader without a terminal sends no SIGHUP when it exits",
+     "cc -o setsid_hup setsid_hup.c -lutil", "./setsid_hup"),
     ("sh: wait gives the status of a background job that ended",
      "true", "sh sh_wait.sh"),
     ("backup(1) copies files with paths longer than 255 bytes",
