@@ -1737,10 +1737,10 @@ USB_QEMU_ARGS = ["-device", "qemu-xhci,id=xhci",
                  "-device", "usb-mouse,id=umouse,bus=xhci.0",
                  "-device", "usb-kbd,id=ukbd,bus=xhci.0"]
 USB_KBD = "usb-kbd,id=ukbd,bus=xhci.0"
-# The range of the axes of the QEMU tablet, and the range that the driver
-# gives to the full range of an absolute axis (HID_ABS_SPAN in hid.c).
-USB_TABLET_MAX = 32768
-USB_ABS_SPAN = 2048
+# The logical maximum of the axes of the QEMU tablet. The driver scales an
+# absolute axis to 0..INPUT_ABS_MAX (minix/input.h), also 32767.
+USB_TABLET_MAX = 32767
+INPUT_ABS_MAX = 32767
 
 
 def _usb_key(node: Node, key: str, down: bool) -> None:
@@ -1872,8 +1872,8 @@ def _usb(cfg: Config, node: Node, log) -> int:
     gaps = [b - a for a, b in zip(held[1:], held[2:])]
     log(f"      held key: {len(held)} press events, delay "
         f"{held[1] - held[0] if len(held) > 1 else None} ms, gaps {gaps}\n")
-    span = (24576 - 8192) * USB_ABS_SPAN // USB_TABLET_MAX
-    yspan = (16384 - 8192) * USB_ABS_SPAN // USB_TABLET_MAX
+    def scaled(v: int) -> int:
+        return v * INPUT_ABS_MAX // USB_TABLET_MAX
     checks = [
         ("the driver finds the keyboard, the tablet and the mouse",
          len(re.findall(r"xhci: port \d+ interface 0: (keyboard|absolute pointer|"
@@ -1889,8 +1889,11 @@ def _usb(cfg: Config, node: Node, log) -> int:
          has_sequence(got, [("mousemux", 1, 48, 5, 4), ("mousemux", 1, 49, -3, 4),
                             ("mousemux", 9, 1, 1, 0), ("mousemux", 9, 1, 0, 0),
                             ("mousemux", 9, 2, 1, 0), ("mousemux", 9, 2, 0, 0)])),
-        ("absolute motion of the tablet becomes relative motion of the same distance",
-         has_sequence(got, [("mousemux", 1, 48, span, 4), ("mousemux", 1, 49, yspan, 4)])),
+        ("the tablet gives absolute positions, scaled to 0..INPUT_ABS_MAX",
+         has_sequence(got, [("mousemux", 1, 48, scaled(8192), 0),
+                            ("mousemux", 1, 49, scaled(8192), 0),
+                            ("mousemux", 1, 48, scaled(24576), 0),
+                            ("mousemux", 1, 49, scaled(16384), 0)])),
         ("the driver sees the removal of the keyboard",
          re.search(r"xhci: port \d+: device removed", console) is not None),
         ("a keyboard that is added again works",

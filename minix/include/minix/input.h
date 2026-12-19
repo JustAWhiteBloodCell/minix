@@ -46,6 +46,13 @@ struct input_event {
 #define INPUT_FLAG_ABS		0x00	/* absolute value (the default) */
 #define INPUT_FLAG_REL		0x04	/* relative value */
 
+/*
+ * An absolute X or Y value of a pointer goes from 0 to INPUT_ABS_MAX over
+ * the full range of the device (for example the full screen of a tablet).
+ * The consumer scales it to its screen.
+ */
+#define INPUT_ABS_MAX		32767
+
 /* Page-specific event codes. */
 enum {
 	INPUT_GD_X = 0x0030,

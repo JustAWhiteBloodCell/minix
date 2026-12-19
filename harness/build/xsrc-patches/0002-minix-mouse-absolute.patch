@@ -1,0 +1,34 @@
+diff --git a/external/mit/xf86-input-mouse/dist/src/bsd_mouse.c b/external/mit/xf86-input-mouse/dist/src/bsd_mouse.c
+index d284ac3b..6a8e0613 100644
+--- a/external/mit/xf86-input-mouse/dist/src/bsd_mouse.c
++++ b/external/mit/xf86-input-mouse/dist/src/bsd_mouse.c
+@@ -38,6 +38,7 @@
+ #include "mipointer.h"
+ #if defined(__minix)
+ #include <minix/input.h>
++#include "scrnintstr.h"
+ #endif /* defined(__minix) */
+ #ifdef WSCONS_SUPPORT
+ #include <dev/wscons/wsconsio.h>
+@@ -859,13 +860,19 @@ minixReadInput(InputInfoPtr pInfo)
+ 	    }
+ 
+ 	    if (event->flags == INPUT_FLAG_ABS) {
++		/* Absolute values go from 0 to INPUT_ABS_MAX over the
++		 * screen. */
++		ScreenPtr screen = screenInfo.screens[0];
++		long v = event->value < 0 ? 0 :
++		    event->value > INPUT_ABS_MAX ? INPUT_ABS_MAX : event->value;
++
+ 		miPointerGetPosition (pInfo->dev, &x, &y);
+ 		if (event->code == INPUT_GD_X) {
+-		    x = event->value;
++		    x = v * (screen->width - 1) / INPUT_ABS_MAX;
+ 		}
+ 
+ 		if (event->code == INPUT_GD_Y) {
+-		    y = event->value;
++		    y = v * (screen->height - 1) / INPUT_ABS_MAX;
+ 		}
+ 
+ 		miPointerSetPosition (pInfo->dev, &x, &y);

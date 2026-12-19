@@ -8,20 +8,16 @@
  * the driver repeats the last key that came down.
  *
  * A pointer uses the report protocol. hid_ptr_parse() finds the X and Y
- * axes and the buttons in the report descriptor. The input events of the
- * input server have no range for absolute values, and the consumers (TTY,
- * the X mouse driver) use relative motion. Thus the driver changes the
- * motion of an absolute pointer (a tablet, a touch screen, the pointer of a
- * network KVM) into relative motion: the full range of an axis is
- * HID_ABS_SPAN units.
+ * axes and the buttons in the report descriptor. A relative axis gives
+ * relative motion events. An absolute axis (a tablet, a touch screen, the
+ * pointer of a network KVM) gives absolute events, scaled from the logical
+ * range of the axis to 0..INPUT_ABS_MAX.
  */
 
 #include <minix/drivers.h>
 #include <minix/inputdriver.h>
 
 #include "hid.h"
-
-#define HID_ABS_SPAN		2048
 
 /* Key repeat: delay and interval in milliseconds. */
 #define HID_REPEAT_DELAY	500
@@ -200,8 +196,8 @@ void
 hid_ptr_report(struct hid_ptr *p, const u8_t *buf, size_t len)
 {
 	unsigned int buttons, changed, id = 0;
-	i32_t dx = 0, dy = 0;
-	int i, n;
+	i32_t dx = 0, dy = 0, absx = 0, absy = 0;
+	int i, n, got_abs = FALSE, has_absx = FALSE, has_absy = FALSE;
 
 	if (p->has_ids) {
 		if (len < 1)
@@ -230,25 +226,28 @@ hid_ptr_report(struct hid_ptr *p, const u8_t *buf, size_t len)
 			*(f->usage == INPUT_GD_X ? &dx : &dy) += v;
 			continue;
 		}
-		/* Absolute: the motion since the last report, scaled. */
-		span = f->max - f->min + 1;
+		/* Absolute: scale to 0..INPUT_ABS_MAX, and send a change. */
+		span = f->max - f->min;
 		if (span <= 0)
 			continue;
-		v = (i32_t)(((int64_t)(v - f->min) * HID_ABS_SPAN) / span);
+		if (v < f->min)
+			v = f->min;
+		if (v > f->max)
+			v = f->max;
+		v = (i32_t)(((int64_t)(v - f->min) * INPUT_ABS_MAX) / span);
 		if (f->usage == INPUT_GD_X) {
-			if (p->have_abs)
-				dx += v - p->last_x;
+			absx = v;
+			has_absx = !p->have_abs || v != p->last_x;
 			p->last_x = v;
 		} else {
-			if (p->have_abs)
-				dy += v - p->last_y;
+			absy = v;
+			has_absy = !p->have_abs || v != p->last_y;
 			p->last_y = v;
 		}
+		got_abs = TRUE;
 	}
-	for (n = 0; n < p->nfields; n++)
-		if (p->field[n].id == id && p->field[n].page == INPUT_PAGE_GD &&
-		    !p->field[n].rel)
-			p->have_abs = TRUE;
+	if (got_abs)
+		p->have_abs = TRUE;
 
 	changed = buttons ^ p->buttons;
 	p->buttons = buttons;
@@ -263,6 +262,12 @@ hid_ptr_report(struct hid_ptr *p, const u8_t *buf, size_t len)
 	if (dy != 0)
 		inputdriver_send_event(TRUE /*mouse*/, INPUT_PAGE_GD,
 		    INPUT_GD_Y, dy, INPUT_FLAG_REL);
+	if (has_absx)
+		inputdriver_send_event(TRUE /*mouse*/, INPUT_PAGE_GD,
+		    INPUT_GD_X, absx, INPUT_FLAG_ABS);
+	if (has_absy)
+		inputdriver_send_event(TRUE /*mouse*/, INPUT_PAGE_GD,
+		    INPUT_GD_Y, absy, INPUT_FLAG_ABS);
 }
 
 static void
