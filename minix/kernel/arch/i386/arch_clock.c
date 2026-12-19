@@ -36,10 +36,6 @@
 
 static irq_hook_t pic_timer_hook;		/* interrupt handler hook */
 
-static unsigned probe_ticks;
-static u64_t tsc0, tsc1;
-#define PROBE_TICKS	(system_hz / 10)
-
 static unsigned tsc_per_ms[CONFIG_MAX_CPUS];
 static unsigned tsc_per_tick[CONFIG_MAX_CPUS];
 static u64_t tick_tsc;		/* the TSC at the last tick of the boot CPU */
@@ -80,56 +76,172 @@ void arch_timer_int_handler(void)
 #endif
 }
 
-static int calib_cpu_handler(irq_hook_t * UNUSED(hook))
+/*
+ * The TSC frequency from kvmclock: KVM gives the multiplier and the shift
+ * that convert TSC cycles to nanoseconds (struct pvclock_vcpu_time_info).
+ * Return 0 if this is not KVM or KVM has no kvmclock.
+ */
+#define MSR_KVM_SYSTEM_TIME_NEW	0x4b564d01
+#define KVM_FEATURE_CLOCKSOURCE2	(1U << 3)
+#define KVM_CLOCK_LOOPS		(1U << 30)	/* some seconds at most */
+
+static struct pvclock_time {
+	volatile u32_t version;
+	u32_t pad0;
+	u64_t tsc_timestamp;
+	u64_t system_time;
+	volatile u32_t tsc_to_system_mul;
+	volatile signed char tsc_shift;
+	u8_t flags;
+	u8_t pad[2];
+} __aligned(32) kvm_clock_page;
+
+static int kvm_present(void)
 {
-	u64_t tsc;
+	u32_t eax, ebx, ecx, edx;
 
-	probe_ticks++;
-	read_tsc_64(&tsc);
+	eax = 1; ebx = ecx = edx = 0;
+	_cpuid(&eax, &ebx, &ecx, &edx);
+	if (!(ecx & (1U << 31)))		/* no hypervisor */
+		return 0;
+	eax = 0x40000000; ebx = ecx = edx = 0;
+	_cpuid(&eax, &ebx, &ecx, &edx);
+	return ebx == 0x4b4d564b && ecx == 0x564b4d56 && edx == 0x4d &&
+	    eax >= 0x40000001;			/* "KVMKVMKVM" */
+}
 
+static u64_t kvm_tsc_freq(void)
+{
+	u32_t eax, ebx, ecx, edx, mul, version, loops;
+	phys_bytes phys;
+	u64_t freq;
+	int shift;
 
-	if (probe_ticks == 1) {
-		tsc0 = tsc;
+	if (!kvm_present())
+		return 0;
+	eax = 0x40000001; ebx = ecx = edx = 0;
+	_cpuid(&eax, &ebx, &ecx, &edx);
+	if (!(eax & KVM_FEATURE_CLOCKSOURCE2))
+		return 0;
+
+	/* KVM writes the page some time after the write of the MSR (it can
+	 * delay the update of the clock by 100 ms). An even version that is
+	 * not 0 tells that the page is complete.
+	 */
+	phys = vir2phys(&kvm_clock_page);
+	ia32_msr_write(MSR_KVM_SYSTEM_TIME_NEW, (u32_t) ((u64_t) phys >> 32),
+	    (u32_t) phys | 1);
+	for (loops = 0; loops < KVM_CLOCK_LOOPS; loops++) {
+		version = kvm_clock_page.version;
+		mul = kvm_clock_page.tsc_to_system_mul;
+		shift = kvm_clock_page.tsc_shift;
+		if (version != 0 && !(version & 1) &&
+		    version == kvm_clock_page.version)
+			break;
+		mul = 0;
+		arch_pause();
 	}
-	else if (probe_ticks == PROBE_TICKS) {
-		tsc1 = tsc;
-	}
+	ia32_msr_write(MSR_KVM_SYSTEM_TIME_NEW, 0, 0);
+	if (mul == 0)
+		return 0;
 
-	/* just in case we are in an SMP single cpu fallback mode */
-	BKL_UNLOCK();
-	return 1;
+	/* nanoseconds = ((cycles << shift) * mul) >> 32 */
+	freq = (1000000000ULL << 32) / mul;
+	return shift >= 0 ? freq >> shift : freq << -shift;
+}
+
+/*
+ * The TSC frequency from CPUID leaf 0x15 of Intel processors: the frequency
+ * of the crystal clock and the ratio of the TSC to it. Skylake and Kaby
+ * Lake processors do not give the crystal frequency: it is 24 MHz.
+ * Return 0 if the processor does not give the frequency.
+ */
+static u64_t cpuid_tsc_freq(void)
+{
+	u32_t eax, ebx, ecx, edx, family, model, crystal;
+
+	eax = 0; ebx = ecx = edx = 0;
+	_cpuid(&eax, &ebx, &ecx, &edx);
+	if (eax < 0x15 || ebx != 0x756e6547)	/* not "GenuineIntel" */
+		return 0;
+
+	eax = 1; ebx = ecx = edx = 0;
+	_cpuid(&eax, &ebx, &ecx, &edx);
+	family = (eax >> 8) & 0xf;
+	model = ((eax >> 4) & 0xf) | ((eax >> 12) & 0xf0);
+
+	eax = 0x15; ebx = ecx = edx = 0;
+	_cpuid(&eax, &ebx, &ecx, &edx);
+	if (eax == 0 || ebx == 0)
+		return 0;
+	crystal = ecx;
+	if (crystal == 0 && family == 6 && (model == 0x4e || model == 0x5e ||
+	    model == 0x8e || model == 0x9e || model == 0xa5 || model == 0xa6))
+		crystal = 24000000;
+	if (crystal == 0)
+		return 0;
+	return (u64_t) crystal * ebx / eax;
+}
+
+/*
+ * The TSC frequency from channel 2 of the PIT. The function polls the
+ * output of the channel, thus it does not depend on the delivery of
+ * interrupts. A delay of the CPU (an SMI, or a host that does not run the
+ * virtual CPU) only makes a sample longer, thus the shortest sample of
+ * some samples is the best one.
+ */
+#define PIT_SAMPLES	5
+#define PIT_SAMPLE_HZ	100			/* samples of 10 ms */
+#define PIT_CH2_MODE0	0xb0	/* channel 2, LSB then MSB, mode 0 */
+#define PORT_B_GATE2	0x01	/* the gate of channel 2 */
+#define PORT_B_SPEAKER	0x02	/* the speaker */
+#define PORT_B_OUT2	0x20	/* the output of channel 2 */
+
+static u64_t pit_tsc_freq(void)
+{
+	u64_t t0, t1, best = 0;
+	unsigned latch = TIMER_FREQ / PIT_SAMPLE_HZ, i, loops;
+	u8_t port_b = inb(PORT_B);
+
+	for (i = 0; i < PIT_SAMPLES; i++) {
+		outb(PORT_B, (port_b & ~PORT_B_SPEAKER) | PORT_B_GATE2);
+		outb(TIMER_MODE, PIT_CH2_MODE0);
+		outb(TIMER2, latch & 0xff);
+		outb(TIMER2, latch >> 8);
+		read_tsc_64(&t0);
+		for (loops = 0; !(inb(PORT_B) & PORT_B_OUT2); loops++)
+			if (loops > 100000000)
+				break;
+		read_tsc_64(&t1);
+		if (best == 0 || t1 - t0 < best)
+			best = t1 - t0;
+		outb(PORT_B, port_b);
+	}
+	return best * PIT_SAMPLE_HZ;
+}
+
+/*
+ * Return the TSC frequency of this CPU. The kernel counts its time in TSC
+ * cycles from this frequency. The frequency does not come from a count of
+ * timer interrupts: when the host of a virtual machine is busy, the
+ * interrupts come late, and the clock would be slow or fast until the
+ * next boot.
+ */
+u64_t tsc_frequency(void)
+{
+	u64_t freq;
+
+	if ((freq = kvm_tsc_freq()) != 0)
+		return freq;
+	if ((freq = cpuid_tsc_freq()) != 0)
+		return freq;
+	return pit_tsc_freq();
 }
 
 static void estimate_cpu_freq(void)
 {
-	u64_t tsc_delta;
-	u64_t cpu_freq;
+	u64_t cpu_freq = tsc_frequency();
 
-	irq_hook_t calib_cpu;
-
-	/* set the probe, we use the legacy timer, IRQ 0 */
-	put_irq_handler(&calib_cpu, CLOCK_IRQ, calib_cpu_handler);
-
-	/* just in case we are in an SMP single cpu fallback mode */
-	BKL_UNLOCK();
-	/* set the PIC timer to get some time */
-	intr_enable();
-
-	/* loop for some time to get a sample */
-	while(probe_ticks < PROBE_TICKS) {
-		intr_enable();
-	}
-
-	intr_disable();
-	/* just in case we are in an SMP single cpu fallback mode */
-	BKL_LOCK();
-
-	/* remove the probe */
-	rm_irq_handler(&calib_cpu);
-
-	tsc_delta = tsc1 - tsc0;
-
-	cpu_freq = (tsc_delta / (PROBE_TICKS - 1)) * system_hz;
 	cpu_set_freq(cpuid, cpu_freq);
 	cpu_info[cpuid].freq = (unsigned long)(cpu_freq / 1000000);
 	BOOT_VERBOSE(cpu_print_freq(cpuid));
@@ -159,9 +271,7 @@ int init_local_timer(unsigned freq)
 		tsc_per_tick[0] = (unsigned)(cpu_get_freq(0) / system_hz);
 	}
 
-	/* The calibration of the timer was the last code that enables
-	 * interrupts in kernel mode. From now on only halt_cpu() does.
-	 */
+	/* From now on, only halt_cpu() enables interrupts in kernel mode. */
 	kernel_int_idle_only = 1;
 
 	if (cpu_is_bsp(cpuid)) {

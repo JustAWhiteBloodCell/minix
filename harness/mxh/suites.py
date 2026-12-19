@@ -16,6 +16,7 @@ import struct
 import secrets
 import select
 import subprocess
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -837,11 +838,72 @@ def _time_page(cfg: Config, node: Node, log) -> int:
     return not ok
 
 
+# The busy loops on the host CPU of QEMU while the node boots (clock suite).
+LOAD_LOOPS = 4
+# The host time between the two TSC readings of the clock suite.
+TSC_SECONDS = 10
+# The largest difference between the TSC frequency of the kernel and the
+# rate of the TSC, as a fraction.
+TSC_TOLERANCE = 0.01
+
+
+def _tsc_rate(cfg: Config, node: Node) -> tuple[float, int]:
+    """Return the rate of the TSC of the guest in cycles per second of host
+    time, and the TSC frequency that the kernel uses (0 if not known)."""
+    tool = _guest_tool(cfg, node, "tscfreq")
+    samples = []
+    for i in range(2):
+        if i:
+            time.sleep(TSC_SECONDS)
+        before = time.monotonic()
+        fields = node.run_checked(tool).output.split()
+        after = time.monotonic()
+        # The TSC was read at some time between 'before' and 'after'.
+        samples.append(((before + after) / 2, int(fields[-2]), int(fields[-1])))
+    (t0, tsc0, _), (t1, tsc1, hz) = samples
+    return (tsc1 - tsc0) / (t1 - t0), hz
+
+
+def _clock(cfg: Config, node: Node, log) -> int:
+    """Check the TSC frequency of the kernel after a boot under host load.
+
+    The kernel counts the time in ticks of a number of TSC cycles, from the
+    TSC frequency that it measures at the boot. If the measurement counts
+    timer interrupts, the interrupts that come late when the host is busy
+    give a wrong frequency, and the clock of the guest is fast or slow
+    until the next boot. The suite starts QEMU on one host CPU, with busy
+    loops on the same CPU while the node boots. Then it compares the TSC
+    frequency of the kernel with the rate of the TSC in host time. Return
+    the number of failures.
+    """
+    host_cpu = str(max(os.sched_getaffinity(0)))
+    node.machine.stop()
+    loops = [subprocess.Popen(["taskset", "-c", host_cpu, sys.executable, "-c",
+                               "while True: pass"]) for _ in range(LOAD_LOOPS)]
+    try:
+        node.start(host_cpus=host_cpu)
+    finally:
+        for loop in loops:
+            loop.kill()
+            loop.wait()
+    try:
+        rate, hz = _tsc_rate(cfg, node)
+        error = abs(hz - rate) / rate
+        ok = error <= TSC_TOLERANCE
+        log(f"{'PASS' if ok else 'FAIL'}  the TSC frequency of the kernel is the rate of "
+            f"the TSC after a boot under host load (kernel {hz / 1e6:.1f} MHz, TSC "
+            f"{rate / 1e6:.1f} MHz, difference {error:.1%}, at most {TSC_TOLERANCE:.0%})\n")
+    finally:
+        node.machine.stop()
+        node.start()
+    return not ok
+
+
 def _idle_clock(node: Node, log) -> int:
     """Check the clock of an idle node and its timer.
 
     The uptime of the guest comes from the TSC, with the frequency that the
-    kernel calibrates against the PIT. The uptime must advance as the time
+    kernel measures at the boot (see _clock). The uptime must advance as the time
     of the host, also over the ticks that an idle CPU skips. When no
     process runs, the boot CPU sets its timer to the first kernel timer and
     skips the ticks between (tickless idle). Thus the vCPUs must wake less
@@ -1658,6 +1720,7 @@ SUITES = {
     "dtrace": "Run the DTrace checks of harness/guest/dtrace.",
     "bash": "Run the checks of GNU bash in harness/guest/bash.",
     "libs": "Run the checks of the libraries for LXQt in harness/guest/libs (amd64).",
+    "clock": "Boot the node under host load, and check the TSC frequency of the kernel.",
     "apic": "Check the APIC: the clock, the CPUs, the vectors, level-triggered PCI "
             "interrupts, and the VM exits of a system call.",
     "himem": "Check memory above 4 GB; needs a node with more than 4.5 GB (mxh up --memory 6144).",
@@ -1886,6 +1949,8 @@ def run_tests(cfg: Config, node: Node, suite: str, only: str | None,
             status = _guest_checks(cfg, node, log, "libs", LIBS_CHECKS)
         elif suite == "apic":
             status = _apic(cfg, node, log)
+        elif suite == "clock":
+            status = _clock(cfg, node, log)
         elif suite == "himem":
             status = _guest_checks(cfg, node, log, "himem", HIMEM_CHECKS)
         elif suite == "cmake":

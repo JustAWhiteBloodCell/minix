@@ -174,7 +174,9 @@ class Machine:
                network: bool, gui: bool, extra: list[str],
                share: Path | None = None, memory_mb: int | None = None,
                cpus: int | None = None, ktrace: int | None = None,
-               boot_opts: list[str] | None = None, root_bus: str = "virtio") -> None:
+               boot_opts: list[str] | None = None, root_bus: str = "virtio",
+               host_cpus: str | None = None) -> None:
+        """Start QEMU. host_cpus limits QEMU to these host CPUs (taskset -c)."""
         memory_mb = memory_mb or cfg.memory_mb
         if self.running():
             raise HarnessError(f"{self.name} runs already")
@@ -240,6 +242,8 @@ class Machine:
             cmd += self._start_virtiofsd(share, memory_mb)
             runtime["share"] = str(share)
         cmd += extra
+        if host_cpus:
+            cmd = ["taskset", "-c", host_cpus, *cmd]
         runtime["command"] = cmd
 
         with open(self.qemu_log, "w") as log:
@@ -424,13 +428,13 @@ class Node:
         self.info_file.write_text(json.dumps(info, indent=2) + "\n")
 
     def start(self, gui: bool = False, extra: list[str] | None = None,
-              wait: bool = True) -> float | None:
+              wait: bool = True, host_cpus: str | None = None) -> float | None:
         share = self.share()
         self.machine.launch(self.cfg, self.snapshot(), [self.disk, self.xfer],
                             index=self.index, network=True, gui=gui, extra=extra or [],
                             share=share, memory_mb=self.memory_mb(), cpus=self.cpus(),
                             ktrace=self.ktrace(), boot_opts=self.boot_opts(),
-                            root_bus=self.root_bus())
+                            root_bus=self.root_bus(), host_cpus=host_cpus)
         if not wait:
             return None
         try:

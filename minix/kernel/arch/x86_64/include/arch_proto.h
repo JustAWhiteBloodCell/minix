@@ -97,6 +97,7 @@ void i386_invlpg(vir_bytes linaddr);
 vir_bytes phys_memset(phys_bytes ph, u32_t c, phys_bytes bytes);
 void ia32_msr_read(u32_t reg, u32_t * hi, u32_t * lo);
 void ia32_msr_write(u32_t reg, u32_t hi, u32_t lo);
+u64_t tsc_frequency(void);
 void fninit(void);
 void clts(void);
 void fxsave(void *);

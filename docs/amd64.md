@@ -268,6 +268,15 @@ has a version number.
   0x40000001, EAX bit 24). The QEMU CPU model of the harness nodes has no
   invariant TSC bit, but KVM sets its stable clock bit. If the page is
   not valid, libc sends the message to PM.
+* The kernel gets the TSC frequency at the boot without interrupts
+  (`tsc_frequency()` in `arch_clock.c`). It uses the first source that
+  is available: the kvmclock page of KVM, CPUID leaf 0x15 (on Skylake and
+  Kaby Lake the crystal is 24 MHz when the leaf does not give it), or
+  PIT channel 2 that it polls for 10 ms five times (it keeps the shortest
+  result). Then it measures the clock of the local APIC timer against
+  the TSC over 50 ms. A count of timer interrupts is not correct for this:
+  when the host is busy, the interrupts of a virtual machine come late.
+  The `clock` suite checks this.
 
 The `timepage` check of the `apic` suite (`harness/guest/tools/
 timepage.c`) shows that the page is valid, that its time agrees with the

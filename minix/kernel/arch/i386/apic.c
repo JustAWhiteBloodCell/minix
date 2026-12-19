@@ -153,9 +153,6 @@ int bsp_lapic_id;
  */
 int x2apic_mode;
 
-static volatile unsigned probe_ticks;
-static	u64_t tsc0, tsc1;
-static	u32_t lapic_tctr0, lapic_tctr1;
 
 static unsigned apic_imcrp;
 static const unsigned nlints = 0;
@@ -197,7 +194,6 @@ static int lapic_timer_periodic[CONFIG_MAX_CPUS];	/* 1: periodic mode */
  */
 static int lapic_timer_one_shot_set[CONFIG_MAX_CPUS];
 /* the probe period will be roughly 100ms */
-#define PROBE_TICKS	(system_hz / 10)
 
 #define IOAPIC_IOREGSEL	0x0
 #define IOAPIC_IOWIN	0x10
@@ -442,119 +438,66 @@ void lapic_write_icr(unsigned apicid, u32_t command)
 	lapic_write(LAPIC_ICR1, command);
 }
 
-static int calib_clk_handler(irq_hook_t * UNUSED(hook))
+/*
+ * Measure the clock of the local APIC timer against the TSC. Both count in
+ * real time also when the host of a virtual machine does not run the
+ * virtual CPU, thus the function polls the two counters and does not use
+ * interrupts. A read of the timer can take some microseconds (an exit to
+ * the hypervisor), thus each end of the measurement takes the reading of
+ * some readings that has the shortest time between the two TSC readings
+ * around it.
+ */
+#define LAPIC_CALIB_MS		50	/* the length of a measurement */
+#define LAPIC_READINGS		8	/* readings at each end */
+
+static void lapic_tsc_pair(u64_t *tsc, u32_t *count)
 {
-	u32_t tcrt;
-	u64_t tsc;
+	u64_t before, after, best = 0;
+	u32_t value;
+	int i;
 
-	probe_ticks++;
-	read_tsc_64(&tsc);
-	tcrt = lapic_read(LAPIC_TIMER_CCR);
-
-
-	if (probe_ticks == 1) {
-		lapic_tctr0 = tcrt;
-		tsc0 = tsc;
+	for (i = 0; i < LAPIC_READINGS; i++) {
+		read_tsc_64(&before);
+		value = lapic_read(LAPIC_TIMER_CCR);
+		read_tsc_64(&after);
+		if (i == 0 || after - before < best) {
+			best = after - before;
+			*tsc = before + best / 2;
+			*count = value;
+		}
 	}
-	else if (probe_ticks == PROBE_TICKS) {
-		lapic_tctr1 = tcrt;
-		tsc1 = tsc;
-		stop_8253A_timer();
-	}
-
-	BKL_UNLOCK();
-	return 1;
-}
-
-static int spurious_irq_handler(irq_hook_t * UNUSED(hook))
-{
-	/*
-	 * Do nothing, only unlock the kernel so we do not deadlock!
-	 */
-	BKL_UNLOCK();
-	return 1;
 }
 
 static void apic_calibrate_clocks(unsigned cpu)
 {
-	u32_t lvtt, val, lapic_delta;
-	u64_t tsc_delta;
-	u64_t cpu_freq;
-
-	irq_hook_t calib_clk, spurious_irq;
+	u32_t lvtt, count0, count1;
+	u64_t tsc0, tsc1, tsc, cpu_freq;
 
 	BOOT_VERBOSE(printf("Calibrating clock\n"));
-	/*
-	 * Set Initial count register to the highest value so it does not
-	 * underflow during the testing period
-	 * */
-	val = 0xffffffff;
-	lapic_write (LAPIC_TIMER_ICR, val);
-
-	lvtt = lapic_read(LAPIC_TIMER_DCR) & ~0x0b;
-	 /* Set Divide configuration register to 1 */
-	lvtt = APIC_TDCR_1;
-	lapic_write(LAPIC_TIMER_DCR, lvtt);
-
-	/*
-	 * mask the APIC timer interrupt in the LVT Timer Register so that we
-	 * don't get an interrupt upon underflow which we don't know how to
-	 * handle right know. If underflow happens, the system will not continue
-	 * as something is wrong with the clock IRQ 0 and we cannot calibrate
-	 * the clock which mean that we cannot run processes
-	 */
-	lvtt = lapic_read (LAPIC_LVTTR);
-	lvtt |= APIC_LVTT_MASK;
-	lapic_write (LAPIC_LVTTR, lvtt);
-	lapic_timer_one_shot_set[cpuid] = 0;
-
-	/* set the probe, we use the legacy timer, IRQ 0 */
-	put_irq_handler(&calib_clk, CLOCK_IRQ, calib_clk_handler);
-
-	/*
-	 * A spurious interrupt may occur during the clock calibration. Since we
-	 * do this calibration in kernel, we need a special handler which will
-	 * leave the BKL unlocked like the clock handler. This is a corner case,
-	 * boot time only situation
-	 */
-	put_irq_handler(&spurious_irq, SPURIOUS_IRQ, spurious_irq_handler);
-
-	/* set the PIC timer to get some time */
-	init_8253A_timer(system_hz);
-
-	/*
-	 * We must unlock BKL here as the in-kernel interrupt will lock it
-	 * again. The handler will unlock it after it is done. This is
-	 * absolutely safe as only the BSP is running. It is just a workaround a
-	 * corner case for APIC timer calibration
-	 */
-	BKL_UNLOCK();
-	intr_enable();
-
-	/* loop for some time to get a sample */
-	while(probe_ticks < PROBE_TICKS) {
-		intr_enable();
-	}
-
-	intr_disable();
-	BKL_LOCK();
-
-	/* remove the probe */
-	rm_irq_handler(&calib_clk);
-	rm_irq_handler(&spurious_irq);
-
-	lapic_delta = lapic_tctr0 - lapic_tctr1;
-	tsc_delta = tsc1 - tsc0;
-
-	/* The product is larger than 32 bits for a bus frequency of 1 GHz. */
-	lapic_bus_freq[cpuid] = (u32_t) ((u64_t) system_hz * lapic_delta /
-		(PROBE_TICKS - 1));
-	BOOT_VERBOSE(printf("APIC bus freq %u MHz\n",
-				lapic_bus_freq[cpuid] / 1000000));
-	cpu_freq = (tsc_delta / (PROBE_TICKS - 1)) * make64(system_hz, 0);
+	cpu_freq = tsc_frequency();
 	cpu_set_freq(cpuid, cpu_freq);
 	cpu_info[cpuid].freq = (unsigned long)(cpu_freq / 1000000);
 	BOOT_VERBOSE(cpu_print_freq(cpuid));
+
+	/* Divide by 1, the interrupt masked, and the largest count: the
+	 * timer does not reach 0 during the measurement.
+	 */
+	lapic_write(LAPIC_TIMER_DCR, APIC_TDCR_1);
+	lvtt = lapic_read(LAPIC_LVTTR);
+	lapic_write(LAPIC_LVTTR, lvtt | APIC_LVTT_MASK);
+	lapic_timer_one_shot_set[cpuid] = 0;
+
+	lapic_write(LAPIC_TIMER_ICR, 0xffffffff);
+	lapic_tsc_pair(&tsc0, &count0);
+	do {
+		read_tsc_64(&tsc);
+	} while (tsc - tsc0 < cpu_freq / (1000 / LAPIC_CALIB_MS));
+	lapic_tsc_pair(&tsc1, &count1);
+
+	lapic_bus_freq[cpuid] = (u32_t) ((u64_t) (count0 - count1) *
+		cpu_freq / (tsc1 - tsc0));
+	BOOT_VERBOSE(printf("APIC bus freq %u MHz\n",
+				lapic_bus_freq[cpuid] / 1000000));
 }
 
 /* Start the local APIC timer as a one-shot timer of 'count' timer clocks. */
@@ -846,8 +789,8 @@ int lapic_enable(unsigned cpu)
 	if (!cpu_is_bsp(cpu)) {
 		/*
 		 * The CPUs share the clock of the local APIC timers and the rate
-		 * of the time stamp counters. The PIT interrupts that the
-		 * calibration uses go to the BSP, so use the values of the BSP.
+		 * of the time stamp counters, so use the values that the BSP
+		 * measured.
 		 */
 		lapic_bus_freq[cpu] = lapic_bus_freq[bsp_cpu_id];
 		cpu_set_freq(cpu, cpu_get_freq(bsp_cpu_id));
