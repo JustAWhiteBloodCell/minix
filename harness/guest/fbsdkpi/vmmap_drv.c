@@ -181,7 +181,14 @@ vmt_release(struct vmt_release *r)
 		pa[i] = VM_PAGE_TO_PHYS(m[i]);
 	}
 	VM_OBJECT_RUNLOCK(obj);
-	/* The last reference: the pages of the object are free. */
+	/*
+	 * The mapping of the process keeps a reference of the object, as a
+	 * map entry of FreeBSD does. Thus the driver removes the pages from
+	 * the object: they are free. Then it drops its reference.
+	 */
+	VM_OBJECT_WLOCK(obj);
+	vm_object_page_remove(obj, 0, 0, 0);
+	VM_OBJECT_WUNLOCK(obj);
 	vm_object_deallocate(obj);
 	r->renewed = r->reused = 0;
 	for (i = 0; i < VMT_NPAGES; i++) {

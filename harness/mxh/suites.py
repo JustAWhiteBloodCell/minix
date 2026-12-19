@@ -613,7 +613,8 @@ FBSDKPI_CHECKS = [
      "THIS_MODULE; an ioctl with copy_from_user and copy_to_user (the system "
      "call vector of the process); shmem pages of 20 pages (the empty "
      "children of new radix tree nodes) and the pager methods of each "
-     "object type",
+     "object type; unmap_mapping_range and a new page at the next access "
+     "(the revoke and the pager of VM)",
      f"{LINUXKPI_CC} -c lkmmap_drv.c && cc -static -D_MINIX_SYSTEM=1 -o "
      "lkmmap_drv lkmmap_main.c lkmmap_drv.o -llinuxkpi -lfbsdkpi "
      "-lchardriver -lsys -lpthread && cc -o lkmmap_test lkmmap_test.c",

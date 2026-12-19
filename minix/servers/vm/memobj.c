@@ -38,6 +38,10 @@
  * sends a request (VM_MEMOBJ_FAULT) with asynchronous IPC and suspends the
  * process, as for a page of a file. The pager sets the page and replies
  * with MEMOBJ_FAULTED. Without a pager, the object gets a new, clear page.
+ * The pager is a process: the faults go to the process of the thread that
+ * became the pager. When the object has no mappings and no holds for the
+ * next mmap, VM tells the pager (VM_MEMOBJ_UNMAPPED): then it can drop the
+ * state of the pages.
  *
  * Shared anonymous memory (MAP_SHARED | MAP_ANON) is an object without
  * holders. Its mappings keep it.
@@ -240,6 +244,16 @@ static void memobj_add_region(struct memobj *mo, struct vir_region *vr)
 	mo->mo_maps++;
 }
 
+static int memobj_maps(struct memobj *mo)
+{
+/* The mappings of the object, with the holds for the next mmap. */
+	int i, n = mo->mo_maps;
+
+	for(i = 0; i < MEMOBJ_HOLDERS; i++)
+		n += mo->mo_holders[i].pending;
+	return n;
+}
+
 static void memobj_remove_region(struct memobj *mo, struct vir_region *vr)
 {
 /* Region 'vr' does not map the object any more. */
@@ -250,6 +264,18 @@ static void memobj_remove_region(struct memobj *mo, struct vir_region *vr)
 	*vrp = vr->param.memobj.next;
 	assert(mo->mo_maps > 0);
 	mo->mo_maps--;
+
+	if(mo->mo_has_pager && memobj_maps(mo) == 0) {
+		message m;
+		int r;
+
+		memset(&m, 0, sizeof(m));
+		m.m_type = VM_MEMOBJ_UNMAPPED;
+		m.m_lsys_vm_memobj.id = mo->mo_id;
+		if((r = asynsend3(mo->mo_pager, &m, AMF_NOREPLY)) != OK)
+			printf("VM: memobj: send to pager %d failed: %d\n",
+			    mo->mo_pager, r);
+	}
 }
 
 /*===========================================================================*
@@ -877,6 +903,10 @@ int do_memobj(message *m)
 		    (u64_t) m->m_lsys_vm_memobj.addr, m->m_lsys_vm_memobj.len);
 	}
 
+	case VM_MEMOBJ_MAPS:
+		m->m_lsys_vm_memobj.len = memobj_maps(mo);
+		return OK;
+
 	case VM_MEMOBJ_REVOKE:
 		return memobj_revoke(mo, m->m_lsys_vm_memobj.offset,
 		    m->m_lsys_vm_memobj.len);
@@ -884,8 +914,9 @@ int do_memobj(message *m)
 	case VM_MEMOBJ_PAGER:
 		if(m->m_lsys_vm_memobj.flags) {
 			mo->mo_has_pager = TRUE;
-			mo->mo_pager = caller;
-		} else if(mo->mo_has_pager && mo->mo_pager == caller) {
+			mo->mo_pager = memobj_process(caller);
+		} else if(mo->mo_has_pager &&
+		    mo->mo_pager == memobj_process(caller)) {
 			mo->mo_has_pager = FALSE;
 			memobj_faults_end(mo->mo_id, TRUE, 0, EFAULT);
 		}
@@ -894,7 +925,7 @@ int do_memobj(message *m)
 	case VM_MEMOBJ_FAULTED: {
 		u64_t offset = m->m_lsys_vm_memobj.offset;
 
-		if(!mo->mo_has_pager || mo->mo_pager != caller)
+		if(!mo->mo_has_pager || mo->mo_pager != memobj_process(caller))
 			return EPERM;
 		if(offset % VM_PAGE_SIZE ||
 		    offset / VM_PAGE_SIZE >= mo->mo_npages)

@@ -11,6 +11,10 @@
  * copy_to_user of the argument).
  */
 #define LKM_ADD		_IOWR('l', 1, int)
+/* LKM_SWAP: the driver swaps its two RAM pages and removes them from the
+ * mappings (unmap_mapping_range()), as a GPU driver that moves a buffer.
+ */
+#define LKM_SWAP	_IO('l', 2)
 
 #define LKM_RAM		0x000000	/* RAM pages: fault, vmf_insert_pfn */
 #define LKM_BAR		0x100000	/* BAR 0: fault, fictitious pages */

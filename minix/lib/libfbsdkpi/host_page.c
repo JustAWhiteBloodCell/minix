@@ -145,6 +145,35 @@ page_obj_release(int obj)
 	vm_memobj_release(obj);
 }
 
+static int
+page_obj_pager(int obj)
+{
+
+	return page_error(vm_memobj_pager(obj, 1));
+}
+
+static int
+page_obj_revoke(int obj, unsigned long long off, unsigned long len)
+{
+
+	return page_error(vm_memobj_revoke(obj, off, len));
+}
+
+static int
+page_obj_faulted(int obj, unsigned long long off, int error)
+{
+
+	return page_error(vm_memobj_faulted(obj, off, error == 0 ? OK :
+	    EFAULT));
+}
+
+static int
+page_obj_maps(int obj, int *maps)
+{
+
+	return page_error(vm_memobj_maps(obj, maps));
+}
+
 void
 fbsdkpi_service_pages_init(void)
 {
@@ -161,4 +190,8 @@ const struct fbsdkpi_page_host fbsdkpi_service_pages = {
 	.obj_link	= page_obj_link,
 	.obj_setphys	= page_obj_setphys,
 	.obj_release	= page_obj_release,
+	.obj_pager	= page_obj_pager,
+	.obj_revoke	= page_obj_revoke,
+	.obj_faulted	= page_obj_faulted,
+	.obj_maps	= page_obj_maps,
 };

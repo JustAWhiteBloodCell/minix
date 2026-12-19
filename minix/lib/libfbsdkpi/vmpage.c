@@ -39,6 +39,7 @@
 #include <sys/proc.h>
 #include <sys/rwlock.h>
 #include <sys/sglist.h>
+#include <sys/sx.h>
 
 #include <vm/vm.h>
 #include <vm/vm_param.h>
@@ -1020,14 +1021,27 @@ vm_radix_node_free(struct pctrie *ptree __unused, void *node)
 
 /*
  * VM objects. Each object that went to mmap(2) has a memory object of VM
- * (objmo), with the size of the largest range that went to it.
+ * (objmo), with the size of the largest range that went to it. The page
+ * index in the memory object is the page index in the VM object.
+ *
+ * The shim is the pager of the memory object: a process that touches a
+ * page that the memory object does not have (after a revoke) gets it from
+ * the VM object (fbsdkpi_page_fault()). Thus the memory object keeps a
+ * reference of the VM object while it has mappings ('held'), as the map
+ * entries of FreeBSD do; VM tells when the last mapping goes
+ * (fbsdkpi_page_unmapped()). pmap_remove_all() and
+ * cdev_mgtdev_pager_free_pages() revoke the pages of the memory object.
  */
 struct objmo {
 	LIST_ENTRY(objmo) link;
 	vm_object_t	 object;
 	int		 mo;
 	vm_pindex_t	 size;
+	int		 held;	/* the memory object has a reference */
 };
+/* Orders the reference of a mapping and its drop. */
+static struct sx objmo_sx;
+SX_SYSINIT(objmo_sx, &objmo_sx, "objmo");
 static LIST_HEAD(, objmo) objmos = LIST_HEAD_INITIALIZER(objmos);
 /* The objects of the device pagers, by handle. */
 static TAILQ_HEAD(, vm_object) dev_objects =
@@ -1066,11 +1080,136 @@ vm_object_set_memattr(vm_object_t object, vm_memattr_t memattr)
 	return (KERN_SUCCESS);
 }
 
+static int	object_page(vm_object_t object, vm_pindex_t pindex, int prot,
+		    vm_page_t *mp);
+static int	export_page(int mo, vm_pindex_t pindex, vm_page_t m);
+
+/* Remove all pages from the object. */
+static void
+object_remove_pages(vm_object_t object)
+{
+	vm_page_t m;
+
+	VM_OBJECT_ASSERT_WLOCKED(object);
+	while ((m = vm_radix_lookup_ge(&object->rtree, 0)) != NULL) {
+		if (vm_page_remove(m))
+			vm_page_free(m);
+		else if ((m->flags & PG_FICTITIOUS) != 0 &&
+		    (m->oflags & VPO_UNMANAGED) != 0)
+			/* A page of vm_page_getfake(), not of a range. */
+			vm_page_putfake(m);
+	}
+}
+
+/* The memory object of a VM object; -1 if it has none. */
+static int
+object_find_memobj(vm_object_t object, vm_pindex_t *size)
+{
+	struct objmo *om;
+	int mo = -1;
+
+	mtx_lock(&page_mtx);
+	LIST_FOREACH(om, &objmos, link)
+		if (om->object == object) {
+			mo = om->mo;
+			*size = om->size;
+			break;
+		}
+	mtx_unlock(&page_mtx);
+	return (mo);
+}
+
+/*
+ * Remove the page from the mappings of the processes. The next access gets
+ * the page that the VM object has then.
+ */
+void
+pmap_remove_all(vm_page_t m)
+{
+	vm_pindex_t size;
+	int mo;
+
+	if (m->object == NULL ||
+	    (mo = object_find_memobj(m->object, &size)) < 0 ||
+	    m->pindex >= size)
+		return;
+	(void)page_host->obj_revoke(mo, IDX_TO_OFF(m->pindex), PAGE_SIZE);
+}
+
+/* Remove all pages of a managed device object, also from the mappings. */
+void
+cdev_mgtdev_pager_free_pages(vm_object_t object)
+{
+	vm_pindex_t size;
+	int mo;
+
+	if ((mo = object_find_memobj(object, &size)) >= 0)
+		(void)page_host->obj_revoke(mo, 0, IDX_TO_OFF(size));
+	VM_OBJECT_WLOCK(object);
+	object_remove_pages(object);
+	VM_OBJECT_WUNLOCK(object);
+}
+
+/* A request of VM: a process touches page 'offset' of memory object 'mo'. */
+void
+fbsdkpi_page_fault(int mo, unsigned long long offset, int write)
+{
+	struct objmo *om;
+	vm_object_t object = NULL;
+	vm_pindex_t pindex = OFF_TO_IDX(offset);
+	vm_page_t m;
+	int error = EFAULT;
+
+	mtx_lock(&page_mtx);
+	LIST_FOREACH(om, &objmos, link)
+		if (om->mo == mo) {
+			if (pindex < om->size) {
+				object = om->object;
+				vm_object_reference(object);
+			}
+			break;
+		}
+	mtx_unlock(&page_mtx);
+	if (object != NULL) {
+		VM_OBJECT_WLOCK(object);
+		error = object_page(object, pindex, write ?
+		    VM_PROT_READ | VM_PROT_WRITE : VM_PROT_READ, &m);
+		VM_OBJECT_WUNLOCK(object);
+		if (error == 0)
+			error = export_page(mo, pindex, m);
+		vm_object_deallocate(object);
+	}
+	(void)page_host->obj_faulted(mo, offset, error);
+}
+
+/* A request of VM: memory object 'mo' can have no mappings. */
+void
+fbsdkpi_page_unmapped(int mo)
+{
+	struct objmo *om;
+	vm_object_t object = NULL;
+	int maps;
+
+	/* The message can come late: ask VM. */
+	sx_xlock(&objmo_sx);
+	mtx_lock(&page_mtx);
+	LIST_FOREACH(om, &objmos, link)
+		if (om->mo == mo)
+			break;
+	mtx_unlock(&page_mtx);
+	if (om != NULL && om->held &&
+	    page_host->obj_maps(mo, &maps) == 0 && maps == 0) {
+		om->held = 0;
+		object = om->object;
+	}
+	sx_xunlock(&objmo_sx);
+	vm_object_deallocate(object);
+}
+
 void
 vm_object_deallocate(vm_object_t object)
 {
 	struct objmo *om;
-	vm_page_t m;
 
 	if (object == NULL || atomic_fetchadd_int(&object->ref_count, -1) > 1)
 		return;
@@ -1086,14 +1225,7 @@ vm_object_deallocate(vm_object_t object)
 			    object->un_pager.devp.handle);
 	}
 	VM_OBJECT_WLOCK(object);
-	while ((m = vm_radix_lookup_ge(&object->rtree, 0)) != NULL) {
-		if (vm_page_remove(m))
-			vm_page_free(m);
-		else if ((m->flags & PG_FICTITIOUS) != 0 &&
-		    (m->oflags & VPO_UNMANAGED) != 0)
-			/* A page of vm_page_getfake(), not of a range. */
-			vm_page_putfake(m);
-	}
+	object_remove_pages(object);
 	VM_OBJECT_WUNLOCK(object);
 	if (object->type == OBJT_SG)
 		fbsdkpi_sg_pager_dealloc(object);
@@ -1357,6 +1489,11 @@ object_memobj(vm_object_t object, vm_pindex_t size, int *mop)
 			free(nom, M_VMPAGE);
 			return (error);
 		}
+		if ((error = page_host->obj_pager(nom->mo)) != 0) {
+			page_host->obj_release(nom->mo);
+			free(nom, M_VMPAGE);
+			return (error);
+		}
 		nom->object = object;
 		nom->size = size;
 		mtx_lock(&page_mtx);
@@ -1388,6 +1525,7 @@ vm_mmap_object(vm_map_t map __unused, vm_offset_t *addr __unused,
     int flags __unused, vm_object_t object, vm_ooffset_t foff,
     boolean_t writecounting __unused, struct thread *td __unused)
 {
+	struct objmo *om;
 	vm_pindex_t pindex, end;
 	vm_page_t m;
 	int error, mo;
@@ -1408,8 +1546,22 @@ vm_mmap_object(vm_map_t map __unused, vm_offset_t *addr __unused,
 		if (error != 0)
 			return (error);
 	}
-	if ((error = fbsdkpi_cdev_mmap_result(mo, foff)) != 0)
+	/* The memory object keeps one reference while it has mappings. */
+	sx_xlock(&objmo_sx);
+	if ((error = fbsdkpi_cdev_mmap_result(mo, foff)) != 0) {
+		sx_xunlock(&objmo_sx);
 		return (error);
+	}
+	mtx_lock(&page_mtx);
+	LIST_FOREACH(om, &objmos, link)
+		if (om->object == object)
+			break;
+	if (om != NULL && !om->held) {
+		om->held = 1;
+		object = NULL;
+	}
+	mtx_unlock(&page_mtx);
+	sx_xunlock(&objmo_sx);
 	vm_object_deallocate(object);
 	return (0);
 }

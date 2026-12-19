@@ -163,7 +163,11 @@ mappings (`pmap_remove_all()`). VM gives two calls for this:
   (`vfs_request()`). The pager sets the page (`MEMOBJ_SETPHYS`,
   `MEMOBJ_LINK` or `MEMOBJ_ALLOC`) and replies, or replies with an error:
   then the process gets `SIGSEGV`. An object without a pager gets a new
-  clear page. VM does not wait for the pager:
+  clear page. The pager is a process: the requests go to the process of
+  the thread that became the pager. When the object has no mappings and
+  no holds for the next `mmap` (`vm_memobj_give()`), VM tells the pager
+  (`VM_MEMOBJ_UNMAPPED`); the message can come late, thus the pager asks
+  for the count (`vm_memobj_maps()`) before it drops its state. VM does not wait for the pager:
   a pager that does not reply stops only the processes that touch its
   pages.
 

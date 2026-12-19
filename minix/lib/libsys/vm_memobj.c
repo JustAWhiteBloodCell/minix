@@ -220,3 +220,19 @@ int vm_memobj_faulted(int id, off_t offset, int result)
 	m.m_lsys_vm_memobj.flags = result;
 	return vm_memobj(&m, VM_MEMOBJ_FAULTED);
 }
+
+/*
+ * Give the number of mappings of the object, with the holds for the next
+ * mmap of a device (vm_memobj_give()).
+ */
+int vm_memobj_maps(int id, int *maps)
+{
+	message m;
+	int r;
+
+	memset(&m, 0, sizeof(m));
+	m.m_lsys_vm_memobj.id = id;
+	if((r = vm_memobj(&m, VM_MEMOBJ_MAPS)) == OK)
+		*maps = m.m_lsys_vm_memobj.len;
+	return r;
+}

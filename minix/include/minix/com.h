@@ -806,6 +806,8 @@
 						 * missing pages; 0: no pager */
 #	define VM_MEMOBJ_FAULTED	14	/* the pager has handled a fault
 						 * request (flags: the result) */
+#	define VM_MEMOBJ_MAPS		15	/* len: the mappings, with the
+						 * holds for the next mmap */
 
 /* Not a call of VM: the request of VM to the pager of a memory object for
  * the page at 'offset' of object 'id' (m_lsys_vm_memobj). 'flags' has
@@ -815,6 +817,12 @@
  */
 #define VM_MEMOBJ_FAULT		(VM_RQ_BASE+0x80)
 #	define VM_MEMOBJ_FAULT_WRITE	0x1
+
+/* Not a call of VM: VM tells the pager of object 'id' (m_lsys_vm_memobj)
+ * that the object has no mappings and no holds for the next mmap. The
+ * message can come late: the pager asks VM_MEMOBJ_MAPS before it acts.
+ */
+#define VM_MEMOBJ_UNMAPPED	(VM_RQ_BASE+0x81)
 
 /* Write back the changes of shared file mappings: msync(2). Uses m_mmap
  * (addr, len, flags).

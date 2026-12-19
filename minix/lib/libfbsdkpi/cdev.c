@@ -1365,6 +1365,15 @@ cdev_run(struct fbsdkpi_cdev_req *req, struct thread *td)
 	struct file *fp;
 	long r;
 
+	if (req->type == FBSDKPI_CDEV_VMFAULT) {
+		fbsdkpi_page_fault(req->minor, req->pos,
+		    (req->flags & FBSDKPI_CDEV_FWRITE) != 0);
+		return (0);
+	}
+	if (req->type == FBSDKPI_CDEV_VMUNMAP) {
+		fbsdkpi_page_unmapped(req->minor);
+		return (0);
+	}
 	if (req->type == FBSDKPI_CDEV_OPEN)
 		return (cdev_do_open(req, td));
 	if (req->type == FBSDKPI_CDEV_CLOSE) {

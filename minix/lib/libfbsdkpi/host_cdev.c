@@ -313,6 +313,10 @@ cdev_reply(struct fbsdkpi_cdev_req *req)
 {
 	int r;
 
+	/* A request of VM: the worker has told VM. */
+	if (req->type == FBSDKPI_CDEV_VMFAULT ||
+	    req->type == FBSDKPI_CDEV_VMUNMAP)
+		return;
 	if (req->result < 0)
 		r = cdev_error(-req->result);
 	else if (req->type == FBSDKPI_CDEV_OPEN)
@@ -383,9 +387,20 @@ static void
 cdev_other(message *m, int ipc_status)
 {
 
-	/* A notification from a worker: cdev_drain() runs after each
-	 * message.
+	/* A request of VM to the pager of a memory object: a worker runs
+	 * it. Else a notification from a worker: cdev_drain() runs after
+	 * each message.
 	 */
+	if (m->m_source != VM_PROC_NR)
+		return;
+	if (m->m_type == VM_MEMOBJ_FAULT)
+		(void)cdev_queue(FBSDKPI_CDEV_VMFAULT, m->m_lsys_vm_memobj.id,
+		    (m->m_lsys_vm_memobj.flags & VM_MEMOBJ_FAULT_WRITE) ?
+		    FBSDKPI_CDEV_FWRITE : 0, VM_PROC_NR, NONE, 0,
+		    GRANT_INVALID, 0, m->m_lsys_vm_memobj.offset, 0);
+	else if (m->m_type == VM_MEMOBJ_UNMAPPED)
+		(void)cdev_queue(FBSDKPI_CDEV_VMUNMAP, m->m_lsys_vm_memobj.id,
+		    0, VM_PROC_NR, NONE, 0, GRANT_INVALID, 0, 0, 0);
 }
 
 static int

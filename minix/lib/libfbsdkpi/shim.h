@@ -33,6 +33,13 @@ int	fbsdkpi_cdev_copy(const void *uaddr, void *kaddr, unsigned long len,
  * request.
  */
 int	fbsdkpi_cdev_mmap_result(int memobj, unsigned long long offset);
+/*
+ * The requests of VM to the pager (vmpage.c): give the page at 'offset' of
+ * memory object 'memobj' from its VM object, and drop the reference of the
+ * VM object when the memory object has no mappings.
+ */
+void	fbsdkpi_page_fault(int memobj, unsigned long long offset, int write);
+void	fbsdkpi_page_unmapped(int memobj);
 
 /*
  * vmpage.c: the pager of d_mmap(9) for vm_pager_allocate(OBJT_DEVICE), and

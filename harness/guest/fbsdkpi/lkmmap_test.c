@@ -9,6 +9,11 @@
  *    the liveness register gives the inverse of the value written.
  * 3. BAR 0 through io_remap_pfn_range() (the scatter/gather pager).
  * 4. A second mapping of the RAM pages uses the same VM object.
+ * 5. The driver swaps its RAM pages and calls unmap_mapping_range(): the
+ *    next access of the process gets the new pages from the fault handler.
+ *    LinuxKPI removes the pages with cdev_mgtdev_pager_free_pages() and
+ *    pmap_remove_all(); the shim revokes them in VM, and is the pager of
+ *    the memory object.
  */
 #include <sys/ioctl.h>
 #include <sys/mman.h>
@@ -79,6 +84,11 @@ main(void)
 		    "a second mapping has the same page");
 		if (q != MAP_FAILED)
 			munmap(q, PAGE);
+		check(ioctl(fd, LKM_SWAP) == 0,
+		    "the driver swaps its pages (unmap_mapping_range)");
+		check(!strcmp(p, "lkpi page 1") &&
+		    !strcmp(p + PAGE, "written by the process"),
+		    "after unmap_mapping_range the mapping has the new pages");
 		munmap(p, LKM_NPAGES * PAGE);
 	}
 

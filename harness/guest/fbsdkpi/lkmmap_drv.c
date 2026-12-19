@@ -15,7 +15,9 @@
  *
  * read(2) gives the first bytes of the first RAM page, thus the test sees
  * the writes of the process through the driver. The ioctl LKM_ADD adds
- * 1000 to an int with copy_from_user() and copy_to_user().
+ * 1000 to an int with copy_from_user() and copy_to_user(). The ioctl
+ * LKM_SWAP swaps the two RAM pages and calls unmap_mapping_range(): the
+ * next access of the process goes to the fault handler again.
  *
  * LinuxKPI selects how it gives the ioctl data to the driver from the
  * system call vector of the process (SV_PROC_ABI()): the probe checks that
@@ -162,6 +164,14 @@ lkm_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 {
 	int v;
 
+	if (cmd == LKM_SWAP) {
+		struct page *page = lkm_pages[0];
+
+		lkm_pages[0] = lkm_pages[1];
+		lkm_pages[1] = page;
+		unmap_mapping_range(&lkm_ram_handle, 0, 0, 1);
+		return (0);
+	}
 	if (cmd != LKM_ADD)
 		return (-ENOTTY);
 	if (copy_from_user(&v, (void __user *)arg, sizeof(v)) != 0)

@@ -158,6 +158,13 @@ int	 fbsdkpi_host_vtophys(void *va, unsigned long len,
 #define FBSDKPI_CDEV_WRITE	4
 #define FBSDKPI_CDEV_IOCTL	5
 #define FBSDKPI_CDEV_MMAP	6	/* 'result' is 0, and memobj */
+/*
+ * The requests of VM to the pager of a memory object (vm_memobj_pager()):
+ * 'minor' is the object, 'pos' the offset, 'flags' FBSDKPI_CDEV_FWRITE for
+ * a write. They have no reply to VFS: the worker tells VM.
+ */
+#define FBSDKPI_CDEV_VMFAULT	7	/* a page of the object */
+#define FBSDKPI_CDEV_VMUNMAP	8	/* the object has no mappings */
 
 /* 'flags' of a request. */
 #define FBSDKPI_CDEV_FREAD	0x01	/* open: for read */
@@ -257,6 +264,14 @@ struct fbsdkpi_page_host {
 	int	(*obj_setphys)(int obj, unsigned long long off,
 		    unsigned long long pa, unsigned long len);
 	void	(*obj_release)(int obj);
+	/* The pager of an object (VM_MEMOBJ_FAULT requests). */
+	int	(*obj_pager)(int obj);
+	/* Remove pages from the object and from its mappings. */
+	int	(*obj_revoke)(int obj, unsigned long long off, unsigned long len);
+	/* The end of a fault request: 'error' 0 if the object has the page. */
+	int	(*obj_faulted)(int obj, unsigned long long off, int error);
+	/* The mappings of the object, with the holds for the next mmap. */
+	int	(*obj_maps)(int obj, int *maps);
 };
 
 /* FreeBSD part: use the page functions of a system service. */
