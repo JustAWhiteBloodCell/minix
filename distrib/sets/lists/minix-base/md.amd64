@@ -53,7 +53,7 @@
 ./service/floppy                                        minix-base
 ./service/fxp                                           minix-base
 ./service/hdaudio                                        minix-base
-./service/i915                                           minix-base
+./service/i915                                           minix-base      obsolete
 ./service/ip1000                                        minix-base
 ./service/lance                                         minix-base
 ./service/nvme                                          minix-base
@@ -122,6 +122,7 @@
 ./usr/man/man8/vbfs.8                                   minix-base
 ./usr/man/man8/virtiofs.8                               minix-base
 ./usr/mdec                                              minix-base
+./usr/service/i915                                      minix-base
 ./usr/tests/minix-posix/test47                          minix-base
 ./usr/tests/minix-posix/test51                          minix-base
 ./usr/tests/minix-posix/test57                          minix-base

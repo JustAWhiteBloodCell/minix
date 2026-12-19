@@ -23,8 +23,8 @@ if grep -q FAIL "$out" || ! grep -q "^started$" "$out"; then
 	exit 1
 fi
 r=0
-if ! minix-service up /service/i915 -dev /dev/dri/card0; then
-	echo "FAIL: minix-service up /service/i915 failed"
+if ! minix-service up /usr/service/i915 -dev /dev/dri/card0; then
+	echo "FAIL: minix-service up /usr/service/i915 failed"
 	exit 1
 fi
 sleep 2

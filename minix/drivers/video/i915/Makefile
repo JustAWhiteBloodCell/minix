@@ -1,6 +1,9 @@
 # Makefile for the Intel graphics driver: the i915 driver of drm-kmod on
 # the DRM core, LinuxKPI and the FreeBSD driver shim (docs/device-model.md).
 PROG=	i915
+# The program is large (the DRM core and i915): it goes to /usr, not to the
+# small root file system. /usr/etc/rc starts it after /usr is mounted.
+BINDIR=	/usr/service
 
 SRCS=	main.c
 

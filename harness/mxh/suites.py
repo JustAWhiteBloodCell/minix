@@ -50,6 +50,11 @@ def _smoke(node: Node, log) -> int:
          "! env | grep '^PS[12]='", 0),
         ("the random driver gives bytes",
          "dd if=/dev/urandom of=/dev/null bs=32 count=1", 0),
+        # The root file system is small (128 MB) and has /tmp: the regress
+        # suite links its programs there. Large programs go to /usr.
+        ("the root file system has 20 MB free",
+         "df -k / | awk 'NR == 2 { print $4 }' | "
+         "{ read n; echo \"$n KB free\"; test \"$n\" -ge 20480; }", 0),
     ]
     failures = 0
     for title, command, expected in checks:
