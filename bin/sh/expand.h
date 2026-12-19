@@ -67,7 +67,6 @@ int patmatch(char *, char *, int);
 void rmescapes(char *);
 int casematch(union node *, char *);
 
-/* From arith.y */
+/* From arith.c */
 intmax_t arith(const char *);
-void arith_lex_reset(void);
 int yylex(void);
