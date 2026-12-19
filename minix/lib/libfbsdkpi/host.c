@@ -155,6 +155,15 @@ fbsdkpi_host_uptime_ns(void)
 	    (now.tv_nsec - start.tv_nsec);
 }
 
+long long
+fbsdkpi_host_realtime_ns(void)
+{
+	struct timespec now;
+
+	clock_gettime(CLOCK_REALTIME, &now);
+	return (long long)now.tv_sec * 1000000000LL + now.tv_nsec;
+}
+
 #define WQ_TABLES	2
 #define WQ_BUCKETS	64		/* a power of 2 */
 

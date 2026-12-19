@@ -1,7 +1,8 @@
 #!/bin/sh
 # Start the service cdev_drv (the FreeBSD test driver cdev_drv.c and the
 # character driver of the shim) on /dev/fbtest (major 62), run the checks
-# of cdev_test.c, and stop the service.
+# of cdev_test.c on the minor that the service gives, and stop the
+# service.
 out="$PWD/cdev.out"
 rm -f "$out" /dev/fbtest
 : > "$out"
@@ -18,11 +19,17 @@ while ! grep -q -e minor -e FAIL "$out" && [ $n -lt 10 ]; do
 	sleep 1; n=$((n+1))
 done
 r=0
-if ! grep -q "^minor 0$" "$out"; then
+minor=$(sed -n 's/^minor \([0-9]*\)$/\1/p' "$out")
+if [ -z "$minor" ]; then
 	echo "FAIL: the service wrote:"
 	cat "$out"
 	r=1
 else
+	# The minor of fbtest is above 256: cdev_drv.c makes 300 devices
+	# before it.
+	rm -f /dev/fbtest
+	mknod /dev/fbtest c 62 "$minor"
+	chmod 666 /dev/fbtest
 	./cdev_test || r=1
 fi
 minix-service down cdev_drv

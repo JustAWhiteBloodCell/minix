@@ -28,6 +28,11 @@ struct cdev *fbsdkpi_cdev_find(const char *name);
 /* The minor of a device in the character driver of the process, or -1. */
 int	fbsdkpi_cdev_minor(struct cdev *dev);
 
+/* The minor of the device or of the alias (make_dev_alias(9)) with the
+ * name, or -1.
+ */
+int	fbsdkpi_cdev_name_minor(const char *name);
+
 /*
  * Run the character driver of the process: VFS sends the requests of the
  * devices (make_dev(9)) to the process. The calling thread receives the

@@ -14,12 +14,14 @@ LIB=	linuxkpi
 
 .PATH:	${LKPI}/common/src
 
-SRCS=	linux_compat.c linux_current.c linux_devres.c linux_domain.c \
-	linux_firmware.c linux_fpu.c linux_hrtimer.c linux_idr.c \
+SRCS=	linux_compat.c linux_current.c linux_devres.c linux_dmi.c \
+	linux_domain.c linux_eventfd.c linux_firmware.c linux_fpu.c \
+	linux_hrtimer.c linux_i2c.c linux_i2cbb.c linux_idr.c \
 	linux_interrupt.c linux_kmod.c linux_kobject.c linux_kthread.c \
 	linux_lock.c linux_page.c linux_pci.c linux_radix.c linux_rcu.c \
-	linux_schedule.c linux_slab.c linux_tasklet.c linux_work.c \
-	linux_xarray.c
+	linux_schedule.c linux_seq_buf.c linux_seq_file.c linux_shmemfs.c \
+	linux_shrinker.c linux_simple_attr.c linux_slab.c linux_tasklet.c \
+	linux_work.c linux_xarray.c
 
 # The FreeBSD headers and the generated headers come from libfbsdkpi, in
 # the destination directory of the build. The LinuxKPI headers include

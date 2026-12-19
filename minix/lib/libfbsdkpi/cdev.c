@@ -4,8 +4,14 @@
  *
  * The shim keeps the devices of the process in a list (by name). A device
  * stays in the list until destroy_dev() and its last reference (dev_rel())
- * go. Each device has a minor (the order of make_dev(), from 0) and a
+ * go. As in FreeBSD, a device is also in the list of its cdevsw (d_devs,
+ * through si_list): LinuxKPI finds the devices of a Linux major there. Each device has a minor (the order of make_dev(), from 0) and a
  * vnode (v_rdev).
+ *
+ * make_dev_alias(9) gives a device one more name, with a minor of its own:
+ * an open of that minor opens the device. The alias is not a device of its
+ * own: make_dev_alias() gives the device, and the alias goes with the
+ * device.
  *
  * An open of a device makes a struct file with a minor of its own (from
  * CDEV_CLONE_BASE), as devfs makes a file: d_fdopen() of the driver can
@@ -61,22 +67,50 @@
 #include "include/fbsdkpi.h"
 #include "shim.h"
 
-#define CDEV_NMINOR	256	/* the minors of the devices */
-#define CDEV_CLONE_BASE	256	/* the first minor of an open file */
+/*
+ * The minors of the devices and of their aliases. A minor of MINIX-CS has
+ * 20 bits. The DRM core makes 256 devices at its start (all the minors of
+ * the DRM major), thus a DRM driver needs more than 256.
+ */
+#define CDEV_NMINOR	1024
+#define CDEV_CLONE_BASE	CDEV_NMINOR	/* the first minor of an open file */
 #define CDEV_WORKERS	4	/* the worker threads */
 
 static MALLOC_DEFINE(M_CDEV, "cdev", "character devices");
 
 static struct mtx devmtx;
 MTX_SYSINIT(devmtx, &devmtx, "cdev", MTX_DEF);
-static LIST_HEAD(, cdev) cdev_list = LIST_HEAD_INITIALIZER(cdev_list);
 static struct cdev *cdev_minor[CDEV_NMINOR];
+
+/* A name of make_dev_alias(9). */
+struct cdev_alias {
+	LIST_ENTRY(cdev_alias) link;
+	struct cdev	*dev;
+	int		 minor;
+	char		 name[SPECNAMELEN + 1];
+};
+static LIST_HEAD(, cdev_alias) cdev_aliases =
+    LIST_HEAD_INITIALIZER(cdev_aliases);
 
 /* A device and its vnode. */
 struct cdev_store {
 	struct cdev	dev;
 	struct vnode	vnode;
+	LIST_ENTRY(cdev_store) link;	/* in cdev_list */
 };
+static LIST_HEAD(, cdev_store) cdev_list = LIST_HEAD_INITIALIZER(cdev_list);
+
+/* The device with the name, or NULL. Call with dev_lock(). */
+static struct cdev *
+cdev_by_name(const char *name)
+{
+	struct cdev_store *cs;
+
+	LIST_FOREACH(cs, &cdev_list, link)
+		if (strcmp(cs->dev.si_name, name) == 0)
+			return (&cs->dev);
+	return (NULL);
+}
 
 static struct vnode *
 cdev_vnode(struct cdev *dev)
@@ -270,9 +304,7 @@ make_dev_sv(struct make_dev_args *args, struct cdev **cdevp,
 	dev->si_flags = SI_NAMED;
 	dev->si_refcount = (args->mda_flags & MAKEDEV_REF) != 0 ? 2 : 1;
 	dev_lock();
-	LIST_FOREACH(d, &cdev_list, si_list)
-		if (strcmp(d->si_name, dev->si_name) == 0)
-			break;
+	d = cdev_by_name(dev->si_name);
 	for (minor = 0; minor < CDEV_NMINOR; minor++)
 		if (cdev_minor[minor] == NULL)
 			break;
@@ -282,7 +314,8 @@ make_dev_sv(struct make_dev_args *args, struct cdev **cdevp,
 		return (d != NULL ? EEXIST : ENOSPC);
 	}
 	cdev_minor[minor] = dev;
-	LIST_INSERT_HEAD(&cdev_list, dev, si_list);
+	LIST_INSERT_HEAD(&cdev_list, cs, link);
+	LIST_INSERT_HEAD(&dev->si_devsw->d_devs, dev, si_list);
 	dev_unlock();
 	*cdevp = dev;
 	return (0);
@@ -372,16 +405,96 @@ destroy_dev(struct cdev *dev)
 
 	int minor;
 
+	struct cdev_alias *a, *next;
+
 	dev_lock();
 	if ((dev->si_flags & SI_NAMED) != 0) {
+		LIST_REMOVE(__containerof(dev, struct cdev_store, dev), link);
 		LIST_REMOVE(dev, si_list);
 		dev->si_flags &= ~SI_NAMED;
 		for (minor = 0; minor < CDEV_NMINOR; minor++)
 			if (cdev_minor[minor] == dev)
 				cdev_minor[minor] = NULL;
+		LIST_FOREACH_SAFE(a, &cdev_aliases, link, next)
+			if (a->dev == dev) {
+				LIST_REMOVE(a, link);
+				free(a, M_CDEV);
+			}
 	}
 	dev_unlock();
 	dev_rel(dev);
+}
+
+struct cdev *
+make_dev_alias(struct cdev *pdev, const char *fmt, ...)
+{
+	struct cdev_alias *a, *b;
+	struct cdev *d;
+	va_list ap;
+	int minor, n;
+
+	a = malloc(sizeof(*a), M_CDEV, M_WAITOK | M_ZERO);
+	va_start(ap, fmt);
+	n = vsnprintf(a->name, sizeof(a->name), fmt, ap);
+	va_end(ap);
+	if (n >= (int)sizeof(a->name)) {
+		free(a, M_CDEV);
+		return (NULL);
+	}
+	a->dev = pdev;
+	dev_lock();
+	d = cdev_by_name(a->name);
+	LIST_FOREACH(b, &cdev_aliases, link)
+		if (strcmp(b->name, a->name) == 0)
+			break;
+	for (minor = 0; minor < CDEV_NMINOR; minor++)
+		if (cdev_minor[minor] == NULL)
+			break;
+	if (d != NULL || b != NULL || minor == CDEV_NMINOR ||
+	    (pdev->si_flags & SI_NAMED) == 0) {
+		dev_unlock();
+		free(a, M_CDEV);
+		return (NULL);
+	}
+	a->minor = minor;
+	cdev_minor[minor] = pdev;
+	LIST_INSERT_HEAD(&cdev_aliases, a, link);
+	dev_unlock();
+	return (pdev);
+}
+
+/* The minor of the device or the alias with the name, or -1. */
+int
+fbsdkpi_cdev_name_minor(const char *name)
+{
+	struct cdev_alias *a;
+	struct cdev *dev;
+	int minor = -1;
+
+	dev_lock();
+	LIST_FOREACH(a, &cdev_aliases, link)
+		if (strcmp(a->name, name) == 0) {
+			minor = a->minor;
+			break;
+		}
+	if (minor < 0 && (dev = cdev_by_name(name)) != NULL)
+		for (minor = 0; minor < CDEV_NMINOR; minor++)
+			if (cdev_minor[minor] == dev)
+				break;
+	dev_unlock();
+	return (minor < CDEV_NMINOR ? minor : -1);
+}
+
+/* The number of a device: its first minor. */
+dev_t
+dev2udev(struct cdev *dev)
+{
+	int minor;
+
+	if (dev == NULL)
+		return (NODEV);
+	minor = fbsdkpi_cdev_minor(dev);
+	return (minor < 0 ? NODEV : (dev_t)minor);
 }
 
 /* The minor of a device, or -1. */
@@ -405,11 +518,8 @@ fbsdkpi_cdev_find(const char *name)
 	struct cdev *dev;
 
 	dev_lock();
-	LIST_FOREACH(dev, &cdev_list, si_list)
-		if (strcmp(dev->si_name, name) == 0) {
-			dev_refl(dev);
-			break;
-		}
+	if ((dev = cdev_by_name(name)) != NULL)
+		dev_refl(dev);
 	dev_unlock();
 	return (dev);
 }

@@ -14,15 +14,19 @@ FBSD=	${NETBSDSRCDIR}/sys/external/freebsd/sys
 LIB=	fbsdkpi
 
 .PATH:	${FBSD}/kern ${FBSD}/dev/pci ${FBSD}/x86/x86 ${FBSD}/dev/backlight \
-	${FBSD}/contrib/ck/src ${FBSD}/libkern
+	${FBSD}/dev/iicbus ${FBSD}/contrib/ck/src ${FBSD}/libkern \
+	${FBSD}/compat/linuxkpi/common/src
 
 # The FreeBSD files.
 FBSD_SRCS=	busdma_machdep.c ck_epoch.c subr_bus.c subr_bus_dma.c \
 		subr_eventhandler.c subr_gtaskqueue.c subr_hints.c subr_kobj.c \
 		subr_pctrie.c subr_rman.c subr_sbuf.c subr_sglist.c \
-		subr_taskqueue.c subr_ticks.S qsort_r.c
+		subr_taskqueue.c subr_ticks.S qsort_r.c iicbb.c iicbus.c \
+		iiconf.c
 # The kobj interfaces that makeobjops.awk makes from the .m files.
-FBSD_IFS=	bus_if device_if pci_if pci_iov_if backlight_if pcib_if
+# lkpi_iic_if is the interface of the I2C adapters of LinuxKPI.
+FBSD_IFS=	bus_if device_if pci_if pci_iov_if backlight_if pcib_if \
+		iicbus_if iicbb_if lkpi_iic_if
 # The FreeBSD part of the shim.
 SHIM_SRCS=	busdma.c callout.c cdev.c clock.c counter.c kern.c lock.c \
 		machdep.c notyet.c pci.c proc.c rwsx.c sleepq.c stubs.c \
@@ -81,7 +85,8 @@ INCSNAME_${FBSD:C,/,_,g}_amd64_include_vmparam.h= vmparam.h
 SHIM_INCS=	fbsdkpi.h fbsdkpi_rename.h machine/atomic.h machine/counter.h \
 		machine/pcpu_aux.h machine/vmparam.h \
 		opt_bus.h \
-		opt_acpi.h opt_ddb.h opt_iommu.h opt_global.h opt_stack.h
+		opt_acpi.h opt_ddb.h opt_iommu.h opt_global.h opt_platform.h \
+		opt_stack.h
 .for h in ${SHIM_INCS}
 INCS+=		include/${h}
 INCSDIR_include_${h:C,/,_,g}= ${:U${FBSDKPI_INCSDIR}/${h:H:N.}:C,/$,,}

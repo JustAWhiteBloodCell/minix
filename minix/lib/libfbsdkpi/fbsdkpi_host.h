@@ -52,6 +52,9 @@ void	 fbsdkpi_host_thread_exit(void) __attribute__((__noreturn__));
 
 /* The time since the start of the process, in nanoseconds. */
 long long fbsdkpi_host_uptime_ns(void);
+
+/* The time of day (UTC), in nanoseconds since the epoch. */
+long long fbsdkpi_host_realtime_ns(void);
 /* Stop the calling thread for at least 'ns' nanoseconds. */
 void	 fbsdkpi_host_sleep_ns(long long ns);
 

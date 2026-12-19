@@ -12,6 +12,8 @@
 #include <sys/kernel.h>
 #include <sys/time.h>
 
+#include <machine/cpu.h>
+
 #include "fbsdkpi_host.h"
 #include "shim.h"
 
@@ -42,6 +44,40 @@ fbsdkpi_clock_start(void)
 	if ((error = fbsdkpi_host_thread_create(clock_thread, NULL)) != 0)
 		panic("fbsdkpi_clock_start: no clock thread (error %d)",
 		    error);
+}
+
+/* DELAY(9): wait for 'usec' microseconds without sleep. */
+void
+DELAY(int usec)
+{
+	long long end;
+
+	end = fbsdkpi_host_uptime_ns() + (long long)usec * 1000;
+	while (fbsdkpi_host_uptime_ns() < end)
+		cpu_spinwait();
+}
+
+/* microtime(9): the time of day. */
+void
+microtime(struct timeval *tv)
+{
+	long long ns;
+
+	ns = fbsdkpi_host_realtime_ns();
+	tv->tv_sec = ns / 1000000000LL;
+	tv->tv_usec = (ns % 1000000000LL) / 1000;
+}
+
+void
+timevaladd(struct timeval *t1, const struct timeval *t2)
+{
+
+	t1->tv_sec += t2->tv_sec;
+	t1->tv_usec += t2->tv_usec;
+	if (t1->tv_usec >= 1000000) {
+		t1->tv_sec++;
+		t1->tv_usec -= 1000000;
+	}
 }
 
 /* ppsratecheck(9): at most maxeps events in each second. */

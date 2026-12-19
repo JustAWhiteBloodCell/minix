@@ -45,6 +45,7 @@
 #include <dev/pci/pcireg.h>
 #include <dev/pci/pcivar.h>
 #include <dev/pci/pci_private.h>
+#include <dev/pci/pcib_private.h>
 
 #include "fbsdkpi.h"
 #include "fbsdkpi_host.h"
@@ -882,4 +883,33 @@ pci_next_bar(struct pci_map *pm)
 {
 
 	return (STAILQ_NEXT(pm, pm_link));
+}
+
+/* The default methods of the PCI bridge interface (pcib_if.m). */
+int
+pcib_maxfuncs(device_t dev __unused)
+{
+
+	return (PCI_FUNCMAX);
+}
+
+int
+pcib_get_id(device_t pcib __unused, device_t dev, enum pci_id_type type,
+    uintptr_t *id)
+{
+
+	if (type != PCI_ID_RID)
+		return (ENXIO);
+	*id = pci_get_rid(dev);
+	return (0);
+}
+
+void
+pcib_decode_rid(device_t pcib __unused, uint16_t rid, int *bus, int *slot,
+    int *func)
+{
+
+	*bus = PCI_RID2BUS(rid);
+	*slot = PCI_RID2SLOT(rid);
+	*func = PCI_RID2FUNC(rid);
 }

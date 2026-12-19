@@ -10,6 +10,7 @@
  * 3. BAR 0 through io_remap_pfn_range() (the scatter/gather pager).
  * 4. A second mapping of the RAM pages uses the same VM object.
  */
+#include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <fcntl.h>
 #include <signal.h>
@@ -53,7 +54,7 @@ main(void)
 {
 	char buf[64], *p, *q;
 	void *b;
-	int fd;
+	int fd, v;
 
 	alarm(60);
 	if ((fd = open("/dev/lkmmap", O_RDWR)) < 0) {
@@ -98,6 +99,10 @@ main(void)
 
 	check(mmap(NULL, PAGE, PROT_READ, MAP_SHARED, fd, 0x300000) ==
 	    MAP_FAILED, "mmap at an offset that the driver refuses fails");
+
+	v = 5;
+	check(ioctl(fd, LKM_ADD, &v) == 0 && v == 1005,
+	    "an ioctl of the Linux driver copies its argument in and out");
 
 	close(fd);
 	if (failures == 0)

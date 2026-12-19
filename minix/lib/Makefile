@@ -11,6 +11,7 @@ SUBDIR+=	libblockdriver
 SUBDIR+=	libchardriver
 SUBDIR+=	libddekit
 SUBDIR+=	libdevman
+SUBDIR+=	libdrmkpi
 SUBDIR+=	libexec
 SUBDIR+=	libfbsdkpi
 SUBDIR+=	libfsdriver

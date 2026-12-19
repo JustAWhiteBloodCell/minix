@@ -866,14 +866,73 @@ vm_page_grab_iter(vm_object_t object, vm_pindex_t pindex, int allocflags,
 	return (vm_page_grab(object, pindex, allocflags));
 }
 
-/* The nodes of the radix trees of the objects. */
+/*
+ * A page of the object with valid data. The objects of the shim have no
+ * pager with a backing store (swap or a file): the data of a page is only
+ * in the page, and a new page is zero.
+ */
+int
+vm_page_grab_valid(vm_page_t *mp, vm_object_t object, vm_pindex_t pindex,
+    int allocflags)
+{
+	vm_page_t m;
+	bool new;
+
+	VM_OBJECT_ASSERT_WLOCKED(object);
+	new = vm_page_lookup(object, pindex) == NULL;
+	if (new && (allocflags & VM_ALLOC_NOCREAT) != 0) {
+		*mp = NULL;
+		return (VM_PAGER_FAIL);
+	}
+	if ((m = vm_page_grab(object, pindex, allocflags)) == NULL) {
+		*mp = NULL;
+		return (VM_PAGER_FAIL);
+	}
+	if (new)
+		pmap_zero_page(m);
+	*mp = m;
+	return (VM_PAGER_OK);
+}
+
+/*
+ * Remove the pages from 'start' to 'end' (0: to the end of the object).
+ * A wired page stays for its wirings and is freed with the last one.
+ * OBJPR_CLEANONLY removes only the pages that a pager can read again: the
+ * objects of the shim have no pager, thus no page is removed.
+ */
+void
+vm_object_page_remove(vm_object_t object, vm_pindex_t start, vm_pindex_t end,
+    int options)
+{
+	vm_page_t m;
+
+	VM_OBJECT_ASSERT_WLOCKED(object);
+	if ((options & OBJPR_CLEANONLY) != 0)
+		return;
+	while ((m = vm_radix_lookup_ge(&object->rtree, start)) != NULL &&
+	    (end == 0 || m->pindex < end)) {
+		start = m->pindex + 1;
+		if (vm_page_remove(m))
+			vm_page_free(m);
+	}
+}
+
+/*
+ * The nodes of the radix trees of the objects. An empty child of a node is
+ * PCTRIE_NULL, not NULL: pctrie_zone_init() makes a new node empty, as the
+ * UMA zone of the nodes does in FreeBSD.
+ */
 smr_t vm_radix_smr;
 
 void *
 vm_radix_node_alloc(struct pctrie *ptree __unused)
 {
+	void *node;
 
-	return (malloc(pctrie_node_size(), M_VMPAGE, M_NOWAIT | M_ZERO));
+	node = malloc(pctrie_node_size(), M_VMPAGE, M_NOWAIT);
+	if (node != NULL)
+		(void)pctrie_zone_init(node, 0, 0);
+	return (node);
 }
 
 void

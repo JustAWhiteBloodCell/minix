@@ -27,5 +27,6 @@ struct fbt_ptr {
 
 #define FBT_PTR_TEXT	"text from the driver"
 #define FBT_FIFO	8192	/* the size of the data buffer */
+#define FBT_MANY	300	/* the devices before "fbtest" (cdev_drv.c) */
 
 #endif /* !_CDEV_TEST_H_ */

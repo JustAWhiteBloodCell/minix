@@ -6,6 +6,13 @@
  * interruptible sleep). Each open has its own ID (devfs_set_cdevpriv()).
  * poll(2) tells when there is data. The ioctl commands are in
  * cdev_test.h.
+ *
+ * Before "fbtest", the driver makes FBT_MANY devices "fbtest/N", thus the
+ * minor of "fbtest" is above 256, and the alias "fbtest-alias" of
+ * "fbtest" (make_dev_alias(9)). The DRM core makes 256 devices (all the
+ * minors of the DRM major) at its start. Each device must be in the list
+ * of the devices of its cdevsw (d_devs): LinuxKPI finds the devices of a
+ * Linux major there (linux_find_cdev()).
  */
 #include <sys/param.h>
 #include <sys/systm.h>
@@ -185,11 +192,34 @@ static struct cdevsw fbt_cdevsw = {
 	.d_poll =	fbt_poll,
 };
 
+int fbt_many;		/* the devices "fbtest/N" that make_dev() made */
+int fbt_alias;		/* 1 if make_dev_alias() gave the device */
+int fbt_listed;		/* the devices in the list of the cdevsw */
+int fbt_listed_dev;	/* 1 if "fbtest" is in that list */
+
 static void
 fbt_init(void *arg __unused)
 {
+	struct cdev *dev;
+	int i;
 
+	for (i = 0; i < FBT_MANY; i++) {
+		dev = make_dev(&fbt_cdevsw, 0, UID_ROOT, GID_WHEEL, 0666,
+		    "fbtest/%d", i);
+		if (dev == NULL)
+			break;
+		fbt_many++;
+	}
 	fbt_dev = make_dev(&fbt_cdevsw, 0, UID_ROOT, GID_WHEEL, 0666,
 	    "fbtest");
+	if (fbt_dev != NULL)
+		fbt_alias = make_dev_alias(fbt_dev, "fbtest-alias") == fbt_dev;
+	dev_lock();
+	LIST_FOREACH(dev, &fbt_cdevsw.d_devs, si_list) {
+		fbt_listed++;
+		if (dev == fbt_dev)
+			fbt_listed_dev = 1;
+	}
+	dev_unlock();
 }
 SYSINIT(fbt, SI_SUB_DRIVERS, SI_ORDER_ANY, fbt_init, NULL);

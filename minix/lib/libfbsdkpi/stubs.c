@@ -12,6 +12,8 @@
  */
 #include <sys/param.h>
 #include <sys/systm.h>
+#include <sys/bus.h>
+#include <sys/caprights.h>
 #include <sys/conf.h>
 #include <sys/devctl.h>
 #include <sys/domainset.h>
@@ -23,6 +25,7 @@
 #include <sys/priv.h>
 #include <sys/proc.h>
 #include <sys/random.h>
+#include <sys/rtprio.h>
 #include <sys/sbuf.h>
 #include <sys/sysctl.h>
 #include <sys/uio.h>
@@ -41,6 +44,9 @@ SYSCTL_ROOT_NODE(CTL_DEBUG, debug, CTLFLAG_RW | CTLFLAG_MPSAFE, 0,
     "Debugging");
 
 static MALLOC_DEFINE(M_SYSCTLOID, "sysctloid", "sysctl dynamic oids");
+
+/* The children of a node, in the order of their numbers. */
+RB_GENERATE(sysctl_oid_list, sysctl_oid, oid_link, cmp_sysctl_oid);
 
 struct sysctl_oid *
 sysctl_add_oid(struct sysctl_ctx_list *clist,
@@ -117,6 +123,13 @@ sysctl_handle_int(SYSCTL_HANDLER_ARGS)
 
 int
 sysctl_handle_bool(SYSCTL_HANDLER_ARGS)
+{
+
+	return (EOPNOTSUPP);
+}
+
+int
+sysctl_handle_long(SYSCTL_HANDLER_ARGS)
 {
 
 	return (EOPNOTSUPP);
@@ -442,3 +455,54 @@ uiomove(void *cp, int n, struct uio *uio)
 	}
 	return (0);
 }
+
+/* panic(9) stops the process: no code runs after a panic. */
+const char *panicstr;
+
+/* The rights of a file descriptor without capabilities (capsicum(4)). */
+const cap_rights_t cap_no_rights;
+
+/*
+ * malloc(9) of the shim gives the size that the caller asks for: the
+ * usable size of a block is its size.
+ */
+size_t
+malloc_size(size_t size)
+{
+
+	return (size);
+}
+
+/*
+ * The threads of the shim are POSIX threads of the process, with the
+ * scheduling of the process: a real-time priority has no priority of its
+ * own.
+ */
+int
+rtp_to_pri(struct rtprio *rtp __unused, struct thread *td __unused)
+{
+
+	return (0);
+}
+
+/*
+ * The I2C bus of ACPI (acpi_iicbus(4)): the shim has no ACPI, thus the
+ * driver attaches to no device.
+ */
+static int
+acpi_iicbus_probe(device_t dev __unused)
+{
+
+	return (ENXIO);
+}
+
+static device_method_t acpi_iicbus_methods[] = {
+	DEVMETHOD(device_probe,	acpi_iicbus_probe),
+	DEVMETHOD_END
+};
+
+driver_t acpi_iicbus_driver = {
+	.name = "acpi_iicbus",
+	.methods = acpi_iicbus_methods,
+	.size = 0,
+};
