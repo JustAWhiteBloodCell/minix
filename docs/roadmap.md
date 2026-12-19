@@ -58,12 +58,6 @@ complete:
 3. `dlclose` of a shared object that has registered `thread_local`
    destructors is not detected. rtld needs a reference count for each
    object (`__dl_cxa_refcount`).
-4. An intermittent hang: one run of the `threads` suite (amd64 SMP, during
-   other suites on the host) stopped in the check "fork in a process with
-   threads" of `harness/guest/threads/pthread.c` (dynamic program). 170
-   runs of the program after it did not stop. The root cause is not
-   known. At the next stop, make a capture of the node before the time
-   limit kills the program.
 
 libpthread is the NetBSD code without changes for MINIX.
 

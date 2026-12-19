@@ -1631,6 +1631,35 @@ _rtld_exclusive_enter(sigset_t *mask)
 	}
 }
 
+/*
+ * The fork system call, with the lock of rtld held exclusively. Without
+ * this, a different thread can hold the lock at the time of the fork: the
+ * child then has the lock in the held state, but not the thread that
+ * releases it. fork() of libc calls this function in a dynamic program.
+ * The child has only the thread that forked, thus no thread of the child
+ * waits for the lock.
+ */
+pid_t __fork(void);
+
+pid_t
+__locked_fork(int *my_errno)
+{
+	sigset_t mask;
+	pid_t result;
+
+	_rtld_exclusive_enter(&mask);
+	result = __fork();
+	if (result == -1)
+		*my_errno = errno;
+	if (result == 0) {
+		_rtld_waiter_exclusive = 0;
+		_rtld_waiter_shared = 0;
+	}
+	_rtld_exclusive_exit(&mask);
+
+	return result;
+}
+
 void
 _rtld_exclusive_exit(sigset_t *mask)
 {

@@ -93,6 +93,7 @@ _rtld_is_exported(const Elf_Sym *def)
 		(fptr_t)dlinfo,
 		(fptr_t)dl_iterate_phdr,
 		(fptr_t)_dlauxinfo,
+		(fptr_t)__locked_fork,
 #if defined(__HAVE_TLS_VARIANT_I) || defined(__HAVE_TLS_VARIANT_II)
 		(fptr_t)_rtld_tls_allocate,
 		(fptr_t)_rtld_tls_free,

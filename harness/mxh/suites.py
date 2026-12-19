@@ -632,6 +632,8 @@ REGRESS_CHECKS = [
     ("RLIMIT_NOFILE limits the file descriptors (open, dup, dup2, "
      "F_DUPFD, fork, execve)",
      "cc -o rlimit_nofile rlimit_nofile.c", "./rlimit_nofile"),
+    ("fork(2) does not give the child a lock of rtld that a different thread holds",
+     "cc -o fork_rtld_lock fork_rtld_lock.c -lpthread", "./fork_rtld_lock"),
     ("sigaltstack(2) and SA_ONSTACK",
      "cc -o sigaltstack sigaltstack.c -lpthread", "./sigaltstack"),
     ("the return from a system call takes no interrupt in kernel mode",

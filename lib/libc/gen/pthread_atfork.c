@@ -49,6 +49,28 @@ __weak_alias(fork, _fork)
 
 pid_t	__fork(void);	/* XXX */
 
+/*
+ * The fork system call. In a dynamic program, rtld gives __locked_fork(),
+ * which holds the lock of rtld during the fork (libexec/ld.elf_so/rtld.c).
+ * A static program has no rtld, and uses this function.
+ */
+pid_t	__locked_fork(int *);
+pid_t	___locked_fork(int *);
+#ifdef __weak_alias
+__weak_alias(__locked_fork, ___locked_fork)
+#endif
+
+pid_t
+___locked_fork(int *my_errno)
+{
+	pid_t result;
+
+	result = __fork();
+	if (result == -1)
+		*my_errno = errno;
+	return result;
+}
+
 struct atfork_callback {
 	SIMPLEQ_ENTRY(atfork_callback) next;
 	void (*fn)(void);
@@ -157,7 +179,7 @@ fork(void)
 	SIMPLEQ_FOREACH(iter, &prepareq, next)
 		(*iter->fn)();
 
-	ret = __fork();
+	ret = __locked_fork(&errno);
 
 	if (ret != 0) {
 		/*
