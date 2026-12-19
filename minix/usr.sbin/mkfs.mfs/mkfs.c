@@ -92,6 +92,22 @@ size_t block_size;
 
 FILE *proto;
 
+/* The source files with more than one link that are in the file system.
+ * A proto entry for a source file that is already in the file system
+ * becomes a directory entry for the same inode: the file system keeps the
+ * hard links of the source tree, and the data is in it only once.
+ */
+#define HARDLINK_BUCKETS	1024
+
+struct hardlink {
+  dev_t src_dev;		/* device of the source file */
+  ino_t src_ino;		/* inode of the source file */
+  ino_t inode;			/* inode in the new file system */
+  struct hardlink *next;
+};
+
+static struct hardlink *hardlinks[HARDLINK_BUCKETS];
+
 int main(int argc, char **argv);
 void detect_fs_size(struct fs_size * fssize);
 void sizeup_dir(struct fs_size * fssize);
@@ -106,6 +122,9 @@ void eat_file(ino_t inode, int f);
 void enter_dir(ino_t parent, char const *name, ino_t child);
 void add_zone(ino_t n, zone_t z, size_t bytes, time_t cur_time);
 void incr_link(ino_t n);
+static struct hardlink *hardlink_find(const char *path, struct stat *st);
+static void hardlink_add(const struct stat *st, ino_t inode);
+static void hardlink_reset(void);
 void incr_size(ino_t n, size_t count);
 static ino_t alloc_inode(int mode, int usrid, int grpid);
 static zone_t alloc_zone(void);
@@ -458,6 +477,7 @@ detect_fs_size(struct fs_size * fssize)
   initz = (initb + zone_per_block - 1) >> zone_shift;
 
   fssize->blockcount = initb+ fssize->zonecount;
+  hardlink_reset();
   lct = prev_lct;
   fseek(proto, point, SEEK_SET);
 }
@@ -486,8 +506,17 @@ sizeup_dir(struct fs_size * fssize)
 	}
 
 	p = token[1];
-	fssize->inocount++;
 	dir_entries++;
+
+	if (*p == '-') {
+		struct stat st;
+
+		/* A second link to a file uses no inode and no zones. */
+		if (hardlink_find(token[4], &st) != NULL)
+			continue;
+		hardlink_add(&st, 0);
+	}
+	fssize->inocount++;
 
 	if (*p == 'd') {
 		sizeup_dir(fssize);
@@ -767,6 +796,8 @@ eat_dir(ino_t parent)
   char line[LINE_LEN];
   int mode, usrid, grpid, maj, min, f;
   ino_t n;
+  struct stat st;
+  struct hardlink *h;
   zone_t z;
   size_t size;
 
@@ -775,10 +806,19 @@ eat_dir(ino_t parent)
 	p = token[0];
 	if (*p == '$') return;
 	p = token[1];
+	/* A second link to a file gets the inode of the first. */
+	if (*p == '-' && (h = hardlink_find(token[4], &st)) != NULL) {
+		enter_dir(parent, token[0], h->inode);
+		incr_size(parent, sizeof(struct direct));
+		incr_link(h->inode);
+		continue;
+	}
 	mode = mode_con(p);
 	usrid = atoi(token[2]);
 	grpid = atoi(token[3]);
 	n = alloc_inode(mode, usrid, grpid);
+	if (*p == '-')
+		hardlink_add(&st, n);
 
 	/* Enter name in directory and update directory's size. */
 	enter_dir(parent, token[0], n);
@@ -823,6 +863,69 @@ eat_dir(ino_t parent)
 	}
   }
 
+}
+
+/*================================================================
+ *	hardlink_find  -  find the inode of a source file with links
+ *===============================================================*/
+static struct hardlink *
+hardlink_find(const char *path, struct stat *st)
+{
+  /* Stat the source file 'path' into 'st'. If the file has more than one
+   * link and an earlier proto entry put it in the file system, return
+   * the record of that entry.
+   */
+  struct hardlink *h;
+
+  if (stat(path, st) != 0) {
+	/* The caller opens the file and reports the error. */
+	st->st_nlink = 1;
+	return NULL;
+  }
+  if (st->st_nlink < 2)
+	return NULL;
+  for (h = hardlinks[st->st_ino % HARDLINK_BUCKETS]; h != NULL; h = h->next)
+	if (h->src_ino == st->st_ino && h->src_dev == st->st_dev)
+		return h;
+  return NULL;
+}
+
+/*================================================================
+ *	hardlink_add  -  record a source file with links
+ *===============================================================*/
+static void
+hardlink_add(const struct stat *st, ino_t inode)
+{
+  struct hardlink *h, **bucket;
+
+  if (st->st_nlink < 2)
+	return;
+  if ((h = malloc(sizeof(*h))) == NULL)
+	err(1, "malloc");
+  bucket = &hardlinks[st->st_ino % HARDLINK_BUCKETS];
+  h->src_dev = st->st_dev;
+  h->src_ino = st->st_ino;
+  h->inode = inode;
+  h->next = *bucket;
+  *bucket = h;
+}
+
+/*================================================================
+ *	hardlink_reset  -  forget all source files with links
+ *===============================================================*/
+static void
+hardlink_reset(void)
+{
+  struct hardlink *h, *next;
+  int i;
+
+  for (i = 0; i < HARDLINK_BUCKETS; i++) {
+	for (h = hardlinks[i]; h != NULL; h = next) {
+		next = h->next;
+		free(h);
+	}
+	hardlinks[i] = NULL;
+  }
 }
 
 /*================================================================
