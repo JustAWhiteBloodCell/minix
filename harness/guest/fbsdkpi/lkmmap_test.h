@@ -21,4 +21,13 @@
 #define LKM_REMAP	0x200000	/* BAR 0: io_remap_pfn_range */
 #define LKM_NPAGES	2		/* the RAM pages */
 
+/* RAM buffers of LKM_CACHE_NPAGES pages, each with a different cache mode
+ * of the mapping (the vm_page_prot of the mmap function): write-back,
+ * write-combining (pgprot_writecombine) and uncached (pgprot_noncached).
+ */
+#define LKM_CACHE_WB	0x300000
+#define LKM_CACHE_WC	0x400000
+#define LKM_CACHE_UC	0x500000
+#define LKM_CACHE_NPAGES 16
+
 #endif

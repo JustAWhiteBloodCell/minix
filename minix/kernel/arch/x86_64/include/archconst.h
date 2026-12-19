@@ -122,6 +122,13 @@
 
 #define AMD_EFER_SCE		(1L << 0) /* SYSCALL/SYSRET enabled */
 #define AMD_EFER_NXE		(1L << 11) /* no-execute pages enabled */
+#define IA32_MSR_PAT		0x277		/* page attribute table */
+/* The page attribute table: entry 1 (PWT without PCD) is write-combining
+ * (1); the other entries have their values after a reset: write-back (6),
+ * uncached minus (7), uncached (0) and write-through (4).
+ */
+#define IA32_PAT_LO		0x00070106	/* entries 0 to 3 */
+#define IA32_PAT_HI		0x00070406	/* entries 4 to 7 */
 #define AMD_MSR_EFER		0xC0000080	/* extended features msr */
 #define AMD_MSR_STAR		0xC0000081	/* SYSCALL segments */
 #define AMD_MSR_LSTAR		0xC0000082	/* SYSCALL entry, 64-bit mode */

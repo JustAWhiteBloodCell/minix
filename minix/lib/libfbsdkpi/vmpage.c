@@ -1514,6 +1514,26 @@ object_memobj(vm_object_t object, vm_pindex_t size, int *mop)
 }
 
 /*
+ * The cache mode of the mappings of a VM object. VM has write-back,
+ * write-combining and uncached mappings: write-through and write-protected
+ * memory is write-back in the process.
+ */
+static int
+object_cache_mode(vm_object_t object)
+{
+
+	switch (object->memattr) {
+	case VM_MEMATTR_WRITE_COMBINING:
+		return (FBSDKPI_CACHE_WC);
+	case VM_MEMATTR_UNCACHEABLE:
+	case VM_MEMATTR_WEAK_UNCACHEABLE:
+		return (FBSDKPI_CACHE_UC);
+	default:
+		return (FBSDKPI_CACHE_WB);
+	}
+}
+
+/*
  * The mapping of a VM object into a user process: the end of mmap(2) of a
  * device (devfs, or the file operations of LinuxKPI). The thread runs an
  * mmap request of the character driver (cdev.c): it gets the memory object
@@ -1536,6 +1556,9 @@ vm_mmap_object(vm_map_t map __unused, vm_offset_t *addr __unused,
 		return (EINVAL);
 	end = OFF_TO_IDX(foff + round_page(size));
 	if ((error = object_memobj(object, end, &mo)) != 0)
+		return (error);
+	/* VM refuses a new mode while the object has mappings. */
+	if ((error = page_host->obj_cache(mo, object_cache_mode(object))) != 0)
 		return (error);
 	for (pindex = OFF_TO_IDX(foff); pindex < end; pindex++) {
 		VM_OBJECT_WLOCK(object);

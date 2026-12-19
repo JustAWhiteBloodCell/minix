@@ -43,6 +43,12 @@
  * next mmap, VM tells the pager (VM_MEMOBJ_UNMAPPED): then it can drop the
  * state of the pages.
  *
+ * Cache mode: a holder can set the cache mode of the mappings of the
+ * object (MEMOBJ_CACHE): write-back (the default), write-combining or
+ * uncached. A driver maps a frame buffer with write-combining. The mode
+ * can change only while the object has no mappings and no holds for the
+ * next mmap: a page must not have two cache modes.
+ *
  * Shared anonymous memory (MAP_SHARED | MAP_ANON) is an object without
  * holders. Its mappings keep it.
  */
@@ -91,6 +97,7 @@ struct memobj {
 	dev_t		mo_dev;
 	ino_t		mo_ino;
 	struct vir_region *mo_regions;	/* the regions that map the object */
+	int		mo_cache;	/* MEMOBJ_CACHE_* of the mappings */
 	int		mo_has_pager;
 	endpoint_t	mo_pager;	/* gives the missing pages */
 };
@@ -907,6 +914,18 @@ int do_memobj(message *m)
 		m->m_lsys_vm_memobj.len = memobj_maps(mo);
 		return OK;
 
+	case VM_MEMOBJ_CACHE: {
+		int cache = m->m_lsys_vm_memobj.flags;
+
+		if(cache != MEMOBJ_CACHE_WB && cache != MEMOBJ_CACHE_WC &&
+		    cache != MEMOBJ_CACHE_UC)
+			return EINVAL;
+		if(cache != mo->mo_cache && memobj_maps(mo) > 0)
+			return EBUSY;
+		mo->mo_cache = cache;
+		return OK;
+	}
+
 	case VM_MEMOBJ_REVOKE:
 		return memobj_revoke(mo, m->m_lsys_vm_memobj.offset,
 		    m->m_lsys_vm_memobj.len);
@@ -945,11 +964,21 @@ int do_memobj(message *m)
  *===========================================================================*/
 static int memobj_pt_flags(struct vir_region *vr)
 {
+	struct memobj *mo = vr->param.memobj.obj;
+	int cache = mo != NULL ? mo->mo_cache : MEMOBJ_CACHE_WB;
+
+	switch(cache) {
+	case MEMOBJ_CACHE_WC:
+		return PTF_WRITECOMB;
+	case MEMOBJ_CACHE_UC:
+		return PTF_NOCACHE;
+	default:
 #if defined(__arm__)
-	return ARM_VM_PTE_CACHED;
+		return ARM_VM_PTE_CACHED;
 #else
-	return 0;
+		return 0;
 #endif
+	}
 }
 
 static void memobj_delete(struct vir_region *region)

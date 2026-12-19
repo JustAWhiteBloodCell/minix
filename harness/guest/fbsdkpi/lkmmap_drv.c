@@ -12,6 +12,10 @@
  *     drivers of FreeBSD do for an aperture.
  *   LKM_REMAP: BAR 0 with io_remap_pfn_range() in the mmap function
  *     (LinuxKPI: an OBJT_SG object).
+ *   LKM_CACHE_WB, LKM_CACHE_WC, LKM_CACHE_UC: a RAM buffer for each cache
+ *     mode, through a fault handler. The mmap function sets the cache mode
+ *     in vm_page_prot (pgprot_writecombine(), pgprot_noncached()), as a GPU
+ *     driver does for a buffer that the GPU reads.
  *
  * read(2) gives the first bytes of the first RAM page, thus the test sees
  * the writes of the process through the driver. The ioctl LKM_ADD adds
@@ -57,6 +61,13 @@ static struct page *lkm_pages[LKM_NPAGES];
 static resource_size_t lkm_bar, lkm_bar_len;
 /* The handles of the mappings: one VM object for each kind. */
 static int lkm_ram_handle, lkm_bar_handle;
+
+/* The RAM buffers of the cache modes: write-back, write-combining and
+ * uncached. Each buffer has its own handle, thus its own VM object.
+ */
+#define LKM_CACHE_MODES	3
+static struct page *lkm_cache_pages[LKM_CACHE_MODES][LKM_CACHE_NPAGES];
+static int lkm_cache_handle[LKM_CACHE_MODES];
 
 #define FAIL(...) do {						\
 	printf("FAIL: " __VA_ARGS__);				\
@@ -107,6 +118,24 @@ lkm_bar_fault(struct vm_fault *vmf)
 	return (lkm_insert(vmf, (lkm_bar >> PAGE_SHIFT) + i));
 }
 
+static int
+lkm_cache_fault(struct vm_fault *vmf)
+{
+	struct vm_area_struct *vma = vmf->vma;
+	unsigned long i = (vmf->address - vma->vm_start) >> PAGE_SHIFT;
+	int mode = (int *)vma->vm_private_data - lkm_cache_handle;
+
+	if (i >= LKM_CACHE_NPAGES)
+		return (VM_FAULT_SIGBUS);
+	return (lkm_insert(vmf, page_to_pfn(lkm_cache_pages[mode][i])));
+}
+
+static const struct vm_operations_struct lkm_cache_ops = {
+	.open = lkm_vm_open,
+	.close = lkm_vm_close,
+	.fault = lkm_cache_fault,
+};
+
 static const struct vm_operations_struct lkm_ram_ops = {
 	.open = lkm_vm_open,
 	.close = lkm_vm_close,
@@ -123,6 +152,7 @@ static int
 lkm_mmap(struct file *filp, struct vm_area_struct *vma)
 {
 	unsigned long len = vma->vm_end - vma->vm_start;
+	int mode;
 
 	switch (vma->vm_pgoff << PAGE_SHIFT) {
 	case LKM_RAM:
@@ -143,6 +173,21 @@ lkm_mmap(struct file *filp, struct vm_area_struct *vma)
 		return (io_remap_pfn_range(vma, vma->vm_start,
 		    lkm_bar >> PAGE_SHIFT, len,
 		    pgprot_noncached(vma->vm_page_prot)));
+	case LKM_CACHE_WB:
+	case LKM_CACHE_WC:
+	case LKM_CACHE_UC:
+		if (len > LKM_CACHE_NPAGES * PAGE_SIZE)
+			return (-EINVAL);
+		mode = ((vma->vm_pgoff << PAGE_SHIFT) - LKM_CACHE_WB) /
+		    (LKM_CACHE_WC - LKM_CACHE_WB);
+		if (mode == 1)
+			vma->vm_page_prot =
+			    pgprot_writecombine(vma->vm_page_prot);
+		else if (mode == 2)
+			vma->vm_page_prot = pgprot_noncached(vma->vm_page_prot);
+		vma->vm_ops = &lkm_cache_ops;
+		vma->vm_private_data = &lkm_cache_handle[mode];
+		return (0);
 	default:
 		return (-EINVAL);
 	}
@@ -304,6 +349,15 @@ lkm_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 		}
 		snprintf(page_address(lkm_pages[i]), PAGE_SIZE,
 		    "lkpi page %d", i);
+	}
+	for (i = 0; i < LKM_CACHE_MODES * LKM_CACHE_NPAGES; i++) {
+		struct page **pp = &lkm_cache_pages[i / LKM_CACHE_NPAGES]
+		    [i % LKM_CACHE_NPAGES];
+
+		if ((*pp = alloc_page(GFP_KERNEL | __GFP_ZERO)) == NULL) {
+			FAIL("alloc_page fails\n");
+			return (-ENOMEM);
+		}
 	}
 	if ((error = misc_register(&lkm_misc)) != 0) {
 		FAIL("misc_register gives %d\n", error);

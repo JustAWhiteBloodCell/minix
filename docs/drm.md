@@ -195,7 +195,28 @@ DRM uses memory objects as follows:
 * `memfd_create` and `shm_open` use the same memory objects. Then `wl_shm`
   and dma-buf use one mechanism.
 
-## Synchronization
+### Cache mode of the mappings
+
+A GPU reads many buffers directly from memory, not through the cache of
+the CPU. Thus a driver maps such a buffer, or the aperture of the GPU,
+with write-combining: the CPU collects the writes and sends them to
+memory in large bursts, and does not keep the data in its cache.
+
+* The kernel sets the page attribute table (PAT) of each CPU. Entry 1 (a
+  page table entry with PWT and without PCD) is write-combining. The
+  other entries have their values after a reset.
+* A holder sets the cache mode of the mappings of a memory object
+  (`vm_memobj_cache()`): write-back (the default), write-combining or
+  uncached. VM puts it in the page table entries of all mappings of the
+  object. The mode can change only while the object has no mappings and
+  no holds for the next `mmap`.
+* The shim gives VM the memory attribute of the VM object at each `mmap`
+  (`vm_object_set_memattr()`). LinuxKPI sets it from `vm_page_prot` of
+  the mapping (`pgprot_writecombine()`, `pgprot_noncached()`).
+
+On i386, the kernel does not set the PAT: a write-combining mapping is
+uncached.
+
 
 * Implicit sync first: a GPU command that writes an object finishes before
   a scanout or a CPU map of the object. The server keeps a fence for each

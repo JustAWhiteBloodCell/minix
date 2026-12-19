@@ -614,7 +614,9 @@ FBSDKPI_CHECKS = [
      "call vector of the process); shmem pages of 20 pages (the empty "
      "children of new radix tree nodes) and the pager methods of each "
      "object type; unmap_mapping_range and a new page at the next access "
-     "(the revoke and the pager of VM)",
+     "(the revoke and the pager of VM); write-combining and uncached "
+     "mappings (vm_page_prot, the PAT of the kernel, the cache mode of the "
+     "memory object)",
      f"{LINUXKPI_CC} -c lkmmap_drv.c && cc -static -D_MINIX_SYSTEM=1 -o "
      "lkmmap_drv lkmmap_main.c lkmmap_drv.o -llinuxkpi -lfbsdkpi "
      "-lchardriver -lsys -lpthread && cc -o lkmmap_test lkmmap_test.c",

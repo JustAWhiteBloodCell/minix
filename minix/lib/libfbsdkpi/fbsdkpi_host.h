@@ -272,7 +272,14 @@ struct fbsdkpi_page_host {
 	int	(*obj_faulted)(int obj, unsigned long long off, int error);
 	/* The mappings of the object, with the holds for the next mmap. */
 	int	(*obj_maps)(int obj, int *maps);
+	/* The cache mode of the mappings (FBSDKPI_CACHE_*). */
+	int	(*obj_cache)(int obj, int mode);
 };
+
+/* The cache modes of the mappings of a memory object (obj_cache). */
+#define	FBSDKPI_CACHE_WB	0	/* write-back */
+#define	FBSDKPI_CACHE_WC	1	/* write-combining */
+#define	FBSDKPI_CACHE_UC	2	/* uncached */
 
 /* FreeBSD part: use the page functions of a system service. */
 void	 fbsdkpi_page_init(const struct fbsdkpi_page_host *host);

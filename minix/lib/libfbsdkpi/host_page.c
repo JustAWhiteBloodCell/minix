@@ -174,6 +174,20 @@ page_obj_maps(int obj, int *maps)
 	return page_error(vm_memobj_maps(obj, maps));
 }
 
+static int
+page_obj_cache(int obj, int mode)
+{
+	static const int modes[] = {
+		[FBSDKPI_CACHE_WB] = MEMOBJ_CACHE_WB,
+		[FBSDKPI_CACHE_WC] = MEMOBJ_CACHE_WC,
+		[FBSDKPI_CACHE_UC] = MEMOBJ_CACHE_UC,
+	};
+
+	if (mode < 0 || mode >= (int)(sizeof(modes) / sizeof(modes[0])))
+		return EINVAL;
+	return page_error(vm_memobj_cache(obj, modes[mode]));
+}
+
 void
 fbsdkpi_service_pages_init(void)
 {
@@ -194,4 +208,5 @@ const struct fbsdkpi_page_host fbsdkpi_service_pages = {
 	.obj_revoke	= page_obj_revoke,
 	.obj_faulted	= page_obj_faulted,
 	.obj_maps	= page_obj_maps,
+	.obj_cache	= page_obj_cache,
 };

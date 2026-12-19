@@ -808,6 +808,11 @@
 						 * request (flags: the result) */
 #	define VM_MEMOBJ_MAPS		15	/* len: the mappings, with the
 						 * holds for the next mmap */
+#	define VM_MEMOBJ_CACHE		16	/* flags: the cache mode of the
+						 * mappings (MEMOBJ_CACHE_*) */
+#	define MEMOBJ_CACHE_WB		0	/* write-back (default) */
+#	define MEMOBJ_CACHE_WC		1	/* write-combining */
+#	define MEMOBJ_CACHE_UC		2	/* uncached */
 
 /* Not a call of VM: the request of VM to the pager of a memory object for
  * the page at 'offset' of object 'id' (m_lsys_vm_memobj). 'flags' has

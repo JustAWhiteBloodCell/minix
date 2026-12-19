@@ -14,6 +14,8 @@
 #define PTF_USER	I386_VM_USER
 #define PTF_GLOBAL	I386_VM_GLOBAL
 #define PTF_NOCACHE	(I386_VM_PWT | I386_VM_PCD)
+/* The i386 kernel does not set the PAT: write-combining is uncached. */
+#define PTF_WRITECOMB	PTF_NOCACHE
 
 #define ARCH_VM_DIR_ENTRIES	I386_VM_DIR_ENTRIES
 #define ARCH_BIG_PAGE_SIZE	I386_BIG_PAGE_SIZE

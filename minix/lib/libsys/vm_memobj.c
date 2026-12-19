@@ -236,3 +236,13 @@ int vm_memobj_maps(int id, int *maps)
 		*maps = m.m_lsys_vm_memobj.len;
 	return r;
 }
+
+int vm_memobj_cache(int id, int mode)
+{
+	message m;
+
+	memset(&m, 0, sizeof(m));
+	m.m_lsys_vm_memobj.id = id;
+	m.m_lsys_vm_memobj.flags = mode;
+	return vm_memobj(&m, VM_MEMOBJ_CACHE);
+}

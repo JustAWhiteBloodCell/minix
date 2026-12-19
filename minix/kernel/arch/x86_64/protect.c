@@ -217,6 +217,19 @@ void cpu_init_syscall_msrs(unsigned cpu)
 }
 
 /*
+ * Set the page attribute table (PAT) of the calling CPU. PCD and PWT
+ * together give uncached memory, and neither gives write-back, as after a
+ * reset. PWT without PCD gives write-combining, in place of write-through:
+ * VM uses it for device memory that a driver maps with write-combining.
+ * When the CPU starts, no page table entry has PWT without PCD. All CPUs
+ * must have the same table.
+ */
+void cpu_init_pat(void)
+{
+	ia32_msr_write(IA32_MSR_PAT, IA32_PAT_HI, IA32_PAT_LO);
+}
+
+/*
  * Make sure that the SYSCALL entry of the calling CPU uses the per-CPU area,
  * and thus the kernel stack, of 'cpu'. If two CPUs use the same stack, the
  * kernel state is corrupted.
@@ -325,6 +338,7 @@ void prot_load_selectors(void)
   idt_reload();
   x86_ltr(TSS_SELECTOR(booting_cpu));
   cpu_init_syscall_msrs(booting_cpu);
+  cpu_init_pat();
 
   x86_load_kerncs();
   x86_load_ds(KERN_DS_SELECTOR);

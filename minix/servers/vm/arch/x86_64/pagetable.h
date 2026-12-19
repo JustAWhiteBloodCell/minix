@@ -13,6 +13,8 @@
 #define PTF_USER	I386_VM_USER
 #define PTF_GLOBAL	I386_VM_GLOBAL
 #define PTF_NOCACHE	(I386_VM_PWT | I386_VM_PCD)
+/* PAT entry 1: the kernel sets it to write-combining (IA32_PAT_LO). */
+#define PTF_WRITECOMB	I386_VM_PWT
 
 #define ARCH_VM_PTE_PRESENT	I386_VM_PRESENT
 #define ARCH_VM_PTE_USER	I386_VM_USER
