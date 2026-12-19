@@ -25,6 +25,7 @@ d--755 0 0
 		nvme ---755 0 0 nvme
 		at_wini ---755 0 0 at_wini
 		pckbd ---755 0 0 pckbd
+		xhci ---755 0 0 xhci
 		pci ---755 0 0 pci
 		isofs ---755 0 0 isofs
 #if RAMDISK_INC_ACPI == 1

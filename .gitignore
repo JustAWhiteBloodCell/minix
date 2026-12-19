@@ -6,6 +6,7 @@ cscope.*
 *.orig
 *.diff
 *.patch
+!harness/build/xsrc-patches/*.patch
 *.rej
 *.[1-9].gz
 *.o

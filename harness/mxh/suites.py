@@ -1690,6 +1690,189 @@ def _nvme(cfg: Config, node: Node, log) -> int:
     return failures
 
 
+# The USB devices of the usb suite. QEMU gives a key event to the keyboard
+# that was added last, and a relative motion to the mouse that was added
+# last. The tablet takes the absolute motion. (QMP input-send-event with a
+# "device" argument selects a display, not an input device; QEMU 10.2 aborts
+# when the device is not a display.)
+USB_QEMU_ARGS = ["-device", "qemu-xhci,id=xhci",
+                 "-device", "usb-tablet,id=utab,bus=xhci.0",
+                 "-device", "usb-mouse,id=umouse,bus=xhci.0",
+                 "-device", "usb-kbd,id=ukbd,bus=xhci.0"]
+USB_KBD = "usb-kbd,id=ukbd,bus=xhci.0"
+# The range of the axes of the QEMU tablet, and the range that the driver
+# gives to the full range of an absolute axis (HID_ABS_SPAN in hid.c).
+USB_TABLET_MAX = 32768
+USB_ABS_SPAN = 2048
+
+
+def _usb_key(node: Node, key: str, down: bool) -> None:
+    node.send_input([{"type": "key", "data": {
+        "down": down, "key": {"type": "qcode", "data": key}}}])
+    time.sleep(0.05)
+
+
+def _usb(cfg: Config, node: Node, log) -> int:
+    """Check the xhci driver with the USB keyboard, mouse and tablet of QEMU.
+
+    Start the node again with an xHCI controller and the three devices. The
+    boot ramdisk starts the driver when it finds the controller. Read the
+    events of /dev/kbdmux and /dev/mousemux (harness/guest/usb/inputread.c)
+    while the host sends keys, a held key (the driver repeats it), relative
+    motion, buttons and absolute motion. Then remove the keyboard and add it
+    again: the driver must find the new device. Return the number of
+    failures.
+    """
+    node.machine.stop()
+    start = node.machine.console_log.stat().st_size \
+        if node.machine.console_log.exists() else 0
+    events = again = ""
+    hotplug = down = alive = restart = None
+    try:
+        node.start(extra=USB_QEMU_ARGS)
+        node.run_checked("rm -rf /tmp/usb")
+        node.push([cfg.guest_dir / "usb"], "/tmp")
+        node.run_checked("cd /tmp/usb && cc -o inputread inputread.c")
+
+        def read_events(seconds: int, send) -> str:
+            node.run(f"cd /tmp/usb && (./inputread {seconds} /dev/kbdmux /dev/mousemux "
+                     "> events.out 2>&1 &) ; sleep 1")
+            send()
+            time.sleep(1)
+            return node.run(f"sleep {seconds}; cat /tmp/usb/events.out",
+                            timeout=seconds + 60).output
+
+        def send_all():
+            for key in ("a", "shift", "b"):
+                _usb_key(node, key, True)
+            for key in ("b", "shift", "a"):
+                _usb_key(node, key, False)
+            _usb_key(node, "c", True)
+            time.sleep(2.0)
+            _usb_key(node, "c", False)
+            node.send_input([{"type": "rel", "data": {"axis": "x", "value": 5}},
+                             {"type": "rel", "data": {"axis": "y", "value": -3}}])
+            time.sleep(0.1)
+            for button in ("left", "right"):
+                for down in (True, False):
+                    node.send_input([{"type": "btn", "data": {"down": down,
+                                                              "button": button}}])
+                    time.sleep(0.1)
+            for x, y in ((8192, 8192), (24576, 16384)):
+                node.send_input([{"type": "abs", "data": {"axis": "x", "value": x}},
+                                 {"type": "abs", "data": {"axis": "y", "value": y}}])
+                time.sleep(0.1)
+
+        events = read_events(8, send_all)
+
+        def replug():
+            with Qmp(node.machine.qmp_sock) as qmp:
+                qmp.execute("device_del", id="ukbd")
+            time.sleep(1)
+            with Qmp(node.machine.qmp_sock) as qmp:
+                qmp.execute("device_add", driver="usb-kbd", id="ukbd", bus="xhci.0")
+            time.sleep(2)
+            _usb_key(node, "d", True)
+            _usb_key(node, "d", False)
+
+        hotplug = read_events(6, replug)
+
+        # Stop the driver, then press a key. The controller shares its
+        # interrupt line with other devices (an e1000 on IRQ 10). If the
+        # driver stops the controller but leaves its interrupt enabled, the
+        # key gives an interrupt that no driver acknowledges: the line stays
+        # asserted, and the system does nothing but take interrupts. Then
+        # start the driver again.
+        down = node.run("minix-service down xhci", timeout=60)
+        _usb_key(node, "c", True)
+        _usb_key(node, "c", False)
+        try:
+            alive = node.run("sleep 2; echo alive", timeout=30)
+        except HarnessError as err:
+            alive = None
+            log(f"      after the stop: {err}\n")
+        restart = node.run("minix-service up /service/xhci -label xhci; sleep 3",
+                           timeout=60)
+
+        def key_again():
+            _usb_key(node, "e", True)
+            _usb_key(node, "e", False)
+
+        again = read_events(4, key_again)
+        time.sleep(1)
+        with open(node.machine.console_log, "rb") as f:
+            f.seek(start)
+            console = f.read().decode(errors="replace")
+    finally:
+        node.machine.stop()
+        node.start()
+
+    def parse_timed(text: str) -> list[tuple]:
+        return [tuple([m.group(1)] + [int(v) for v in m.groups()[1:]])
+                for m in re.finditer(r"/dev/(\w+) page (\d+) code (\d+) value (-?\d+) "
+                                     r"flags (\d+) ms (\d+)", text)]
+
+    def parse(text: str) -> list[tuple]:
+        return [event[:-1] for event in parse_timed(text)]
+
+    def has_sequence(got: list[tuple], want: list[tuple]) -> bool:
+        i = 0
+        for event in got:
+            if i < len(want) and event == want[i]:
+                i += 1
+        return i == len(want)
+
+    got = parse(events)
+    log("".join(f"      {line}\n" for line in console.splitlines() if line.startswith("xhci")))
+    log("".join(f"      events: {line}\n" for line in events.splitlines()))
+    log("".join(f"      hotplug: {line}\n" for line in (hotplug or "").splitlines()))
+    # The times of the press events of the held key, in guest milliseconds:
+    # the first repeat comes after the delay (500 ms), the next repeats
+    # every 33 ms (HID_REPEAT_DELAY and HID_REPEAT_RATE in hid.c). The
+    # check uses the clock of the guest, because the host can delay the
+    # guest.
+    held = [e[-1] for e in parse_timed(events) if e[:-1] == ("kbdmux", 7, 6, 1, 0)]
+    gaps = [b - a for a, b in zip(held[1:], held[2:])]
+    log(f"      held key: {len(held)} press events, delay "
+        f"{held[1] - held[0] if len(held) > 1 else None} ms, gaps {gaps}\n")
+    span = (24576 - 8192) * USB_ABS_SPAN // USB_TABLET_MAX
+    yspan = (16384 - 8192) * USB_ABS_SPAN // USB_TABLET_MAX
+    checks = [
+        ("the driver finds the keyboard, the tablet and the mouse",
+         len(re.findall(r"xhci: port \d+ interface 0: (keyboard|absolute pointer|"
+                        r"relative pointer)", console)) >= 3),
+        ("key presses and releases come in order, with the modifier key",
+         has_sequence(got, [("kbdmux", 7, 4, 1, 0), ("kbdmux", 7, 225, 1, 0), ("kbdmux", 7, 5, 1, 0),
+                            ("kbdmux", 7, 5, 0, 0), ("kbdmux", 7, 225, 0, 0),
+                            ("kbdmux", 7, 4, 0, 0)])),
+        ("a held key repeats after 450 to 650 ms, then every 20 to 60 ms",
+         len(held) >= 4 and 450 <= held[1] - held[0] <= 650 and
+         20 <= statistics.median(gaps) <= 60 and ("kbdmux", 7, 6, 0, 0) in got),
+        ("relative motion and two buttons of the mouse",
+         has_sequence(got, [("mousemux", 1, 48, 5, 4), ("mousemux", 1, 49, -3, 4),
+                            ("mousemux", 9, 1, 1, 0), ("mousemux", 9, 1, 0, 0),
+                            ("mousemux", 9, 2, 1, 0), ("mousemux", 9, 2, 0, 0)])),
+        ("absolute motion of the tablet becomes relative motion of the same distance",
+         has_sequence(got, [("mousemux", 1, 48, span, 4), ("mousemux", 1, 49, yspan, 4)])),
+        ("the driver sees the removal of the keyboard",
+         re.search(r"xhci: port \d+: device removed", console) is not None),
+        ("a keyboard that is added again works",
+         has_sequence(parse(hotplug or ""), [("kbdmux", 7, 7, 1, 0), ("kbdmux", 7, 7, 0, 0)])),
+        ("the driver stops, and the system then answers (no interrupt storm)",
+         down is not None and down.ok and alive is not None and alive.ok
+         and "alive" in alive.output),
+        ("the driver starts again and the keyboard works",
+         restart is not None and restart.ok and
+         has_sequence(parse(again), [("kbdmux", 7, 8, 1, 0), ("kbdmux", 7, 8, 0, 0)])),
+        ("no panic", "panic" not in console),
+    ]
+    failures = 0
+    for title, ok in checks:
+        log(f"{'PASS' if ok else 'FAIL'}  {title}\n")
+        failures += not ok
+    return failures
+
+
 def _guest_tool(cfg: Config, node: Node, name: str, libs: str = "") -> str:
     """Build the tool harness/guest/tools/NAME.c in the guest. Return its path.
 
@@ -1730,6 +1913,8 @@ SUITES = {
              "hdaudio driver.",
     "nvme": "Start the node again with an NVM Express disk and check the nvme driver "
             "(blocktest, data, MFS), then boot from NVM Express.",
+    "usb": "Start the node again with an xHCI controller, a USB keyboard, mouse and tablet, "
+           "and check the xhci driver (events, key repeat, hot-plug).",
     "amd64-boot": "Boot the amd64 kernel with the boot check as the first process (no node).",
     "amd64-init": "Boot amd64 with the system servers and the init check as init (no node).",
     "amd64-disk": "Boot the latest amd64 snapshot from an IDE disk to the login prompt (no node).",
@@ -1959,6 +2144,8 @@ def run_tests(cfg: Config, node: Node, suite: str, only: str | None,
             status = _audio(cfg, node, log)
         elif suite == "nvme":
             status = _nvme(cfg, node, log)
+        elif suite == "usb":
+            status = _usb(cfg, node, log)
         elif suite == "posix":
             # Some tests need a controlling terminal (tests 3 and 36), as
             # when a user runs them from a terminal.
