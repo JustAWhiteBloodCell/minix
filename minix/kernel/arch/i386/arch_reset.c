@@ -31,6 +31,15 @@ void
 reset(void)
 {
         uint8_t b;
+
+#ifdef USE_ACPI
+	/*
+	 * The FADT reset register is the reset method that the firmware
+	 * gives. Try it first; the methods below are for machines without it.
+	 */
+	if (acpi_reset())
+		busy_delay_ms(500);  /* wait 0.5 sec to see if that did it */
+#endif
         /*
          * The keyboard controller has 4 random output pins, one of which is
          * connected to the RESET pin on the CPU in many PCs.  We tell the

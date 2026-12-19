@@ -1,5 +1,6 @@
 
 #include <assert.h>
+#include <stddef.h>
 #include <string.h>
 
 #include "acpi.h"
@@ -42,6 +43,11 @@ static u16_t pm1a_cnt_blk = 0;
 static u16_t pm1b_cnt_blk = 0;
 static u16_t slp_typa = 0;
 static u16_t slp_typb = 0;
+
+/* The reset register of the FADT; reset_space is 0 if there is none. */
+static u8_t reset_space = 0;
+static u64_t reset_address;
+static u8_t reset_value;
 
 static int acpi_check_csum(struct acpi_sdt_header * tb, size_t size)
 {
@@ -275,6 +281,39 @@ static void acpi_init_isa_irq_modes(void)
 	}
 }
 
+/* The offsets of the FADT fields in the ACPI specification. */
+__CTASSERT(offsetof(struct acpi_fadt_header, iapc_boot_arch) == 109);
+__CTASSERT(offsetof(struct acpi_fadt_header, flags) == 112);
+__CTASSERT(offsetof(struct acpi_fadt_header, reset_reg) == 116);
+__CTASSERT(offsetof(struct acpi_fadt_header, reset_value) == 128);
+__CTASSERT(offsetof(struct acpi_fadt_header, xpm1a_cnt_blk) == 172);
+__CTASSERT(sizeof(struct acpi_generic_address) == 12);
+
+static void acpi_init_reset(struct acpi_fadt_header *fadt)
+{
+	const struct acpi_generic_address *reg = &fadt->reset_reg;
+
+	/* ACPI 1.0 FADTs end before the reset register. */
+	if (fadt->hdr.length < offsetof(struct acpi_fadt_header, reserved2) ||
+	    !(fadt->flags & ACPI_FADT_RESET_REG_SUP))
+		return;
+
+	/*
+	 * The reset register is a byte in system I/O space or in the
+	 * configuration space of a PCI function on bus 0.
+	 */
+	if (reg->address_space_id != ACPI_ADR_SPACE_SYSTEM_IO &&
+	    reg->address_space_id != ACPI_ADR_SPACE_PCI_CONFIG)
+		return;
+
+	reset_space = reg->address_space_id;
+	reset_address = reg->address;
+	reset_value = fadt->reset_value;
+	printf("acpi: reset register space %d address 0x%x:%x value 0x%x\n",
+	    reset_space, (u32_t)(reset_address >> 32), (u32_t)reset_address,
+	    reset_value);
+}
+
 static void acpi_init_poweroff(void)
 {
 	u8_t *ptr = NULL;
@@ -292,6 +331,9 @@ static void acpi_init_poweroff(void)
 		msg = "Could not load FACP";
 		goto exit;
 	}
+
+	/* The reset register does not need the DSDT. */
+	acpi_init_reset(fadt_header);
 
 	dsdt_header = (struct acpi_rsdt *)
 		acpi_phys2vir((phys_bytes) fadt_header->dsdt);
@@ -453,6 +495,27 @@ struct acpi_madt_lapic * acpi_get_lapic_next(void)
 void __k_unpaged_acpi_poweroff(void)
 {
 	/* NO OP poweroff symbol*/
+}
+
+int acpi_reset(void)
+{
+	unsigned dev, func, reg;
+
+	switch (reset_space) {
+	case ACPI_ADR_SPACE_SYSTEM_IO:
+		outb((u16_t)reset_address, reset_value);
+		return 1;
+	case ACPI_ADR_SPACE_PCI_CONFIG:
+		/* Device, function and register of a PCI function on bus 0. */
+		dev = (reset_address >> 32) & 0x1f;
+		func = (reset_address >> 16) & 0x7;
+		reg = reset_address & 0xff;
+		outl(0xcf8, 0x80000000 | (dev << 11) | (func << 8) |
+		    (reg & 0xfc));
+		outb(0xcfc + (reg & 3), reset_value);
+		return 1;
+	}
+	return 0;
 }
 
 void acpi_poweroff(void)
