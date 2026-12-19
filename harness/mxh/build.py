@@ -181,15 +181,15 @@ def grub_pc_dir(cfg: Config) -> Path:
                        "dpkg-deb -x grub-pc-bin_*.deb DIR), or set MXH_GRUB_PC_DIR")
 
 
-def usb_image(cfg: Config, arch: str = "i386", smp: bool = False,
+def usb_files(cfg: Config, arch: str = "i386", smp: bool = False,
               x11: bool = False, sets: str | None = None,
-              overlay: Path | None = None) -> Path:
-    """Make an image for a USB stick from the last build, and return its path.
+              overlay: Path | None = None) -> tuple[Path, Path]:
+    """Make the boot files of the root file system in RAM from the last build.
 
     releasetools/x86_usbimage_grub.sh puts the root file system into the
     RAM disk of the memory driver, and writes the kernel, the boot modules
-    and a GRUB configuration. grub-mkrescue makes a hybrid image: a BIOS
-    boots it from a USB stick (dd) or from a CD.
+    (boot/minix) and a GRUB configuration (boot/grub). Return the
+    directory of the files and the log.
 
     sets gives the distribution sets of the root file system. GRUB loads
     the RAM disk below 4 GB in one piece: on some computers a large RAM
@@ -199,7 +199,6 @@ def usb_image(cfg: Config, arch: str = "i386", smp: bool = False,
     build container sees only the checkout and the state directory, thus a
     copy of the overlay goes to the state directory first.
     """
-    pc_dir = grub_pc_dir(cfg)
     obj = obj_dir(cfg, arch, smp)
     usb_dir = obj / "usb"
     env = {"OBJ": str(obj), "JOBS": str(cfg.jobs), "USB_DIR": str(usb_dir),
@@ -227,6 +226,19 @@ def usb_image(cfg: Config, arch: str = "i386", smp: bool = False,
     finally:
         if overlay:
             shutil.rmtree(env["USB_OVERLAY"], ignore_errors=True)
+    return usb_dir, log
+
+
+def usb_image(cfg: Config, arch: str = "i386", smp: bool = False,
+              x11: bool = False, sets: str | None = None,
+              overlay: Path | None = None) -> Path:
+    """Make an image for a USB stick from the last build, and return its path.
+
+    grub-mkrescue makes a hybrid image from the files of usb_files(): a
+    BIOS boots it from a USB stick (dd) or from a CD.
+    """
+    pc_dir = grub_pc_dir(cfg)
+    usb_dir, log = usb_files(cfg, arch, smp, x11, sets, overlay)
     out_dir = cfg.state / "usb"
     out_dir.mkdir(parents=True, exist_ok=True)
     image = out_dir / f"minix-cs{flavor(arch, smp)}.img"
@@ -235,6 +247,83 @@ def usb_image(cfg: Config, arch: str = "i386", smp: bool = False,
                        check=True, stdout=f, stderr=subprocess.STDOUT)
     print(f"mxh: USB image {image} ({image.stat().st_size >> 20} MB)")
     return image
+
+
+# The entries of the boot menu of the network boot: the same entries as
+# the GRUB menu of the USB image (releasetools/x86_usbimage_grub.sh).
+NETBOOT_ENTRIES = [
+    ("all", "root in RAM", "acpi=1 no_apic=0"),
+    ("one", "root in RAM, one CPU", "acpi=1 no_apic=0 no_smp=1"),
+    ("pic", "root in RAM, PIC, one CPU", ""),
+    ("serial", "root in RAM, serial console",
+     "acpi=1 no_apic=0 console=tty00 consdev=com0"),
+]
+
+
+def ipxe_image(cfg: Config, url: str) -> Path:
+    """Build the iPXE loader that runs the boot script at url, and return it.
+
+    The loader is a USB disk image for a BIOS (ipxe.usb). It gets an
+    address with DHCP and runs the boot script. The iPXE source tree is
+    in the state directory (ipxe): a clone of the iPXE repository.
+    """
+    src = cfg.state / "ipxe"
+    if not (src / "src" / "Makefile").is_file():
+        raise HarnessError(
+            f"no iPXE source tree in {src}: clone it first "
+            f"(git clone --depth 1 https://github.com/ipxe/ipxe.git {src})")
+    work = cfg.state / "netboot-work"
+    work.mkdir(parents=True, exist_ok=True)
+    out_dir = cfg.state / "netboot"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    image = out_dir / "ipxe.usb"
+    log = cfg.state / "netboot.log"
+    log.unlink(missing_ok=True)
+    print(f"mxh: building the iPXE loader (log: {log})")
+    run_in_container(cfg, ["sh", str(cfg.repo / "harness" / "netboot" / "build-ipxe.sh"),
+                           str(src), str(work), url, str(image)],
+                     {"JOBS": str(cfg.jobs)}, log)
+    return image
+
+
+def netboot(cfg: Config, url: str, arch: str = "i386", smp: bool = False,
+            x11: bool = False, sets: str | None = None,
+            overlay: Path | None = None) -> Path:
+    """Make the files of the network boot from the last build, and return their directory.
+
+    The directory (netboot in the state directory) gets the kernel and the
+    boot modules of usb_files(), a boot script (boot.ipxe) with the
+    entries of the GRUB menu, and the iPXE loader (ipxe.usb) that runs
+    the boot script at url. A web server on the host gives the directory
+    at url without boot.ipxe. The boot script uses relative URLs: iPXE
+    gets the kernel and the modules from the same directory.
+    """
+    usb_dir, _ = usb_files(cfg, arch, smp, x11, sets, overlay)
+    out_dir = cfg.state / "netboot"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for old in out_dir.glob("mod*"):
+        old.unlink()
+    files = sorted((usb_dir / "boot" / "minix").iterdir())
+    for f in files:
+        shutil.copy2(f, out_dir / f.name)
+    mods = [f.name for f in files if f.name.startswith("mod")]
+    lines = ["#!ipxe", f"menu MINIX-CS {arch}{' SMP' if smp else ''}"]
+    lines += [f"item {key} MINIX-CS {arch} ({title})" for key, title, _ in NETBOOT_ENTRIES]
+    lines += ["choose --default all --timeout 10000 entry || goto all",
+              "goto ${entry}"]
+    for key, _, options in NETBOOT_ENTRIES:
+        lines += [f":{key}", f"set options {options}", "goto boot"]
+    lines += [":boot", "imgfree",
+              "kernel kernel bootramdisk=1 disks=no ${options}"]
+    lines += [f"module {m} {m}" for m in mods]
+    lines += ["boot", ""]
+    (out_dir / "boot.ipxe").write_text("\n".join(lines))
+    if not url.endswith("/"):
+        url += "/"
+    ipxe_image(cfg, url + "boot.ipxe")
+    size = sum(f.stat().st_size for f in out_dir.iterdir() if f.is_file())
+    print(f"mxh: network boot files in {out_dir} ({size >> 20} MB)")
+    return out_dir
 
 
 def snapshot(cfg: Config, image: Path, arch: str = "i386", smp: bool = False) -> Path:
