@@ -29,6 +29,15 @@
 /** Device Status. */
 #define E1000_REG_STATUS	0x00008
 
+/** Interrupt Mask Clear. */
+#define E1000_REG_IMC		0x000d8
+
+/** Host to ME (PCH): requests to the management engine. */
+#define E1000_REG_H2ME		0x05b50
+
+/** Firmware Semaphore (PCH): state of the management engine. */
+#define E1000_REG_FWSM		0x05b54
+
 /** EEPROM Read. */
 #define E1000_REG_EERD		0x00014
 
@@ -160,6 +169,21 @@
 
 /** Transmission Paused. */
 #define E1000_REG_STATUS_TXOFF	 (1 << 4)
+
+/** The LAN controller is ready after a reset (PCH). */
+#define E1000_REG_STATUS_LAN_INIT_DONE	(1 << 9)
+
+/** FWSM: the management engine firmware is valid. */
+#define E1000_REG_FWSM_FW_VALID		(1 << 15)
+
+/** FWSM: the management engine has put the PHY in Ultra Low Power mode. */
+#define E1000_REG_FWSM_ULP_CFG_DONE	(1 << 10)
+
+/** H2ME: request Ultra Low Power mode of the PHY. */
+#define E1000_REG_H2ME_ULP		(1 << 11)
+
+/** H2ME: the management engine applies the H2ME settings. */
+#define E1000_REG_H2ME_ENFORCE_SETTINGS	(1 << 12)
 
 /** Link Speed Setting. */
 #define E1000_REG_STATUS_SPEED	((1 << 6) | (1 << 7))

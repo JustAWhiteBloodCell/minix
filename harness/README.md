@@ -244,11 +244,16 @@ Do these steps:
    `.mxh/usb/minix-cs-amd64-smp.img`.
 2. Connect the JetKVM to the computer: the HDMI cable to the HDMI output
    of the computer, and the USB cable to a USB port of the computer.
-3. In the web page of the JetKVM, open "Virtual Media". Upload the image
-   to the storage of the JetKVM, or give a URL to the image (for example
-   from `python3 -m http.server` in `.mxh/usb` on the host). Mount the
-   image as a disk. The image is a hybrid ISO image, thus the CD mode
-   also works.
+3. In the web page of the JetKVM, open "Virtual Media", select
+   "JetKVM Storage Mount" and put the image in the storage of the
+   JetKVM: "Upload a new image", or "Download from URL" with a URL from
+   a web server on the host (for example `python3 -m http.server` in
+   `.mxh/usb`). Give each image a different name. Mount the image as a
+   disk. The image is a hybrid ISO image, thus the CD mode also works.
+   Do not use "URL Mount": the JetKVM then reads the image from the
+   host during the boot, which is slow, and it needs a web server with
+   HTTP range requests. A boot from a URL mount stopped once with
+   "expecting 12 boot processes/modules, found 5".
 4. Set the firmware of the computer (on an Intel NUC, push F2 at power
    on): legacy (CSM) boot on, Secure Boot off. If the firmware has no
    legacy boot, the image does not start, because it has GRUB for BIOS
@@ -512,7 +517,7 @@ Speed on KVM (`mxh bench`, median of 3 runs, 64 MiB with `dd bs=64k`):
 | `amd64-init` | Boot test of the amd64 system servers. It does not use a node. Build first with `mxh build --arch amd64 --checks-only`. The suite boots the real boot modules with the init check as the init module. The init check looks for addresses above 4 GB that a 32-bit field truncates, and runs `fork`, `exec` and `wait`. The suite reads the serial console. See `docs/amd64.md`. | 15 seconds |
 | `amd64-disk` | Boot test of the amd64 system from a disk. It does not use a node. Build first with `mxh build --arch amd64`. The suite boots the latest amd64 snapshot with the disk image on an IDE disk (at_wini), through a copy-on-write overlay. It checks that the root file system is mounted, that at_wini uses DMA, and that the system comes to the login prompt with no panic. | 1 minute |
 | `usb-boot` | Boot test of the USB image (see "USB images"). It does not use a node. The suite makes the image from the last amd64 SMP build, and starts it in QEMU from a USB stick on an xHCI controller, with SeaBIOS and GRUB. It selects the serial console entry of the GRUB menu. It checks that the RAM disk is the root file system, that no disk driver starts although the machine has a disk, and that the system comes to the login prompt with no panic. | 1 minute |
-| `usb` | USB input (`minix/drivers/usb/xhci`). The suite starts the node again with the xHCI controller of QEMU, a USB keyboard, a USB mouse and a USB tablet, and reads `/dev/kbdmux` and `/dev/mousemux` (`harness/guest/usb/inputread.c`). It checks the key events in order, key repeat (with the guest clock), relative motion and buttons, absolute motion of the tablet, the removal and the addition of the keyboard, and a stop and start of the driver (a key while the driver is stopped must not give an interrupt storm). | 2 minutes |
+| `usb` | USB input (`minix/drivers/usb/xhci`). The suite starts the node again with the xHCI controller of QEMU, a USB keyboard, a USB mouse and a USB tablet, and reads `/dev/kbdmux` and `/dev/mousemux` (`harness/guest/usb/inputread.c`). It checks the key events in order, key repeat (with the guest clock), relative motion and buttons, absolute positions of the tablet, the removal and the addition of the keyboard, and a stop and start of the driver (a key while the driver is stopped must not give an interrupt storm). | 2 minutes |
 
 ### Parallel checks
 

@@ -38,8 +38,8 @@ it are complete, if it does not need them.
 | DRM and graphics (`drm.md`) | Design done | LXQt with acceleration, Wayland |
 | Device model and FreeBSD driver shim (`device-model.md`) | In work: registry events and PCI tree done; `libfbsdkpi` with kobj, newbus, mutexes, sleep, kernel threads, taskqueues, callouts, a PCI bus with memory BARs and interrupt threads, and `bus_dma`; next: LinuxKPI | i915 and HDA on the ThinkPad T480 |
 | NVM Express driver (`minix/drivers/storage/nvme`) | Done: one I/O queue, 8 commands at the same time, PRP lists, pin interrupt; a node can boot from it (`mxh up --root-bus nvme`) | The SSD of the T480 and of new computers |
-| USB image with the root file system in RAM (`mxh build usb`) | Done: GRUB for BIOS, no disk driver (`disks=no`); boots to the login prompt on an Intel NUC | First tests on the T480 |
-| USB keyboards and pointers (`minix/drivers/usb/xhci`) | Done: xHCI host controller, devices on the root hub ports, HID boot keyboards, pointers from the report descriptor (absolute pointers give relative motion), key repeat, hot-plug | Input on computers without PS/2, the JetKVM; next: external hubs, USB storage on x86 |
+| USB image with the root file system in RAM (`mxh build usb`) | Done: GRUB for BIOS, no disk driver (`disks=no`); boots to the login prompt and to X on an Intel NUC (NUC6i7KYK); its I219-LM Ethernet (e1000) gets a DHCP lease | First tests on the T480 |
+| USB keyboards and pointers (`minix/drivers/usb/xhci`) | Done: xHCI host controller, devices on the root hub ports, HID boot keyboards, pointers from the report descriptor (relative and absolute, `INPUT_ABS_MAX`), key repeat, hot-plug | Input on computers without PS/2, the JetKVM; next: external hubs, USB storage on x86 |
 | Sound: NetBSD HD Audio and `audio(4)` (`audio.md`) | In work: play, record, mixing and select work in QEMU (steps 1-3); the T480 (step 4) next | Sound on the T480 and in QEMU |
 | Items of `lxqt-port-gaps.md` | Open: items 1 to 5 and 7 done | LXQt |
 | `kqueue` | Done (open items below) | LXQt (GLib, libevent), Debian |

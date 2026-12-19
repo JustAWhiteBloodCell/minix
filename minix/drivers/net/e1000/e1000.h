@@ -121,6 +121,7 @@ typedef struct e1000
 				  /**< Function to read the EEPROM. */
     int eeprom_done_bit;	  /**< Offset of the EERD.DONE bit. */    
     int eeprom_addr_off;	  /**< Offset of the EERD.ADDR field. */
+    int pch_lan;		  /**< LAN controller of a PCH (I219). */
 
     e1000_rx_desc_t *rx_desc;	  /**< Receive Descriptor table. */
     int rx_desc_count;		  /**< Number of Receive Descriptors. */

@@ -31,6 +31,7 @@ static u16_t eeprom_eerd(e1000_t *e, int reg);
 static u16_t eeprom_ich(e1000_t *e, int reg);
 static int eeprom_ich_init(e1000_t *e);
 static int eeprom_ich_cycle(e1000_t *e, u32_t timeout);
+static void e1000_pch_exit_ulp(e1000_t *e);
 
 static int e1000_instance;
 static e1000_t e1000_state;
@@ -177,6 +178,23 @@ e1000_probe(e1000_t * e, int skip)
 		e->eeprom_read = eeprom_ich;
 		break;
 
+	case E1000_DEV_ID_PCH_SPT_I219_LM:
+	case E1000_DEV_ID_PCH_SPT_I219_V:
+	case E1000_DEV_ID_PCH_SPT_I219_LM2:
+	case E1000_DEV_ID_PCH_SPT_I219_V2:
+	case E1000_DEV_ID_PCH_LBG_I219_LM3:
+	case E1000_DEV_ID_PCH_SPT_I219_LM4:
+	case E1000_DEV_ID_PCH_SPT_I219_V4:
+	case E1000_DEV_ID_PCH_SPT_I219_LM5:
+	case E1000_DEV_ID_PCH_SPT_I219_V5:
+	case E1000_DEV_ID_PCH_CNP_I219_LM6:
+	case E1000_DEV_ID_PCH_CNP_I219_V6:
+	case E1000_DEV_ID_PCH_CNP_I219_LM7:
+	case E1000_DEV_ID_PCH_CNP_I219_V7:
+		e->pch_lan = TRUE;
+		e->eeprom_read = NULL;
+		break;
+
 	case E1000_DEV_ID_82540EM:
 	case E1000_DEV_ID_82545EM:
 	case E1000_DEV_ID_82540EP_LP:
@@ -215,8 +233,11 @@ e1000_probe(e1000_t * e, int skip)
 	if (!(cr & PCI_CR_MAST_EN))
 		pci_attr_w16(devind, PCI_CR, cr | PCI_CR_MAST_EN);
 
-	/* Optionally map flash memory. */
-	e1000_map_flash(e, devind, did);
+	/* Optionally map flash memory. The I219 has its NVM in the flash
+	 * of the chipset, behind BAR 0; the driver reads the Ethernet
+	 * address from the receive address registers instead. */
+	if (!e->pch_lan)
+		e1000_map_flash(e, devind, did);
 
 	/* Output debug information. */
 	status = e1000_reg_read(e, E1000_REG_STATUS);
@@ -229,17 +250,76 @@ e1000_probe(e1000_t * e, int skip)
 }
 
 /*
+ * Take the PHY of a PCH LAN controller out of Ultra Low Power mode. When
+ * the management engine (ME) runs, it puts the PHY in that mode while no
+ * driver uses the controller, and the link does not come up. Ask the ME to
+ * take the PHY out of it.
+ */
+static void
+e1000_pch_exit_ulp(e1000_t * e)
+{
+	u32_t h2me;
+	int i;
+
+	if (!(e1000_reg_read(e, E1000_REG_FWSM) & E1000_REG_FWSM_FW_VALID))
+		return;
+
+	h2me = e1000_reg_read(e, E1000_REG_H2ME);
+	h2me &= ~E1000_REG_H2ME_ULP;
+	h2me |= E1000_REG_H2ME_ENFORCE_SETTINGS;
+	e1000_reg_write(e, E1000_REG_H2ME, h2me);
+
+	/* The ME clears ULP_CFG_DONE in at most 300 ms. */
+	for (i = 0; i < 30; i++) {
+		if (!(e1000_reg_read(e, E1000_REG_FWSM) &
+		    E1000_REG_FWSM_ULP_CFG_DONE))
+			break;
+		micro_delay(10000);
+	}
+	if (i == 30)
+		printf("%s: the PHY stays in Ultra Low Power mode\n",
+		    netdriver_name());
+
+	h2me = e1000_reg_read(e, E1000_REG_H2ME);
+	h2me &= ~E1000_REG_H2ME_ENFORCE_SETTINGS;
+	e1000_reg_write(e, E1000_REG_H2ME, h2me);
+}
+
+/*
  * Reset the card.
  */
 static void
 e1000_reset_hw(e1000_t * e)
 {
+	u32_t status;
+	int ms;
+
+	if (e->pch_lan) {
+		/* Stop the interrupts and the DMA before the reset. */
+		e1000_reg_write(e, E1000_REG_IMC, 0xffffffff);
+		e1000_reg_write(e, E1000_REG_RCTL, 0);
+		e1000_reg_write(e, E1000_REG_TCTL, E1000_REG_TCTL_PSP);
+		micro_delay(10000);
+	}
 
 	/* Assert a Device Reset signal. */
 	e1000_reg_set(e, E1000_REG_CTRL, E1000_REG_CTRL_RST);
 
-	/* Wait one microsecond. */
-	micro_delay(16000);
+	micro_delay(e->pch_lan ? 20000 : 16000);
+
+	if (e->pch_lan) {
+		/* The controller loads its configuration from the NVM. */
+		for (ms = 0; ms < 150; ms++) {
+			status = e1000_reg_read(e, E1000_REG_STATUS);
+			if (status & E1000_REG_STATUS_LAN_INIT_DONE)
+				break;
+			micro_delay(1000);
+		}
+		e1000_reg_write(e, E1000_REG_STATUS,
+		    status & ~E1000_REG_STATUS_LAN_INIT_DONE);
+		e1000_reg_write(e, E1000_REG_IMC, 0xffffffff);
+		e1000_pch_exit_ulp(e);
+	}
 }
 
 /*
@@ -250,6 +330,7 @@ e1000_init_addr(e1000_t * e, netdriver_addr_t * addr)
 {
 	static char eakey[] = E1000_ENVVAR "#_EA";
 	static char eafmt[] = "x:x:x:x:x:x";
+	u32_t ral, rah;
 	u16_t word;
 	int i;
 	long v;
@@ -262,6 +343,21 @@ e1000_init_addr(e1000_t * e, netdriver_addr_t * addr)
 			break;
 		else
 			addr->na_addr[i] = v;
+	}
+
+	/* A PCH LAN controller loads the address from its NVM into the
+	 * first receive address registers at reset. */
+	if (i != 6 && e->pch_lan) {
+		ral = e1000_reg_read(e, E1000_REG_RAL);
+		rah = e1000_reg_read(e, E1000_REG_RAH);
+		if (!(rah & E1000_REG_RAH_AV))
+			printf("%s: no Ethernet address in the NVM\n",
+			    netdriver_name());
+		for (i = 0; i < 4; i++)
+			addr->na_addr[i] = (ral >> (8 * i)) & 0xff;
+		addr->na_addr[4] = rah & 0xff;
+		addr->na_addr[5] = (rah >> 8) & 0xff;
+		i = 6;
 	}
 
 	/* If that fails, read Ethernet Address from EEPROM. */
