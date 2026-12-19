@@ -265,6 +265,15 @@ CONFIGFILES+=		${file}
 FILESMODE_${file:T}=	600
 .endfor
 
+.if (${MKCRYPTO} != "no")
+# The default configuration of openssl(1) (OPENSSLDIR/openssl.cnf). The
+# openssl commands req, ca and x509 do not work without it.
+OPENSSL_CNF=		${NETBSDSRCDIR}/crypto/external/${EXTERNAL_OPENSSL_SUBDIR}/dist/apps/openssl.cnf
+CONFIGFILES+=		${OPENSSL_CNF}
+FILESDIR_${OPENSSL_CNF}=	/etc/openssl
+FILESMODE_${OPENSSL_CNF}=	644
+.endif
+
 .if (${MKPOSTFIX} != "no")
 CONFIGFILES+=		aliases
 FILESDIR_aliases=	/etc/mail

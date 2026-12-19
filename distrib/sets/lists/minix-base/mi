@@ -145,8 +145,10 @@
 ./etc/namedb/root.cache                                 minix-base
 ./etc/nsswitch.conf                                     minix-base
 ./etc/openssl                                           minix-base      crypto
+./etc/openssl/cert.pem                                  minix-base      crypto
 ./etc/openssl/certs                                     minix-base      crypto
 ./etc/openssl/misc                                      minix-base      crypto
+./etc/openssl/openssl.cnf                               minix-base      crypto
 ./etc/openssl/private                                   minix-base      crypto
 ./etc/passwd                                            minix-base
 ./etc/passwd.conf                                       minix-base
@@ -486,6 +488,7 @@
 ./usr/bin/crontab                                       minix-base
 ./usr/bin/csplit                                        minix-base
 ./usr/bin/ctags                                         minix-base
+./usr/bin/curl                                          minix-base
 ./usr/bin/cut                                           minix-base
 ./usr/bin/datasizes                                     minix-base      obsolete
 ./usr/bin/dd                                            minix-base      obsolete
@@ -960,21 +963,28 @@
 ./usr/lib/libcrypt.so.1                                 minix-base
 ./usr/lib/libcrypt.so.1.0                               minix-base
 ./usr/lib/libcrypto.a                                   minix-base      crypto
+./usr/lib/libcrypto.so.16.0                             minix-base      crypto
+./usr/lib/libcrypto.so.16                               minix-base      crypto
 ./usr/lib/libcrypto.so.8.1                              minix-base      crypto,obsolete
-./usr/lib/libcrypto.so.8.4                              minix-base      crypto
-./usr/lib/libcrypto.so.8                                minix-base      crypto
+./usr/lib/libcrypto.so.8.4                              minix-base      crypto,obsolete
+./usr/lib/libcrypto.so.8                                minix-base      crypto,obsolete
 ./usr/lib/libcrypto.so                                  minix-base      crypto
 ./usr/lib/libcrypto_pic.a                               minix-base      crypto
 ./usr/lib/libctf.so                                     minix-base
 ./usr/lib/libctf.so.3                                   minix-base
 ./usr/lib/libctf.so.3.0                                 minix-base
+./usr/lib/libcurl.so                                    minix-base
+./usr/lib/libcurl.so.4                                  minix-base
+./usr/lib/libcurl.so.4.0                                minix-base
 ./usr/lib/libcurses.so                                  minix-base
 ./usr/lib/libcurses.so.7                                minix-base
 ./usr/lib/libcurses.so.7.0                              minix-base
 ./usr/lib/libdes.a                                      minix-base      crypto
+./usr/lib/libdes.so.16.0                                minix-base      crypto
+./usr/lib/libdes.so.16                                  minix-base      crypto
 ./usr/lib/libdes.so.8.1                                 minix-base      crypto,obsolete
-./usr/lib/libdes.so.8.2                                 minix-base      crypto
-./usr/lib/libdes.so.8                                   minix-base      crypto
+./usr/lib/libdes.so.8.2                                 minix-base      crypto,obsolete
+./usr/lib/libdes.so.8                                   minix-base      crypto,obsolete
 ./usr/lib/libdes.so                                     minix-base      crypto
 ./usr/lib/libdes_pic.a                                  minix-base      crypto
 ./usr/lib/libdns.so                                     minix-base
@@ -1077,13 +1087,17 @@
 ./usr/lib/libmthread.so.0                               minix-base
 ./usr/lib/libmthread.so.0.0                             minix-base
 ./usr/lib/libnetpgp.a                                   minix-base      crypto
-./usr/lib/libnetpgp.so.3.0                              minix-base      crypto
-./usr/lib/libnetpgp.so.3                                minix-base      crypto
+./usr/lib/libnetpgp.so.3.0                              minix-base      crypto,obsolete
+./usr/lib/libnetpgp.so.3                                minix-base      crypto,obsolete
+./usr/lib/libnetpgp.so.4.0                              minix-base      crypto
+./usr/lib/libnetpgp.so.4                                minix-base      crypto
 ./usr/lib/libnetpgp.so                                  minix-base      crypto
 ./usr/lib/libnetpgp_pic.a                               minix-base      crypto
 ./usr/lib/libnetpgpverify.a                             minix-base      crypto
-./usr/lib/libnetpgpverify.so.4.0                        minix-base      crypto
-./usr/lib/libnetpgpverify.so.4                          minix-base      crypto
+./usr/lib/libnetpgpverify.so.4.0                        minix-base      crypto,obsolete
+./usr/lib/libnetpgpverify.so.4                          minix-base      crypto,obsolete
+./usr/lib/libnetpgpverify.so.5.0                        minix-base      crypto
+./usr/lib/libnetpgpverify.so.5                          minix-base      crypto
 ./usr/lib/libnetpgpverify.so                            minix-base      crypto
 ./usr/lib/libnetpgpverify_pic.a                         minix-base      crypto
 ./usr/lib/libobjc.a                                     minix-base      gcc=5
@@ -1134,8 +1148,10 @@
 ./usr/lib/libsqlite3.so.1.2                             minix-base
 ./usr/lib/libssl.a                                      minix-base      crypto
 ./usr/lib/libssl.so.10.1                                minix-base      crypto,obsolete
-./usr/lib/libssl.so.10.5                                minix-base      crypto
-./usr/lib/libssl.so.10                                  minix-base      crypto
+./usr/lib/libssl.so.10.5                                minix-base      crypto,obsolete
+./usr/lib/libssl.so.10                                  minix-base      crypto,obsolete
+./usr/lib/libssl.so.16.0                                minix-base      crypto
+./usr/lib/libssl.so.16                                  minix-base      crypto
 ./usr/lib/libssl.so                                     minix-base      crypto
 ./usr/lib/libssl_pic.a                                  minix-base      crypto
 ./usr/lib/libstdc++.so.6.1                              minix-base      libstdcxx,obsolete
@@ -1171,15 +1187,25 @@
 ./usr/lib/lua/5.1/syslog.so                             minix-base      obsolete
 ./usr/lib/lua/5.3                                       minix-base
 ./usr/lib/lua/5.3/gpio.so                               minix-base
+./usr/lib/lua/5.3/netpgp.so                             minix-base      crypto
 ./usr/lib/lua/5.3/sqlite.so                             minix-base
 ./usr/lib/lua/5.3/syslog.so                             minix-base
 ./usr/lib/minlib.pc                                     minix-base      obsolete
+./usr/lib/openssl                                       minix-base      crypto
+./usr/lib/openssl/engines                               minix-base      crypto
+./usr/lib/openssl/engines/dasync.so                     minix-base      crypto
+./usr/lib/openssl/engines/loader_attic.so               minix-base      crypto
+./usr/lib/openssl/engines/ossltest.so                   minix-base      crypto
+./usr/lib/openssl/engines/padlock.so                    minix-base      crypto
+./usr/lib/openssl/modules                               minix-base      crypto
+./usr/lib/openssl/modules/legacy.so                     minix-base      crypto
 ./usr/lib/pkgconfig                                     minix-base
 ./usr/lib/pkgconfig/atf-c++.pc                          minix-base      atf
 ./usr/lib/pkgconfig/atf-c.pc                            minix-base      atf
 ./usr/lib/pkgconfig/atf-sh.pc                           minix-base      atf
 ./usr/lib/pkgconfig/kyua-testers.pc                     minix-base      kyua
 ./usr/lib/pkgconfig/libcrypto.pc                        minix-base      crypto
+./usr/lib/pkgconfig/libcurl.pc                          minix-base
 ./usr/lib/pkgconfig/libssl.pc                           minix-base      crypto
 ./usr/lib/pkgconfig/lutok.pc                            minix-base      kyua
 ./usr/lib/pkgconfig/openssl.pc                          minix-base      crypto
@@ -1416,7 +1442,7 @@
 ./usr/share/examples/lutok                              minix-base      kyua
 ./usr/share/examples/openssl                            minix-base
 ./usr/share/examples/openssl/CA.pl                      minix-base      crypto
-./usr/share/examples/openssl/CA.sh                      minix-base      crypto
+./usr/share/examples/openssl/CA.sh                      minix-base      crypto,obsolete
 ./usr/share/examples/openssl/openssl.cnf                minix-base      crypto
 ./usr/share/examples/rtadvd                             minix-base
 ./usr/share/examples/rtadvd/rtadvd.conf                 minix-base      use_inet6

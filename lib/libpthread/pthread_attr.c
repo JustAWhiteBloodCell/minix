@@ -47,6 +47,10 @@ __RCSID("$NetBSD: pthread_attr.c,v 1.16 2012/03/02 18:06:05 joerg Exp $");
 
 __weak_alias(pthread_attr_get_np, _pthread_attr_get_np)
 
+__strong_alias(__libc_thr_attr_init, pthread_attr_init)
+__strong_alias(__libc_thr_attr_setdetachstate, pthread_attr_setdetachstate)
+__strong_alias(__libc_thr_attr_destroy, pthread_attr_destroy)
+
 static struct pthread_attr_private *pthread__attr_init_private(
     pthread_attr_t *);
 

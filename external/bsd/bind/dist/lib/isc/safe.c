@@ -22,6 +22,8 @@
 
 #include <config.h>
 
+#include <string.h>
+
 #include <isc/safe.h>
 #include <isc/util.h>
 
@@ -41,4 +43,16 @@ isc_safe_memcmp(const void *s1, const void *s2, size_t n) {
 		} while (--n != 0U);
 	}
 	return (ISC_TF(acc == 0));
+}
+
+isc_boolean_t
+isc_safe_memequal(const void *s1, const void *s2, size_t n) {
+	return (isc_safe_memcmp(s1, s2, n));
+}
+
+void
+isc_safe_memwipe(void *ptr, size_t len) {
+	if (ptr == NULL || len == 0)
+		return;
+	explicit_memset(ptr, 0, len);
 }

@@ -1,0 +1,41 @@
+curl for MINIX-CS
+=================
+
+This directory builds libcurl and the curl program with the base system.
+
+* dist: the files of the curl 8.24.0 release that the build uses. The
+  directories lib, src and include have only the C sources, the headers
+  and Makefile.inc. The file docs/curl.1 is made from docs/cmdline-opts
+  of the release with this command (in docs/cmdline-opts):
+
+	perl ../../scripts/managen -d . -I ../../include mainpage ${DPAGES}
+
+  DPAGES is the list in docs/cmdline-opts/Makefile.inc.
+
+* lib/srcs.inc and bin/srcs.inc: the source lists. They are made from
+  dist/lib/Makefile.inc and dist/src/Makefile.inc.
+
+* include/curl_config.h: made by the configure script of the release.
+  Run it in the build container after a full build, with the cross
+  compiler of the tool directory (T) and the destdir (D):
+
+	CC="$T/bin/x86_64-elf64-minix-clang --sysroot=$D" \
+	AR=$T/bin/x86_64-elf64-minix-ar \
+	RANLIB=$T/bin/x86_64-elf64-minix-ranlib \
+	NM=$T/bin/x86_64-elf64-minix-nm CFLAGS=-O2 \
+	./configure --host=x86_64-elf64-minix \
+	    --build=x86_64-pc-linux-gnu --prefix=/usr \
+	    --with-openssl=$D/usr --without-zlib \
+	    --without-libpsl --without-brotli --without-zstd \
+	    --without-nghttp2 --without-libidn2 --without-libssh2 \
+	    --without-librtmp --disable-ldap --disable-ldaps \
+	    --enable-threaded-resolver --enable-ipv6 \
+	    --with-ca-bundle=/etc/openssl/cert.pem \
+	    --with-ca-path=/etc/openssl/certs --with-ca-fallback \
+	    --disable-docs --disable-static --enable-shared
+
+  Then remove LT_OBJDIR and set the version in PACKAGE_STRING,
+  PACKAGE_VERSION and VERSION.
+
+curl uses the CA certificates in /etc/openssl/cert.pem. This file is
+installed from src/crypto/external/mpl/ca-certificates.

@@ -202,7 +202,7 @@ SUBDIR+=	libnpf		# depends on libprop
 .endif
 
 .if (${MKCRYPTO} != "no")
-SUBDIR+=	../crypto/external/bsd/openssl/lib # depends on libcrypt
+SUBDIR+=	../crypto/external/${EXTERNAL_OPENSSL_SUBDIR}/lib # depends on libcrypt
 .endif
 
 SUBDIR+=	../external/bsd/file/lib	# depends on libz
@@ -277,6 +277,7 @@ SUBDIR+=	../external/bsd/libevent/lib	# depends on libcrypto
 SUBDIR+=	../external/bsd/libproc/lib	# depends on libstdc++, libctf
 .endif
 SUBDIR+=	../external/bsd/fetch/lib	# depends on libssl
+SUBDIR+=	../external/mit/curl/lib	# depends on libssl
 
 .if (${MKLDAP} != "no")
 SUBDIR+=	../external/bsd/openldap/lib	# depends on libcrypto, ...

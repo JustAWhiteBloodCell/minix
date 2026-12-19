@@ -28,7 +28,7 @@ MKLINT:=	no
 MKPICINSTALL:=	no
 . if defined(NOSTATICLIB) && ${MKPICLIB} != "no"
 MKSTATICLIB:=	no
-. else
+. elif ${LIBISPRIVATE} != "pic"
 MKPIC:=		no
 . endif
 MKPROFILE:=	no
@@ -46,6 +46,12 @@ realinstall:	checkver libinstall
 CFLAGS+=        ${PIE_CFLAGS}
 AFLAGS+=        ${PIE_AFLAGS}
 .endif
+# LIBISPRIVATE=pic: a private library for shared libraries. All its
+# objects are position independent. The order matters: -fPIC must be last.
+.if ${LIBISPRIVATE} == "pic" && ${MKPIC} != "no"
+CFLAGS+=        -fPIC
+AFLAGS+=        -fPIC
+.endif
 
 ##### Libraries that this may depend upon.
 .if defined(LIBDPLIBS) && ${MKPIC} != "no"				# {
@@ -58,7 +64,14 @@ LIBDO.${_lib}!=	cd "${_dir}" && ${PRINTOBJDIR}
 LDADD+=		-l${_lib}
 .else
 LDADD+=		-L${LIBDO.${_lib}} -l${_lib}
-DPADD+=		${LIBDO.${_lib}}/lib${_lib}.so	# Don't use _LIB_PREFIX
+# Don't use _LIB_PREFIX
+.if exists(${LIBDO.${_lib}}/lib${_lib}_pic.a)
+DPADD+=		${LIBDO.${_lib}}/lib${_lib}_pic.a
+.elif exists(${LIBDO.${_lib}}/lib${_lib}.so)
+DPADD+=		${LIBDO.${_lib}}/lib${_lib}.so
+.else
+DPADD+=		${LIBDO.${_lib}}/lib${_lib}.a
+.endif
 .endif
 .endfor
 .endif									# }
@@ -682,11 +695,26 @@ LIBDPLIBS+=     stdc++	${.CURDIR}/../../../../../external/gpl3/${EXTERNAL_GCC_SU
 LIBCC:=	${CC}
 .endif
 
+# VERSION_MAP
+#
+#	Path to an ld version script to use when linking the library.
+#	Resolved from .PATH like a target prerequisite.
+#
+#	Implemented by adding -Wl,--version-script=${${VERSION_MAP}:P}
+#	to LDFLAGS, and by adding ${VERSION_MAP} to DPADD to make it a
+#	target prerequisite so :P works.
+#
+.if !empty(VERSION_MAP)
+DPADD+=			${VERSION_MAP}
+LDFLAGS+=		-Wl,--version-script=${${VERSION_MAP}:P}
+.endif
+
 _LDADD.${_LIB}=	${LDADD} ${LDADD.${_LIB}}
 _LDFLAGS.${_LIB}=	${LDFLAGS} ${LDFLAGS.${_LIB}}
 
 _MAINLIBDEPS=	${SOLIB} ${DPADD} ${DPLIBC} \
 		${SHLIB_LDSTARTFILE} ${SHLIB_LDENDFILE}
+
 
 .if defined(_LIB.so.debug)
 ${_LIB.so.debug}: ${_LIB.so.link}

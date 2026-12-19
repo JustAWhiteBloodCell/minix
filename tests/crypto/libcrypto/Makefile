@@ -1,33 +1,35 @@
-# $NetBSD: Makefile,v 1.9 2012/07/14 04:06:17 christos Exp $
+# $NetBSD: Makefile,v 1.19 2026/12/11 23:15:46 riastradh Exp $
 
 .include <bsd.own.mk>
 
-.if ${MKCRYPTO} != "no"
+SUBDIR+=bf bn cast conf des dh dsa ec ecdsa engine evp hmac \
+	rc2 rc4 rsa srp threads
 
-#__MINIX: Unsupported: threads
-SUBDIR+=bf bn cast conf des dh dsa ec ecdh ecdsa engine evp hmac lhash \
-	md2 md4 md5 rand rc2 rc4 ripemd rsa sha sha1 srp x509v3
+.if ${HAVE_OPENSSL} <= 11
+SUBDIR+= ecdh md2
+.endif
 
 SUBDIR+=idea mdc2
-
-.if ${MKCRYPTO_RC5} != "no"
 SUBDIR+=rc5
+
+.if ${HAVE_OPENSSL} == 10
+SUBDIR += lhash sha x509v3
 .endif
 
 TESTSDIR=	${TESTSBASE}/crypto/libcrypto
 
+TESTS_C+=		t_sha512trunc
+# MINIX: h_macros.h is in src/tests.
+CPPFLAGS.t_sha512trunc.c+=	-I${NETBSDSRCDIR}/tests
+DPADD.t_sha512trunc+=	${LIBCRYPTO}
+LDADD.t_sha512trunc+=	-lcrypto
+
+.if ${HAVE_OPENSSL} == 10
 TESTS_SH=	t_certs
+.endif
 TESTS_SH+=	t_ciphers
 TESTS_SH+=	t_hashes
 TESTS_SH+=	t_libcrypto
 TESTS_SH+=	t_pubkey
 
 .include <bsd.test.mk>
-
-.else
-
-NOPROG=
-
-.include <bsd.prog.mk>
-
-.endif

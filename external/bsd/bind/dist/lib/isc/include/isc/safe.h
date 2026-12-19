@@ -33,6 +33,20 @@ isc_safe_memcmp(const void *s1, const void *s2, size_t n);
  * Clone of libc memcmp() safe to differential timing attacks.
  */
 
+isc_boolean_t
+isc_safe_memequal(const void *s1, const void *s2, size_t n);
+/*%<
+ * Returns ISC_TRUE iff. two blocks of memory are equal, otherwise
+ * ISC_FALSE.  The time does not depend on the place of a difference.
+ */
+
+void
+isc_safe_memwipe(void *ptr, size_t len);
+/*%<
+ * Clear the memory of length `len` pointed to by `ptr`. The compiler does
+ * not remove the clear, also when the memory is not used after it.
+ */
+
 ISC_LANG_ENDDECLS
 
 #endif /* ISC_SAFE_H */
