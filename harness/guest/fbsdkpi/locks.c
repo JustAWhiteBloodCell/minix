@@ -9,6 +9,12 @@
  * SX_RECURSE did not get LO_RECURSABLE, and the second lock by its owner
  * stopped the program (panic). The check examines LO_RECURSABLE first.
  *
+ * Destruction by the owner: FreeBSD lets the owner of a mutex destroy it
+ * (taskqueue_free() and thus the LinuxKPI destroy_workqueue() do). The
+ * shim stopped the program with a panic. The check destroys a held sleep
+ * mutex and a held spin mutex, and examines the critical section after
+ * the spin mutex.
+ *
  * The program is FreeBSD kernel code. Compile it with the flags of
  * FreeBSD code (FBSDKPI_CC in harness/mxh/suites.py) and link it with
  * -lfbsdkpi -lpthread.
@@ -464,6 +470,28 @@ check_sleepq(void)
 	    sq_error);
 }
 
+/* The owner of a mutex destroys it. */
+static void
+check_mtx_destroy_owned(void)
+{
+	struct mtx m, s;
+	int crit;
+
+	mtx_init(&m, "owned", NULL, MTX_DEF);
+	mtx_lock(&m);
+	mtx_destroy(&m);
+	CHECK(m.mtx_lock == MTX_DESTROYED, "mtx_destroy of a held mutex: "
+	    "lock word %#lx", (u_long)m.mtx_lock);
+
+	crit = curthread->td_critnest;
+	mtx_init(&s, "owned spin", NULL, MTX_SPIN);
+	mtx_lock_spin(&s);
+	mtx_destroy(&s);
+	CHECK(curthread->td_critnest == crit, "mtx_destroy of a held spin "
+	    "mutex: critical section depth %d, not %d",
+	    curthread->td_critnest, crit);
+}
+
 int main(void);
 
 int
@@ -474,6 +502,7 @@ main(void)
 	mtx_init(&done_mtx, "done", NULL, MTX_DEF);
 
 	check_mtx_recurse();
+	check_mtx_destroy_owned();
 	check_sx();
 	check_rw();
 	check_cv();

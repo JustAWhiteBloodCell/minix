@@ -81,6 +81,7 @@
 ./usr/lib/libisccfg_g.a                                 minix-debug     debuglib
 ./usr/lib/libkvm_g.a                                    minix-debug     debuglib
 ./usr/lib/libl_g.a                                      minix-debug     debuglib
+./usr/lib/liblinuxkpi_g.a                               minix-debug     debuglib
 ./usr/lib/liblua_g.a                                    minix-debug     debuglib
 ./usr/lib/liblutok_g.a                                  minix-debug     debuglib
 ./usr/lib/liblwip_g.a                                   minix-debug     debuglib

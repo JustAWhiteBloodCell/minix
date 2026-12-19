@@ -19,4 +19,10 @@ void	fbsdkpi_init(void);
  */
 int	fbsdkpi_pci_init(void);
 
+/* The character device (make_dev(9)) with the name, with a reference
+ * (release it with dev_rel()); or NULL.
+ */
+struct cdev;
+struct cdev *fbsdkpi_cdev_find(const char *name);
+
 #endif /* !_FBSDKPI_H_ */

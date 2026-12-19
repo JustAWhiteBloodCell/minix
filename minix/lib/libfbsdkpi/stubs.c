@@ -5,7 +5,7 @@
  * - sysctl(9): the nodes exist, but no program can read them. The MIB
  *   server is to publish them (docs/device-model.md).
  * - The kernel environment and the device hints are empty.
- * - devctl(4) events and devices (make_dev(9)) are not published.
+ * - devctl(4) events are not published.
  * - The address space of the "user" of copyin(9) and copyout(9) is the
  *   process itself.
  */
@@ -14,6 +14,7 @@
 #include <sys/conf.h>
 #include <sys/devctl.h>
 #include <sys/domainset.h>
+#include <sys/filio.h>
 #include <sys/kenv.h>
 #include <sys/kernel.h>
 #include <sys/malloc.h>
@@ -27,6 +28,8 @@
 
 /* sysctl(9) */
 struct sysctl_oid_list sysctl__children = RB_INITIALIZER(&sysctl__children);
+SYSCTL_ROOT_NODE(OID_AUTO, compat, CTLFLAG_RW | CTLFLAG_MPSAFE, 0,
+    "Compatibility code");
 SYSCTL_ROOT_NODE(CTL_KERN, kern, CTLFLAG_RW | CTLFLAG_MPSAFE, 0,
     "High kernel, proc, limits &c");
 SYSCTL_ROOT_NODE(CTL_HW, hw, CTLFLAG_RW | CTLFLAG_MPSAFE, 0,
@@ -116,6 +119,40 @@ sysctl_handle_bool(SYSCTL_HANDLER_ARGS)
 	return (EOPNOTSUPP);
 }
 
+int
+sysctl_handle_string(SYSCTL_HANDLER_ARGS)
+{
+
+	return (EOPNOTSUPP);
+}
+
+int
+sysctl_handle_opaque(SYSCTL_HANDLER_ARGS)
+{
+
+	return (EOPNOTSUPP);
+}
+
+/*
+ * The nodes are not in the tree of their parent: a removal does nothing.
+ * The memory of a node goes back at sysctl_ctx_free() of its context.
+ */
+int
+sysctl_remove_oid(struct sysctl_oid *oidp __unused, int del __unused,
+    int recurse __unused)
+{
+
+	return (0);
+}
+
+int
+sysctl_remove_name(struct sysctl_oid *parent __unused,
+    const char *name __unused, int del __unused, int recurse __unused)
+{
+
+	return (0);
+}
+
 struct sbuf *
 sbuf_new_for_sysctl(struct sbuf *s, char *buf, int length,
     struct sysctl_req *req __unused)
@@ -172,20 +209,88 @@ testenv(const char *name __unused)
 	return (0);
 }
 
+char *
+kern_getenv(const char *name __unused)
+{
+
+	return (NULL);
+}
+
+void
+freeenv(char *env __unused)
+{
+}
+
+/* The getenv_*() functions give 0: the variable is not set. */
+int
+getenv_int(const char *name __unused, int *data __unused)
+{
+
+	return (0);
+}
+
+int
+getenv_uint(const char *name __unused, unsigned int *data __unused)
+{
+
+	return (0);
+}
+
+int
+getenv_long(const char *name __unused, long *data __unused)
+{
+
+	return (0);
+}
+
+int
+getenv_ulong(const char *name __unused, unsigned long *data __unused)
+{
+
+	return (0);
+}
+
+int
+getenv_int64(const char *name __unused, int64_t *data __unused)
+{
+
+	return (0);
+}
+
+int
+getenv_uint64(const char *name __unused, uint64_t *data __unused)
+{
+
+	return (0);
+}
+
+int
+getenv_quad(const char *name __unused, quad_t *data __unused)
+{
+
+	return (0);
+}
+
+int
+getenv_bool(const char *name __unused, bool *data __unused)
+{
+
+	return (0);
+}
+
+int
+getenv_string(const char *name __unused, char *data __unused,
+    int size __unused)
+{
+
+	return (0);
+}
+
 /* devctl(4) and the devices. */
 void
 devctl_notify(const char *system __unused, const char *subsystem __unused,
     const char *type __unused, const char *data __unused)
 {
-}
-
-struct cdev *
-make_dev_credf(int flags __unused, struct cdevsw *devsw __unused,
-    int unit __unused, struct ucred *cr __unused, uid_t uid __unused,
-    gid_t gid __unused, int mode __unused, const char *fmt __unused, ...)
-{
-
-	return (NULL);
 }
 
 /* A process does not count as interrupts enabled at a later time: the
@@ -253,6 +358,39 @@ copyinstr(const void * __restrict udaddr, void * __restrict kaddr,
 	if (done != NULL)
 		*done = len;
 	return (ENAMETOOLONG);
+}
+
+/* kcmp(2): the order of two kernel objects. */
+int
+kcmp_cmp(uintptr_t a, uintptr_t b)
+{
+
+	if (a == b)
+		return (0);
+	return (a < b ? 1 : 2);
+}
+
+void *
+fiodgname_buf_get_ptr(void *fgnp, u_long com __unused)
+{
+
+	return (((struct fiodgname_arg *)fgnp)->buf);
+}
+
+int
+subyte(volatile void *base, int byte)
+{
+
+	*(volatile uint8_t *)base = (uint8_t)byte;
+	return (0);
+}
+
+int
+suword64(volatile void *base, int64_t word)
+{
+
+	*(volatile int64_t *)base = word;
+	return (0);
 }
 
 int

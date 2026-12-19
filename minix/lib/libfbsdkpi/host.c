@@ -103,6 +103,33 @@ fbsdkpi_host_cpu_unlock(void)
 }
 
 void
+fbsdkpi_host_sleep_ns(long long ns)
+{
+	struct timespec ts;
+
+	ts.tv_sec = ns / 1000000000LL;
+	ts.tv_nsec = ns % 1000000000LL;
+	while (nanosleep(&ts, &ts) != 0 && errno == EINTR)
+		;
+}
+
+unsigned long
+fbsdkpi_host_phys_pages(void)
+{
+	long n;
+
+	n = sysconf(_SC_PHYS_PAGES);
+	return n < 0 ? 0 : (unsigned long)n;
+}
+
+int
+fbsdkpi_host_getpid(void)
+{
+
+	return getpid();
+}
+
+void
 fbsdkpi_host_yield(void)
 {
 

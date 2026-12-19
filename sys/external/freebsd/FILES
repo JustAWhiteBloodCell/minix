@@ -535,8 +535,12 @@ sys/kern/subr_kobj.c
 sys/kern/subr_pctrie.c
 sys/kern/subr_rman.c
 sys/kern/subr_sbuf.c
+sys/kern/subr_sglist.c
 sys/kern/subr_taskqueue.c
+sys/kern/subr_ticks.S
 sys/kern/vnode_if.src
+sys/libkern/qsort.c
+sys/libkern/qsort_r.c
 sys/net/altq/if_altq.h
 sys/net/bpf.h
 sys/net/debugnet.h
@@ -620,6 +624,7 @@ sys/sys/abi_types.h
 sys/sys/acl.h
 sys/sys/atomic_common.h
 sys/sys/backlight.h
+sys/sys/bio.h
 sys/sys/bitcount.h
 sys/sys/bitset.h
 sys/sys/buf_ring.h
@@ -637,6 +642,7 @@ sys/sys/counter.h
 sys/sys/cpuset.h
 sys/sys/ctype.h
 sys/sys/devctl.h
+sys/sys/disk_zone.h
 sys/sys/domainset.h
 sys/sys/elf32.h
 sys/sys/elf64.h

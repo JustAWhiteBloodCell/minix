@@ -1,4 +1,5 @@
 #include "syslib.h"
+#include <lib.h>
 #include <assert.h>
 #include <minix/sysutil.h>
 #include <minix/rs.h>
@@ -347,11 +348,18 @@ int sef_getrndseed(void)
 void sef_exit(int status)
 {
 /* System services use a special version of exit() that generates a
- * self-termination signal.
+ * self-termination signal. A program that links with libsys but is not a
+ * system service cannot make the kernel call: it exits through PM, as with
+ * the _exit() of libc.
  */
+  message m;
 
   /* Ask the kernel to exit. */
   sys_exit();
+
+  memset(&m, 0, sizeof(m));
+  m.m_lc_pm_exit.status = status;
+  _syscall(PM_PROC_NR, PM_EXIT, &m);
 
   /* If everything else fails, hang. */
   printf("Warning: system service %d couldn't exit\n", sef_self_endpoint);

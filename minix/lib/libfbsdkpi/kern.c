@@ -23,6 +23,7 @@
 
 #include <fbsdkpi.h>
 #include "fbsdkpi_host.h"
+#include "shim.h"
 
 MALLOC_DEFINE(M_DEVBUF, "devbuf", "device driver memory");
 MALLOC_DEFINE(M_TEMP, "temp", "misc temporary data buffers");
@@ -419,11 +420,8 @@ random(void)
 
 /*
  * The current thread. Each POSIX thread that runs FreeBSD code gets a
- * struct thread when it first asks for it. All threads have the same
- * struct proc.
+ * struct thread when it first asks for it (proc.c).
  */
-struct proc proc0;
-static volatile u_int next_tid = 100000;
 
 struct thread *
 fbsdkpi_curthread(void)
@@ -435,10 +433,9 @@ fbsdkpi_curthread(void)
 		td = fbsdkpi_host_alloc(sizeof(*td), 1);
 		if (td == NULL)
 			panic("fbsdkpi_curthread: no memory");
-		td->td_proc = &proc0;
-		td->td_tid = atomic_fetchadd_int(&next_tid, 1);
 		strlcpy(td->td_name, "fbsdkpi", sizeof(td->td_name));
 		fbsdkpi_host_set_self(td);
+		fbsdkpi_thread_link(td);
 	}
 	return (td);
 }
@@ -573,6 +570,7 @@ fbsdkpi_init(void)
 	struct sysinit **list, **sipp, *si;
 	int i, j, n;
 
+	fbsdkpi_clock_start();
 	n = SET_COUNT(sysinit_set);
 	if (n == 0)
 		return;

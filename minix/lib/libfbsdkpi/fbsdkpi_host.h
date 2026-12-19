@@ -43,6 +43,8 @@ void	 fbsdkpi_host_thread_exit(void) __attribute__((__noreturn__));
 
 /* The time since the start of the process, in nanoseconds. */
 long long fbsdkpi_host_uptime_ns(void);
+/* Stop the calling thread for at least 'ns' nanoseconds. */
+void	 fbsdkpi_host_sleep_ns(long long ns);
 
 /*
  * Wait queues. A wait queue is a hash table of buckets with a mutex and a
@@ -94,6 +96,10 @@ void	*fbsdkpi_host_map_phys(unsigned long long base, unsigned long size);
 void	 fbsdkpi_host_unmap_phys(void *va, unsigned long size);
 /* The endpoint of the calling thread, and a notification to a thread. */
 int	 fbsdkpi_host_self(void);
+/* The number of pages of physical memory of the system. */
+unsigned long fbsdkpi_host_phys_pages(void);
+/* The process ID of the process. */
+int	 fbsdkpi_host_getpid(void);
 int	 fbsdkpi_host_notify(int ep);
 /*
  * Interrupts. The thread that calls fbsdkpi_host_irq_attach() gets the

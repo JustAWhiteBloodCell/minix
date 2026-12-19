@@ -468,20 +468,38 @@ FBSDKPI_CC = ("cc -nostdinc -ffreestanding -D__FreeBSD__=15 -D_KERNEL -DKLD_MODU
               "-DINVARIANTS -DINVARIANT_SUPPORT "
               "-include /usr/include/fbsdkpi/fbsdkpi_rename.h -I/usr/include/fbsdkpi")
 
+# The flags for Linux kernel code that uses LinuxKPI (minix/lib/liblinuxkpi)
+# on the FreeBSD driver shim, as in minix/lib/liblinuxkpi/Makefile: the
+# LinuxKPI headers come before the FreeBSD headers. Programs link
+# statically with -llinuxkpi -lfbsdkpi -lsys -lpthread.
+LKPI_INC = "/usr/include/fbsdkpi/compat/linuxkpi"
+LINUXKPI_CC = ("cc -nostdinc -ffreestanding -D__FreeBSD__=15 -D_KERNEL -DKLD_MODULE "
+               "-DINVARIANTS -DINVARIANT_SUPPORT "
+               "-include /usr/include/fbsdkpi/fbsdkpi_rename.h "
+               f"-I{LKPI_INC}/common/include -I{LKPI_INC}/dummy/include "
+               f"-include {LKPI_INC}/common/include/linux/kconfig.h "
+               "-I/usr/include/fbsdkpi")
+
 # Checks of the FreeBSD driver shim in harness/guest/fbsdkpi.
 FBSDKPI_CHECKS = [
     ("kobj, newbus, kthread, mutex, sleep, taskqueue and callout of the FreeBSD driver shim",
      f"{FBSDKPI_CC} -o newbus newbus.c -lfbsdkpi -lpthread", "./newbus"),
     ("sx, rwlock, condvar, sleep queues and wakeup_one of the FreeBSD driver "
-     "shim; MTX_RECURSE and SX_RECURSE give recursive locks",
+     "shim; MTX_RECURSE and SX_RECURSE give recursive locks; the owner of "
+     "a mutex can destroy it",
      f"{FBSDKPI_CC} -o locks locks.c -lfbsdkpi -lpthread", "./locks"),
     ("kernel memory of the FreeBSD driver shim: malloc(9) blocks in one "
      "page, contigmalloc(9), UMA zones, counter(9)",
      f"{FBSDKPI_CC} -o kmem kmem.c -lfbsdkpi -lpthread", "./kmem"),
     ("virtual CPU of the FreeBSD driver shim: critical sections exclude "
-     "each other, PCPU and DPCPU, mi_switch, ck_epoch, pctrie, group "
-     "taskqueues",
+     "each other, sequentially consistent fences, PCPU and DPCPU, "
+     "mi_switch, ck_epoch, pctrie, group taskqueues",
      f"{FBSDKPI_CC} -o kserv kserv.c -lfbsdkpi -lpthread", "./kserv"),
+    ("LinuxKPI on the FreeBSD driver shim: kmalloc, jiffies, kthreads and "
+     "their tasks, spin locks and mutexes, completions, work and delayed "
+     "work, RCU, tasklets, hrtimers, IDR, xarray; smp_mb() in a process",
+     f"{LINUXKPI_CC} -static -o lkpi lkpi.c -llinuxkpi -lfbsdkpi -lsys "
+     "-lpthread", "./lkpi"),
     ("PCI bus of the FreeBSD driver shim: a FreeBSD driver for the edu device "
      "of QEMU in a service (BAR, interrupt thread, bus_dma, detach); a "
      "thread that starts before pci_reserve uses the BAR and the IRQ line; "
@@ -536,6 +554,9 @@ HIMEM_CHECKS = [
 # The checks of harness/guest/regress. Each check shows the root cause of an
 # issue that was found and fixed. The commands run as root.
 REGRESS_CHECKS = [
+    ("a program that links with libsys but is not a system service exits "
+     "with its status",
+     "cc -static -o libsys_exit libsys_exit.c -lsys", "./libsys_exit"),
     ("a process that opens /dev/mem can use the I/O ports",
      "cc -o devmem_io devmem_io.c", "./devmem_io"),
     ("a core dump keeps each page at the offset of its program header",

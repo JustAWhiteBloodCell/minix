@@ -12,6 +12,12 @@
  * the read and the write: a lost increment shows that critical sections
  * do not exclude each other.
  *
+ * Fences: the store-load barrier of atomic_thread_fence_seq_cst() (the
+ * LinuxKPI smp_mb()) of the FreeBSD kernel writes a word of the per-CPU
+ * data at %gs:0x100. A process has no per-CPU data at %gs, thus the
+ * barrier stopped the process with SIGSEGV. The check runs the fences
+ * and a Dekker handshake of two threads that needs them.
+ *
  * The program is FreeBSD kernel code. Compile it with the flags of FreeBSD
  * code (FBSDKPI_CC in harness/mxh/suites.py) and link it with -lfbsdkpi
  * -lpthread.
@@ -115,6 +121,62 @@ check_critical(void)
 
 /* One virtual CPU with per-CPU data. */
 DPCPU_DEFINE_STATIC(int, test_dpcpu);
+
+/* Dekker: each thread sets its flag, makes a full fence and reads the flag
+ * of the other thread. Without the store-load barrier, both threads can
+ * read 0. */
+#define DEKKER_LOOPS	2000
+
+static volatile int dekker_flag[2], dekker_seen[2];
+static volatile int dekker_round, dekker_ready[2];
+static int dekker_both_zero;
+
+static void
+dekker_thread(void *arg)
+{
+	int me = (int)(intptr_t)arg, r;
+
+	for (r = 1; r <= DEKKER_LOOPS; r++) {
+		while (dekker_round < r)
+			kern_yield(PRI_USER);
+		dekker_flag[me] = r;
+		atomic_thread_fence_seq_cst();
+		dekker_seen[me] = dekker_flag[1 - me];
+		atomic_store_rel_int((volatile u_int *)&dekker_ready[me], r);
+	}
+	thread_done();
+}
+
+static void
+check_fence(void)
+{
+	int r;
+
+	atomic_thread_fence_seq_cst();
+	atomic_thread_fence_acq_rel();
+	done = 0;
+	kthread_add(dekker_thread, (void *)0, NULL, NULL, 0, 0, "dekker0");
+	kthread_add(dekker_thread, (void *)1, NULL, NULL, 0, 0, "dekker1");
+	for (r = 1; r <= DEKKER_LOOPS; r++) {
+		atomic_store_rel_int((volatile u_int *)&dekker_round, r);
+		while (atomic_load_acq_int((volatile u_int *)&dekker_ready[0]) <
+		    (u_int)r ||
+		    atomic_load_acq_int((volatile u_int *)&dekker_ready[1]) <
+		    (u_int)r)
+			kern_yield(PRI_USER);
+		if (dekker_seen[0] < r && dekker_seen[1] < r)
+			dekker_both_zero++;
+	}
+	mtx_lock(&done_mtx);
+	while (done < 2)
+		if (msleep(&done, &done_mtx, 0, "done", 30 * hz) != 0)
+			break;
+	mtx_unlock(&done_mtx);
+	CHECK(done == 2, "fence: %d of 2 threads ended", done);
+	CHECK(dekker_both_zero == 0,
+	    "fence: both threads missed the flag of the other in %d of %d "
+	    "rounds", dekker_both_zero, DEKKER_LOOPS);
+}
 
 static void
 check_pcpu(void)
@@ -296,6 +358,7 @@ main(void)
 	fbsdkpi_init();
 	mtx_init(&done_mtx, "done", NULL, MTX_DEF);
 	check_critical();
+	check_fence();
 	check_pcpu();
 	check_epoch();
 	check_pctrie();

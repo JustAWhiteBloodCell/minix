@@ -431,6 +431,14 @@ memdesc_bio(struct bio *bio)
 	panic("memdesc_bio: bio is not available");
 }
 
+/* The physical address of a virtual address of the process, or 0. */
+vm_paddr_t
+pmap_extract(pmap_t pmap __unused, vm_offset_t va)
+{
+
+	return (pmap_kextract(va));
+}
+
 /* The physical address of a kernel virtual address, or 0. */
 vm_paddr_t
 pmap_kextract(vm_offset_t va)

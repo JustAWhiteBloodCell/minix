@@ -198,10 +198,13 @@ The parts that work now:
 | Part | How |
 |---|---|
 | kobj, newbus, devclass, `rman`, `sbuf`, `eventhandler` | The FreeBSD files. `DRIVER_MODULE` registers the driver at once (no kernel linker). |
-| `curthread` | Each POSIX thread gets a `struct thread`. |
+| `curthread`, the process (`proc.c`) | Each POSIX thread gets a `struct thread`. All threads are in the thread list of one `struct proc` (`proc0`) with the process ID of the process; `allproc` has only `proc0`. `pfind()` and `tdfind()` find the process and its threads, thus LinuxKPI finds the task of a thread ID. A `struct thread` stays in the list when its thread ends, with the state `TDS_INACTIVE`. |
+| `ticks`, `jiffies` (`clock.c`) | The FreeBSD file `kern/subr_ticks.S` gives `ticks`, `ticksl` and the Linux `jiffies` (one variable). A clock thread sets the counter from the uptime of the process at each tick (`hz` is 1000). |
+| Machine values (`machdep.c`) | `cpu_vendor_id`, `cpu_id`, `cpu_feature` and `cpu_clflush_line_size` come from `cpuid`; `physmem` comes from `sysconf()`. `fpu_kern_enter()` does nothing: the kernel saves the FPU state of each thread. |
+| Atomic operations | The FreeBSD `machine/atomic.h`, included without `_KERNEL` (the shim replaces `machine/atomic.h`): the store-load barrier of `atomic_thread_fence_seq_cst()` then writes the red zone of the stack, not the per-CPU data at `%gs`. |
 | The virtual CPU: `PCPU`, `DPCPU`, critical sections, spin mutexes | A process has no per-CPU area (`%gs`). The shim shows FreeBSD code one CPU: `mp_ncpus` is 1, `curcpu` is 0, and `PCPU_GET()` and `DPCPU_GET()` address one static `struct pcpu` (the shim replaces `machine/pcpu_aux.h`). A critical section holds the CPU lock of the host part, thus critical sections exclude each other, as on a kernel with one CPU. A spin mutex enters a critical section, as in FreeBSD. A thread must not sleep in a critical section: the sleep queues stop the program (panic). `mi_switch()` releases the thread lock. `sched_bind()` accepts CPU 0 only. The other threads of the process run in parallel on all CPUs. |
 | Epochs (`ck_epoch`), `pctrie`, group taskqueues | The FreeBSD files `contrib/ck/src/ck_epoch.c`, `kern/subr_pctrie.c` and `kern/subr_gtaskqueue.c`. The RCU of LinuxKPI uses one epoch record for the virtual CPU. |
-| `mutex(9)` | The owner and the flags are in `mtx_lock`, as in FreeBSD. A thread that finds the mutex owned waits in a wait queue of the host part. |
+| `mutex(9)` | The owner and the flags are in `mtx_lock`, as in FreeBSD. A thread that finds the mutex owned waits in a wait queue of the host part. The owner can destroy the mutex, as in FreeBSD. |
 | Sleep queues (`sys/sleepqueue.h`), `sleep(9)`, `wakeup(9)`, `pause(9)`, `condvar(9)` | A wait channel has a queue of threads in a chain; the lock of the chain is a wait queue of the host part. `sleepq_signal()` and `sleepq_broadcast()` remove threads from the queue, thus `wakeup_one()` wakes up one thread. `sleep(9)` and `condvar(9)` use the sleep queues, as in FreeBSD. The threads get no signals: an interruptible sleep ends only with a wakeup or at its time limit. |
 | `sx(9)`, `rwlock(9)` | The lock word is as in FreeBSD (the owner, or the number of shared owners). A thread that cannot take the lock sets the waiters bit and waits in the wait queue of the lock word. Shared owners do not wait for exclusive waiters. |
 | `kthread(9)`, `taskqueue(9)`, software interrupts | A POSIX thread for each kernel thread; the FreeBSD `subr_taskqueue.c`. |
@@ -209,6 +212,8 @@ The parts that work now:
 | `malloc(9)`, `contigmalloc(9)`, `kmem(9)` (`host_mem.c`) | Kernel memory is wired: it comes from `mmap()` with `MAP_PREALLOC`, thus `vtophys()` (`pmap_kextract()`, `sys_vumap()`) of a new buffer works. A block of at most one page has a size class (a power of two) and is in one page, thus it is physically contiguous. A larger block has its own pages. `contigmalloc()` uses `MAP_CONTIG` with the lowest physical limit of VM (1 MiB, 16 MiB, 4 GiB) that is not above `high`; the alignment can be a page or 64 KiB. A table of pages gives the kind of each block, thus `free()` frees all kinds of blocks and `malloc_usable_size()` works. The cache mode of `kmem_alloc_attr()` has no effect. |
 | UMA zones (`uma.c`) | A zone has no cache: each allocation comes from `malloc(9)` and calls the init and ctor functions; each free calls dtor and fini. `uma_zone_set_max()` limits the items. Cache zones use their import and release functions. Per-CPU zones and SMR zones are not available. |
 | `counter(9)` | One 64-bit value; an addition is an atomic operation. The shim replaces `machine/counter.h`. |
+| `make_dev(9)` (`cdev.c`) | The shim keeps the devices of the process in a list by name, with references (`dev_ref()`, `dev_rel()`). `fbsdkpi_cdev_find()` finds a device. The devices are not in `/dev` yet (L4). |
+| `qsort_r()`, `sglist(9)` | The FreeBSD files `libkern/qsort_r.c` and `kern/subr_sglist.c`. |
 | PCI bus (`pci.c`) | A bus driver `pci` on the root bus. `fbsdkpi_pci_init()` attaches it. Its children are the devices that the PCI server gives to the service (the `pci device` lines of its configuration): the shim reserves each device. The `pci_if.m` methods read and write the configuration space through the PCI server. The PCI server configures the BARs and the IRQ lines. `pci_find_bsf()`, `pci_find_dbsf()`, `pci_find_class_from()` and `pci_find_base_class_from()` find the devices of the service; `pci_find_bar()` gives the BARs. The PCI server does not give the bridges: `pci_find_pcie_root_port()` gives `NULL`. |
 | `bus_space(9)` for memory | `bus_alloc_resource()` of a memory BAR maps it into the process (`vm_map_phys()`). The tag is `X86_BUS_SPACE_MEM` and the handle is the virtual address, thus the FreeBSD `bus_space` functions of `machine/bus.h` work. |
 | `bus_dma(9)` (`busdma.c`) | The FreeBSD files `x86/x86/busdma_machdep.c` and `kern/subr_bus_dma.c`, with a back end of the shim. There is no IOMMU: a bus address is a physical address. `bus_dmamem_alloc()` gives contiguous memory below the `lowaddr` of the tag (`alloc_contig()`). A load finds the physical address of each page (`sys_vumap()`). A part of a buffer that does not agree with the tag (above `lowaddr`, or not aligned) goes through a bounce buffer of the map; `bus_dmamap_sync()` copies it. A load does not wait for bounce memory. |
@@ -216,7 +221,10 @@ The parts that work now:
 
 These parts are not done yet: `sysctl(9)` nodes are not published, the
 kernel environment and the device hints are empty, `devctl` events and
-`make_dev(9)` devices are not published, `epoch(9)` sections have no
+`make_dev(9)` devices are not published, the VM system (`vm_page`,
+`pmap`, VM objects and pagers), vnodes, file descriptors, `knote(9)`,
+`selrecord(9)`, `firmware(9)` and `backlight(9)` are not available (a call
+of a function of `notyet.c` stops the program), `epoch(9)` sections have no
 effect, I/O port BARs and MSI are not available, and the extended
 capabilities of PCI Express are not read. The `fbsdkpi` suite of the harness checks the parts that work.
 
@@ -241,7 +249,7 @@ many FreeBSD kernel services: locks, sleep queues, UMA zones, pages and
 | Step | Work | Test |
 |---|---|---|
 | L1 | The kernel services in `libfbsdkpi` that the core of LinuxKPI uses: `sx(9)`, `rwlock(9)`, `condvar(9)`, sleep queues, UMA zones on `malloc(3)`, `contigmalloc(9)`, `pmap_kextract()`, `counter(9)`, epochs (`ck_epoch`), `pctrie`, group taskqueues, and the `pci_find_*` functions of the PCI bus. | `fbsdkpi` suite |
-| L2 | `liblinuxkpi`: the core files of LinuxKPI. Character devices, files and the mapping of pages give an error until L4 and L5. | Links |
+| L2 | `liblinuxkpi` (`minix/lib/liblinuxkpi`): the core files of LinuxKPI, compiled as a FreeBSD kernel module on `libfbsdkpi`. The headers are in `/usr/include/fbsdkpi/compat/linuxkpi`; `LINUXKPI_CC` in `harness/mxh/suites.py` gives the flags. A program links statically with `-llinuxkpi -lfbsdkpi -lsys -lpthread`. Character devices, files and the mapping of pages stop the program until L4 and L5. | `fbsdkpi` suite (`lkpi.c`) |
 | L3 | A Linux PCI driver for the `edu` device: `pci_register_driver()`, `pci_iomap()`, `request_irq()`, `dma_alloc_coherent()`, work queues, `wait_event()`, completions, `hrtimer`, `idr` and `xarray`, kernel threads. | `fbsdkpi` suite |
 | L4 | Character devices: `make_dev(9)` publishes a device of a MINIX-CS character driver; `open`, `read`, `write`, `ioctl`, `poll` and `mmap` go to the `cdevsw` of the driver. | A device of the test driver |
 | L5 | Pages and VM objects for the buffers of DRM (GEM), and their `mmap` through memory objects of VM (`CDEV_MMAP`). | A mapped buffer |

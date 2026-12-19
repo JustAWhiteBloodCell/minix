@@ -105,9 +105,23 @@ void
 _mtx_destroy(volatile uintptr_t *c)
 {
 	struct mtx *m = mtxlock2mtx(c);
+	uintptr_t v;
 
-	if (m->mtx_lock != MTX_UNOWNED)
-		panic("mtx_destroy: mutex %s is owned",
+	/*
+	 * As in FreeBSD, the owner can destroy the mutex (for example
+	 * taskqueue_free()). No other thread can wait for it, thus the owner
+	 * does only the release of a spin mutex: the end of the critical
+	 * section.
+	 */
+	v = m->mtx_lock;
+	if (lv_mtx_owner(v) == curthread) {
+		if ((v & (MTX_RECURSED | MTX_CONTESTED)) != 0)
+			panic("mtx_destroy: mutex %s is recursed or contested",
+			    m->lock_object.lo_name);
+		if (LOCK_CLASS(&m->lock_object) == &lock_class_mtx_spin)
+			spinlock_exit();
+	} else if (v != MTX_UNOWNED)
+		panic("mtx_destroy: mutex %s is owned by a different thread",
 		    m->lock_object.lo_name);
 	m->mtx_lock = MTX_DESTROYED;
 	lock_destroy(&m->lock_object);

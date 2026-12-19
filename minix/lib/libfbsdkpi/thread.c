@@ -23,6 +23,7 @@
 #include <sys/unistd.h>
 
 #include "fbsdkpi_host.h"
+#include "shim.h"
 
 static MALLOC_DEFINE(M_KTHREAD, "kthread", "kernel threads");
 
@@ -40,7 +41,6 @@ struct kthread {
 static struct mtx sched_lock;
 MTX_SYSINIT(sched_lock, &sched_lock, "sched lock", MTX_SPIN | MTX_RECURSE);
 
-extern struct proc proc0;
 
 static void __dead2
 kthread_main(void *arg)
@@ -73,8 +73,8 @@ kthread_vadd(void (*func)(void *), void *arg, struct thread **newtdp,
 	int error;
 
 	kt = malloc(sizeof(*kt), M_KTHREAD, M_WAITOK | M_ZERO);
-	kt->kt_td.td_proc = &proc0;
 	kt->kt_td.td_lock = &sched_lock;
+	fbsdkpi_thread_link(&kt->kt_td);
 	kt->kt_func = func;
 	kt->kt_arg = arg;
 	vsnprintf(kt->kt_td.td_name, sizeof(kt->kt_td.td_name), fmt, ap);
@@ -111,7 +111,7 @@ kproc_kthread_add(void (*func)(void *), void *arg, struct proc **procptr,
 	int error;
 
 	if (procptr != NULL)
-		*procptr = &proc0;
+		*procptr = curthread->td_proc;
 	va_start(ap, fmt);
 	error = kthread_vadd(func, arg, tdptr, flags, fmt, ap);
 	va_end(ap);
@@ -125,6 +125,7 @@ void
 kthread_exit(void)
 {
 
+	fbsdkpi_thread_unlink(curthread);
 	fbsdkpi_host_thread_exit();
 }
 
@@ -260,6 +261,13 @@ _epoch_exit_preempt(epoch_t epoch __unused, epoch_tracker_t et __unused)
 /* kern_yield(9) and mi_switch(9): give the CPU to another thread. */
 void
 kern_yield(int prio __unused)
+{
+
+	fbsdkpi_host_yield();
+}
+
+void
+sched_relinquish(struct thread *td __unused)
 {
 
 	fbsdkpi_host_yield();
