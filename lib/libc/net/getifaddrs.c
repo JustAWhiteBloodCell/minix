@@ -41,12 +41,15 @@ __RCSID("$NetBSD: getifaddrs.c,v 1.15 2012/03/13 21:13:40 christos Exp $");
 #include <net/route.h>
 #include <sys/sysctl.h>
 #include <net/if_dl.h>
+#include <netinet/in.h>
+#include <netinet6/in6_var.h>
 
 #include <assert.h>
 #include <errno.h>
 #include <ifaddrs.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #if defined(__weak_alias) && !defined(RUMP_ACTION)
 __weak_alias(getifaddrs,_getifaddrs)
@@ -59,6 +62,57 @@ __weak_alias(freeifaddrs,_freeifaddrs)
 #endif
 
 #define	SA_RLEN(sa)	RT_ROUNDUP((sa)->sa_len)
+
+/*
+ * Get the flags of each IPv4 and IPv6 address (ifa_addrflags), for
+ * example IN6_IFF_TENTATIVE.  The routing messages of the network service
+ * do not have the flags of the addresses, thus get them with an ioctl.
+ * If the ioctl fails, the flags of the address stay 0.
+ */
+static void
+get_addrflags(struct ifaddrs *ifa)
+{
+	struct ifreq ifr;
+	struct in6_ifreq ifr6;
+	int s4 = -1, s6 = -1, serrno = errno;
+
+	for (; ifa != NULL; ifa = ifa->ifa_next) {
+		if (ifa->ifa_addr == NULL)
+			continue;
+		switch (ifa->ifa_addr->sa_family) {
+		case AF_INET:
+			if (s4 == -1 && (s4 = socket(AF_INET,
+			    SOCK_DGRAM | SOCK_CLOEXEC, 0)) == -1)
+				break;
+			memset(&ifr, 0, sizeof(ifr));
+			strlcpy(ifr.ifr_name, ifa->ifa_name,
+			    sizeof(ifr.ifr_name));
+			memcpy(&ifr.ifr_addr, ifa->ifa_addr,
+			    sizeof(struct sockaddr_in));
+			if (ioctl(s4, SIOCGIFAFLAG_IN, &ifr) == 0)
+				ifa->ifa_addrflags = ifr.ifr_addrflags;
+			break;
+
+		case AF_INET6:
+			if (s6 == -1 && (s6 = socket(AF_INET6,
+			    SOCK_DGRAM | SOCK_CLOEXEC, 0)) == -1)
+				break;
+			memset(&ifr6, 0, sizeof(ifr6));
+			strlcpy(ifr6.ifr_name, ifa->ifa_name,
+			    sizeof(ifr6.ifr_name));
+			memcpy(&ifr6.ifr_addr, ifa->ifa_addr,
+			    sizeof(struct sockaddr_in6));
+			if (ioctl(s6, SIOCGIFAFLAG_IN6, &ifr6) == 0)
+				ifa->ifa_addrflags = ifr6.ifr_ifru.ifru_flags6;
+			break;
+		}
+	}
+	if (s4 != -1)
+		close(s4);
+	if (s6 != -1)
+		close(s6);
+	errno = serrno;
+}
 
 int
 getifaddrs(struct ifaddrs **pif)
@@ -287,6 +341,7 @@ getifaddrs(struct ifaddrs **pif)
 	free(buf);
 	if (--ift >= ifa) {
 		ift->ifa_next = NULL;
+		get_addrflags(ifa);
 		*pif = ifa;
 	} else {
 		*pif = NULL;

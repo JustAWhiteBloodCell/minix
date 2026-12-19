@@ -403,6 +403,7 @@
 ./usr/include/disktab.h                                 minix-comp
 ./usr/include/dlfcn.h                                   minix-comp
 ./usr/include/elf.h                                     minix-comp
+./usr/include/endian.h                                  minix-comp
 ./usr/include/env.h                                     minix-comp      obsolete
 ./usr/include/err.h                                     minix-comp
 ./usr/include/errno.h                                   minix-comp
@@ -2245,6 +2246,7 @@
 ./usr/include/net/if_ieee1394.h                         minix-comp
 ./usr/include/net/if_media.h                            minix-comp
 ./usr/include/net/if_pflog.h                            minix-comp
+./usr/include/net/if_tun.h                              minix-comp
 ./usr/include/net/if_types.h                            minix-comp
 ./usr/include/net/netlib.h                              minix-comp
 ./usr/include/net/pfil.h                                minix-comp

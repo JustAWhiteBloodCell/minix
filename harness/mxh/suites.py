@@ -802,6 +802,23 @@ REGRESS_CHECKS = [
      "cc -o stdint_names stdint_names.c", "./stdint_names"),
     ("sendmmsg and recvmmsg send and receive more than one datagram",
      "cc -o mmsg mmsg.c", "./mmsg"),
+    ("close of a socket ends the calls of other threads on it with EBADF",
+     "cc -o close_blocked close_blocked.c -lpthread", "./close_blocked"),
+    ("ppoll waits with a time limit and a signal mask",
+     "cc -o ppoll ppoll.c", "./ppoll"),
+    ("poll sets POLLNVAL for a descriptor that is not open",
+     "cc -o poll_nval poll_nval.c", "./poll_nval"),
+    ("getpassfd and getpass_r read a password",
+     "cc -o getpassfd getpassfd.c", "./getpassfd"),
+    ("<endian.h>, <net/if_tun.h> and ifa_addrflags of getifaddrs",
+     "cc -o netbsd_api netbsd_api.c", "./netbsd_api"),
+    ("AT_SUN_EXECNAME is the path of the program, static and dynamic",
+     "cc -static -o execname_s execname.c && "
+     "cc -dynamic -o execname_d execname.c",
+     "d=/usr/tmp/execname && mkdir -p $d && cp execname_s execname_d $d && "
+     "$d/execname_s && $d/execname_d"),
+    ("closefrom succeeds if no descriptor in the range is open",
+     "cc -o closefrom closefrom.c", "./closefrom"),
     ("mlock, munlock, mlockall and munlockall are in libc",
      "cc -o mlock mlock.c", "./mlock"),
     ("a library can call pthread_create in a program without libpthread",
@@ -1631,14 +1648,20 @@ class _QuietHTTPHandler(http.server.SimpleHTTPRequestHandler):
 
 
 def _guest_wan(node: Node) -> None:
-    """Give an address to the first network card (em0) of the guest.
+    """Make sure that the first network card (em0) of the guest has an
+    address and that the guest has a default route.
 
-    The card uses QEMU user networking. If em0 has no IPv4 address (the
-    guest does not configure the network automatically), set the address
-    and the default route of QEMU user networking.
+    The card uses QEMU user networking. At boot, OpenRC starts dhcpcd,
+    which gets the address and the default route from QEMU. The node can
+    be ready before dhcpcd has a lease: thus wait for the default route
+    for a maximum of 30 seconds. If there is no default route then, set
+    the address and the default route of QEMU user networking.
     """
-    if " inet " in node.run("ifconfig em0").output:
-        return
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        if node.run("route -n get default >/dev/null 2>&1").ok:
+            return
+        time.sleep(1)
     node.run_checked(f"ifconfig em0 inet {GUEST_WAN_ADDR} netmask 255.255.255.0 up && "
                      f"route add default {HOST_FROM_GUEST}")
 

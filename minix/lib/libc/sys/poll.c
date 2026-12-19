@@ -38,6 +38,7 @@
 #include <unistd.h>
 #include <sys/poll.h>
 #include <errno.h>
+#include <fcntl.h>
 
 #include <signal.h>
 
@@ -55,14 +56,21 @@ __weak_alias(__pollts50, _sys___pollts50)
 /*
  * poll(2) on top of select(2), with the time-out 'tv' (NULL: no time-out)
  * and the signal mask 'mask' while the call waits (NULL: no change).
+ *
+ * select fails with EBADF if a descriptor is not open, but poll sets
+ * POLLNVAL for that descriptor and examines the other descriptors.  Thus
+ * after EBADF, poll_select runs again with 'check_open': it sets POLLNVAL
+ * for each descriptor that is not open, and does not wait if there is
+ * one.
  */
 static int
 poll_select(struct pollfd *p, nfds_t nfds, const struct timeval *tv,
-	const sigset_t *mask)
+	const sigset_t *mask, int check_open)
 {
+	static const struct timeval zero = { 0, 0 };
 	fd_set rd, wr, except;
 	nfds_t i;
-	int highfd, rval;
+	int highfd, rval, nval = 0;
 
 	/*
 	 * select cannot tell us much wrt POLL*BAND, POLLPRI, POLLHUP or
@@ -81,6 +89,12 @@ poll_select(struct pollfd *p, nfds_t nfds, const struct timeval *tv,
 			errno = EINVAL;
 			return -1;
 		}
+		if (check_open && fcntl(p[i].fd, F_GETFD) == -1 &&
+		    errno == EBADF) {
+			p[i].revents = POLLNVAL;
+			nval++;
+			continue;
+		}
 		if (p[i].fd > highfd)
 			highfd = p[i].fd;
 
@@ -92,13 +106,19 @@ poll_select(struct pollfd *p, nfds_t nfds, const struct timeval *tv,
 			FD_SET(p[i].fd, &except);
 	}
 
+	if (nval > 0)
+		tv = &zero;
 	rval = __minix_pselect(highfd + 1, &rd, &wr, &except, tv, mask);
-	if (rval <= 0)
+	if (rval < 0 && errno == EBADF && !check_open)
+		return poll_select(p, nfds, tv, mask, 1);
+	if (rval < 0)
 		return rval;
+	if (rval == 0)
+		return nval;
 
-	rval = 0;
+	rval = nval;
 	for (i = 0; i < nfds; i++) {
-		if (p[i].fd < 0)
+		if (p[i].fd < 0 || p[i].revents == POLLNVAL)
 			continue;
 		if (FD_ISSET(p[i].fd, &rd))
 			p[i].revents |= p[i].events & (POLLIN|POLLRDNORM);
@@ -121,7 +141,7 @@ _sys_poll(struct pollfd *p, nfds_t nfds, int timout)
 
 	tv.tv_sec = timout / 1000;
 	tv.tv_usec = (timout % 1000) * 1000;
-	return poll_select(p, nfds, timout < 0 ? NULL : &tv, NULL);
+	return poll_select(p, nfds, timout < 0 ? NULL : &tv, NULL, 0);
 }
 
 int
@@ -144,5 +164,5 @@ _sys___pollts50(struct pollfd *p, nfds_t nfds, const struct timespec *ts,
 			tv.tv_usec = 0;
 		}
 	}
-	return poll_select(p, nfds, ts != NULL ? &tv : NULL, mask);
+	return poll_select(p, nfds, ts != NULL ? &tv : NULL, mask, 0);
 }
