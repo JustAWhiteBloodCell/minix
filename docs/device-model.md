@@ -206,13 +206,14 @@ The parts that work now:
 | `malloc(9)` | `malloc(3)` of the process. |
 | PCI bus (`pci.c`) | A bus driver `pci` on the root bus. `fbsdkpi_pci_init()` attaches it. Its children are the devices that the PCI server gives to the service (the `pci device` lines of its configuration): the shim reserves each device. The `pci_if.m` methods read and write the configuration space through the PCI server. The PCI server configures the BARs and the IRQ lines. |
 | `bus_space(9)` for memory | `bus_alloc_resource()` of a memory BAR maps it into the process (`vm_map_phys()`). The tag is `X86_BUS_SPACE_MEM` and the handle is the virtual address, thus the FreeBSD `bus_space` functions of `machine/bus.h` work. |
+| `bus_dma(9)` (`busdma.c`) | The FreeBSD files `x86/x86/busdma_machdep.c` and `kern/subr_bus_dma.c`, with a back end of the shim. There is no IOMMU: a bus address is a physical address. `bus_dmamem_alloc()` gives contiguous memory below the `lowaddr` of the tag (`alloc_contig()`). A load finds the physical address of each page (`sys_vumap()`). A part of a buffer that does not agree with the tag (above `lowaddr`, or not aligned) goes through a bounce buffer of the map; `bus_dmamap_sync()` copies it. A load does not wait for bounce memory. |
 | Interrupts | `bus_setup_intr()` starts an interrupt thread. The thread sets the IRQ policy: the kernel sends the notifications of the hook to the thread. For each interrupt the thread runs the filter and the handler, then enables the IRQ line again. `bus_teardown_intr()` stops the thread. |
 
 These parts are not done yet: `sysctl(9)` nodes are not published, the
 kernel environment and the device hints are empty, `devctl` events and
 `make_dev(9)` devices are not published, `epoch(9)` sections have no
-effect, `bus_dma(9)`, I/O port BARs and MSI are not available, and the
-extended capabilities of PCI Express are not read. The `fbsdkpi` suite of the harness checks the parts that work.
+effect, I/O port BARs and MSI are not available, and the extended
+capabilities of PCI Express are not read. The `fbsdkpi` suite of the harness checks the parts that work.
 
 **LinuxKPI.** The i915 driver of drm-kmod is Linux code. FreeBSD runs it on
 LinuxKPI (`sys/compat/linuxkpi`), which is written on top of the FreeBSD KPI.

@@ -13,15 +13,16 @@ FBSD=	${NETBSDSRCDIR}/sys/external/freebsd/sys
 
 LIB=	fbsdkpi
 
-.PATH:	${FBSD}/kern ${FBSD}/dev/pci
+.PATH:	${FBSD}/kern ${FBSD}/dev/pci ${FBSD}/x86/x86
 
 # The FreeBSD files.
-FBSD_SRCS=	subr_bus.c subr_eventhandler.c subr_hints.c subr_kobj.c \
-		subr_rman.c subr_sbuf.c subr_taskqueue.c
+FBSD_SRCS=	busdma_machdep.c subr_bus.c subr_bus_dma.c \
+		subr_eventhandler.c subr_hints.c subr_kobj.c subr_rman.c \
+		subr_sbuf.c subr_taskqueue.c
 # The kobj interfaces that makeobjops.awk makes from the .m files.
 FBSD_IFS=	bus_if device_if pci_if
 # The FreeBSD part of the shim.
-SHIM_SRCS=	callout.c kern.c lock.c pci.c stubs.c thread.c
+SHIM_SRCS=	busdma.c callout.c kern.c lock.c pci.c stubs.c thread.c
 # The host part. host_pci.c uses libsys: only system services use it.
 HOST_SRCS=	host.c host_pci.c
 
@@ -58,7 +59,7 @@ INCSDIR_${FBSD:C,/,_,g}_${h:C,/,_,g}= ${:U${FBSDKPI_INCSDIR}/${h:H:S,^amd64/incl
 INCSNAME_${FBSD:C,/,_,g}_${h:C,/,_,g}= ${h:T}
 .endfor
 SHIM_INCS=	fbsdkpi.h fbsdkpi_rename.h machine/pcpu_aux.h opt_bus.h \
-		opt_ddb.h opt_iommu.h
+		opt_acpi.h opt_ddb.h opt_iommu.h
 .for h in ${SHIM_INCS}
 INCS+=		include/${h}
 INCSDIR_include_${h:C,/,_,g}= ${:U${FBSDKPI_INCSDIR}/${h:H:N.}:C,/$,,}

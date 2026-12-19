@@ -91,5 +91,16 @@ int	 fbsdkpi_host_irq_attach(int irq, int *hook);
 int	 fbsdkpi_host_irq_wait(void);
 void	 fbsdkpi_host_irq_enable(int hook);
 void	 fbsdkpi_host_irq_detach(int hook);
+/*
+ * DMA. fbsdkpi_host_dma_alloc() gives physically contiguous memory at
+ * a physical address aligned to 'align', and below 'lowaddr' if it can,
+ * or NULL. fbsdkpi_host_vtophys() gives the physical address of 'len'
+ * bytes at 'va' that are in one page.
+ */
+void	*fbsdkpi_host_dma_alloc(unsigned long size, unsigned long long lowaddr,
+	    unsigned long align, unsigned long long *pa);
+void	 fbsdkpi_host_dma_free(void *va, unsigned long size);
+int	 fbsdkpi_host_vtophys(void *va, unsigned long len,
+	    unsigned long long *pa);
 
 #endif /* !_FBSDKPI_HOST_H_ */

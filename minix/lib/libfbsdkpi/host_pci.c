@@ -169,3 +169,55 @@ fbsdkpi_host_irq_detach(int hook)
 
 	sys_irqrmpolicy(&hook);
 }
+
+/*
+ * DMA memory: alloc_contig() gives physically contiguous memory below
+ * 4 GB, aligned to a page. Smaller limits use its flags for memory below
+ * 16 MB or 1 MB. The caller checks the result against its limit.
+ */
+void *
+fbsdkpi_host_dma_alloc(unsigned long size, unsigned long long lowaddr,
+    unsigned long align, unsigned long long *pa)
+{
+	phys_bytes p;
+	void *va;
+	int flags = 0;
+
+	if (align > 64 * 1024)
+		return NULL;
+	if (align > 4096)
+		flags |= AC_ALIGN64K;
+	if (lowaddr < 0xfffffULL)
+		flags |= AC_LOWER1M;
+	else if (lowaddr < 0xffffffffULL)
+		flags |= AC_LOWER16M;
+	if ((va = alloc_contig(size, flags, &p)) == NULL)
+		return NULL;
+	*pa = p;
+	return va;
+}
+
+void
+fbsdkpi_host_dma_free(void *va, unsigned long size)
+{
+
+	free_contig(va, size);
+}
+
+int
+fbsdkpi_host_vtophys(void *va, unsigned long len, unsigned long long *pa)
+{
+	struct vumap_vir vvec;
+	struct vumap_phys pvec;
+	int count = 1, r;
+
+	vvec.vv_addr = (vir_bytes)va;
+	vvec.vv_size = len;
+	if ((r = sys_vumap(SELF, &vvec, 1, 0, VUA_READ | VUA_WRITE, &pvec,
+	    &count)) != OK)
+		return r < 0 ? -r : EFAULT;
+	if (count != 1 || pvec.vp_size < len)
+		return EFAULT;
+	*pa = pvec.vp_addr;
+	return 0;
+}

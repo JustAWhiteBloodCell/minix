@@ -9,6 +9,11 @@
  *   - an interrupt: the device raises it (register 0x60), the handler runs
  *     in the interrupt thread, reads the status (0x24) and acknowledges it
  *     (0x64), and wakes the attach function,
+ *   - bus_dma(9) with the DMA engine of the device: memory from
+ *     bus_dmamem_alloc() below the DMA limit of the device (28 bits),
+ *     transfers in the two directions, and a buffer from malloc(9) that
+ *     the tag cannot use directly (the tag requires an alignment of a
+ *     page), thus the map copies it through a bounce buffer,
  *   - bus_teardown_intr() and the release of the resources (detach).
  * The driver writes a "FAIL:" line for each failure.
  */
@@ -17,6 +22,7 @@
 #include <sys/bus.h>
 #include <sys/kernel.h>
 #include <sys/lock.h>
+#include <sys/malloc.h>
 #include <sys/module.h>
 #include <sys/mutex.h>
 #include <sys/rman.h>
@@ -37,6 +43,18 @@
 #define EDU_IRQ_STATUS	0x24
 #define EDU_IRQ_RAISE	0x60
 #define EDU_IRQ_ACK	0x64
+
+#define EDU_DMA_SRC	0x80
+#define EDU_DMA_DST	0x88
+#define EDU_DMA_COUNT	0x90
+#define EDU_DMA_CMD	0x98
+#define EDU_DMA_START	0x01
+#define EDU_DMA_TO_RAM	0x02	/* from the device to the memory */
+#define EDU_DMA_IRQ	0x04	/* raise EDU_IRQ_DMA at the end */
+#define EDU_IRQ_DMA	0x100
+#define EDU_DMA_BUF	0x40000	/* the buffer of the device */
+#define EDU_DMA_MASK	((1UL << 28) - 1)
+#define EDU_DMA_LEN	1024
 
 #define EDU_IRQ_VALUE	0x5a5a0001
 
@@ -109,6 +127,18 @@ edu_check_registers(struct edu_softc *sc)
 		FAIL("the factorial of 10 is %u\n", v);
 }
 
+/* Wait until the interrupt handler sees a status bit of 'bits'. */
+static int
+edu_wait_irq(struct edu_softc *sc, uint32_t bits)
+{
+	int error = 0;
+
+	mtx_assert(&sc->mtx, MA_OWNED);
+	while ((sc->irq_status & bits) == 0 && error == 0)
+		error = mtx_sleep(sc, &sc->mtx, 0, "eduirq", 5 * hz);
+	return error;
+}
+
 static void
 edu_check_interrupt(struct edu_softc *sc)
 {
@@ -117,9 +147,7 @@ edu_check_interrupt(struct edu_softc *sc)
 	mtx_lock(&sc->mtx);
 	sc->irq_status = 0;
 	bus_write_4(sc->mem, EDU_IRQ_RAISE, EDU_IRQ_VALUE);
-	error = 0;
-	while (sc->irq_status == 0 && error == 0)
-		error = mtx_sleep(sc, &sc->mtx, 0, "eduirq", 5 * hz);
+	error = edu_wait_irq(sc, ~0U);
 	if (sc->irq_status != EDU_IRQ_VALUE)
 		FAIL("the interrupt handler read the status 0x%x (sleep %d)\n",
 		    sc->irq_status, error);
@@ -127,6 +155,197 @@ edu_check_interrupt(struct edu_softc *sc)
 	if (bus_read_4(sc->mem, EDU_IRQ_STATUS) != 0)
 		FAIL("the interrupt status is 0x%x after the acknowledgement\n",
 		    bus_read_4(sc->mem, EDU_IRQ_STATUS));
+}
+
+struct edu_dma_seg {
+	bus_addr_t	addr;
+	int		nsegs;
+	int		error;
+};
+
+static void
+edu_dma_cb(void *arg, bus_dma_segment_t *segs, int nsegs, int error)
+{
+	struct edu_dma_seg *s = arg;
+
+	s->nsegs = nsegs;
+	s->error = error;
+	if (error == 0 && nsegs > 0)
+		s->addr = segs[0].ds_addr;
+}
+
+/* Copy EDU_DMA_LEN bytes between 'addr' and the buffer of the device. */
+static int
+edu_dma(struct edu_softc *sc, bus_addr_t addr, int to_ram)
+{
+	int error;
+
+	mtx_lock(&sc->mtx);
+	sc->irq_status = 0;
+	bus_write_8(sc->mem, EDU_DMA_SRC, to_ram ? EDU_DMA_BUF : addr);
+	bus_write_8(sc->mem, EDU_DMA_DST, to_ram ? addr : EDU_DMA_BUF);
+	bus_write_8(sc->mem, EDU_DMA_COUNT, EDU_DMA_LEN);
+	bus_write_8(sc->mem, EDU_DMA_CMD, EDU_DMA_START | EDU_DMA_IRQ |
+	    (to_ram ? EDU_DMA_TO_RAM : 0));
+	error = edu_wait_irq(sc, EDU_IRQ_DMA);
+	mtx_unlock(&sc->mtx);
+	if (error != 0)
+		FAIL("no DMA interrupt (sleep %d, status 0x%x)\n", error,
+		    sc->irq_status);
+	return error;
+}
+
+static void
+edu_fill(uint8_t *p, int seed)
+{
+	int i;
+
+	for (i = 0; i < EDU_DMA_LEN; i++)
+		p[i] = (uint8_t)(i * 7 + seed);
+}
+
+static int
+edu_compare(const uint8_t *p, int seed)
+{
+	int i;
+
+	for (i = 0; i < EDU_DMA_LEN; i++)
+		if (p[i] != (uint8_t)(i * 7 + seed))
+			return i;
+	return -1;
+}
+
+static void
+edu_check_dma(struct edu_softc *sc)
+{
+	bus_dma_tag_t tag, btag;
+	bus_dmamap_t map, bmap;
+	struct edu_dma_seg seg, bseg;
+	uint8_t *va, *mbuf, *buf;
+	int error, bad, i;
+
+	error = bus_dma_tag_create(bus_get_dma_tag(sc->dev), 1, 0,
+	    EDU_DMA_MASK, BUS_SPACE_MAXADDR, NULL, NULL, PAGE_SIZE, 1,
+	    PAGE_SIZE, 0, NULL, NULL, &tag);
+	if (error != 0) {
+		FAIL("bus_dma_tag_create gives %d\n", error);
+		return;
+	}
+	error = bus_dmamem_alloc(tag, (void **)&va, BUS_DMA_NOWAIT |
+	    BUS_DMA_ZERO, &map);
+	if (error != 0) {
+		FAIL("bus_dmamem_alloc gives %d\n", error);
+		bus_dma_tag_destroy(tag);
+		return;
+	}
+	for (i = 0; i < PAGE_SIZE; i++)
+		if (va[i] != 0) {
+			FAIL("bus_dmamem_alloc with BUS_DMA_ZERO gives the "
+			    "byte 0x%x at %d\n", va[i], i);
+			break;
+		}
+	memset(&seg, 0, sizeof(seg));
+	error = bus_dmamap_load(tag, map, va, EDU_DMA_LEN, edu_dma_cb, &seg,
+	    BUS_DMA_NOWAIT);
+	if (error != 0 || seg.error != 0 || seg.nsegs != 1) {
+		FAIL("bus_dmamap_load gives %d (callback %d, %d segments)\n",
+		    error, seg.error, seg.nsegs);
+		goto out_mem;
+	}
+	if (seg.addr + EDU_DMA_LEN - 1 > EDU_DMA_MASK)
+		FAIL("the DMA memory at 0x%lx is above the limit of the tag\n",
+		    (u_long)seg.addr);
+
+	/* From the memory to the device, and back. */
+	edu_fill(va, 1);
+	bus_dmamap_sync(tag, map, BUS_DMASYNC_PREWRITE);
+	if (edu_dma(sc, seg.addr, 0) != 0)
+		goto out_load;
+	bus_dmamap_sync(tag, map, BUS_DMASYNC_POSTWRITE);
+	memset(va, 0, EDU_DMA_LEN);
+	bus_dmamap_sync(tag, map, BUS_DMASYNC_PREREAD);
+	if (edu_dma(sc, seg.addr, 1) != 0)
+		goto out_load;
+	bus_dmamap_sync(tag, map, BUS_DMASYNC_POSTREAD);
+	if ((bad = edu_compare(va, 1)) >= 0)
+		FAIL("the DMA from the device gives other data at %d\n", bad);
+
+	/*
+	 * A buffer from malloc(9) at an offset of 8 bytes, and a tag that
+	 * requires an alignment of a page: the map must bounce the buffer.
+	 */
+	error = bus_dma_tag_create(bus_get_dma_tag(sc->dev), PAGE_SIZE, 0,
+	    EDU_DMA_MASK, BUS_SPACE_MAXADDR, NULL, NULL, EDU_DMA_LEN, 1,
+	    EDU_DMA_LEN, 0, NULL, NULL, &btag);
+	if (error != 0) {
+		FAIL("bus_dma_tag_create (aligned) gives %d\n", error);
+		goto out_load;
+	}
+	mbuf = malloc(EDU_DMA_LEN + 8, M_DEVBUF, M_WAITOK);
+	buf = mbuf + 8;
+	if ((error = bus_dmamap_create(btag, 0, &bmap)) != 0) {
+		FAIL("bus_dmamap_create gives %d\n", error);
+		goto out_btag;
+	}
+	memset(&bseg, 0, sizeof(bseg));
+	error = bus_dmamap_load(btag, bmap, buf, EDU_DMA_LEN, edu_dma_cb,
+	    &bseg, BUS_DMA_NOWAIT);
+	if (error != 0 || bseg.error != 0 || bseg.nsegs != 1) {
+		FAIL("bus_dmamap_load of the bounce buffer gives %d "
+		    "(callback %d, %d segments)\n", error, bseg.error,
+		    bseg.nsegs);
+		goto out_bmap;
+	}
+	if ((bseg.addr & PAGE_MASK) != 0 ||
+	    bseg.addr + EDU_DMA_LEN - 1 > EDU_DMA_MASK)
+		FAIL("the bounce segment 0x%lx does not agree with the tag\n",
+		    (u_long)bseg.addr);
+
+	/* The bounce buffer to the device: PREWRITE copies the buffer. */
+	edu_fill(buf, 2);
+	bus_dmamap_sync(btag, bmap, BUS_DMASYNC_PREWRITE);
+	if (edu_dma(sc, bseg.addr, 0) != 0)
+		goto out_bload;
+	bus_dmamap_sync(btag, bmap, BUS_DMASYNC_POSTWRITE);
+	memset(va, 0, EDU_DMA_LEN);
+	bus_dmamap_sync(tag, map, BUS_DMASYNC_PREREAD);
+	if (edu_dma(sc, seg.addr, 1) != 0)
+		goto out_bload;
+	bus_dmamap_sync(tag, map, BUS_DMASYNC_POSTREAD);
+	if ((bad = edu_compare(va, 2)) >= 0)
+		FAIL("PREWRITE did not copy the buffer to the bounce "
+		    "buffer (byte %d)\n", bad);
+
+	/* The device to the bounce buffer: POSTREAD copies it back. */
+	edu_fill(va, 3);
+	bus_dmamap_sync(tag, map, BUS_DMASYNC_PREWRITE);
+	if (edu_dma(sc, seg.addr, 0) != 0)
+		goto out_bload;
+	bus_dmamap_sync(tag, map, BUS_DMASYNC_POSTWRITE);
+	memset(buf, 0, EDU_DMA_LEN);
+	bus_dmamap_sync(btag, bmap, BUS_DMASYNC_PREREAD);
+	if (edu_dma(sc, bseg.addr, 1) != 0)
+		goto out_bload;
+	bus_dmamap_sync(btag, bmap, BUS_DMASYNC_POSTREAD);
+	if ((bad = edu_compare(buf, 3)) >= 0)
+		FAIL("POSTREAD did not copy the bounce buffer to the "
+		    "buffer (byte %d)\n", bad);
+
+out_bload:
+	bus_dmamap_unload(btag, bmap);
+out_bmap:
+	if ((error = bus_dmamap_destroy(btag, bmap)) != 0)
+		FAIL("bus_dmamap_destroy gives %d\n", error);
+out_btag:
+	free(mbuf, M_DEVBUF);
+	if ((error = bus_dma_tag_destroy(btag)) != 0)
+		FAIL("bus_dma_tag_destroy (aligned) gives %d\n", error);
+out_load:
+	bus_dmamap_unload(tag, map);
+out_mem:
+	bus_dmamem_free(tag, va, map);
+	if ((error = bus_dma_tag_destroy(tag)) != 0)
+		FAIL("bus_dma_tag_destroy gives %d\n", error);
 }
 
 static int
@@ -181,6 +400,7 @@ edu_attach(device_t dev)
 		return 0;
 	}
 	edu_check_interrupt(sc);
+	edu_check_dma(sc);
 	edu_attached = 1;
 	return 0;
 }

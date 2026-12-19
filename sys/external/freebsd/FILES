@@ -8,6 +8,7 @@ sys/amd64/include/_types.h
 sys/amd64/include/atomic.h
 sys/amd64/include/bus.h
 sys/amd64/include/bus_dma.h
+sys/amd64/include/counter.h
 sys/amd64/include/cpu.h
 sys/amd64/include/cpufunc.h
 sys/amd64/include/db_machdep.h
@@ -55,6 +56,7 @@ sys/dev/pci/pcivar.h
 sys/kern/bus_if.m
 sys/kern/device_if.m
 sys/kern/subr_bus.c
+sys/kern/subr_bus_dma.c
 sys/kern/subr_eventhandler.c
 sys/kern/subr_hints.c
 sys/kern/subr_kobj.c
@@ -62,6 +64,8 @@ sys/kern/subr_rman.c
 sys/kern/subr_sbuf.c
 sys/kern/subr_taskqueue.c
 sys/net/vnet.h
+sys/opencrypto/_cryptodev.h
+sys/opencrypto/cryptodev.h
 sys/sys/_bitset.h
 sys/sys/_bus_dma.h
 sys/sys/_callout.h
@@ -107,6 +111,7 @@ sys/sys/cdefs.h
 sys/sys/ck.h
 sys/sys/condvar.h
 sys/sys/conf.h
+sys/sys/counter.h
 sys/sys/cpuset.h
 sys/sys/ctype.h
 sys/sys/devctl.h
@@ -132,6 +137,8 @@ sys/sys/lock.h
 sys/sys/lock_profile.h
 sys/sys/lockstat.h
 sys/sys/malloc.h
+sys/sys/mbuf.h
+sys/sys/memdesc.h
 sys/sys/module.h
 sys/sys/mutex.h
 sys/sys/osd.h
@@ -157,6 +164,7 @@ sys/sys/smp.h
 sys/sys/stdarg.h
 sys/sys/stddef.h
 sys/sys/stdint.h
+sys/sys/sx.h
 sys/sys/sysctl.h
 sys/sys/syslimits.h
 sys/sys/systm.h
@@ -170,6 +178,7 @@ sys/sys/ucontext.h
 sys/sys/ucred.h
 sys/sys/uio.h
 sys/sys/unistd.h
+sys/sys/vmmeter.h
 sys/tools/makeobjops.awk
 sys/vm/_vm_phys.h
 sys/vm/_vm_radix.h
@@ -177,7 +186,11 @@ sys/vm/pmap.h
 sys/vm/uma.h
 sys/vm/uma_align_mask.h
 sys/vm/vm.h
+sys/vm/vm_extern.h
+sys/vm/vm_map.h
 sys/vm/vm_page.h
+sys/vm/vm_param.h
+sys/vm/vm_phys.h
 sys/x86/include/_align.h
 sys/x86/include/_limits.h
 sys/x86/include/_stdint.h
@@ -194,3 +207,4 @@ sys/x86/include/signal.h
 sys/x86/include/specialreg.h
 sys/x86/include/trap.h
 sys/x86/include/ucontext.h
+sys/x86/x86/busdma_machdep.c

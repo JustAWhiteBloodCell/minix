@@ -102,6 +102,7 @@
 ./usr/include/fbsdkpi/gcc/x86_64
 ./usr/include/fbsdkpi/machine
 ./usr/include/fbsdkpi/net
+./usr/include/fbsdkpi/opencrypto
 ./usr/include/fbsdkpi/sys
 ./usr/include/fbsdkpi/vm
 ./usr/include/fbsdkpi/x86
