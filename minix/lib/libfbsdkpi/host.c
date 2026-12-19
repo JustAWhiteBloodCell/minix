@@ -13,30 +13,6 @@
 
 #include "fbsdkpi_host.h"
 
-void *
-fbsdkpi_host_alloc(unsigned long size, int zero)
-{
-
-	/* malloc(9) gives memory for a size of 0. */
-	if (size == 0)
-		size = 1;
-	return zero ? calloc(1, size) : malloc(size);
-}
-
-void *
-fbsdkpi_host_realloc(void *ptr, unsigned long size)
-{
-
-	return realloc(ptr, size == 0 ? 1 : size);
-}
-
-void
-fbsdkpi_host_free(void *ptr)
-{
-
-	free(ptr);
-}
-
 void
 fbsdkpi_host_write(const char *buf, unsigned long len)
 {

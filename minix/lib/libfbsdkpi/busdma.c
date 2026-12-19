@@ -430,3 +430,14 @@ memdesc_bio(struct bio *bio)
 
 	panic("memdesc_bio: bio is not available");
 }
+
+/* The physical address of a kernel virtual address, or 0. */
+vm_paddr_t
+pmap_kextract(vm_offset_t va)
+{
+	unsigned long long pa;
+
+	if (fbsdkpi_host_vtophys((void *)va, 1, &pa) != 0)
+		return (0);
+	return (pa);
+}

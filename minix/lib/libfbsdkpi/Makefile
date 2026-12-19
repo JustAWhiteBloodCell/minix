@@ -22,10 +22,10 @@ FBSD_SRCS=	busdma_machdep.c subr_bus.c subr_bus_dma.c \
 # The kobj interfaces that makeobjops.awk makes from the .m files.
 FBSD_IFS=	bus_if device_if pci_if pci_iov_if backlight_if pcib_if
 # The FreeBSD part of the shim.
-SHIM_SRCS=	busdma.c callout.c kern.c lock.c pci.c rwsx.c sleepq.c stubs.c \
-		thread.c
+SHIM_SRCS=	busdma.c callout.c counter.c kern.c lock.c pci.c rwsx.c \
+		sleepq.c stubs.c thread.c uma.c
 # The host part. host_pci.c uses libsys: only system services use it.
-HOST_SRCS=	host.c host_pci.c
+HOST_SRCS=	host.c host_mem.c host_pci.c
 
 SRCS=		${FBSD_SRCS} ${FBSD_IFS:=.c} ${SHIM_SRCS} ${HOST_SRCS}
 CPPFLAGS.host_pci.c+=	-D_MINIX_SYSTEM=1
@@ -35,8 +35,9 @@ DPSRCS+=	${FBSD_IFS:=.h} ${VNODE_IF_HDRS} machine x86
 CLEANFILES+=	${FBSD_IFS:=.c} ${FBSD_IFS:=.h} ${VNODE_IF_HDRS} machine x86
 
 # The flags for FreeBSD code. The include directory of the shim comes
-# first: its files replace FreeBSD files (machine/pcpu_aux.h). The object
-# directory has the kobj interfaces and the links machine and x86.
+# first: its files replace FreeBSD files (machine/counter.h and
+# machine/pcpu_aux.h). The object directory has the kobj interfaces and
+# the links machine and x86.
 FBSDKPI_CPPFLAGS= -nostdinc -ffreestanding -D__FreeBSD__=15 -D_KERNEL \
 		-DKLD_MODULE -include ${.CURDIR}/include/fbsdkpi_rename.h \
 		-I${.CURDIR}/include -I${.OBJDIR} -I${FBSD} \
@@ -53,16 +54,18 @@ COPTS.${f}+=	-Wno-error
 
 # The headers for FreeBSD code, in /usr/include/fbsdkpi with the paths that
 # FreeBSD code uses: machine/ is amd64/include, x86/ is x86/include, and
-# the ck headers are at the top. The shim replaces machine/pcpu_aux.h.
+# the ck headers are at the top. The shim replaces machine/counter.h and
+# machine/pcpu_aux.h.
 FBSDKPI_INCSDIR= /usr/include/fbsdkpi
 FBSD_HDRS!=	sed -n 's,^sys/\(.*\.h\)$$,\1,p' ${FBSD}/../FILES
 # The headers of LinuxKPI (compat/linuxkpi) are for liblinuxkpi.
-.for h in ${FBSD_HDRS:Namd64/include/pcpu_aux.h:Ncompat/*}
+.for h in ${FBSD_HDRS:Namd64/include/pcpu_aux.h:Namd64/include/counter.h:Ncompat/*}
 INCS+=		${FBSD}/${h}
 INCSDIR_${FBSD:C,/,_,g}_${h:C,/,_,g}= ${:U${FBSDKPI_INCSDIR}/${h:H:S,^amd64/include,machine,:S,^x86/include,x86,:C,^contrib/ck/include/?,,}:C,/$,,}
 INCSNAME_${FBSD:C,/,_,g}_${h:C,/,_,g}= ${h:T}
 .endfor
-SHIM_INCS=	fbsdkpi.h fbsdkpi_rename.h machine/pcpu_aux.h opt_bus.h \
+SHIM_INCS=	fbsdkpi.h fbsdkpi_rename.h machine/counter.h machine/pcpu_aux.h \
+		opt_bus.h \
 		opt_acpi.h opt_ddb.h opt_iommu.h opt_global.h opt_stack.h
 .for h in ${SHIM_INCS}
 INCS+=		include/${h}

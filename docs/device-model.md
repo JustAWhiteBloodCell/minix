@@ -158,7 +158,7 @@ FreeBSD kernel programming interface on MINIX-CS:
 | `bus_dma` | Memory objects of VM: contiguous, below 4 GB, with the physical addresses of the pages. |
 | PCI (`pci_read_config`, MSI) | The PCI server; MSI through the kernel when it supports MSI. |
 | Interrupts (`bus_setup_intr`, ithreads) | A thread that receives the interrupt notifications and runs the handlers. |
-| `malloc(9)`, `uma(9)` | `malloc` of the process; `uma` zones as simple caches. |
+| `malloc(9)`, `uma(9)` | Wired memory of the process; `uma` zones on `malloc(9)`. |
 | `mtx`, `sx`, `rwlock`, `condvar`, `sleep`/`wakeup` | POSIX threads (kernel threads of MINIX-CS). |
 | `callout`, `taskqueue`, `kthread` | Threads and timers of the process. |
 | `sysctl` | A tree in the process, published through the MIB server. |
@@ -204,7 +204,9 @@ The parts that work now:
 | `sx(9)`, `rwlock(9)` | The lock word is as in FreeBSD (the owner, or the number of shared owners). A thread that cannot take the lock sets the waiters bit and waits in the wait queue of the lock word. Shared owners do not wait for exclusive waiters. |
 | `kthread(9)`, `taskqueue(9)`, software interrupts | A POSIX thread for each kernel thread; the FreeBSD `subr_taskqueue.c`. |
 | `callout(9)` | One callout thread, with the rules of FreeBSD for the lock of a callout, `callout_stop` and `callout_drain`. |
-| `malloc(9)` | `malloc(3)` of the process. |
+| `malloc(9)`, `contigmalloc(9)`, `kmem(9)` (`host_mem.c`) | Kernel memory is wired: it comes from `mmap()` with `MAP_PREALLOC`, thus `vtophys()` (`pmap_kextract()`, `sys_vumap()`) of a new buffer works. A block of at most one page has a size class (a power of two) and is in one page, thus it is physically contiguous. A larger block has its own pages. `contigmalloc()` uses `MAP_CONTIG` with the lowest physical limit of VM (1 MiB, 16 MiB, 4 GiB) that is not above `high`; the alignment can be a page or 64 KiB. A table of pages gives the kind of each block, thus `free()` frees all kinds of blocks and `malloc_usable_size()` works. The cache mode of `kmem_alloc_attr()` has no effect. |
+| UMA zones (`uma.c`) | A zone has no cache: each allocation comes from `malloc(9)` and calls the init and ctor functions; each free calls dtor and fini. `uma_zone_set_max()` limits the items. Cache zones use their import and release functions. Per-CPU zones and SMR zones are not available. |
+| `counter(9)` | One 64-bit value; an addition is an atomic operation. The shim replaces `machine/counter.h`. |
 | PCI bus (`pci.c`) | A bus driver `pci` on the root bus. `fbsdkpi_pci_init()` attaches it. Its children are the devices that the PCI server gives to the service (the `pci device` lines of its configuration): the shim reserves each device. The `pci_if.m` methods read and write the configuration space through the PCI server. The PCI server configures the BARs and the IRQ lines. |
 | `bus_space(9)` for memory | `bus_alloc_resource()` of a memory BAR maps it into the process (`vm_map_phys()`). The tag is `X86_BUS_SPACE_MEM` and the handle is the virtual address, thus the FreeBSD `bus_space` functions of `machine/bus.h` work. |
 | `bus_dma(9)` (`busdma.c`) | The FreeBSD files `x86/x86/busdma_machdep.c` and `kern/subr_bus_dma.c`, with a back end of the shim. There is no IOMMU: a bus address is a physical address. `bus_dmamem_alloc()` gives contiguous memory below the `lowaddr` of the tag (`alloc_contig()`). A load finds the physical address of each page (`sys_vumap()`). A part of a buffer that does not agree with the tag (above `lowaddr`, or not aligned) goes through a bounce buffer of the map; `bus_dmamap_sync()` copies it. A load does not wait for bounce memory. |

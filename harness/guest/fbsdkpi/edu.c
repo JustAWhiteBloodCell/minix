@@ -14,7 +14,16 @@
  *     transfers in the two directions, and a buffer from malloc(9) that
  *     the tag cannot use directly (the tag requires an alignment of a
  *     page), thus the map copies it through a bounce buffer,
+ *   - kernel memory: malloc(9) memory has physical pages before the
+ *     driver touches it (vtophys()), and contigmalloc(9) memory below the
+ *     DMA limit is physically contiguous and the device can use it,
  *   - bus_teardown_intr() and the release of the resources (detach).
+ *
+ * Kernel memory: the shim took malloc(9) memory from malloc(3) of libc.
+ * The VM gives the pages of that memory at the first access, thus
+ * vtophys() of a new buffer failed, and a driver that gives the address
+ * to a device (a Linux driver with dma_map_single()) gave an address of
+ * 0. The kernel memory of the shim is wired (MAP_PREALLOC).
  * The driver writes a "FAIL:" line for each failure.
  */
 #include <sys/param.h>
@@ -26,6 +35,9 @@
 #include <sys/module.h>
 #include <sys/mutex.h>
 #include <sys/rman.h>
+
+#include <vm/vm.h>
+#include <vm/pmap.h>
 
 #include <machine/bus.h>
 #include <machine/resource.h>
@@ -348,6 +360,51 @@ out_mem:
 		FAIL("bus_dma_tag_destroy gives %d\n", error);
 }
 
+static void
+edu_check_kmem(struct edu_softc *sc)
+{
+	static const size_t sizes[] = { 2000, 3 * PAGE_SIZE };
+	vm_paddr_t pa, pa0;
+	uint8_t *p;
+	size_t i, off;
+	int bad;
+
+	/* malloc(9) memory has physical pages before the first access. */
+	for (i = 0; i < nitems(sizes); i++) {
+		p = malloc(sizes[i], M_DEVBUF, M_WAITOK);
+		for (off = 0; off < sizes[i]; off += PAGE_SIZE)
+			if (vtophys(p + off) == 0)
+				FAIL("vtophys of byte %zu of a new malloc "
+				    "block of %zu bytes gives 0\n", off,
+				    sizes[i]);
+		free(p, M_DEVBUF);
+	}
+
+	/* contigmalloc(9) below the DMA limit of the device. */
+	p = contigmalloc(4 * PAGE_SIZE, M_DEVBUF, M_NOWAIT, 0, EDU_DMA_MASK,
+	    PAGE_SIZE, 0);
+	if (p == NULL) {
+		FAIL("contigmalloc below 0x%lx fails\n", EDU_DMA_MASK);
+		return;
+	}
+	pa0 = vtophys(p);
+	for (off = PAGE_SIZE; off < 4 * PAGE_SIZE; off += PAGE_SIZE)
+		if ((pa = vtophys(p + off)) != pa0 + off)
+			FAIL("contigmalloc: page %zu is at 0x%jx, not 0x%jx\n",
+			    off / PAGE_SIZE, (uintmax_t)pa,
+			    (uintmax_t)(pa0 + off));
+	if (pa0 + 4 * PAGE_SIZE - 1 > EDU_DMA_MASK)
+		FAIL("contigmalloc: 0x%jx is above the limit\n",
+		    (uintmax_t)pa0);
+	/* The device reads the third page and writes the first page. */
+	edu_fill(p + 2 * PAGE_SIZE, 4);
+	memset(p, 0, EDU_DMA_LEN);
+	if (edu_dma(sc, pa0 + 2 * PAGE_SIZE, 0) == 0 &&
+	    edu_dma(sc, pa0, 1) == 0 && (bad = edu_compare(p, 4)) >= 0)
+		FAIL("DMA with contigmalloc memory: byte %d\n", bad);
+	free(p, M_DEVBUF);
+}
+
 static int
 edu_attach(device_t dev)
 {
@@ -401,6 +458,7 @@ edu_attach(device_t dev)
 	}
 	edu_check_interrupt(sc);
 	edu_check_dma(sc);
+	edu_check_kmem(sc);
 	edu_attached = 1;
 	return 0;
 }

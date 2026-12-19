@@ -9,9 +9,17 @@
 #ifndef _FBSDKPI_HOST_H_
 #define _FBSDKPI_HOST_H_
 
-/* Memory of the process. */
+/*
+ * Kernel memory (host_mem.c): wired memory. A block of at most one page is
+ * in one page. fbsdkpi_host_alloc_contig() gives physically contiguous
+ * memory at or below the physical address 'high', or NULL.
+ * fbsdkpi_host_alloc_size() gives the usable size of a block, or 0 for
+ * memory that is not kernel memory.
+ */
 void	*fbsdkpi_host_alloc(unsigned long size, int zero);
-void	*fbsdkpi_host_realloc(void *ptr, unsigned long size);
+void	*fbsdkpi_host_alloc_contig(unsigned long size, unsigned long long high,
+	    unsigned long align, unsigned long long boundary);
+unsigned long fbsdkpi_host_alloc_size(void *ptr);
 void	 fbsdkpi_host_free(void *ptr);
 
 /* Console output (standard error) and the end of the process. */

@@ -17,6 +17,9 @@
 #include <sys/smp.h>
 #include <sys/stdarg.h>
 
+#include <vm/vm.h>
+#include <vm/vm_extern.h>
+
 #include <fbsdkpi.h>
 #include "fbsdkpi_host.h"
 
@@ -29,10 +32,11 @@ sbintime_t tick_sbt = SBT_1S / 1000;
 cpuset_t all_cpus = CPUSET_T_INITIALIZER(1);
 
 /*
- * malloc(9). The memory comes from malloc(3) of the process. The type and
- * the flags other than M_ZERO have no effect: an allocation with M_NOWAIT
- * can fail, and one with M_WAITOK fails only when the process has no
- * memory, which is a panic.
+ * malloc(9) and contigmalloc(9). The memory is the kernel memory of the
+ * host part (host_mem.c): it is wired, and a block of at most one page is
+ * physically contiguous. The type and the flags other than M_ZERO have no
+ * effect: an allocation with M_NOWAIT can fail, and one with M_WAITOK
+ * fails only when the process has no memory, which is a panic.
  */
 void
 malloc_init(void *data __unused)
@@ -83,20 +87,35 @@ void
 zfree(void *addr, struct malloc_type *type __unused)
 {
 
-	/* The size of the memory is not known here: the memory is not
-	 * cleared.
-	 */
+	if (addr != NULL)
+		memset(addr, 0, fbsdkpi_host_alloc_size(addr));
 	fbsdkpi_host_free(addr);
 }
 
-void *
-realloc(void *addr, size_t size, struct malloc_type *type __unused, int flags)
+size_t
+malloc_usable_size(const void *addr)
 {
+
+	return (addr == NULL ? 0 :
+	    fbsdkpi_host_alloc_size(__DECONST(void *, addr)));
+}
+
+/* A block that is large enough stays; else the data moves. */
+void *
+realloc(void *addr, size_t size, struct malloc_type *type, int flags)
+{
+	size_t osize;
 	void *p;
 
-	p = fbsdkpi_host_realloc(addr, size);
-	if (p == NULL && (flags & M_WAITOK) != 0)
-		panic("realloc: no memory for %zu bytes", size);
+	if (addr == NULL)
+		return ((malloc)(size, type, flags));
+	osize = fbsdkpi_host_alloc_size(addr);
+	if (size <= osize && size > osize / 2)
+		return (addr);
+	if ((p = (malloc)(size, type, flags)) == NULL)
+		return (NULL);
+	memcpy(p, addr, MIN(size, osize));
+	fbsdkpi_host_free(addr);
 	return (p);
 }
 
@@ -109,6 +128,106 @@ reallocf(void *addr, size_t size, struct malloc_type *type, int flags)
 	if (p == NULL)
 		fbsdkpi_host_free(addr);
 	return (p);
+}
+
+/*
+ * The memory of contigmalloc() is always zero when it is new: M_ZERO has no
+ * effect. The low limit 'low' must be 0.
+ */
+void *
+contigmalloc(unsigned long size, struct malloc_type *type __unused, int flags,
+    vm_paddr_t low, vm_paddr_t high, unsigned long alignment,
+    vm_paddr_t boundary)
+{
+	void *p;
+
+	if (low != 0)
+		p = NULL;
+	else
+		p = fbsdkpi_host_alloc_contig(size, high, alignment, boundary);
+	if (p == NULL && (flags & M_WAITOK) != 0)
+		panic("contigmalloc: no memory for %lu bytes below %#jx", size,
+		    (uintmax_t)high);
+	return (p);
+}
+
+void *
+contigmalloc_domainset(unsigned long size, struct malloc_type *type,
+    struct domainset *ds __unused, int flags, vm_paddr_t low, vm_paddr_t high,
+    unsigned long alignment, vm_paddr_t boundary)
+{
+
+	return (contigmalloc(size, type, flags, low, high, alignment,
+	    boundary));
+}
+
+void
+contigfree(void *addr, unsigned long size __unused, struct malloc_type *type)
+{
+
+	free(addr, type);
+}
+
+/*
+ * kmem(9). The memory attribute (cache mode) has no effect: the memory is
+ * write-back memory.
+ */
+void *
+kmem_alloc_contig(vm_size_t size, int flags, vm_paddr_t low, vm_paddr_t high,
+    u_long alignment, vm_paddr_t boundary, vm_memattr_t memattr __unused)
+{
+
+	return (contigmalloc(size, M_DEVBUF, flags, low, high, alignment,
+	    boundary));
+}
+
+void *
+kmem_alloc_contig_domainset(struct domainset *ds __unused, vm_size_t size,
+    int flags, vm_paddr_t low, vm_paddr_t high, u_long alignment,
+    vm_paddr_t boundary, vm_memattr_t memattr)
+{
+
+	return (kmem_alloc_contig(size, flags, low, high, alignment, boundary,
+	    memattr));
+}
+
+void *
+kmem_alloc_attr(vm_size_t size, int flags, vm_paddr_t low, vm_paddr_t high,
+    vm_memattr_t memattr)
+{
+
+	return (kmem_alloc_contig(size, flags, low, high, PAGE_SIZE, 0,
+	    memattr));
+}
+
+void *
+kmem_alloc_attr_domainset(struct domainset *ds __unused, vm_size_t size,
+    int flags, vm_paddr_t low, vm_paddr_t high, vm_memattr_t memattr)
+{
+
+	return (kmem_alloc_attr(size, flags, low, high, memattr));
+}
+
+void *
+kmem_malloc(vm_size_t size, int flags)
+{
+
+	return ((malloc)(round_page(size), M_DEVBUF, flags));
+}
+
+void *
+kmem_malloc_domainset(struct domainset *ds __unused, vm_size_t size,
+    int flags)
+{
+
+	return (kmem_malloc(size, flags));
+}
+
+void
+kmem_free(void *addr, vm_size_t size __unused)
+{
+
+	fbsdkpi_host_free(addr);
 }
 
 char *

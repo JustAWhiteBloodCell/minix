@@ -475,9 +475,13 @@ FBSDKPI_CHECKS = [
     ("sx, rwlock, condvar, sleep queues and wakeup_one of the FreeBSD driver "
      "shim; MTX_RECURSE and SX_RECURSE give recursive locks",
      f"{FBSDKPI_CC} -o locks locks.c -lfbsdkpi -lpthread", "./locks"),
+    ("kernel memory of the FreeBSD driver shim: malloc(9) blocks in one "
+     "page, contigmalloc(9), UMA zones, counter(9)",
+     f"{FBSDKPI_CC} -o kmem kmem.c -lfbsdkpi -lpthread", "./kmem"),
     ("PCI bus of the FreeBSD driver shim: a FreeBSD driver for the edu device "
-     "of QEMU in a service (BAR, interrupt thread, detach); a thread that "
-     "starts before pci_reserve uses the BAR and the IRQ line",
+     "of QEMU in a service (BAR, interrupt thread, bus_dma, detach); a "
+     "thread that starts before pci_reserve uses the BAR and the IRQ line; "
+     "malloc(9) memory has physical pages before the first access",
      f"{FBSDKPI_CC} -c edu.c && cc -static -D_MINIX_SYSTEM=1 -o edu_drv "
      "edu_main.c edu.o -lfbsdkpi -lsys -lpthread", "sh edu.sh"),
 ]
