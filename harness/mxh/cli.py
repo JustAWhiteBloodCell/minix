@@ -41,7 +41,8 @@ def cmd_build(cfg: Config, args) -> int:
         build.run_in_container(cfg, ["bash"], {"OBJ": str(cfg.obj)})
         return 0
     if args.action == "usb":
-        build.usb_image(cfg, arch=args.arch, smp=args.smp, x11=args.x11)
+        build.usb_image(cfg, arch=args.arch, smp=args.smp, x11=args.x11,
+                        sets=args.sets, overlay=args.overlay)
         return 0
     if args.arch == "amd64":
         if args.smp:
@@ -421,6 +422,14 @@ def parser() -> argparse.ArgumentParser:
                    help="also build X11 (clones the xsrc repository to .mxh/xsrc)")
     p.add_argument("--image-only", action="store_true",
                    help="make only the disk image from the last build")
+    p.add_argument("--sets", metavar="SETS",
+                   help="usb: the distribution sets of the root file system, separated "
+                        "by spaces (default: minix-base minix-comp, and the X11 sets "
+                        "with --x11)")
+    p.add_argument("--overlay", metavar="DIR", type=Path,
+                   help="usb: copy the files of DIR into the root file system, with "
+                        "their modes and the owner root (for example SSH keys that "
+                        "are not in the repository)")
     p.add_argument("--arch", choices=["i386", "amd64"], default="i386",
                    help="amd64: build the amd64 port; its snapshots are 'latest-amd64'")
     p.add_argument("--smp", action="store_true",

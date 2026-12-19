@@ -213,6 +213,15 @@ a real computer:
   boot, and disable Secure Boot.
 * The GRUB menu has these entries: all CPUs with the APIC (the default),
   one CPU with the APIC, one CPU with the 8259 PIC, and a serial console.
+* `--sets "SETS"` gives the sets of the root file system, for example
+  `--sets minix-base`. GRUB loads the RAM disk below 4 GB in one piece.
+  On some computers a large RAM disk does not fit: GRUB writes
+  "error: out of memory" and the kernel stops with "expecting 12 boot
+  processes/modules, found 11". Then make the image with fewer sets.
+* `--overlay DIR` copies the files of `DIR` into the root file system,
+  with their modes and the owner root. Use it for files that must not go
+  into the repository, for example SSH host keys and
+  `root/.ssh/authorized_keys`. Keep `DIR` outside the checkout.
 
 The command needs the GRUB modules for BIOS (package `grub-pc-bin`). The
 package does not need to be installed. Unpack it into the state directory:

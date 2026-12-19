@@ -40,10 +40,36 @@ else	BOOT_KERNEL=${MODDIR}/kernel
 fi
 
 echo "Building work directory..."
+# A new work directory: the files and the specification files of an earlier
+# image (other sets, an overlay) do not go into this image.
+rm -rf ${WORK_DIR}
 build_workdir "$SETS"
 
 echo "Adding extra files..."
 workdir_add_ramdisk_files
+
+# USB_OVERLAY is a directory whose files go into the root file system, with
+# their modes and the owner root. A directory that the sets already have
+# keeps its mode.
+if [ -n "${USB_OVERLAY}" ]
+then
+	echo "Adding the overlay ${USB_OVERLAY}..."
+	(cd "${USB_OVERLAY}" && find . -mindepth 1 -type d) | sort | while read d
+	do
+		if [ ! -d "${ROOT_DIR}/${d}" ]
+		then
+			mkdir -p "${ROOT_DIR}/${d}"
+			echo "${d} type=dir uid=0 gid=0 mode=$(stat -c %a "${USB_OVERLAY}/${d}")" \
+			    >> ${WORK_DIR}/extra.overlay
+		fi
+	done
+	(cd "${USB_OVERLAY}" && find . -type f) | sort | while read f
+	do
+		cp "${USB_OVERLAY}/${f}" "${ROOT_DIR}/${f}"
+		echo "${f} type=file uid=0 gid=0 mode=$(stat -c %a "${USB_OVERLAY}/${f}") size=$(wc -c < "${ROOT_DIR}/${f}")" \
+		    >> ${WORK_DIR}/extra.overlay
+	done
+fi
 
 echo "Creating specification files..."
 create_input_spec

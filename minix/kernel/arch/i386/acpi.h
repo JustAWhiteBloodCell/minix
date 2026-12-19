@@ -36,7 +36,11 @@ struct acpi_generic_address {
 	u8_t register_bit_offset;
 	u8_t access_size;
 	u64_t address;
-};
+} __packed;
+
+/* Address spaces of a generic address. */
+#define ACPI_ADR_SPACE_SYSTEM_IO	1
+#define ACPI_ADR_SPACE_PCI_CONFIG	2
 
 struct acpi_fadt_header
 {
@@ -92,7 +96,10 @@ struct acpi_fadt_header
 	struct acpi_generic_address xpm_tmr_blk;
 	struct acpi_generic_address xgpe0_blk;
 	struct acpi_generic_address xgpe1_blk;
-};
+} __packed;
+
+/* The FADT flag that tells that reset_reg and reset_value are valid. */
+#define ACPI_FADT_RESET_REG_SUP		(1 << 10)
 
 struct acpi_madt_hdr {
 	struct acpi_sdt_header	hdr;
@@ -162,6 +169,12 @@ void acpi_init(void);
 void acpi_get_isa_irq_mode(unsigned irq, int *level, int *active_low);
 
 void acpi_poweroff(void);
+
+/*
+ * Write the reset register of the FADT. Return 0 if the FADT has no reset
+ * register that this function can use, and 1 if the register was written.
+ */
+int acpi_reset(void);
 
 /* 
  * Returns a pointer to the io acpi structure in the MADT table in ACPI. The

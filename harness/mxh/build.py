@@ -182,13 +182,22 @@ def grub_pc_dir(cfg: Config) -> Path:
 
 
 def usb_image(cfg: Config, arch: str = "i386", smp: bool = False,
-              x11: bool = False) -> Path:
+              x11: bool = False, sets: str | None = None,
+              overlay: Path | None = None) -> Path:
     """Make an image for a USB stick from the last build, and return its path.
 
     releasetools/x86_usbimage_grub.sh puts the root file system into the
     RAM disk of the memory driver, and writes the kernel, the boot modules
     and a GRUB configuration. grub-mkrescue makes a hybrid image: a BIOS
     boots it from a USB stick (dd) or from a CD.
+
+    sets gives the distribution sets of the root file system. GRUB loads
+    the RAM disk below 4 GB in one piece: on some computers a large RAM
+    disk does not fit ("error: out of memory"). Fewer sets make it smaller.
+
+    overlay is a directory whose files go into the root file system. The
+    build container sees only the checkout and the state directory, thus a
+    copy of the overlay goes to the state directory first.
     """
     pc_dir = grub_pc_dir(cfg)
     obj = obj_dir(cfg, arch, smp)
@@ -201,10 +210,23 @@ def usb_image(cfg: Config, arch: str = "i386", smp: bool = False,
         env.update(CONFIG_SMP="yes", CONFIG_MAX_CPUS=str(SMP_MAX_CPUS))
     if x11:
         env["SETS"] = "minix-base minix-comp xbase xcomp xetc xfont xserver"
+    if sets:
+        env["SETS"] = sets
+    if overlay:
+        if not overlay.is_dir():
+            raise HarnessError(f"no overlay directory {overlay}")
+        copy = cfg.state / "usb-overlay"
+        shutil.rmtree(copy, ignore_errors=True)
+        shutil.copytree(overlay, copy, symlinks=True)
+        env["USB_OVERLAY"] = str(copy)
     log = cfg.state / f"usb{flavor(arch, smp)}.log"
     log.unlink(missing_ok=True)
     print(f"mxh: making the USB files (log: {log})")
-    run_in_container(cfg, ["bash", "releasetools/x86_usbimage_grub.sh"], env, log)
+    try:
+        run_in_container(cfg, ["bash", "releasetools/x86_usbimage_grub.sh"], env, log)
+    finally:
+        if overlay:
+            shutil.rmtree(env["USB_OVERLAY"], ignore_errors=True)
     out_dir = cfg.state / "usb"
     out_dir.mkdir(parents=True, exist_ok=True)
     image = out_dir / f"minix-cs{flavor(arch, smp)}.img"
