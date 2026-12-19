@@ -45,7 +45,8 @@ it are complete, if it does not need them.
 | `kqueue` | Done (open items below) | LXQt (GLib, libevent), Debian |
 | Job control: process groups in sessions, the foreground process group of a terminal | In work: `setpgid`, `tcsetpgrp`, Ctrl+C, Ctrl+Z and stop signals work (open items below) | ksh, bash, Debian |
 | `epoll`, on top of `kqueue` | Not started | Linux programs, Debian |
-| A C library and toolchain that Debian can use | Not started | Debian |
+| Packages and updates (`packaging.md`) | Design done: stage 1 (sets, pkgsrc and `minix-update`), then stage 2 (dpkg and APT) | Updates on real computers, Debian |
+| A C library and toolchain that Debian can use | Not started | Debian, stage 2 of the packages |
 | Hardware virtualization (VT-x, AMD-V) and IOMMU (VT-d, AMD-Vi) | Not started | Linux driver domains |
 | Servers that use devices in a Linux virtual machine | Not started | Linux driver domains |
 
