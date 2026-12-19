@@ -3,11 +3,13 @@
  * (libi915kpi) on the DRM core (libdrmkpi), LinuxKPI and the FreeBSD driver
  * shim. The device files are those of the DRM core, with the major number
  * DRM_MAJOR: the minor of a device is its DRM minor (/dev/dri/card0 is 0,
- * /dev/dri/renderD128 is 128), with the fixed minors of the shim.
+ * /dev/dri/renderD128 is 128), with the fixed minors of the shim
+ * (drm_minix_init()).
  */
 #include <minix/drivers.h>
 
 #include <fbsdkpi/fbsdkpi.h>
+#include <fbsdkpi/drm-kmod/drmkpi.h>
 
 int
 main(void)
@@ -16,8 +18,8 @@ main(void)
 
 	sef_startup();
 
-	if ((r = fbsdkpi_cdev_fixed_minors("drm/", 256)) != 0)
-		panic("i915: fbsdkpi_cdev_fixed_minors gives %d", r);
+	if ((r = drm_minix_init()) != 0)
+		panic("i915: drm_minix_init gives %d", r);
 
 	/* The SYSINITs of module_init() start the DRM core and register
 	 * i915. The PCI bus of the shim then attaches the GPUs that the PCI

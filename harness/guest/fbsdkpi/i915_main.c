@@ -14,6 +14,7 @@
 #include <unistd.h>
 
 #include <fbsdkpi/fbsdkpi.h>
+#include <fbsdkpi/drm-kmod/drmkpi.h>
 
 extern unsigned long intel_graphics_stolen_base, intel_graphics_stolen_size;
 extern unsigned long tsc_freq;
@@ -35,11 +36,9 @@ main(int argc, char **argv)
 	/* The SYSINITs of module_init() start the DRM core and register
 	 * i915.
 	 */
-	/* The minor of a DRM device is its DRM minor: /dev/dri/card0 has
-	 * minor 0. The shim makes other devices (devctl2 of newbus) before them.
-	 */
-	if ((r = fbsdkpi_cdev_fixed_minors("drm/", 256)) != 0) {
-		fprintf(stderr, "FAIL: fbsdkpi_cdev_fixed_minors gives %d\n", r);
+	/* The minors and the ioctl ABI of the DRM devices. */
+	if ((r = drm_minix_init()) != 0) {
+		fprintf(stderr, "FAIL: drm_minix_init gives %d\n", r);
 		return 1;
 	}
 	fbsdkpi_init();

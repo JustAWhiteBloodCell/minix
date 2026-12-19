@@ -992,6 +992,7 @@
 ./usr/include/fbsdkpi/dev/vt/vt.h                       minix-comp
 ./usr/include/fbsdkpi/device_if.h                       minix-comp
 ./usr/include/fbsdkpi/drm-kmod                          minix-comp
+./usr/include/fbsdkpi/drm-kmod/drmkpi.h                 minix-comp
 ./usr/include/fbsdkpi/drm-kmod/drmkpi_config.h          minix-comp
 ./usr/include/fbsdkpi/drm-kmod/include                  minix-comp
 ./usr/include/fbsdkpi/drm-kmod/include/drm              minix-comp

@@ -40,6 +40,7 @@
 #include <sys/event.h>
 #include <sys/fcntl.h>
 #include <sys/file.h>
+#include <sys/filedesc.h>
 #include <sys/filio.h>
 #include <sys/kernel.h>
 #include <sys/kthread.h>
@@ -767,7 +768,8 @@ devfs_foreach_cdevpriv(struct cdev *dev, int (*cb)(void *data, void *arg),
 	dev_lock();
 	for (i = 0; i < cdev_nfiles && error == 0; i++) {
 		fp = cdev_files[i];
-		if (fp == NULL || fp->f_vnode->v_rdev != dev)
+		if (fp == NULL || fp->f_vnode == NULL ||
+		    fp->f_vnode->v_rdev != dev)
 			continue;
 		p = fp->f_cdevpriv;
 		if (p != NULL)
@@ -875,8 +877,9 @@ static struct fileops devfs_ops_f = {
 };
 
 /*
- * The last reference of a file: close it. The file has a reference of the
- * vnode of its device, and the device has a reference for the file.
+ * The last reference of a file: close it. The file of a device has a
+ * reference of the vnode of its device, and the device has a reference for
+ * the file. A file of falloc_noinstall() has no vnode.
  */
 int
 _fdrop(struct file *fp, struct thread *td)
@@ -889,8 +892,10 @@ _fdrop(struct file *fp, struct thread *td)
 	error = fo_close(fp, td);
 	cdevpriv_drop(fp);
 	td->td_fpop = fpop;
-	vrele(vp);
-	dev_rel(vp->v_rdev);
+	if (vp != NULL) {
+		vrele(vp);
+		dev_rel(vp->v_rdev);
+	}
 	free(fp, M_CDEVFILE);
 	return (error);
 }
@@ -1002,6 +1007,170 @@ fbsdkpi_cdev_copy(const void *uaddr, void *kaddr, unsigned long len, int to,
 	return (1);
 }
 
+/*
+ * File descriptors of the user process of an ioctl (dma-buf, sync_file).
+ * A file of the driver that is not a device file (falloc_noinstall()) gets
+ * a minor of its own, as an open file. finstall() then makes a file of that
+ * minor in the user process (COPYFD_NEWCDEV of copyfd(2)): the requests of
+ * the descriptor go to the file, and the last close of the descriptor
+ * releases the reference of the descriptor. fget() finds the file of a
+ * descriptor by its minor (COPYFD_CDEVMINOR): the descriptor must be a file
+ * of the device of the process.
+ */
+
+/* The user process of the ioctl of the thread, or -1. */
+static int
+cdev_user(void)
+{
+	struct cdev_copy *c = cdev_copyctx;
+
+	return (c != NULL ? c->user : -1);
+}
+
+int
+_falloc_noinstall(struct thread *td __unused, struct file **resultfp,
+    u_int n)
+{
+	struct file *fp;
+
+	fp = malloc(sizeof(*fp), M_CDEVFILE, M_WAITOK | M_ZERO);
+	refcount_init(&fp->f_count, n);
+	fp->f_ops = &badfileops;
+	*resultfp = fp;
+	return (0);
+}
+
+/* Install the file with a new reference: give the descriptor. */
+int
+finstall(struct thread *td __unused, struct file *fp, int *resultfd,
+    int flags, struct filecaps *fcaps __unused)
+{
+	int fd, minor, user = cdev_user();
+
+	if (user == -1)
+		return (EOPNOTSUPP);
+	if (!fhold(fp))
+		return (EBADF);
+	minor = cdev_file_add(fp);
+	fd = cdev_host->newfd(user, minor, (flags & O_CLOEXEC) != 0);
+	if (fd < 0) {
+		cdev_file_remove(minor);
+		fdrop(fp, curthread);
+		return (-fd);
+	}
+	*resultfd = fd;
+	return (0);
+}
+
+/* A new file and its descriptor: the file has two references. */
+int
+falloc_caps(struct thread *td, struct file **resultfp, int *resultfd,
+    int flags, struct filecaps *fcaps)
+{
+	struct file *fp;
+	int error;
+
+	if ((error = falloc_noinstall(td, &fp)) != 0)
+		return (error);
+	if ((error = finstall(td, fp, resultfd, flags, fcaps)) != 0) {
+		fdrop(fp, td);
+		return (error);
+	}
+	if (resultfp != NULL)
+		*resultfp = fp;
+	else
+		fdrop(fp, td);
+	return (0);
+}
+
+/* Close the descriptor of the user process. Its close drops the
+ * reference of the descriptor.
+ */
+void
+fdclose(struct thread *td __unused, struct file *fp __unused, int idx)
+{
+	int user = cdev_user();
+
+	if (user != -1)
+		(void)cdev_host->closefd(user, idx);
+}
+
+/* The file of a descriptor of the user process, with a reference. */
+int
+fget_unlocked(struct thread *td __unused, int fd,
+    const cap_rights_t *needrightsp __unused, struct file **fpp)
+{
+	struct file *fp;
+	int minor, user = cdev_user();
+
+	if (user == -1)
+		return (EBADF);
+	if ((minor = cdev_host->fdminor(user, fd)) < 0 ||
+	    (fp = cdev_file(minor)) == NULL)
+		return (EBADF);
+	*fpp = fp;
+	return (0);
+}
+
+int
+fget(struct thread *td, int fd, const cap_rights_t *rightsp,
+    struct file **fpp)
+{
+
+	return (fget_unlocked(td, fd, rightsp, fpp));
+}
+
+/* The operations that a file type does not have (kern_descrip.c). */
+int
+invfo_rdwr(struct file *fp __unused, struct uio *uio __unused,
+    struct ucred *active_cred __unused, int flags __unused,
+    struct thread *td __unused)
+{
+
+	return (EOPNOTSUPP);
+}
+
+int
+invfo_truncate(struct file *fp __unused, off_t length __unused,
+    struct ucred *active_cred __unused, struct thread *td __unused)
+{
+
+	return (EINVAL);
+}
+
+int
+invfo_kqfilter(struct file *fp __unused, struct knote *kn __unused)
+{
+
+	return (EINVAL);
+}
+
+int
+invfo_chmod(struct file *fp __unused, mode_t mode __unused,
+    struct ucred *active_cred __unused, struct thread *td __unused)
+{
+
+	return (EINVAL);
+}
+
+int
+invfo_chown(struct file *fp __unused, uid_t uid __unused, gid_t gid __unused,
+    struct ucred *active_cred __unused, struct thread *td __unused)
+{
+
+	return (EINVAL);
+}
+
+int
+invfo_sendfile(struct file *fp __unused, int sockfd __unused,
+    struct uio *hdr_uio __unused, struct uio *trl_uio __unused,
+    off_t offset __unused, size_t nbytes __unused, off_t *sent __unused,
+    int flags __unused, struct thread *td __unused)
+{
+
+	return (EINVAL);
+}
+
 static long
 cdev_do_open(struct fbsdkpi_cdev_req *req, struct thread *td)
 {
@@ -1103,6 +1272,16 @@ cdev_do_rw(struct fbsdkpi_cdev_req *req, struct thread *td, struct file *fp)
 	return (error != 0 ? -error : (long)(req->size - uio.uio_resid));
 }
 
+/* The change of the ioctl data from the ABI of MINIX-CS, or NULL. */
+static void (*cdev_ioctl_abi)(unsigned long cmd, void *data);
+
+void
+fbsdkpi_cdev_ioctl_abi(void (*in)(unsigned long cmd, void *data))
+{
+
+	cdev_ioctl_abi = in;
+}
+
 static long
 cdev_do_ioctl(struct fbsdkpi_cdev_req *req, struct thread *td, struct file *fp)
 {
@@ -1116,6 +1295,9 @@ cdev_do_ioctl(struct fbsdkpi_cdev_req *req, struct thread *td, struct file *fp)
 	if (req->flags & FBSDKPI_CDEV_IN)
 		error = cdev_host->copy_grant(req->endpt, req->grant, 0,
 		    data, req->size, 0);
+	if (error == 0 && (req->flags & FBSDKPI_CDEV_IN) &&
+	    cdev_ioctl_abi != NULL)
+		cdev_ioctl_abi(req->cmd, data);
 	if (error == 0) {
 		if (req->flags & FBSDKPI_CDEV_NONBLOCK)
 			atomic_set_int(&fp->f_flag, FNONBLOCK);

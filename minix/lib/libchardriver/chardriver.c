@@ -80,10 +80,11 @@ static void clear_open_devs(void)
 static int is_open_dev(devminor_t minor)
 {
 /* Check whether the given minor device has previously been opened. */
-  int i;
+  int i, n;
 
-  for (i = 0; i < next_open_devs_slot; i++)
-	if (open_devs[i] == minor)
+  n = __atomic_load_n(&next_open_devs_slot, __ATOMIC_ACQUIRE);
+  for (i = 0; i < n; i++)
+	if (__atomic_load_n(&open_devs[i], __ATOMIC_RELAXED) == minor)
 		return TRUE;
 
   return FALSE;
@@ -94,13 +95,33 @@ static int is_open_dev(devminor_t minor)
  *===========================================================================*/
 static void set_open_dev(devminor_t minor)
 {
-/* Mark the given minor device as having been opened. */
+/* Mark the given minor device as having been opened. Any thread of the
+ * driver can call it (chardriver_open_minor()): the slot comes from an
+ * atomic increment. A reader that sees the new count before the store of
+ * the minor reads an old entry; that minor has no requests yet.
+ */
+  int slot;
 
-  if (next_open_devs_slot >= MAX_NR_OPEN_DEVICES)
+  slot = __atomic_fetch_add(&next_open_devs_slot, 1, __ATOMIC_ACQ_REL);
+  if (slot >= MAX_NR_OPEN_DEVICES)
 	panic("out of slots for open devices");
 
-  open_devs[next_open_devs_slot] = minor;
-  next_open_devs_slot++;
+  __atomic_store_n(&open_devs[slot], minor, __ATOMIC_RELEASE);
+}
+
+/*===========================================================================*
+ *				chardriver_open_minor			     *
+ *===========================================================================*/
+void chardriver_open_minor(devminor_t minor)
+{
+/* Mark a minor as open without an open request. The driver loop ignores the
+ * requests on a minor that is not open (after a restart of the driver). A
+ * driver that gives a process a file of a new minor (copyfd(2) with
+ * COPYFD_NEWCDEV) calls this function first. Any thread can call it.
+ */
+
+  if (!is_open_dev(minor))
+	set_open_dev(minor);
 }
 
 /*===========================================================================*

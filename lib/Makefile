@@ -29,10 +29,13 @@ SUBDIR+=	../minix/lib/libasyn \
 		../minix/lib/libchardriver \
 		../minix/lib/libddekit \
 		../minix/lib/libdevman \
+		../minix/lib/libdrmkpi \
 		../minix/lib/libexec \
 		../minix/lib/libfbsdkpi \
 		../minix/lib/libfsdriver \
+		../minix/lib/libi915kpi \
 		../minix/lib/libinputdriver \
+		../minix/lib/liblinuxkpi \
 		../minix/lib/liblwip \
 		../minix/lib/libminc \
 		../minix/lib/libminixfs \

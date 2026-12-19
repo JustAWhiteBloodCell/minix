@@ -45,6 +45,14 @@ int	fbsdkpi_cdev_fixed_minors(const char *prefix, int n);
 const char *fbsdkpi_cdev_minor_name(int minor);
 
 /*
+ * Set the function that changes the data of an ioctl from the ABI of
+ * MINIX-CS to the ABI of the driver, before the driver gets the request
+ * (for example the open(2) flags in the data, which have other values in
+ * FreeBSD).
+ */
+void	fbsdkpi_cdev_ioctl_abi(void (*in)(unsigned long cmd, void *data));
+
+/*
  * Run the character driver of the process: VFS sends the requests of the
  * devices (make_dev(9)) to the process. The calling thread receives the
  * messages of the process; call it after the start of SEF. It does not

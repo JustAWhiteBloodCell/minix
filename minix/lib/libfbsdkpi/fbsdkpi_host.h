@@ -207,6 +207,14 @@ struct fbsdkpi_cdev_host {
 	 * its mapping (vm_memobj_give(3)). Give 0 or an error.
 	 */
 	int	(*mmap_give)(int memobj, int user);
+	/*
+	 * The files of the device in process 'user' (copyfd(2)): make a file
+	 * of the minor and give its descriptor; give the minor of the file
+	 * 'fd'; close the file 'fd'. Give the result or -error.
+	 */
+	int	(*newfd)(int user, int minor, int cloexec);
+	int	(*fdminor)(int user, int fd);
+	int	(*closefd)(int user, int fd);
 };
 
 /*

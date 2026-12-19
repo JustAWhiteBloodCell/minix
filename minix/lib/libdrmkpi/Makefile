@@ -56,7 +56,7 @@ DRM_SRCS+=	ttm_bo.c ttm_bo_util.c ttm_bo_vm.c ttm_execbuf_util.c \
 		ttm_range_manager.c ttm_resource.c ttm_tt.c \
 		drm_gem_ttm_helper.c buddy.c
 # The parts of MINIX-CS.
-DRM_SRCS+=	drm_console.c
+DRM_SRCS+=	drm_console.c drm_minix.c
 
 SRCS=		${DRM_SRCS}
 
@@ -100,9 +100,11 @@ INCSNAME_${DRMKMOD:C,/,_,g}_${h:C,/,_,g}= ${h:T}
 INCS+=		${DRM}/drm_os_freebsd.h
 INCSDIR_${DRM:C,/,_,g}_drm_os_freebsd.h= ${DRMKPI_INCSDIR}/include/drm
 INCSNAME_${DRM:C,/,_,g}_drm_os_freebsd.h= drm_os_freebsd.h
-INCS+=		include/drmkpi_config.h
+INCS+=		include/drmkpi_config.h include/drmkpi.h
 INCSDIR_include_drmkpi_config.h= ${DRMKPI_INCSDIR}
 INCSNAME_include_drmkpi_config.h= drmkpi_config.h
+INCSDIR_include_drmkpi.h= ${DRMKPI_INCSDIR}
+INCSNAME_include_drmkpi.h= drmkpi.h
 INCSDIR=	${DRMKPI_INCSDIR}
 
 .include <bsd.lib.mk>

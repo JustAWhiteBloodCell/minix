@@ -567,7 +567,8 @@ FBSDKPI_CHECKS = [
      "-lpthread", "sh edu.sh lkpi_edu_drv"),
     ("a DRM driver on the DRM core of drm-kmod in a service: the version, "
      "KMS resources and modes of a virtual connector, a dumb buffer (GEM "
-     "shmem pages) with mmap through a fault handler, a frame buffer and a "
+     "shmem pages) with mmap through a fault handler, PRIME (a dma-buf "
+     "descriptor, an import in a child process), a frame buffer and a "
      "mode set with the atomic helpers",
      f"{DRMKPI_CC} -c drmtest_drv.c && cc -static -D_MINIX_SYSTEM=1 -o "
      "drmtest_drv drmtest_main.c drmtest_drv.o -ldrmkpi -llinuxkpi -lfbsdkpi "

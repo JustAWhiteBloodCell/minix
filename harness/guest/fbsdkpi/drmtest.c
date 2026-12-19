@@ -10,6 +10,12 @@
  * - A dumb buffer: create, map (the fake offset of GEM), mmap(2), write,
  *   munmap(2); a second mmap(2) gives the same data (the shmem pages of
  *   the GEM object).
+ * - PRIME: the dumb buffer as a dma-buf descriptor (with DRM_CLOEXEC of
+ *   MINIX-CS), a file of the DRM major; the import in the same open file
+ *   gives the same handle, the import of a pipe fails. A child process
+ *   imports the descriptor in its own open file, maps the buffer, reads
+ *   the data of the parent and writes; the parent reads the write. The
+ *   buffer stays after the close of the descriptor.
  * - A frame buffer (ADDFB2) and a mode set (SETCRTC): GETCRTC gives the
  *   mode and the frame buffer. drmtest.sh checks that the commit reached
  *   the driver.
@@ -19,6 +25,8 @@
  */
 #include <sys/ioctl.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
 
 #include <errno.h>
 #include <fcntl.h>
@@ -54,6 +62,123 @@ pattern(size_t i)
 {
 
 	return (uint32_t)(i * 2654435761u) ^ 0x5a5a0000u;
+}
+
+/* Map the buffer of the handle. Give the address, or NULL. */
+static uint32_t *
+map_handle(int fd, uint32_t handle, size_t size, const char *who)
+{
+	struct drm_mode_map_dumb md;
+	void *p;
+
+	memset(&md, 0, sizeof(md));
+	md.handle = handle;
+	if (xioctl(fd, DRM_IOCTL_MODE_MAP_DUMB, &md, "MAP_DUMB"))
+		return NULL;
+	p = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd,
+	    (off_t)md.offset);
+	if (p == MAP_FAILED) {
+		FAIL("%s: mmap: %s\n", who, strerror(errno));
+		return NULL;
+	}
+	return p;
+}
+
+/* The child: import the dma-buf descriptor in a new open file of the
+ * device, check the data of the parent, and write the first word.
+ */
+static int
+prime_child(int pfd, size_t size)
+{
+	struct drm_prime_handle ph;
+	uint32_t *p;
+	size_t i;
+	int fd;
+
+	alarm(10);
+	if ((fd = open("/dev/dri/card0", O_RDWR)) < 0) {
+		FAIL("child: open: %s\n", strerror(errno));
+		return 1;
+	}
+	memset(&ph, 0, sizeof(ph));
+	ph.fd = pfd;
+	if (xioctl(fd, DRM_IOCTL_PRIME_FD_TO_HANDLE, &ph,
+	    "child: PRIME_FD_TO_HANDLE"))
+		return 1;
+	if ((p = map_handle(fd, ph.handle, size, "child")) == NULL)
+		return 1;
+	for (i = 0; i < size / sizeof(uint32_t); i++)
+		if (p[i] != pattern(i)) {
+			FAIL("child: word %zu of the dma-buf is 0x%x, not "
+			    "0x%x\n", i, p[i], pattern(i));
+			break;
+		}
+	p[0] = 0xc0ffee;
+	munmap(p, size);
+	close(fd);
+	return failures != 0;
+}
+
+/* PRIME checks of the dumb buffer 'handle' of the open file 'fd'. */
+static void
+prime_check(int fd, uint32_t handle, size_t size)
+{
+	struct drm_prime_handle ph;
+	struct stat st, dst;
+	uint32_t *p;
+	int pfd, pipefd[2], status;
+	pid_t pid;
+
+	memset(&ph, 0, sizeof(ph));
+	ph.handle = handle;
+	ph.flags = DRM_CLOEXEC | DRM_RDWR;
+	if (xioctl(fd, DRM_IOCTL_PRIME_HANDLE_TO_FD, &ph,
+	    "PRIME_HANDLE_TO_FD"))
+		return;
+	pfd = ph.fd;
+	if (fcntl(pfd, F_GETFD) != FD_CLOEXEC)
+		FAIL("the dma-buf descriptor has no close-on-exec flag\n");
+	if (fstat(pfd, &st) != 0 || fstat(fd, &dst) != 0)
+		FAIL("fstat: %s\n", strerror(errno));
+	else if (!S_ISCHR(st.st_mode) ||
+	    major(st.st_rdev) != major(dst.st_rdev))
+		FAIL("the dma-buf descriptor is not a file of the DRM major\n");
+
+	memset(&ph, 0, sizeof(ph));
+	ph.fd = pfd;
+	if (xioctl(fd, DRM_IOCTL_PRIME_FD_TO_HANDLE, &ph,
+	    "PRIME_FD_TO_HANDLE") == 0 && ph.handle != handle)
+		FAIL("the import gives handle %u, not %u\n", ph.handle,
+		    handle);
+
+	if (pipe(pipefd) == 0) {
+		memset(&ph, 0, sizeof(ph));
+		ph.fd = pipefd[0];
+		if (ioctl(fd, DRM_IOCTL_PRIME_FD_TO_HANDLE, &ph) == 0)
+			FAIL("the import of a pipe gives handle %u\n",
+			    ph.handle);
+		close(pipefd[0]);
+		close(pipefd[1]);
+	}
+
+	fflush(stdout);
+	if ((pid = fork()) == 0)
+		_exit(prime_child(pfd, size));
+	alarm(20);
+	if (pid < 0 || waitpid(pid, &status, 0) != pid ||
+	    !WIFEXITED(status) || WEXITSTATUS(status) != 0)
+		FAIL("the child of the PRIME check failed\n");
+	alarm(0);
+	close(pfd);
+
+	/* The write of the child, after the close of the descriptor. */
+	if ((p = map_handle(fd, handle, size, "parent")) != NULL) {
+		if (p[0] != 0xc0ffee)
+			FAIL("word 0 of the buffer is 0x%x, not the write of "
+			    "the child\n", p[0]);
+		p[0] = pattern(0);
+		munmap(p, size);
+	}
 }
 
 int
@@ -179,6 +304,8 @@ main(void)
 		munmap(p, cd.size);
 	}
 
+	prime_check(fd, cd.handle, cd.size);
+
 	/* A frame buffer and a mode set. */
 	memset(&fb, 0, sizeof(fb));
 	fb.width = W;
@@ -214,6 +341,7 @@ main(void)
 	close(fd);
 
 	if (failures == 0)
-		printf("ok: DRM device, KMS, dumb buffer with mmap, mode set\n");
+		printf("ok: DRM device, KMS, dumb buffer with mmap, PRIME, "
+		    "mode set\n");
 	return failures != 0;
 }

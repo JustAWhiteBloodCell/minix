@@ -8,6 +8,7 @@
 
 #include <sys/types.h>
 #include <sys/ioccom.h>
+#include <fcntl.h>
 #include <stdint.h>
 
 struct drm_version {
@@ -21,6 +22,16 @@ struct drm_version {
 	size_t		desc_len;
 	char		*desc;
 };
+
+/* PRIME: DRM_CLOEXEC and DRM_RDWR are the open(2) flags of the program. */
+struct drm_prime_handle {
+	uint32_t	handle;
+	uint32_t	flags;
+	int32_t		fd;
+};
+
+#define DRM_CLOEXEC	O_CLOEXEC
+#define DRM_RDWR	O_RDWR
 
 struct drm_get_cap {
 	uint64_t	capability;
@@ -130,6 +141,8 @@ struct drm_mode_destroy_dumb {
 
 #define DRM_IOCTL_VERSION		DRM_IOWR(0x00, struct drm_version)
 #define DRM_IOCTL_GET_CAP		DRM_IOWR(0x0c, struct drm_get_cap)
+#define DRM_IOCTL_PRIME_HANDLE_TO_FD	DRM_IOWR(0x2d, struct drm_prime_handle)
+#define DRM_IOCTL_PRIME_FD_TO_HANDLE	DRM_IOWR(0x2e, struct drm_prime_handle)
 #define DRM_IOCTL_MODE_GETRESOURCES	DRM_IOWR(0xA0, struct drm_mode_card_res)
 #define DRM_IOCTL_MODE_GETCRTC		DRM_IOWR(0xA1, struct drm_mode_crtc)
 #define DRM_IOCTL_MODE_SETCRTC		DRM_IOWR(0xA2, struct drm_mode_crtc)

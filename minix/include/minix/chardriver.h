@@ -38,6 +38,7 @@ void chardriver_reply_mmap(endpoint_t endpt, cdev_id_t id, int r, int memobj,
 	u64_t memobj_offset);
 endpoint_t chardriver_get_user(void);
 cdev_id_t chardriver_get_id(void);
+void chardriver_open_minor(devminor_t minor);
 void chardriver_reply_select(endpoint_t endpt, devminor_t minor, int ops);
 
 #endif /* _MINIX_CHARDRIVER_H */
