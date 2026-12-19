@@ -141,6 +141,39 @@ VM gets a new capability: **memory objects**.
   maps it. The test is `harness/guest/regress/memobj_dev.c` (`regress`
   suite).
 
+### Revoke and page faults of the driver
+
+A GPU driver moves buffers: i915 evicts a buffer from the aperture, TTM
+moves a buffer between VRAM and system memory. Then the mappings of the
+old pages must go, and the next access of a process must get the new
+pages from the driver. Linux does this with `unmap_mapping_range()` and
+the fault handler of the mapping; LinuxKPI calls
+`cdev_mgtdev_pager_free_pages()`, which removes the pages from all
+mappings (`pmap_remove_all()`). VM gives two calls for this:
+
+* `vm_memobj_revoke()` (`MEMOBJ_REVOKE`): a holder removes a range of
+  pages from the object and from all mappings of the object. VM keeps a
+  list of the regions that map each object, thus it finds the mappings
+  without a walk of all processes. A process keeps a page that it copied
+  (a written page of a private mapping).
+* `vm_memobj_pager()` (`MEMOBJ_PAGER`): a holder becomes the pager of the
+  object. A page fault on a page that the object does not have then goes
+  to the pager: VM sends an asynchronous request (`VM_MEMOBJ_FAULT`, the
+  object and the page) and suspends the process, as for a page of a file
+  (`vfs_request()`). The pager sets the page (`MEMOBJ_SETPHYS`,
+  `MEMOBJ_LINK` or `MEMOBJ_ALLOC`) and replies, or replies with an error:
+  then the process gets `SIGSEGV`. An object without a pager gets a new
+  clear page. VM does not wait for the pager:
+  a pager that does not reply stops only the processes that touch its
+  pages.
+
+The shim uses them as follows: `pmap_remove_all()` and
+`cdev_mgtdev_pager_free_pages()` revoke the pages; the shim is the pager
+of the objects of a device pager, and a fault request calls the fault
+handler of the pager (`cdev_pg_fault`, `vm_operations_struct`) in a worker
+thread. Thus the shim can also map a buffer without all of its pages, and
+the pages come at the first access.
+
 DRM uses memory objects as follows:
 
 * `DRM_IOCTL_MODE_CREATE_DUMB`, `DRM_IOCTL_VIRTGPU_RESOURCE_CREATE` and the

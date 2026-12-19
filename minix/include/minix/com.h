@@ -800,6 +800,21 @@
 #	define VM_MEMOBJ_LINK		9	/* pages of another object */
 #	define VM_MEMOBJ_ALLOC		10	/* new pages at once */
 #	define VM_MEMOBJ_GIVE		11	/* a hold for the next mmap */
+#	define VM_MEMOBJ_REVOKE		12	/* remove pages from the object
+						 * and from its mappings */
+#	define VM_MEMOBJ_PAGER		13	/* flags 1: the caller gives the
+						 * missing pages; 0: no pager */
+#	define VM_MEMOBJ_FAULTED	14	/* the pager has handled a fault
+						 * request (flags: the result) */
+
+/* Not a call of VM: the request of VM to the pager of a memory object for
+ * the page at 'offset' of object 'id' (m_lsys_vm_memobj). 'flags' has
+ * VM_MEMOBJ_FAULT_WRITE for a write. The pager sets the page and calls
+ * VM_MEMOBJ_FAULTED with the same object and offset. VM sends it with
+ * asynchronous IPC and does not wait for the pager.
+ */
+#define VM_MEMOBJ_FAULT		(VM_RQ_BASE+0x80)
+#	define VM_MEMOBJ_FAULT_WRITE	0x1
 
 /* Write back the changes of shared file mappings: msync(2). Uses m_mmap
  * (addr, len, flags).

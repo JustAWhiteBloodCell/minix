@@ -67,6 +67,7 @@ typedef struct vir_region {
 			struct memobj	*obj;	/* see memobj.c */
 			u64_t	offset;	/* offset of the region in obj */
 			int	private; /* MAP_PRIVATE: copy at write */
+			struct vir_region *next; /* next mapping of obj */
 		} memobj;
 	} param;
 

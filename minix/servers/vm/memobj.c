@@ -28,6 +28,17 @@
  * necessary contiguous or below 4 GB (MEMOBJ_ALLOC). VM does not free device memory (PBF_DEVICE). A
  * process that maps a page already keeps its old page.
  *
+ * Revoke: a holder removes pages from the object and from all of its
+ * mappings (MEMOBJ_REVOKE): a driver that moves a buffer does this. Each
+ * object keeps a list of the regions that map it. A process keeps a page
+ * that it copied (a written page of a private mapping).
+ *
+ * Pager: a holder can become the pager of the object (MEMOBJ_PAGER). A page
+ * fault on a page that the object does not have then goes to the pager: VM
+ * sends a request (VM_MEMOBJ_FAULT) with asynchronous IPC and suspends the
+ * process, as for a page of a file. The pager sets the page and replies
+ * with MEMOBJ_FAULTED. Without a pager, the object gets a new, clear page.
+ *
  * Shared anonymous memory (MAP_SHARED | MAP_ANON) is an object without
  * holders. Its mappings keep it.
  */
@@ -75,10 +86,27 @@ struct memobj {
 	int		mo_bound;	/* bound to a file */
 	dev_t		mo_dev;
 	ino_t		mo_ino;
+	struct vir_region *mo_regions;	/* the regions that map the object */
+	int		mo_has_pager;
+	endpoint_t	mo_pager;	/* gives the missing pages */
 };
 
 static struct memobj memobjs[NR_MEMOBJS];
 static int memobj_next_id = 1;
+
+/* A page fault that waits for the pager of an object. */
+struct memobj_fault {
+	int		id;		/* the object */
+	size_t		index;		/* the page in the object */
+	endpoint_t	who;		/* the process of the fault */
+	vfs_callback_t	cb;		/* continues the fault */
+	char		state[VFS_REQ_STATELEN];
+	struct memobj_fault *next;
+};
+
+static struct memobj_fault *memobj_faults;
+
+static void memobj_faults_end(int id, int all, size_t index, int result);
 
 static void memobj_delete(struct vir_region *region);
 static int memobj_unreference(struct phys_region *pr);
@@ -175,25 +203,53 @@ static int memobj_hold(struct memobj *mo, endpoint_t ep)
 /*===========================================================================*
  *				memobj_drop_pages			     *
  *===========================================================================*/
-static void memobj_drop_pages(struct memobj *mo, size_t from)
+static void memobj_drop_page(struct memobj *mo, size_t index)
 {
-/* Remove the references of the object on pages 'from' and higher. A page
- * that a process maps stays until the process unmaps it.
+/* Remove the reference of the object on page 'index'. A page that a
+ * process maps stays until the process unmaps it.
  */
 	struct phys_block *pb;
+
+	if((pb = mo->mo_pages[index]) == NULL)
+		return;
+	mo->mo_pages[index] = NULL;
+	assert(pb->refcount > 0);
+	USE(pb, pb->refcount--;);
+	if(pb->refcount == 0) {
+		assert(!pb->firstregion);
+		pb_free(pb);
+	}
+}
+
+static void memobj_drop_pages(struct memobj *mo, size_t from)
+{
+/* Remove the references of the object on pages 'from' and higher. */
 	size_t i;
 
-	for(i = from; i < mo->mo_npages; i++) {
-		if((pb = mo->mo_pages[i]) == NULL)
-			continue;
-		mo->mo_pages[i] = NULL;
-		assert(pb->refcount > 0);
-		USE(pb, pb->refcount--;);
-		if(pb->refcount == 0) {
-			assert(!pb->firstregion);
-			pb_free(pb);
-		}
-	}
+	for(i = from; i < mo->mo_npages; i++)
+		memobj_drop_page(mo, i);
+}
+
+static void memobj_add_region(struct memobj *mo, struct vir_region *vr)
+{
+/* Region 'vr' maps the object. */
+	USE(vr,
+	vr->param.memobj.obj = mo;
+	vr->param.memobj.next = mo->mo_regions;);
+	mo->mo_regions = vr;
+	mo->mo_maps++;
+}
+
+static void memobj_remove_region(struct memobj *mo, struct vir_region *vr)
+{
+/* Region 'vr' does not map the object any more. */
+	struct vir_region **vrp;
+
+	for(vrp = &mo->mo_regions; *vrp != vr; vrp = &(*vrp)->param.memobj.next)
+		assert(*vrp != NULL);
+	*vrp = vr->param.memobj.next;
+	assert(mo->mo_maps > 0);
+	mo->mo_maps--;
 }
 
 /*===========================================================================*
@@ -210,6 +266,8 @@ static void memobj_check_free(struct memobj *mo)
 		if(mo->mo_holders[i].count > 0)
 			return;
 
+	assert(mo->mo_regions == NULL);
+	memobj_faults_end(mo->mo_id, TRUE, 0, EFAULT);
 	memobj_drop_pages(mo, 0);
 	free(mo->mo_pages);
 	memset(mo, 0, sizeof(*mo));
@@ -278,10 +336,9 @@ static int memobj_map_region(struct memobj *mo, struct vmproc *vmp,
 		return ENOMEM;
 
 	USE(vr,
-	vr->param.memobj.obj = mo;
 	vr->param.memobj.offset = offset;
 	vr->param.memobj.private = !!(mflags & MAP_PRIVATE););
-	mo->mo_maps++;
+	memobj_add_region(mo, vr);
 
 	*retaddr = vr->vaddr;
 	return OK;
@@ -569,6 +626,135 @@ int memobj_mmap_anon(struct vmproc *vmp, vir_bytes addr, int mflags,
 /*===========================================================================*
  *				memobj_exit				     *
  *===========================================================================*/
+static int memobj_revoke(struct memobj *mo, u64_t offset, size_t len)
+{
+/* Remove the pages of 'len' bytes at 'offset' from the object and from the
+ * regions that map them.
+ */
+	struct vir_region *vr;
+	struct phys_region *pr;
+	struct phys_block *pb;
+	size_t index, end;
+	u64_t at;
+	vir_bytes voffset;
+	int r;
+
+	if((r = memobj_range(mo, offset, len)) != OK)
+		return r;
+	end = (offset + len) / VM_PAGE_SIZE;
+	for(index = offset / VM_PAGE_SIZE; index < end; index++) {
+		if((pb = mo->mo_pages[index]) == NULL)
+			continue;
+		at = (u64_t) index * VM_PAGE_SIZE;
+		for(vr = mo->mo_regions; vr; vr = vr->param.memobj.next) {
+			if(at < vr->param.memobj.offset ||
+			    at - vr->param.memobj.offset >= vr->length)
+				continue;
+			voffset = at - vr->param.memobj.offset;
+			/* A copy of the page stays with the process. */
+			if(!(pr = physblock_get(vr, voffset)) || pr->ph != pb)
+				continue;
+			if(pt_writemap(vr->parent, &vr->parent->vm_pt,
+			    vr->vaddr + voffset, MAP_NONE, VM_PAGE_SIZE, 0,
+			    WMF_OVERWRITE) != OK)
+				panic("memobj_revoke: pt_writemap failed");
+			pb_unreferenced(vr, pr, 1);
+			SLABFREE(pr);
+		}
+		memobj_drop_page(mo, index);
+	}
+	return OK;
+}
+
+/*===========================================================================*
+ *				memobj_ask_pager			     *
+ *===========================================================================*/
+static int memobj_ask_pager(struct memobj *mo, struct vmproc *vmp,
+	size_t index, int write, vfs_callback_t cb, void *state, int len,
+	int *io)
+{
+/* A process touches page 'index', which the object does not have. Ask the
+ * pager for it, and suspend the fault. One request goes to the pager for
+ * the faults of a page.
+ */
+	struct memobj_fault *f, *other;
+	message m;
+	int r;
+
+	/* The retry after the reply has no callback: the pager did not set
+	 * the page.
+	 */
+	if(!cb)
+		return EFAULT;
+	assert(len <= VFS_REQ_STATELEN);
+	if((f = malloc(sizeof(*f))) == NULL)
+		return ENOMEM;
+	f->id = mo->mo_id;
+	f->index = index;
+	f->who = vmp->vm_endpoint;
+	f->cb = cb;
+	memcpy(f->state, state, len);
+	for(other = memobj_faults; other; other = other->next)
+		if(other->id == f->id && other->index == index)
+			break;
+	f->next = memobj_faults;
+	memobj_faults = f;
+
+	if(other == NULL) {
+		memset(&m, 0, sizeof(m));
+		m.m_type = VM_MEMOBJ_FAULT;
+		m.m_lsys_vm_memobj.id = mo->mo_id;
+		m.m_lsys_vm_memobj.offset = (u64_t) index * VM_PAGE_SIZE;
+		m.m_lsys_vm_memobj.flags = write ? VM_MEMOBJ_FAULT_WRITE : 0;
+		if((r = asynsend3(mo->mo_pager, &m, AMF_NOREPLY)) != OK) {
+			memobj_faults = f->next;
+			free(f);
+			printf("VM: memobj_ask_pager: send to %d failed: %d\n",
+			    mo->mo_pager, r);
+			return EFAULT;
+		}
+	}
+	*io = 1;
+	return SUSPEND;
+}
+
+/*===========================================================================*
+ *				memobj_faults_end			     *
+ *===========================================================================*/
+static void memobj_faults_end(int id, int all, size_t index, int result)
+{
+/* The faults on page 'index' of object 'id' (all its pages if 'all' is
+ * set) continue. The continuation looks at the page again.
+ */
+	struct memobj_fault *f, **fp, *done = NULL;
+	struct vmproc *vmp;
+	message m;
+	int n;
+
+	/* Take the faults off the list first: a continuation can add a
+	 * new fault.
+	 */
+	for(fp = &memobj_faults; (f = *fp) != NULL; ) {
+		if(f->id == id && (all || f->index == index)) {
+			*fp = f->next;
+			f->next = done;
+			done = f;
+		} else
+			fp = &f->next;
+	}
+	while((f = done) != NULL) {
+		done = f->next;
+		vmp = vm_isokendpt(f->who, &n) == OK ? &vmproc[n] : NULL;
+		memset(&m, 0, sizeof(m));
+		m.VMV_RESULT = result;
+		f->cb(vmp, &m, NULL, f->state);
+		free(f);
+	}
+}
+
+/*===========================================================================*
+ *				memobj_exit				     *
+ *===========================================================================*/
 void memobj_exit(endpoint_t ep)
 {
 /* Process 'ep' exits: remove its holds. Its mappings go with its
@@ -578,6 +764,11 @@ void memobj_exit(endpoint_t ep)
 	int i;
 
 	for(mo = &memobjs[0]; mo < &memobjs[NR_MEMOBJS]; mo++) {
+		if(mo->mo_in_use && mo->mo_has_pager && mo->mo_pager == ep) {
+			/* The faults that wait for the pager fail. */
+			mo->mo_has_pager = FALSE;
+			memobj_faults_end(mo->mo_id, TRUE, 0, EFAULT);
+		}
 		if(!mo->mo_in_use || (i = memobj_holder(mo, ep)) < 0)
 			continue;
 		mo->mo_holders[i].count = 0;
@@ -686,6 +877,33 @@ int do_memobj(message *m)
 		    (u64_t) m->m_lsys_vm_memobj.addr, m->m_lsys_vm_memobj.len);
 	}
 
+	case VM_MEMOBJ_REVOKE:
+		return memobj_revoke(mo, m->m_lsys_vm_memobj.offset,
+		    m->m_lsys_vm_memobj.len);
+
+	case VM_MEMOBJ_PAGER:
+		if(m->m_lsys_vm_memobj.flags) {
+			mo->mo_has_pager = TRUE;
+			mo->mo_pager = caller;
+		} else if(mo->mo_has_pager && mo->mo_pager == caller) {
+			mo->mo_has_pager = FALSE;
+			memobj_faults_end(mo->mo_id, TRUE, 0, EFAULT);
+		}
+		return OK;
+
+	case VM_MEMOBJ_FAULTED: {
+		u64_t offset = m->m_lsys_vm_memobj.offset;
+
+		if(!mo->mo_has_pager || mo->mo_pager != caller)
+			return EPERM;
+		if(offset % VM_PAGE_SIZE ||
+		    offset / VM_PAGE_SIZE >= mo->mo_npages)
+			return EINVAL;
+		memobj_faults_end(mo->mo_id, FALSE, offset / VM_PAGE_SIZE,
+		    m->m_lsys_vm_memobj.flags);
+		return OK;
+	}
+
 	default:
 		return EINVAL;
 	}
@@ -709,8 +927,7 @@ static void memobj_delete(struct vir_region *region)
 
 	if(mo == NULL)
 		return;		/* a region that a failed split made */
-	assert(mo->mo_maps > 0);
-	mo->mo_maps--;
+	memobj_remove_region(mo, region);
 	memobj_check_free(mo);
 }
 
@@ -737,7 +954,10 @@ static int memobj_pagefault(struct vmproc *vmp, struct vir_region *region,
 		return EFAULT;		/* beyond the end of the object */
 
 	if(ph->ph->phys == MAP_NONE) {
-		if((pb = mo->mo_pages[index]) == NULL) {
+		if((pb = mo->mo_pages[index]) == NULL && mo->mo_has_pager)
+			return memobj_ask_pager(mo, vmp, index, write, cb,
+			    state, len, io);
+		if(pb == NULL) {
 			/* The first use of the page: the block of the
 			 * mapping becomes the block of the object.
 			 */
@@ -780,7 +1000,7 @@ static int memobj_copy(struct vir_region *vr, struct vir_region *newvr)
 {
 	/* fork(2): the child maps the same object. */
 	USE(newvr, newvr->param.memobj = vr->param.memobj;);
-	vr->param.memobj.obj->mo_maps++;
+	memobj_add_region(vr->param.memobj.obj, newvr);
 	return OK;
 }
 
@@ -791,7 +1011,8 @@ static void memobj_split(struct vmproc *vmp, struct vir_region *vr,
 	USE(r2, r2->param.memobj = vr->param.memobj;
 	r2->param.memobj.offset += r1->length;);
 	/* map_free() of 'vr' removes the mapping of 'vr'. */
-	vr->param.memobj.obj->mo_maps += 2;
+	memobj_add_region(vr->param.memobj.obj, r1);
+	memobj_add_region(vr->param.memobj.obj, r2);
 }
 
 static int memobj_lowshrink(struct vir_region *vr, vir_bytes len)

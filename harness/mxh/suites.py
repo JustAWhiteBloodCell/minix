@@ -794,7 +794,8 @@ REGRESS_CHECKS = [
     ("shm_open, memfd_create and memory objects of VM",
      "cc -o shm shm.c", "./shm"),
     ("mmap of a character device (CDEV_MMAP), also of a clone device and "
-     "of an object that the driver gives to the process",
+     "of an object that the driver gives to the process; revoke of pages "
+     "from all mappings, and a driver as the pager of an object",
      "true", "sh memobj_dev.sh"),
     ("a system service has 100 threads at the same time (a privilege "
      "structure for each thread)",

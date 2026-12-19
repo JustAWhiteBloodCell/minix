@@ -172,3 +172,51 @@ int vm_memobj_unbind(int id)
 	m.m_lsys_vm_memobj.id = id;
 	return vm_memobj(&m, VM_MEMOBJ_UNBIND);
 }
+
+/*
+ * Remove the pages of 'len' bytes at 'offset' from the object and from all
+ * mappings of the object. The next access of a process to such a page
+ * gets the page that the object has then: from the pager of the object
+ * (vm_memobj_pager()), or a new, clear page.
+ */
+int vm_memobj_revoke(int id, off_t offset, size_t len)
+{
+	message m;
+
+	memset(&m, 0, sizeof(m));
+	m.m_lsys_vm_memobj.id = id;
+	m.m_lsys_vm_memobj.offset = offset;
+	m.m_lsys_vm_memobj.len = len;
+	return vm_memobj(&m, VM_MEMOBJ_REVOKE);
+}
+
+/*
+ * If 'on' is set, the caller becomes the pager of the object: VM sends it
+ * a VM_MEMOBJ_FAULT request for each page that a process touches and that
+ * the object does not have. Else the object has no pager.
+ */
+int vm_memobj_pager(int id, int on)
+{
+	message m;
+
+	memset(&m, 0, sizeof(m));
+	m.m_lsys_vm_memobj.id = id;
+	m.m_lsys_vm_memobj.flags = !!on;
+	return vm_memobj(&m, VM_MEMOBJ_PAGER);
+}
+
+/*
+ * The pager has handled the VM_MEMOBJ_FAULT request for the page at
+ * 'offset'. If 'result' is OK, the object has the page; else the processes
+ * that wait for the page get SIGSEGV.
+ */
+int vm_memobj_faulted(int id, off_t offset, int result)
+{
+	message m;
+
+	memset(&m, 0, sizeof(m));
+	m.m_lsys_vm_memobj.id = id;
+	m.m_lsys_vm_memobj.offset = offset;
+	m.m_lsys_vm_memobj.flags = result;
+	return vm_memobj(&m, VM_MEMOBJ_FAULTED);
+}
