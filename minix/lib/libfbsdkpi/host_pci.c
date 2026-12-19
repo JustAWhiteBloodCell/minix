@@ -200,6 +200,23 @@ fbsdkpi_host_dma_alloc(unsigned long size, unsigned long long lowaddr,
 
 	if (align > 64 * 1024)
 		return NULL;
+	/*
+	 * A limit between 16 MB and 4 GB (the DMA limit of a device): pages
+	 * of VM below the limit (host_page.c). The first 16 MB have little
+	 * free memory.
+	 */
+	if (lowaddr >= 0xffffffULL && lowaddr < 0xffffffffULL &&
+	    fbsdkpi_host_contig_pages != NULL) {
+		size = (size + 4095) & ~4095UL;
+		if ((va = fbsdkpi_host_contig_pages(size, lowaddr,
+		    align > 4096)) == NULL)
+			return NULL;
+		if (fbsdkpi_host_vtophys(va, 4096, pa) != 0) {
+			munmap(va, size);
+			return NULL;
+		}
+		return va;
+	}
 	if (align > 4096)
 		flags |= AC_ALIGN64K;
 	if (lowaddr < 0xfffffULL)

@@ -535,7 +535,8 @@ FBSDKPI_CHECKS = [
      "of QEMU in a service (BAR, interrupt thread, bus_dma, detach); a "
      "thread that starts before pci_reserve uses the BAR and the IRQ line; "
      "malloc(9) memory has physical pages before the first access; "
-     "contigmalloc(9) of 1 MB below the DMA limit of 256 MB; "
+     "contigmalloc(9) and bus_dmamem_alloc(9) of 1 MB below the DMA limit "
+     "of 256 MB; "
      "pci_find_bsf, pci_find_class_from and pci_find_bar",
      f"{FBSDKPI_CC} -c edu.c && cc -static -D_MINIX_SYSTEM=1 -o edu_drv "
      "edu_main.c edu.o -lfbsdkpi -lsys -lpthread", "sh edu.sh"),

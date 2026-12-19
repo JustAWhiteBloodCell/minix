@@ -390,6 +390,44 @@ edu_check_find(device_t dev)
 		FAIL("pci_find_bar finds a BAR that is not there\n");
 }
 
+/*
+ * bus_dmamem_alloc(9) of 1 MB below the DMA limit of the device: the
+ * limit of the memory is the limit of the tag, not a lower limit of VM.
+ */
+static void
+edu_check_dma_1m(struct edu_softc *sc)
+{
+	bus_dma_tag_t tag;
+	bus_dmamap_t map;
+	uint8_t *va;
+	vm_paddr_t pa0;
+	int error;
+
+	error = bus_dma_tag_create(bus_get_dma_tag(sc->dev), PAGE_SIZE, 0,
+	    EDU_DMA_MASK, BUS_SPACE_MAXADDR, NULL, NULL, 1024 * 1024, 1,
+	    1024 * 1024, 0, NULL, NULL, &tag);
+	if (error != 0) {
+		FAIL("bus_dma_tag_create (1 MB) gives %d\n", error);
+		return;
+	}
+	error = bus_dmamem_alloc(tag, (void **)&va, BUS_DMA_NOWAIT |
+	    BUS_DMA_ZERO, &map);
+	if (error != 0) {
+		FAIL("bus_dmamem_alloc of 1 MB below 0x%lx gives %d\n",
+		    EDU_DMA_MASK, error);
+	} else {
+		pa0 = vtophys(va);
+		if (vtophys(va + 1024 * 1024 - PAGE_SIZE) !=
+		    pa0 + 1024 * 1024 - PAGE_SIZE ||
+		    pa0 + 1024 * 1024 - 1 > EDU_DMA_MASK)
+			FAIL("bus_dmamem_alloc of 1 MB: 0x%jx is not "
+			    "contiguous or is above the limit\n",
+			    (uintmax_t)pa0);
+		bus_dmamem_free(tag, va, map);
+	}
+	bus_dma_tag_destroy(tag);
+}
+
 static void
 edu_check_kmem(struct edu_softc *sc)
 {
@@ -453,6 +491,9 @@ edu_check_kmem(struct edu_softc *sc)
 		FAIL("contigmalloc of 1 MB: 0x%jx is not contiguous or is "
 		    "above the limit\n", (uintmax_t)pa0);
 	free(p, M_DEVBUF);
+
+	/* The same for the DMA memory of bus_dma(9). */
+	edu_check_dma_1m(sc);
 }
 
 static int
