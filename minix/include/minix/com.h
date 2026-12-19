@@ -362,6 +362,7 @@
 
 /* Flags for PR_FORK_FLAGS. */
 #define PFF_VMINHIBIT	0x01	/* Don't schedule until release by VM. */
+#define PFF_THREAD	0x02	/* The child is a thread of the parent. */
 
 /* SYS_SAFEMEMSET */
 #define SMS_DST		m2_i1	/* dst endpoint */

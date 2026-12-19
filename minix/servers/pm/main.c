@@ -460,7 +460,9 @@ handle_vfs_reply(void)
   case VFS_PM_THREAD_REPLY:
 	/* Start scheduling the thread. sys_exec() has set its registers. */
 	r = OK;
-	if (rmp->mp_scheduler != KERNEL && rmp->mp_scheduler != NONE)
+	if (rmp->mp_flags & PRIV_PROC)
+		sched_start_thread(rmp);
+	else if (rmp->mp_scheduler != KERNEL && rmp->mp_scheduler != NONE)
 		r = sched_start_user(rmp->mp_scheduler, rmp);
 
 	if (r != OK) {

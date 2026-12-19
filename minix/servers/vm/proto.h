@@ -21,6 +21,7 @@ void acl_init(void);
 int acl_check(struct vmproc *vmp, int call);
 void acl_set(struct vmproc *vmp, bitchunk_t *mask, int sys_proc);
 void acl_fork(struct vmproc *vmp);
+void acl_thread(struct vmproc *vmp);
 void acl_clear(struct vmproc *vmp);
 
 /* alloc.c */

@@ -65,7 +65,10 @@ int do_clear(struct proc * caller, message * m_ptr)
    * this point. All important fields are reinitialized when the 
    * slots are assigned to another, new process. 
    */
-  if (priv(rc)->s_flags & SYS_PROC) priv(rc)->s_proc_nr = NONE;
+  if (priv(rc)->s_flags & SYS_PROC) {
+	priv(rc)->s_proc_nr = NONE;
+	priv(rc)->s_leader = NONE;
+  }
 
 #if 0
   /* Clean up virtual memory */

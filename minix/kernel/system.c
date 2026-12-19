@@ -311,6 +311,71 @@ int get_priv(
 }
 
 /*===========================================================================*
+ *				get_thread_priv				     *
+ *===========================================================================*/
+int get_thread_priv(
+  struct proc *rc,			/* new thread */
+  struct proc *rp			/* process or thread that makes it */
+)
+{
+/* Give a new thread of a system process a privilege structure of its own,
+ * with the privileges of the process. The thread has its own endpoint, thus
+ * its own notifications, alarm and asynchronous messages. The thread uses
+ * the grant table of the process (priv_leader()), and the processes that
+ * can send to the process can also send to the thread.
+ */
+  struct priv *pp = priv(rp), *sp;
+  int i, r;
+
+  if ((r = get_priv(rc, NULL_PRIV_ID)) != OK)
+	return r;
+  sp = priv(rc);
+  i = sp->s_id;
+  *sp = *pp;
+  sp->s_id = i;
+  sp->s_proc_nr = proc_nr(rc);
+  sp->s_leader = (pp->s_leader != NONE) ? pp->s_leader : proc_nr(rp);
+
+  for (i = 0; i < NR_SYS_CHUNKS; i++) {
+	sp->s_asyn_pending.chunk[i] = 0;
+	sp->s_notify_pending.chunk[i] = 0;
+  }
+  sp->s_int_pending = 0;
+  (void) sigemptyset(&sp->s_sig_pending);
+  tmr_inittimer(&sp->s_alarm_timer);
+  sp->s_asyntab = -1;
+  sp->s_asynsize = 0;
+  sp->s_asynendpoint = rc->p_endpoint;
+  sp->s_diag_sig = FALSE;
+  sp->s_ipcf = NULL;
+  sp->s_grant_table = 0;
+  sp->s_grant_entries = 0;
+  sp->s_grant_endpoint = rc->p_endpoint;
+  sp->s_state_table = 0;
+  sp->s_state_entries = 0;
+
+  /* Set the send mask of the thread and the bit for the thread in the send
+   * masks of the processes that it can send to.
+   */
+  fill_sendto_mask(rc, &pp->s_ipc_to);
+
+  return OK;
+}
+
+/*===========================================================================*
+ *				priv_leader				     *
+ *===========================================================================*/
+struct proc *priv_leader(struct proc *rp)
+{
+/* Return the process of the thread group of 'rp': the process itself, or
+ * the leader of a thread of a system process.
+ */
+  if (priv(rp) != NULL && priv(rp)->s_leader != NONE)
+	return proc_addr(priv(rp)->s_leader);
+  return rp;
+}
+
+/*===========================================================================*
  *				set_sendto_bit				     *
  *===========================================================================*/
 void set_sendto_bit(const struct proc *rp, int id)

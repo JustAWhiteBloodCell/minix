@@ -215,6 +215,14 @@ int do_start_scheduling(message *m_ptr)
 
 		rmp->priority = schedproc[parent_nr_n].priority;
 		rmp->time_slice = schedproc[parent_nr_n].time_slice;
+
+		/* A child never gets a higher maximum priority than its
+		 * parent. PM gives 0 for a thread of a system service: the
+		 * thread gets the maximum priority of the service.
+		 */
+		if (rmp->max_priority < schedproc[parent_nr_n].max_priority)
+			rmp->max_priority =
+			    schedproc[parent_nr_n].max_priority;
 		break;
 		
 	default: 

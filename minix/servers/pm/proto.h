@@ -81,6 +81,7 @@ int do_rlimit(void);
 /* schedule.c */
 void sched_init(void);
 int sched_start_user(endpoint_t ep, struct mproc *rmp);
+void sched_start_thread(struct mproc *rmp);
 int sched_nice(struct mproc *rmp, int nice);
 
 /* profile.c */

@@ -50,6 +50,24 @@ void sched_init(void)
 }
 
 /*===========================================================================*
+ *				sched_start_thread			     *
+ *===========================================================================*/
+void sched_start_thread(struct mproc *rmp)
+{
+/* Start the scheduling of a thread of a system service. RS chose the
+ * scheduler of the service, and PM does not know it. If SCHED schedules
+ * the service, SCHED also schedules the thread, with the priorities of the
+ * service. If SCHED does not know the service, the kernel schedules it:
+ * then sys_fork() has given the thread the scheduling of the service.
+ */
+	struct mproc *leader = &mproc[rmp->mp_leader];
+
+	if (sched_inherit(SCHED_PROC_NR, rmp->mp_endpoint,
+	    leader->mp_endpoint, 0, &rmp->mp_scheduler) != OK)
+		rmp->mp_scheduler = NONE;
+}
+
+/*===========================================================================*
  *				sched_start_user			     *
  *===========================================================================*/
 int sched_start_user(endpoint_t ep, struct mproc *rmp)

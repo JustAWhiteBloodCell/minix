@@ -150,6 +150,7 @@ void proc_init(void)
 	}
 	for (sp = BEG_PRIV_ADDR, i = 0; sp < END_PRIV_ADDR; ++sp, ++i) {
 		sp->s_proc_nr = NONE;		/* initialize as free */
+		sp->s_leader = NONE;		/* not a thread */
 		sp->s_id = (sys_id_t) i;	/* priv structure index */
 		ppriv_addr[i] = sp;		/* priv ptr from number */
 		sp->s_sig_mgr = NONE;		/* clear signal managers */

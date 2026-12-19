@@ -20,6 +20,10 @@ int do_setgrant(struct proc * caller, message * m_ptr)
 	if (RTS_ISSET(caller, RTS_NO_PRIV) || !(priv(caller))) {
 		r = EPERM;
 	} else {
+		/* The threads of a process use the grant table of the
+		 * process.
+		 */
+		caller = priv_leader(caller);
 		_K_SET_GRANT_TABLE(caller,
 			m_ptr->m_lsys_krn_sys_setgrant.addr,
 			m_ptr->m_lsys_krn_sys_setgrant.size);

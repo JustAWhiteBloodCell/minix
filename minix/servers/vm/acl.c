@@ -36,6 +36,9 @@ acl_init(void)
 int
 acl_check(struct vmproc *vmp, int call)
 {
+	/* A thread has the call mask of its leader. */
+	vmp = vm_space(vmp);
+
 
 	/* VM makes asynchronous calls to itself.  Always allow those. */
 	if (vmp->vm_endpoint == VM_PROC_NR)
@@ -111,6 +114,16 @@ acl_fork(struct vmproc *vmp)
 {
 	if (vmp->vm_acl != USER_ACL)
 		vmp->vm_acl = NO_ACL;
+}
+
+/*
+ * A thread has no ACL entry of its own: acl_check() uses the entry of the
+ * leader.
+ */
+void
+acl_thread(struct vmproc *vmp)
+{
+	vmp->vm_acl = NO_ACL;
 }
 
 /*

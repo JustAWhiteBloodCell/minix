@@ -169,11 +169,16 @@ int do_thread(message *msg)
   vmc->vm_bytecopies = 0;
 #endif
 
-  acl_fork(vmc);
+  acl_thread(vmc);
 
+  /* The kernel gives a thread of a system process a copy of the
+   * privileges of the process (PFF_THREAD). That fails when the table of
+   * privilege structures is full.
+   */
   if((r=sys_fork(msg->VMF_ENDPOINT, childproc,
-	&vmc->vm_endpoint, PFF_VMINHIBIT, &msgaddr)) != OK) {
-        panic("do_thread can't sys_fork: %d", r);
+	&vmc->vm_endpoint, PFF_VMINHIBIT | PFF_THREAD, &msgaddr)) != OK) {
+	vmc->vm_flags = 0;
+	return r == ENOSPC ? EAGAIN : r;
   }
 
   /* Load the page table of the leader for the new slot. */

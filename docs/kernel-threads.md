@@ -208,6 +208,43 @@ thread gets the priority and the quantum of the leader.
   available on MINIX: they return `ENOTSUP`.
 * `libmthread` stays for the system services that use it.
 
+## Threads of system services
+
+A system service can make POSIX threads. A driver host
+(`device-model.md`) uses them for the kernel threads, the taskqueues, the
+callouts and the interrupt threads of the drivers.
+
+* VM calls `sys_fork()` with `PFF_THREAD`. For a thread of a system
+  process, the kernel gives the new slot a privilege structure of its own,
+  with a copy of the privileges of the process: the kernel calls, the I/O
+  ports, the memory ranges, the IRQ lines and the send mask. The processes
+  that the process can send to can also send to the thread (the send mask
+  is symmetric).
+* The thread has its own endpoint, thus its own notifications, its own
+  alarm (`sys_setalarm()`), its own interrupt hooks and its own
+  asynchronous messages.
+* `s_leader` of the privilege structure of a thread is the slot of the
+  process. The grants of the process are also the grants of its threads:
+  `verify_grant()` uses the grant table of the process for a grant that a
+  thread makes, and a thread can use a grant to the process.
+  `sys_setgrant()` from a thread sets the grant table of the process.
+* VM uses the call mask (ACL) of the process for a thread.
+* The scheduler of the process also schedules its threads. PM asks SCHED
+  to schedule the thread with the priorities of the process
+  (`SCHEDULING_INHERIT`). If SCHED does not schedule the process, the
+  kernel schedules it: then `sys_fork()` gives the thread the priority and
+  the quantum of the process. A child never gets a higher maximum priority
+  than its parent from SCHED.
+* PM gives the thread the flag `PRIV_PROC`. When the thread ends, PM
+  releases its slot with `sys_clear()`, and the kernel releases the
+  privilege structure.
+* The privilege structures are a limited resource (`NR_SYS_PROCS`). When
+  no privilege structure is free, `pthread_create()` fails with `EAGAIN`.
+* Limits: the processes that RS starts after the thread cannot send to the
+  thread. RS knows only the process: a signal for a thread goes to the
+  signal manager of the process. The grant functions of `libsys` are not
+  thread-safe: the threads of a service must lock around them.
+
 ## SMP
 
 When VM changes the page table of a slot, the kernel stops all slots that

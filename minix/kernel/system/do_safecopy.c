@@ -56,6 +56,12 @@ int verify_grant(
 	int grant_idx, grant_seq;
 	int depth = 0;
 
+	/* A thread of a system process uses the grants of its process: the
+	 * grants to the process and the grant table of the process.
+	 */
+	if (grantee != ANY && isokendpt(grantee, &proc_nr))
+		grantee = priv_leader(proc_addr(proc_nr))->p_endpoint;
+
 	do {
 		/* Get granter process slot (if valid), and check range of
 		 * grant id.
@@ -70,7 +76,8 @@ int verify_grant(
 			"grant verify failed: invalid grant %d\n", (int) grant);
 			return(EINVAL);
 		}
-		granter_proc = proc_addr(proc_nr);
+		granter_proc = priv_leader(proc_addr(proc_nr));
+		granter = granter_proc->p_endpoint;
 
 		/* If the granter has a temporary grant table, always allow
 		 * requests with unspecified access and return ENOTREADY if

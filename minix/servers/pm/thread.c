@@ -64,9 +64,6 @@ do_thread_create(void)
 	message m;
 	int slot, r;
 
-	if (mp->mp_flags & PRIV_PROC)
-		return EPERM;
-
 	leader = group_leader(mp);
 	if (leader->mp_flags & GROUP_EXIT)
 		return EAGAIN;
@@ -88,7 +85,11 @@ do_thread_create(void)
 	rmc = &mproc[slot];
 	procs_in_use++;
 	*rmc = *leader;
-	rmc->mp_flags = IN_USE | THREAD | (leader->mp_flags & TAINTED);
+	/* A thread of a system process is a system process: the kernel gives
+	 * it a copy of the privileges of the process (see vm_thread()).
+	 */
+	rmc->mp_flags = IN_USE | THREAD |
+	    (leader->mp_flags & (TAINTED | PRIV_PROC));
 	rmc->mp_endpoint = ep;
 	rmc->mp_leader = (int) (leader - mproc);
 	rmc->mp_parent = rmc->mp_leader;

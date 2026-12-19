@@ -11,6 +11,7 @@
 
 #include "kernel/system.h"
 #include "kernel/vm.h"
+#include "kernel/clock.h"
 #include <signal.h>
 #include <string.h>
 #include <assert.h>
@@ -19,6 +20,20 @@
 #include <minix/u64.h>
 
 #if USE_FORK
+
+/*===========================================================================*
+ *				free_dyn_priv				     *
+ *===========================================================================*/
+static int free_dyn_priv(void)
+{
+/* Tell whether a dynamic privilege structure is free. */
+  struct priv *sp;
+
+  for (sp = BEG_DYN_PRIV_ADDR; sp < END_DYN_PRIV_ADDR; ++sp)
+	if (sp->s_proc_nr == NONE)
+		return TRUE;
+  return FALSE;
+}
 
 /*===========================================================================*
  *				do_fork					     *
@@ -52,6 +67,13 @@ int do_fork(struct proc * caller, message * m_ptr)
 	printf("kernel: fork not done synchronously?\n");
 	return EINVAL;
   }
+
+  /* A thread of a system process needs a free privilege structure. Check
+   * it before the child slot changes.
+   */
+  if ((m_ptr->m_lsys_krn_sys_fork.flags & PFF_THREAD) &&
+	(priv(rpp)->s_flags & SYS_PROC) && !free_dyn_priv())
+	return ENOSPC;
 
   /* make sure that the FPU context is saved in parent before copy */
   save_fpu(rpp);
@@ -93,11 +115,19 @@ int do_fork(struct proc * caller, message * m_ptr)
   if(namelen+strlen(FORKSTR) < sizeof(rpc->p_name))
 	strcat(rpc->p_name, FORKSTR);
 
-  /* the child process is not runnable until it's scheduled. */
-  RTS_SET(rpc, RTS_NO_QUANTUM);
+  /* The child process is not runnable until its scheduler gives it a
+   * quantum. A thread of a system process that the kernel schedules has no
+   * scheduler: it gets the priority and the quantum size of the process,
+   * and a full quantum.
+   */
   reset_proc_accounting(rpc);
-
-  rpc->p_cpu_time_left = 0;
+  if ((m_ptr->m_lsys_krn_sys_fork.flags & PFF_THREAD) &&
+	(priv(rpp)->s_flags & SYS_PROC) && rpp->p_scheduler == NULL) {
+	rpc->p_cpu_time_left = ms_2_cpu_time(rpc->p_quantum_size_ms);
+  } else {
+	RTS_SET(rpc, RTS_NO_QUANTUM);
+	rpc->p_cpu_time_left = 0;
+  }
   rpc->p_cycles = 0;
   rpc->p_kcall_cycles = 0;
   rpc->p_kipc_cycles = 0;
@@ -110,8 +140,16 @@ int do_fork(struct proc * caller, message * m_ptr)
    * The caller should explicitly set the new privileges before executing.
    */
   if (priv(rpp)->s_flags & SYS_PROC) {
-      rpc->p_priv = priv_addr(USER_PRIV_ID);
-      rpc->p_rts_flags |= RTS_NO_PRIV;
+      /* A thread gets a copy of the privileges of the process. The check
+       * above makes sure that get_thread_priv() does not fail.
+       */
+      if (m_ptr->m_lsys_krn_sys_fork.flags & PFF_THREAD) {
+	  if (get_thread_priv(rpc, rpp) != OK)
+		panic("do_fork: no privilege structure for a thread");
+      } else {
+	  rpc->p_priv = priv_addr(USER_PRIV_ID);
+	  rpc->p_rts_flags |= RTS_NO_PRIV;
+      }
   }
 
   /* Calculate endpoint identifier, so caller knows what it is. */
