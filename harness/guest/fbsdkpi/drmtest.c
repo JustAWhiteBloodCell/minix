@@ -25,6 +25,7 @@
  */
 #include <sys/ioctl.h>
 #include <sys/mman.h>
+#include <sys/select.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 
@@ -120,6 +121,63 @@ prime_child(int pfd, size_t size)
 }
 
 /* PRIME checks of the dumb buffer 'handle' of the open file 'fd'. */
+/*
+ * select(2) on a descriptor without a wait: 'want' tells the expected
+ * read and write events. An exception event is an error of the poll.
+ */
+static void
+poll_check(int pfd, int want_rd, int want_wr, const char *what)
+{
+	fd_set rd, wr, ex;
+	struct timeval tv = { 0, 0 };
+	int n;
+
+	FD_ZERO(&rd);
+	FD_ZERO(&wr);
+	FD_ZERO(&ex);
+	FD_SET(pfd, &rd);
+	FD_SET(pfd, &wr);
+	FD_SET(pfd, &ex);
+	if ((n = select(pfd + 1, &rd, &wr, &ex, &tv)) < 0) {
+		FAIL("select of %s: %s\n", what, strerror(errno));
+		return;
+	}
+	if (FD_ISSET(pfd, &ex))
+		FAIL("select of %s: an exception (the poll gave an error)\n",
+		    what);
+	if (!!FD_ISSET(pfd, &rd) != want_rd)
+		FAIL("select of %s: readable %d, not %d\n", what,
+		    !!FD_ISSET(pfd, &rd), want_rd);
+	if (!!FD_ISSET(pfd, &wr) != want_wr)
+		FAIL("select of %s: writable %d, not %d\n", what,
+		    !!FD_ISSET(pfd, &wr), want_wr);
+}
+
+/*
+ * The fences of a dma-buf: the buffer has no GPU work, thus the dma-buf is
+ * readable and writable, and its sync_file has signaled (readable).
+ */
+static void
+fence_check(int pfd)
+{
+	struct dma_buf_export_sync_file es;
+
+	poll_check(pfd, 1, 1, "a dma-buf without fences");
+	memset(&es, 0, sizeof(es));
+	es.flags = DMA_BUF_SYNC_RW;
+	es.fd = -1;
+	if (ioctl(pfd, DMA_BUF_IOCTL_EXPORT_SYNC_FILE, &es) != 0) {
+		FAIL("DMA_BUF_IOCTL_EXPORT_SYNC_FILE: %s\n", strerror(errno));
+		return;
+	}
+	if (es.fd < 0) {
+		FAIL("DMA_BUF_IOCTL_EXPORT_SYNC_FILE gives fd %d\n", es.fd);
+		return;
+	}
+	poll_check(es.fd, 1, 0, "a sync_file that has signaled");
+	close(es.fd);
+}
+
 static void
 prime_check(int fd, uint32_t handle, size_t size)
 {
@@ -161,9 +219,14 @@ prime_check(int fd, uint32_t handle, size_t size)
 		close(pipefd[1]);
 	}
 
+	fence_check(pfd);
+
 	fflush(stdout);
-	if ((pid = fork()) == 0)
+	if ((pid = fork()) == 0) {
+		/* The child counts only its own failures. */
+		failures = 0;
 		_exit(prime_child(pfd, size));
+	}
 	alarm(20);
 	if (pid < 0 || waitpid(pid, &status, 0) != pid ||
 	    !WIFEXITED(status) || WEXITSTATUS(status) != 0)

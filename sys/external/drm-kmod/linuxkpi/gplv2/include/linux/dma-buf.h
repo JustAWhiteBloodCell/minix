@@ -121,6 +121,7 @@ struct dma_buf {
 
 	/* poll support */
 	wait_queue_head_t poll;
+	struct selinfo poll_sel;	/* the pollers of the file */
 
 	struct dma_buf_poll_cb_t {
 		struct dma_fence_cb cb;

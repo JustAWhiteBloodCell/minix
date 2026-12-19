@@ -43,6 +43,8 @@ __FBSDID("$FreeBSD$");
 #include <sys/filio.h>
 #include <sys/unistd.h>
 #include <sys/capsicum.h>
+#include <sys/poll.h>
+#include <sys/selinfo.h>
 
 #include <vm/vm.h>
 #include <vm/pmap.h>
@@ -122,6 +124,8 @@ dma_buf_close(struct file *fp, struct thread *td)
 
 	MPASS(db->cb_shared.active == 0);
 	MPASS(db->cb_excl.active == 0);
+
+	seldrain(&db->poll_sel);
 
 	/* release DMA buffer */
 	db->ops->release(db);
@@ -205,12 +209,95 @@ dma_buf_seek(struct file *fp, off_t offset, int whence, struct thread *td)
 	return (0);
 }
 
+/*
+ * poll: a dma-buf is readable when its write fences have signaled, and
+ * writable when all of its fences have signaled (as in Linux). For an
+ * event that is not ready, a callback on the first fence that has not
+ * signaled wakes the pollers; the callback holds a reference to the file.
+ */
+static void
+dma_buf_poll_cb(struct dma_fence *fence, struct dma_fence_cb *cb)
+{
+	struct dma_buf_poll_cb_t *dcb = container_of(cb, struct dma_buf_poll_cb_t, cb);
+	struct dma_buf *db = container_of(dcb->poll, struct dma_buf, poll);
+	unsigned long flags;
+
+	spin_lock_irqsave(&dcb->poll->lock, flags);
+	dcb->active = 0;
+	spin_unlock_irqrestore(&dcb->poll->lock, flags);
+	selwakeup(&db->poll_sel);
+	dma_fence_put(fence);
+	fdrop(db->linux_file, curthread);
+}
+
+/* Add the callback to a fence that has not signaled; false if none. */
+static bool
+dma_buf_poll_add_cb(struct dma_resv *resv, bool write,
+    struct dma_buf_poll_cb_t *dcb)
+{
+	struct dma_resv_iter cursor;
+	struct dma_fence *fence;
+
+	dma_resv_for_each_fence(&cursor, resv, dma_resv_usage_rw(write),
+	    fence) {
+		dma_fence_get(fence);
+		if (dma_fence_add_callback(fence, &dcb->cb, dma_buf_poll_cb) == 0)
+			return (true);
+		dma_fence_put(fence);
+	}
+	return (false);
+}
+
+/* Give the event if it is ready, else start a wait for it. */
+static int
+dma_buf_poll_one(struct dma_buf *db, bool write, struct dma_buf_poll_cb_t *dcb,
+    int event)
+{
+	bool active;
+
+	spin_lock_irq(&db->poll.lock);
+	active = dcb->active != 0;
+	if (!active)
+		dcb->active = event;
+	spin_unlock_irq(&db->poll.lock);
+	if (active)
+		return (0);
+	fhold(db->linux_file);
+	if (dma_buf_poll_add_cb(db->resv, write, dcb))
+		return (0);
+	/* All the fences have signaled: the event is ready. */
+	spin_lock_irq(&db->poll.lock);
+	dcb->active = 0;
+	spin_unlock_irq(&db->poll.lock);
+	fdrop(db->linux_file, curthread);
+	return (event);
+}
+
 static int
 dma_buf_poll(struct file *fp, int events,
 	     struct ucred *active_cred, struct thread *td)
 {
-	// TODO: implement this when we need it (mostly used for cross-device fence sync)
-	return (ENOTSUP);
+	struct dma_buf *db;
+	int revents = 0;
+
+	if (!fp_is_db(fp))
+		return (POLLNVAL);
+	db = fp->f_data;
+	events &= POLLIN | POLLRDNORM | POLLOUT | POLLWRNORM;
+	if (events == 0)
+		return (0);
+
+	/* Record first: a callback can end before the poll does. */
+	selrecord(td, &db->poll_sel);
+	dma_resv_lock(db->resv, NULL);
+	if (events & (POLLOUT | POLLWRNORM))
+		revents |= dma_buf_poll_one(db, true, &db->cb_shared,
+		    events & (POLLOUT | POLLWRNORM));
+	if (events & (POLLIN | POLLRDNORM))
+		revents |= dma_buf_poll_one(db, false, &db->cb_excl,
+		    events & (POLLIN | POLLRDNORM));
+	dma_resv_unlock(db->resv);
+	return (revents);
 }
 
 static long

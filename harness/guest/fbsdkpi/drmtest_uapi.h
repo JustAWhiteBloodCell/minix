@@ -30,6 +30,18 @@ struct drm_prime_handle {
 	int32_t		fd;
 };
 
+/* dma-buf: a sync_file of the fences of the buffer. */
+struct dma_buf_export_sync_file {
+	uint32_t	flags;
+	int32_t		fd;
+};
+
+#define DMA_BUF_SYNC_READ	(1 << 0)
+#define DMA_BUF_SYNC_WRITE	(2 << 0)
+#define DMA_BUF_SYNC_RW		(DMA_BUF_SYNC_READ | DMA_BUF_SYNC_WRITE)
+#define DMA_BUF_IOCTL_EXPORT_SYNC_FILE \
+	_IOWR('b', 2, struct dma_buf_export_sync_file)
+
 #define DRM_CLOEXEC	O_CLOEXEC
 #define DRM_RDWR	O_RDWR
 
