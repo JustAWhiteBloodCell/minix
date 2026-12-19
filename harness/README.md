@@ -561,8 +561,10 @@ mxh capture node1 --reason "boot stops at Building databases"
 ```
 
 The guest stops. The capture is a directory in `.mxh/captures`. It holds
-all guest memory (`memory.elf`), the registers of each CPU, the machine
-state (`vmstate`), copies of the disks, the console log and the screen.
+all guest memory (`memory.elf`), the registers of each CPU, the local APIC
+of each CPU (`lapic.txt`: an interrupt in the IRR that no CPU took), the
+machine state (`vmstate`), copies of the disks, the console log and the
+screen.
 Use `--resume` to let the guest continue after the capture. Use
 `mxh capture --list` to show the captures.
 

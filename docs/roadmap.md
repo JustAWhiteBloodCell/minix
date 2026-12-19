@@ -163,9 +163,15 @@ These parts are not complete:
   (`.mxh/captures/20261217-161509-node13`), CPU 0 is in `hlt` with
   interrupts enabled, and the vector of IRQ 11 (0x5b, level) is in the
   IRR of its local APIC, but not in the ISR. The I/O APIC waits for the EOI
-  (remote IRR 1). A CPU in this state must take the interrupt, thus the
-  cause can be in the host or in the moment of the capture. The issue did
-  not occur again.
+  (remote IRR 1). A CPU in this state must take the interrupt.
+  The issue occurred a second time in approximately 100 boots
+  (`.mxh/captures/20261219-013303-node2`), with the same state: vector 91
+  in the IRR of CPU 0, TPR and PPR 0, CPU 0 in `hlt` with `IF` set. The
+  one-shot timer of the local APIC of CPU 0 also did not wake the CPU in
+  180 s. `mxh revive` of the capture, then `cont`: the CPU takes the
+  interrupt at once, and the boot continues to the login prompt. Thus the
+  state of the guest is correct, and the halted virtual CPU did not get
+  its wake-up in the host (KVM or QEMU).
 * VFS keeps the kqueues (`minix/servers/vfs/event.c`). Each kqueue has a
   slot in the `select` table, so the replies of the drivers and the pipe
   code reach it. `epoll` can use the same code.

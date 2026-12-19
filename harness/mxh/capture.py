@@ -5,6 +5,8 @@ A capture is a directory below <state>/captures/<name> with:
     capture.json    node, build, reason, time, and the QEMU command
     memory.elf      all guest physical memory (ELF, from dump-guest-memory)
     registers.txt   the registers of all CPUs ('info registers -a')
+    lapic.txt       the local APIC of each CPU ('info lapic N'): the IRR,
+                    the ISR and the timer show an interrupt that no CPU took
     vmstate         the full machine state, for 'mxh revive' (can be absent)
     disk.qcow2      copy of the node disk at the time of the capture
     xfer.img        copy of the transfer disk
@@ -29,6 +31,7 @@ from .config import Config, HarnessError
 MANIFEST = "capture.json"
 MEMORY = "memory.elf"
 REGISTERS = "registers.txt"
+LAPIC = "lapic.txt"
 VMSTATE = "vmstate"
 QMP_TIMEOUT = 600.0
 
@@ -100,6 +103,12 @@ def capture(node, reason: str, resume: bool = False) -> Path:
         registers = qmp.execute("human-monitor-command", **{"command-line": "info registers -a"})
         (dest / REGISTERS).write_text(registers)
         info["files"].append(REGISTERS)
+        lapic = []
+        for cpu in range(len(qmp.execute("query-cpus-fast"))):
+            lapic.append(qmp.execute("human-monitor-command",
+                                     **{"command-line": f"info lapic {cpu}"}))
+        (dest / LAPIC).write_text("\n".join(lapic))
+        info["files"].append(LAPIC)
         try:
             qmp.execute("screendump", filename=str(dest / "screen.png"), format="png")
             info["files"].append("screen.png")
