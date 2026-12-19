@@ -514,6 +514,13 @@ FBSDKPI_CHECKS = [
      f"{LINUXKPI_CC} -c lkpi_edu.c && cc -static -D_MINIX_SYSTEM=1 -o "
      "lkpi_edu_drv lkpi_edu_main.c lkpi_edu.o -llinuxkpi -lfbsdkpi -lsys "
      "-lpthread", "sh edu.sh lkpi_edu_drv"),
+    ("character devices of the shim: a FreeBSD cdevsw driver in a service "
+     "with fbsdkpi_cdev_task(): private data of each open, read and write "
+     "with uiomove, ioctl with copyout, O_NONBLOCK, select, a signal that "
+     "interrupts a read that waits, d_close at the last close",
+     f"{FBSDKPI_CC} -c cdev_drv.c && cc -static -D_MINIX_SYSTEM=1 -o "
+     "cdev_drv cdev_main.c cdev_drv.o -lfbsdkpi -lchardriver -lsys "
+     "-lpthread && cc -o cdev_test cdev_test.c", "sh cdev.sh"),
 ]
 
 # The node of the fbsdkpi suite has the edu PCI device of QEMU.

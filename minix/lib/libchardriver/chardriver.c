@@ -58,6 +58,9 @@ static int next_open_devs_slot = 0;
 /* The user process of the read or write request in progress. */
 static endpoint_t transfer_user = NONE;
 
+/* The ID of the open or close request in progress. */
+static cdev_id_t opcl_id;
+
 /* The result of the last CDEV_MMAP request, for its reply. */
 static int mmap_memobj;
 static u64_t mmap_memobj_offset;
@@ -155,6 +158,25 @@ void chardriver_reply_task(endpoint_t endpt, cdev_id_t id, int r)
 }
 
 /*===========================================================================*
+ *				chardriver_reply_open			     *
+ *===========================================================================*/
+void chardriver_reply_open(endpoint_t endpt, cdev_id_t id, int r)
+{
+/* Reply to an open request for which the open hook gave EDONTREPLY. If the
+ * open made a clone device, mark the new minor as open, as do_open() does.
+ */
+  devminor_t minor;
+
+  if (r >= 0 && (r & CDEV_CLONED)) {
+	minor = r & ~(CDEV_CLONED | CDEV_CTTY);
+	if (!is_open_dev(minor))
+		set_open_dev(minor);
+  }
+
+  chardriver_reply_task(endpt, id, r);
+}
+
+/*===========================================================================*
  *				chardriver_reply_select			     *
  *===========================================================================*/
 void chardriver_reply_select(endpoint_t endpt, devminor_t minor, int r)
@@ -205,7 +227,9 @@ static void chardriver_reply(message *mess, int ipc_status, int r)
   message reply_mess;
 
   /* If the EDONTREPLY pseudo-reply is given, we do not reply. This is however
-   * allowed only for blocking task calls. Perform a sanity check.
+   * allowed only for blocking task calls, and for open and close: then the
+   * driver replies later with chardriver_reply_open() or
+   * chardriver_reply_task(). Perform a sanity check.
    */
   if (r == EDONTREPLY) {
 	switch (mess->m_type) {
@@ -222,6 +246,8 @@ static void chardriver_reply(message *mess, int ipc_status, int r)
 			panic("chardriver: cannot suspend nonblocking I/O");
 #endif
 		/*fall-through*/
+	case CDEV_OPEN:
+	case CDEV_CLOSE:
 	case CDEV_CANCEL:
 		return;	/* alright */
 	default:
@@ -331,6 +357,7 @@ static int do_open(const struct chardriver *cdp, message *m_ptr)
   bits = m_ptr->m_vfs_lchardriver_openclose.access;
   user_endpt = m_ptr->m_vfs_lchardriver_openclose.user;
 
+  opcl_id = m_ptr->m_vfs_lchardriver_openclose.id;
   r = cdp->cdr_open(minor, bits, user_endpt);
 
   /* If the device has been cloned, mark the new minor as open too. */
@@ -358,7 +385,20 @@ static int do_close(const struct chardriver *cdp, message *m_ptr)
   /* Call the close hook. */
   minor = m_ptr->m_vfs_lchardriver_openclose.minor;
 
+  opcl_id = m_ptr->m_vfs_lchardriver_openclose.id;
   return cdp->cdr_close(minor);
+}
+
+/*===========================================================================*
+ *			    chardriver_get_id				     *
+ *===========================================================================*/
+cdev_id_t chardriver_get_id(void)
+{
+/* Give the ID of the open or close request that the driver handles now.
+ * Call it only from the open or close hook: a hook that gives EDONTREPLY
+ * replies later with this ID.
+ */
+  return opcl_id;
 }
 
 /*===========================================================================*

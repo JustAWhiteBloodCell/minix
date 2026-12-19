@@ -124,4 +124,84 @@ void	 fbsdkpi_host_dma_free(void *va, unsigned long size);
 int	 fbsdkpi_host_vtophys(void *va, unsigned long len,
 	    unsigned long long *pa);
 
+/*
+ * Character devices (host_cdev.c and cdev.c). The host part receives the
+ * requests of VFS, and the FreeBSD part runs them. The minor of a request
+ * is the minor of a device (make_dev(9)) for an open, else the minor of
+ * an open file (a clone device). A worker thread of the FreeBSD part runs
+ * each open, close, read, write and ioctl, and then calls the 'done'
+ * function of the host part. 'result' is a count of bytes, the minor of the
+ * new open file for an open, or -E for a FreeBSD error E.
+ */
+#define FBSDKPI_CDEV_OPEN	1
+#define FBSDKPI_CDEV_CLOSE	2
+#define FBSDKPI_CDEV_READ	3
+#define FBSDKPI_CDEV_WRITE	4
+#define FBSDKPI_CDEV_IOCTL	5
+
+/* 'flags' of a request. */
+#define FBSDKPI_CDEV_FREAD	0x01	/* open: for read */
+#define FBSDKPI_CDEV_FWRITE	0x02	/* open: for write */
+#define FBSDKPI_CDEV_NONBLOCK	0x04	/* read, write, ioctl: do not wait */
+#define FBSDKPI_CDEV_IN		0x08	/* ioctl: copy the data in */
+#define FBSDKPI_CDEV_OUT	0x10	/* ioctl: copy the data out */
+
+/* Select operations: the bits of CDEV_OP_RD, CDEV_OP_WR, CDEV_OP_ERR. */
+#define FBSDKPI_CDEV_OP_RD	0x01
+#define FBSDKPI_CDEV_OP_WR	0x02
+#define FBSDKPI_CDEV_OP_ERR	0x04
+
+struct fbsdkpi_cdev_req {
+	struct fbsdkpi_cdev_req *next;	/* on a queue */
+	int		 type;		/* FBSDKPI_CDEV_OPEN, ... */
+	int		 minor;
+	int		 flags;
+	int		 endpt;		/* VFS: the grant is from it */
+	int		 user;		/* the user process */
+	unsigned int	 id;		/* the ID of the request of VFS */
+	int		 grant;		/* the data of read, write, ioctl */
+	unsigned long	 size;		/* the size of the data */
+	unsigned long long pos;		/* read and write: the position */
+	unsigned long	 cmd;		/* ioctl: the command */
+	long		 result;
+	void		*td;		/* FreeBSD part: the worker */
+};
+
+/*
+ * The functions of the host part for the FreeBSD part. The host part gives
+ * them with fbsdkpi_cdev_init() before the first request, thus a program
+ * that does not run the character driver does not link them (libsys,
+ * libchardriver).
+ */
+struct fbsdkpi_cdev_host {
+	/* The result of a request is ready (any thread). */
+	void	(*done)(struct fbsdkpi_cdev_req *req);
+	/* The select state of an open file can be changed (any thread). */
+	void	(*selwake)(int minor);
+	/*
+	 * Copy to (to != 0) or from the memory of a grant at offset 'off',
+	 * or the memory of a user process at address 'addr'. Give 0 or
+	 * EFAULT.
+	 */
+	int	(*copy_grant)(int endpt, int grant, unsigned long off,
+		    void *buf, unsigned long len, int to);
+	int	(*copy_user)(int user, unsigned long addr, void *buf,
+		    unsigned long len, int to);
+};
+
+/* FreeBSD part: start the character driver with the host functions. */
+void	 fbsdkpi_cdev_init(const struct fbsdkpi_cdev_host *host);
+/* FreeBSD part: queue a request for a worker. */
+void	 fbsdkpi_cdev_start(struct fbsdkpi_cdev_req *req);
+/* FreeBSD part: end the request. Give 1 if no worker had started it (then
+ * there is no call of the done function), else interrupt the
+ * interruptible sleeps of the worker and give 0.
+ */
+int	 fbsdkpi_cdev_cancel(struct fbsdkpi_cdev_req *req);
+/* FreeBSD part: the select operations of 'ops' that are ready on an open
+ * file. If 'record' is not 0 and the result is 0, the driver calls the
+ * 'selwake' function of the host part when the state of the file changes.
+ */
+int	 fbsdkpi_cdev_poll(int minor, int ops, int record);
+
 #endif /* !_FBSDKPI_HOST_H_ */

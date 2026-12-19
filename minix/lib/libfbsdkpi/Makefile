@@ -27,10 +27,12 @@ FBSD_IFS=	bus_if device_if pci_if pci_iov_if backlight_if pcib_if
 SHIM_SRCS=	busdma.c callout.c cdev.c clock.c counter.c kern.c lock.c \
 		machdep.c notyet.c pci.c proc.c rwsx.c sleepq.c stubs.c \
 		thread.c uma.c vmdata.c
-# The host part. host_pci.c uses libsys: only system services use it.
-HOST_SRCS=	host.c host_mem.c host_pci.c
+# The host part. host_cdev.c and host_pci.c use libsys: only system
+# services use them.
+HOST_SRCS=	host.c host_cdev.c host_mem.c host_pci.c
 
 SRCS=		${FBSD_SRCS} ${FBSD_IFS:=.c} ${SHIM_SRCS} ${HOST_SRCS}
+CPPFLAGS.host_cdev.c+=	-D_MINIX_SYSTEM=1
 CPPFLAGS.host_pci.c+=	-D_MINIX_SYSTEM=1
 # The vnode interface headers that vnode_if.awk makes from vnode_if.src.
 VNODE_IF_HDRS=	vnode_if.h vnode_if_newproto.h vnode_if_typedef.h

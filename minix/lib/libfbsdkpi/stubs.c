@@ -7,7 +7,8 @@
  * - The kernel environment and the device hints are empty.
  * - devctl(4) events are not published.
  * - The address space of the "user" of copyin(9) and copyout(9) is the
- *   process itself.
+ *   process itself, except in a request of the character driver
+ *   (cdev.c).
  */
 #include <sys/param.h>
 #include <sys/systm.h>
@@ -25,6 +26,8 @@
 #include <sys/sbuf.h>
 #include <sys/sysctl.h>
 #include <sys/uio.h>
+
+#include "shim.h"
 
 /* sysctl(9) */
 struct sysctl_oid_list sysctl__children = RB_INITIALIZER(&sysctl__children);
@@ -322,11 +325,17 @@ random_harvest_direct_(const void *entropy __unused, u_int size __unused,
 struct domainset domainset_prefer[MAXMEMDOM];
 struct domainset domainset_roundrobin;
 
-/* copyin(9) and copyout(9): the "user" memory is in the process. */
+/*
+ * copyin(9) and copyout(9): the "user" memory of a request of the
+ * character driver, else memory of the process.
+ */
 int
 copyin(const void * __restrict udaddr, void * __restrict kaddr, size_t len)
 {
+	int error;
 
+	if (fbsdkpi_cdev_copy(udaddr, kaddr, len, 0, &error))
+		return (error);
 	memcpy(kaddr, udaddr, len);
 	return (0);
 }
@@ -334,7 +343,11 @@ copyin(const void * __restrict udaddr, void * __restrict kaddr, size_t len)
 int
 copyout(const void * __restrict kaddr, void * __restrict udaddr, size_t len)
 {
+	int error;
 
+	if (fbsdkpi_cdev_copy(udaddr, __DECONST(void *, kaddr), len, 1,
+	    &error))
+		return (error);
 	memcpy(udaddr, kaddr, len);
 	return (0);
 }
@@ -398,6 +411,7 @@ uiomove(void *cp, int n, struct uio *uio)
 {
 	struct iovec *iov;
 	size_t cnt;
+	int error;
 
 	while (n > 0 && uio->uio_resid > 0) {
 		iov = uio->uio_iov;
@@ -407,10 +421,18 @@ uiomove(void *cp, int n, struct uio *uio)
 			uio->uio_iovcnt--;
 			continue;
 		}
-		if (uio->uio_rw == UIO_READ)
+		error = 0;
+		if (uio->uio_segflg == UIO_USERSPACE) {
+			if (uio->uio_rw == UIO_READ)
+				error = copyout(cp, iov->iov_base, cnt);
+			else
+				error = copyin(iov->iov_base, cp, cnt);
+		} else if (uio->uio_rw == UIO_READ)
 			memcpy(iov->iov_base, cp, cnt);
 		else
 			memcpy(cp, iov->iov_base, cnt);
+		if (error != 0)
+			return (error);
 		iov->iov_base = (char *)iov->iov_base + cnt;
 		iov->iov_len -= cnt;
 		uio->uio_resid -= cnt;

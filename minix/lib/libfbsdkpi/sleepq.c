@@ -13,9 +13,11 @@
  * sleep(9), wakeup(9) and condvar(9) use the sleep queues, as in FreeBSD.
  * cv_waiters of a condition variable is not used.
  *
- * The threads of a process get no signals: an interruptible sleep
- * (PCATCH, SLEEPQ_INTERRUPTIBLE) is a sleep that only a wakeup or the time
- * limit ends.
+ * The threads of a process get no signals. An interruptible sleep
+ * (PCATCH, cv_wait_sig(), sleepq_wait_sig()) also ends with EINTR when
+ * the thread is interrupted: the character driver interrupts a worker when
+ * VFS cancels its request (fbsdkpi_thread_interrupt()). The TDA_SIG bit of
+ * td_ast tells that the thread is interrupted.
  */
 #include <sys/param.h>
 #include <sys/systm.h>
@@ -29,6 +31,7 @@
 #include <sys/time.h>
 
 #include "fbsdkpi_host.h"
+#include "shim.h"
 
 #define SQ_CHAINS	64		/* a power of 2 */
 
@@ -118,9 +121,11 @@ sq_remove(struct sq_chain *sc, struct thread *td)
 /*
  * Wait until another thread removes the thread from the queue, or until
  * the time limit. Release the chain. Give EWOULDBLOCK at the time limit.
+ * An interruptible wait ('intr') ends with EINTR when the thread is
+ * interrupted.
  */
 static int
-sq_wait(const void *wchan)
+sq_wait(const void *wchan, bool intr)
 {
 	struct sq_chain *sc = sq_chain(wchan);
 	struct thread *td = curthread;
@@ -131,6 +136,11 @@ sq_wait(const void *wchan)
 		panic("sleep on \"%s\" in a critical section", td->td_wmesg);
 	TD_SET_SLEEPING(td);
 	while (td->td_wchan != NULL) {
+		if (intr && td_ast_pending(td, TDA_SIG)) {
+			sq_remove(sc, td);
+			error = EINTR;
+			break;
+		}
 		ns = 0;
 		if (td->td_sleeptimo != 0) {
 			ns = sbt_to_ns(td->td_sleeptimo - sbinuptime());
@@ -154,28 +164,54 @@ void
 sleepq_wait(const void *wchan, int pri __unused)
 {
 
-	(void)sq_wait(wchan);
+	(void)sq_wait(wchan, false);
 }
 
 int
 sleepq_wait_sig(const void *wchan, int pri __unused)
 {
 
-	return sq_wait(wchan);
+	return sq_wait(wchan, true);
 }
 
 int
 sleepq_timedwait(const void *wchan, int pri __unused)
 {
 
-	return sq_wait(wchan);
+	return sq_wait(wchan, false);
 }
 
 int
 sleepq_timedwait_sig(const void *wchan, int pri __unused)
 {
 
-	return sq_wait(wchan);
+	return sq_wait(wchan, true);
+}
+
+/* Interrupt the interruptible sleeps of td, until uninterrupt. */
+void
+fbsdkpi_thread_interrupt(struct thread *td)
+{
+	const void *wchan;
+
+	atomic_set_int((volatile u_int *)&td->td_ast, TDAI(TDA_SIG));
+	while ((wchan = td->td_wchan) != NULL) {
+		sleepq_lock(wchan);
+		if (td->td_wchan == wchan) {
+			fbsdkpi_host_wq_wake(FBSDKPI_WQ_SLEEP,
+			    sq_chain(wchan));
+			sleepq_release(wchan);
+			break;
+		}
+		sleepq_release(wchan);
+	}
+}
+
+void
+fbsdkpi_thread_uninterrupt(struct thread *td)
+{
+
+	atomic_clear_int((volatile u_int *)&td->td_ast, TDAI(TDA_SIG));
 }
 
 /* Remove one thread (the first) or all threads of a queue of wchan. */
@@ -271,7 +307,7 @@ _sleep(const void *chan, struct lock_object *lock, int pri,
 		class = LOCK_CLASS(lock);
 		how = class->lc_unlock(lock);
 	}
-	error = sq_wait(chan);
+	error = sq_wait(chan, (pri & PCATCH) != 0);
 	if (lock != NULL && (pri & PDROP) == 0)
 		class->lc_lock(lock, how);
 	return error;
@@ -330,7 +366,7 @@ cv_destroy(struct cv *cvp __unused)
 
 static int
 cv_sleep(struct cv *cvp, struct lock_object *lock, sbintime_t sbt,
-    sbintime_t pr, int flags, bool unlock)
+    sbintime_t pr, int flags, bool unlock, bool intr)
 {
 	struct lock_class *class;
 	uintptr_t how;
@@ -342,7 +378,7 @@ cv_sleep(struct cv *cvp, struct lock_object *lock, sbintime_t sbt,
 	if (sbt != 0)
 		sleepq_set_timeout_sbt(cvp, sbt, pr, flags);
 	how = class->lc_unlock(lock);
-	error = sq_wait(cvp);
+	error = sq_wait(cvp, intr);
 	if (!unlock)
 		class->lc_lock(lock, how);
 	return error;
@@ -352,28 +388,28 @@ void
 _cv_wait(struct cv *cvp, struct lock_object *lock)
 {
 
-	(void)cv_sleep(cvp, lock, 0, 0, 0, false);
+	(void)cv_sleep(cvp, lock, 0, 0, 0, false, false);
 }
 
 void
 _cv_wait_unlock(struct cv *cvp, struct lock_object *lock)
 {
 
-	(void)cv_sleep(cvp, lock, 0, 0, 0, true);
+	(void)cv_sleep(cvp, lock, 0, 0, 0, true, false);
 }
 
 int
 _cv_wait_sig(struct cv *cvp, struct lock_object *lock)
 {
 
-	return cv_sleep(cvp, lock, 0, 0, 0, false);
+	return cv_sleep(cvp, lock, 0, 0, 0, false, true);
 }
 
 int
 _cv_wait_sig_unlock(struct cv *cvp, struct lock_object *lock)
 {
 
-	return cv_sleep(cvp, lock, 0, 0, 0, true);
+	return cv_sleep(cvp, lock, 0, 0, 0, true, true);
 }
 
 int
@@ -381,7 +417,8 @@ _cv_timedwait_sbt(struct cv *cvp, struct lock_object *lock, sbintime_t sbt,
     sbintime_t pr, int flags)
 {
 
-	return cv_sleep(cvp, lock, sbt == 0 ? 1 : sbt, pr, flags, false);
+	return cv_sleep(cvp, lock, sbt == 0 ? 1 : sbt, pr, flags, false,
+	    false);
 }
 
 int
@@ -389,7 +426,8 @@ _cv_timedwait_sig_sbt(struct cv *cvp, struct lock_object *lock,
     sbintime_t sbt, sbintime_t pr, int flags)
 {
 
-	return cv_sleep(cvp, lock, sbt == 0 ? 1 : sbt, pr, flags, false);
+	return cv_sleep(cvp, lock, sbt == 0 ? 1 : sbt, pr, flags, false,
+	    true);
 }
 
 void

@@ -1,29 +1,76 @@
 /*
- * Character devices: make_dev(9) and destroy_dev(9).
+ * Character devices: make_dev(9) and destroy_dev(9), and the FreeBSD part
+ * of the character driver of the process (see host_cdev.c).
  *
- * The shim keeps the devices of the process in a list (by name). The
- * devices are not in /dev yet: a later part of the shim gives them to the
- * VFS. A device stays in the list until destroy_dev() and its last
- * reference (dev_rel()) go.
+ * The shim keeps the devices of the process in a list (by name). A device
+ * stays in the list until destroy_dev() and its last reference (dev_rel())
+ * go. Each device has a minor (the order of make_dev(), from 0) and a
+ * vnode (v_rdev).
+ *
+ * An open of a device makes a struct file with a minor of its own (from
+ * CDEV_CLONE_BASE), as devfs makes a file: d_fdopen() of the driver can
+ * replace the file operations (LinuxKPI does), else the file operations
+ * are devfs_ops_f, which call the cdevsw of the device. The requests of the
+ * file go to fo_read(), fo_write(), fo_ioctl() and fo_poll(), with
+ * td_fpop set to the file (devfs_get_cdevpriv()). The close of the open
+ * file releases its reference; the last reference calls fo_close() and the
+ * destructor of the private data of the file.
+ *
+ * Worker threads run the requests. For read and write, the "user" address
+ * of the uio is an offset in the grant of the request; for ioctl, the data
+ * goes through the grant, and the addresses in the data are addresses of
+ * the user process (copyin(9), copyout(9)).
  */
 #include <sys/param.h>
 #include <sys/systm.h>
+#include <sys/condvar.h>
 #include <sys/conf.h>
+#include <sys/fcntl.h>
+#include <sys/file.h>
+#include <sys/filio.h>
 #include <sys/kernel.h>
+#include <sys/kthread.h>
 #include <sys/lock.h>
 #include <sys/malloc.h>
 #include <sys/mutex.h>
+#include <sys/poll.h>
+#include <sys/proc.h>
 #include <sys/queue.h>
+#include <sys/refcount.h>
+#include <sys/selinfo.h>
+#include <sys/stat.h>
+#include <sys/uio.h>
+#include <sys/vnode.h>
 
 #include <sys/stdarg.h>
 
+#include "fbsdkpi_host.h"
 #include "include/fbsdkpi.h"
+#include "shim.h"
+
+#define CDEV_NMINOR	256	/* the minors of the devices */
+#define CDEV_CLONE_BASE	256	/* the first minor of an open file */
+#define CDEV_WORKERS	4	/* the worker threads */
 
 static MALLOC_DEFINE(M_CDEV, "cdev", "character devices");
 
 static struct mtx devmtx;
 MTX_SYSINIT(devmtx, &devmtx, "cdev", MTX_DEF);
 static LIST_HEAD(, cdev) cdev_list = LIST_HEAD_INITIALIZER(cdev_list);
+static struct cdev *cdev_minor[CDEV_NMINOR];
+
+/* A device and its vnode. */
+struct cdev_store {
+	struct cdev	dev;
+	struct vnode	vnode;
+};
+
+static struct vnode *
+cdev_vnode(struct cdev *dev)
+{
+
+	return (&__containerof(dev, struct cdev_store, dev)->vnode);
+}
 
 void
 dev_lock(void)
@@ -95,17 +142,22 @@ static int __printflike(3, 0)
 make_dev_sv(struct make_dev_args *args, struct cdev **cdevp,
     const char *fmt, va_list ap)
 {
+	struct cdev_store *cs;
 	struct cdev *dev, *d;
+	int minor;
 
-	dev = malloc(sizeof(*dev), M_CDEV, M_ZERO |
+	cs = malloc(sizeof(*cs), M_CDEV, M_ZERO |
 	    ((args->mda_flags & MAKEDEV_NOWAIT) != 0 ? M_NOWAIT : M_WAITOK));
-	if (dev == NULL)
+	if (cs == NULL)
 		return (ENOMEM);
+	dev = &cs->dev;
 	if (vsnprintf(dev->si_name, sizeof(dev->si_name), fmt, ap) >=
 	    (int)sizeof(dev->si_name)) {
 		free(dev, M_CDEV);
 		return (ENAMETOOLONG);
 	}
+	cs->vnode.v_type = VCHR;
+	cs->vnode.v_rdev = dev;
 	dev->si_devsw = args->mda_devsw;
 	dev->si_drv0 = args->mda_unit;
 	dev->si_drv1 = args->mda_si_drv1;
@@ -119,11 +171,15 @@ make_dev_sv(struct make_dev_args *args, struct cdev **cdevp,
 	LIST_FOREACH(d, &cdev_list, si_list)
 		if (strcmp(d->si_name, dev->si_name) == 0)
 			break;
-	if (d != NULL) {
+	for (minor = 0; minor < CDEV_NMINOR; minor++)
+		if (cdev_minor[minor] == NULL)
+			break;
+	if (d != NULL || minor == CDEV_NMINOR) {
 		dev_unlock();
 		free(dev, M_CDEV);
-		return (EEXIST);
+		return (d != NULL ? EEXIST : ENOSPC);
 	}
+	cdev_minor[minor] = dev;
 	LIST_INSERT_HEAD(&cdev_list, dev, si_list);
 	dev_unlock();
 	*cdevp = dev;
@@ -165,6 +221,27 @@ make_dev_p(int flags, struct cdev **cdevp, struct cdevsw *devsw,
 }
 
 struct cdev *
+make_dev(struct cdevsw *devsw, int unit, uid_t uid, gid_t gid, int mode,
+    const char *fmt, ...)
+{
+	struct make_dev_args args;
+	struct cdev *dev;
+	va_list ap;
+	int error;
+
+	make_dev_args_init(&args);
+	args.mda_devsw = devsw;
+	args.mda_uid = uid;
+	args.mda_gid = gid;
+	args.mda_mode = mode;
+	args.mda_unit = unit;
+	va_start(ap, fmt);
+	error = make_dev_sv(&args, &dev, fmt, ap);
+	va_end(ap);
+	return (error == 0 ? dev : NULL);
+}
+
+struct cdev *
 make_dev_credf(int flags, struct cdevsw *devsw, int unit, struct ucred *cr,
     uid_t uid, gid_t gid, int mode, const char *fmt, ...)
 {
@@ -191,13 +268,32 @@ void
 destroy_dev(struct cdev *dev)
 {
 
+	int minor;
+
 	dev_lock();
 	if ((dev->si_flags & SI_NAMED) != 0) {
 		LIST_REMOVE(dev, si_list);
 		dev->si_flags &= ~SI_NAMED;
+		for (minor = 0; minor < CDEV_NMINOR; minor++)
+			if (cdev_minor[minor] == dev)
+				cdev_minor[minor] = NULL;
 	}
 	dev_unlock();
 	dev_rel(dev);
+}
+
+/* The minor of a device, or -1. */
+int
+fbsdkpi_cdev_minor(struct cdev *dev)
+{
+	int minor;
+
+	dev_lock();
+	for (minor = 0; minor < CDEV_NMINOR; minor++)
+		if (cdev_minor[minor] == dev)
+			break;
+	dev_unlock();
+	return (minor < CDEV_NMINOR ? minor : -1);
 }
 
 /* The device with the name, with a reference; or NULL. */
@@ -214,4 +310,715 @@ fbsdkpi_cdev_find(const char *name)
 		}
 	dev_unlock();
 	return (dev);
+}
+
+/*
+ * vnodes of devices: a reference count only. The vnode goes with its
+ * device.
+ */
+void
+vref(struct vnode *vp)
+{
+
+	refcount_acquire(&vp->v_usecount);
+}
+
+void
+vrele(struct vnode *vp)
+{
+
+	refcount_release(&vp->v_usecount);
+}
+
+/*
+ * Files.
+ */
+static MALLOC_DEFINE(M_CDEVFILE, "cdevfile", "open files of devices");
+
+/* The open files, by minor (from CDEV_CLONE_BASE), with 'devmtx'. */
+static struct file **cdev_files;
+static int cdev_nfiles;
+
+static int
+badfo_readwrite(struct file *fp __unused, struct uio *uio __unused,
+    struct ucred *active_cred __unused, int flags __unused,
+    struct thread *td __unused)
+{
+
+	return (EBADF);
+}
+
+static int
+badfo_ioctl(struct file *fp __unused, u_long com __unused, void *data __unused,
+    struct ucred *active_cred __unused, struct thread *td __unused)
+{
+
+	return (EBADF);
+}
+
+static int
+badfo_poll(struct file *fp __unused, int events __unused,
+    struct ucred *active_cred __unused, struct thread *td __unused)
+{
+
+	return (0);
+}
+
+static int
+badfo_close(struct file *fp __unused, struct thread *td __unused)
+{
+
+	return (0);
+}
+
+const struct fileops badfileops = {
+	.fo_read = badfo_readwrite,
+	.fo_write = badfo_readwrite,
+	.fo_ioctl = badfo_ioctl,
+	.fo_poll = badfo_poll,
+	.fo_close = badfo_close,
+};
+
+void
+finit(struct file *fp, u_int flag, short type, void *data,
+    const struct fileops *ops)
+{
+
+	fp->f_data = data;
+	fp->f_flag = flag;
+	fp->f_type = type;
+	atomic_store_rel_ptr((volatile uintptr_t *)&fp->f_ops, (uintptr_t)ops);
+}
+
+/* The private data of an open file (devfs_set_cdevpriv()). */
+struct cdev_privdata {
+	struct file	*cdpd_fp;
+	void		*cdpd_data;
+	void		(*cdpd_dtr)(void *);
+};
+
+int
+devfs_get_cdevpriv(void **datap)
+{
+	struct file *fp = curthread->td_fpop;
+	struct cdev_privdata *p;
+
+	if (fp == NULL)
+		return (EBADF);
+	p = fp->f_cdevpriv;
+	if (p == NULL)
+		return (ENOENT);
+	*datap = p->cdpd_data;
+	return (0);
+}
+
+int
+devfs_set_cdevpriv(void *priv, d_priv_dtor_t *dtr)
+{
+	struct file *fp = curthread->td_fpop;
+	struct cdev_privdata *p;
+
+	if (fp == NULL)
+		return (ENOENT);
+	p = malloc(sizeof(*p), M_CDEVFILE, M_WAITOK);
+	p->cdpd_fp = fp;
+	p->cdpd_data = priv;
+	p->cdpd_dtr = dtr;
+	dev_lock();
+	if (fp->f_cdevpriv != NULL) {
+		dev_unlock();
+		free(p, M_CDEVFILE);
+		return (EBUSY);
+	}
+	fp->f_cdevpriv = p;
+	dev_unlock();
+	return (0);
+}
+
+static void
+cdevpriv_drop(struct file *fp)
+{
+	struct cdev_privdata *p;
+
+	dev_lock();
+	p = fp->f_cdevpriv;
+	fp->f_cdevpriv = NULL;
+	dev_unlock();
+	if (p != NULL) {
+		p->cdpd_dtr(p->cdpd_data);
+		free(p, M_CDEVFILE);
+	}
+}
+
+void
+devfs_clear_cdevpriv(void)
+{
+	struct file *fp = curthread->td_fpop;
+
+	if (fp != NULL)
+		cdevpriv_drop(fp);
+}
+
+int
+devfs_foreach_cdevpriv(struct cdev *dev, int (*cb)(void *data, void *arg),
+    void *arg)
+{
+	struct cdev_privdata *p;
+	struct file *fp;
+	int i, error = 0;
+
+	dev_lock();
+	for (i = 0; i < cdev_nfiles && error == 0; i++) {
+		fp = cdev_files[i];
+		if (fp == NULL || fp->f_vnode->v_rdev != dev)
+			continue;
+		p = fp->f_cdevpriv;
+		if (p != NULL)
+			error = cb(p->cdpd_data, arg);
+	}
+	dev_unlock();
+	return (error);
+}
+
+/* The file operations of a device without d_fdopen(): the cdevsw. */
+static int
+devfs_read_f(struct file *fp, struct uio *uio, struct ucred *cred __unused,
+    int flags __unused, struct thread *td __unused)
+{
+	struct cdev *dev = fp->f_data;
+
+	return (dev->si_devsw->d_read(dev, uio, fp->f_flag & O_NONBLOCK));
+}
+
+static int
+devfs_write_f(struct file *fp, struct uio *uio, struct ucred *cred __unused,
+    int flags __unused, struct thread *td __unused)
+{
+	struct cdev *dev = fp->f_data;
+
+	return (dev->si_devsw->d_write(dev, uio, fp->f_flag & O_NONBLOCK));
+}
+
+static int
+devfs_ioctl_f(struct file *fp, u_long com, void *data,
+    struct ucred *cred __unused, struct thread *td)
+{
+	struct cdev *dev = fp->f_data;
+	int error;
+
+	error = dev->si_devsw->d_ioctl(dev, com, data, fp->f_flag, td);
+	/* As devfs: a driver need not know FIONBIO and FIOASYNC. */
+	if (error == ENOTTY && (com == FIONBIO || com == FIOASYNC))
+		error = 0;
+	return (error);
+}
+
+static int
+devfs_poll_f(struct file *fp, int events, struct ucred *cred __unused,
+    struct thread *td)
+{
+	struct cdev *dev = fp->f_data;
+
+	return (dev->si_devsw->d_poll(dev, events, td));
+}
+
+static int
+devfs_close_f(struct file *fp, struct thread *td)
+{
+	struct cdev *dev = fp->f_data;
+	int last;
+
+	dev_lock();
+	last = --dev->si_usecount == 0;
+	dev_unlock();
+	if (last || (dev->si_devsw->d_flags & D_TRACKCLOSE) != 0)
+		return (dev->si_devsw->d_close(dev, fp->f_flag, S_IFCHR, td));
+	return (0);
+}
+
+static struct fileops devfs_ops_f = {
+	.fo_read = devfs_read_f,
+	.fo_write = devfs_write_f,
+	.fo_ioctl = devfs_ioctl_f,
+	.fo_poll = devfs_poll_f,
+	.fo_close = devfs_close_f,
+};
+
+/*
+ * The last reference of a file: close it. The file has a reference of the
+ * vnode of its device, and the device has a reference for the file.
+ */
+int
+_fdrop(struct file *fp, struct thread *td)
+{
+	struct file *fpop = td->td_fpop;
+	struct vnode *vp = fp->f_vnode;
+	int error;
+
+	td->td_fpop = fp;
+	error = fo_close(fp, td);
+	cdevpriv_drop(fp);
+	td->td_fpop = fpop;
+	vrele(vp);
+	dev_rel(vp->v_rdev);
+	free(fp, M_CDEVFILE);
+	return (error);
+}
+
+/* The open file of a minor, with a reference; or NULL. */
+static struct file *
+cdev_file(int minor)
+{
+	struct file *fp = NULL;
+	int i = minor - CDEV_CLONE_BASE;
+
+	dev_lock();
+	if (i >= 0 && i < cdev_nfiles && cdev_files[i] != NULL) {
+		fp = cdev_files[i];
+		if (!fhold(fp))
+			fp = NULL;
+	}
+	dev_unlock();
+	return (fp);
+}
+
+/* Give the file a minor: the lowest free one. Give the minor or -1. */
+static int
+cdev_file_add(struct file *fp)
+{
+	struct file **n;
+	int i, size;
+
+	for (;;) {
+		dev_lock();
+		for (i = 0; i < cdev_nfiles; i++)
+			if (cdev_files[i] == NULL) {
+				cdev_files[i] = fp;
+				dev_unlock();
+				return (CDEV_CLONE_BASE + i);
+			}
+		size = cdev_nfiles;
+		dev_unlock();
+		n = malloc((size * 2 + 16) * sizeof(*n), M_CDEVFILE,
+		    M_WAITOK | M_ZERO);
+		dev_lock();
+		if (cdev_nfiles == size) {
+			if (size != 0)
+				memcpy(n, cdev_files, size * sizeof(*n));
+			free(cdev_files, M_CDEVFILE);
+			cdev_files = n;
+			cdev_nfiles = size * 2 + 16;
+			n = NULL;
+		}
+		dev_unlock();
+		free(n, M_CDEVFILE);
+	}
+}
+
+/* Remove the minor of a file. Give the file, or NULL. */
+static struct file *
+cdev_file_remove(int minor)
+{
+	struct file *fp = NULL;
+	int i = minor - CDEV_CLONE_BASE;
+
+	dev_lock();
+	if (i >= 0 && i < cdev_nfiles) {
+		fp = cdev_files[i];
+		cdev_files[i] = NULL;
+	}
+	dev_unlock();
+	return (fp);
+}
+
+/*
+ * The context of the copies of the thread (copyin(9), copyout(9)): the
+ * grant of a read or write, or the user process of an ioctl. Without a
+ * context, the "user" memory is in the process.
+ */
+struct cdev_copy {
+	int	user;		/* ioctl: the user process; else -1 */
+	int	endpt;		/* read, write: the owner of the grant */
+	int	grant;
+};
+
+static __thread struct cdev_copy *cdev_copyctx;
+
+/* The functions of the host part (fbsdkpi_cdev_init()). */
+static const struct fbsdkpi_cdev_host *cdev_host;
+
+void
+fbsdkpi_cdev_init(const struct fbsdkpi_cdev_host *host)
+{
+
+	cdev_host = host;
+}
+
+/* Give 1 and copy if the thread has a context, else give 0. */
+int
+fbsdkpi_cdev_copy(const void *uaddr, void *kaddr, unsigned long len, int to,
+    int *error)
+{
+	struct cdev_copy *c = cdev_copyctx;
+
+	if (c == NULL)
+		return (0);
+	if (c->user != -1)
+		*error = cdev_host->copy_user(c->user, (uintptr_t)uaddr,
+		    kaddr, len, to);
+	else
+		*error = cdev_host->copy_grant(c->endpt, c->grant,
+		    (uintptr_t)uaddr, kaddr, len, to);
+	return (1);
+}
+
+static long
+cdev_do_open(struct fbsdkpi_cdev_req *req, struct thread *td)
+{
+	struct cdevsw *dsw;
+	struct cdev *dev = NULL;
+	struct file *fp;
+	int error, minor, fflags = 0;
+
+	dev_lock();
+	if (req->minor >= 0 && req->minor < CDEV_NMINOR &&
+	    (dev = cdev_minor[req->minor]) != NULL)
+		dev_refl(dev);
+	dev_unlock();
+	if (dev == NULL)
+		return (-ENXIO);
+
+	if (req->flags & FBSDKPI_CDEV_FREAD)
+		fflags |= FREAD;
+	if (req->flags & FBSDKPI_CDEV_FWRITE)
+		fflags |= FWRITE;
+	fp = malloc(sizeof(*fp), M_CDEVFILE, M_WAITOK | M_ZERO);
+	refcount_init(&fp->f_count, 1);
+	fp->f_flag = fflags;
+	fp->f_ops = &badfileops;
+	fp->f_vnode = cdev_vnode(dev);
+	vref(fp->f_vnode);
+
+	dsw = dev->si_devsw;
+	dev_lock();
+	dev->si_usecount++;
+	dev_unlock();
+	td->td_fpop = fp;
+	if (dsw->d_fdopen != NULL)
+		error = dsw->d_fdopen(dev, fflags, td, fp);
+	else if (dsw->d_open != NULL)
+		error = dsw->d_open(dev, fflags, S_IFCHR, td);
+	else
+		error = 0;
+	/* As vn_open(): a d_fdopen() that sets the file operations gives
+	 * ENXIO.
+	 */
+	if (error == ENXIO && fp->f_ops != &badfileops)
+		error = 0;
+	if (error == 0 && fp->f_ops == &badfileops)
+		finit(fp, fflags, DTYPE_VNODE, dev, &devfs_ops_f);
+	if (error != 0)
+		cdevpriv_drop(fp);
+	td->td_fpop = NULL;
+	if (error != 0) {
+		dev_lock();
+		dev->si_usecount--;
+		dev_unlock();
+		vrele(fp->f_vnode);
+		free(fp, M_CDEVFILE);
+		dev_rel(dev);
+		return (-error);
+	}
+	minor = cdev_file_add(fp);
+	return (minor);
+}
+
+static long
+cdev_do_rw(struct fbsdkpi_cdev_req *req, struct thread *td, struct file *fp)
+{
+	struct cdev_copy copy = { -1, req->endpt, req->grant };
+	struct iovec iov;
+	struct uio uio;
+	int error;
+
+	/* The "user" address is the offset in the grant. */
+	iov.iov_base = NULL;
+	iov.iov_len = req->size;
+	uio.uio_iov = &iov;
+	uio.uio_iovcnt = 1;
+	uio.uio_offset = req->pos;
+	uio.uio_resid = req->size;
+	uio.uio_segflg = UIO_USERSPACE;
+	uio.uio_rw = req->type == FBSDKPI_CDEV_READ ? UIO_READ : UIO_WRITE;
+	uio.uio_td = td;
+
+	if (req->flags & FBSDKPI_CDEV_NONBLOCK)
+		atomic_set_int(&fp->f_flag, FNONBLOCK);
+	else
+		atomic_clear_int(&fp->f_flag, FNONBLOCK);
+	cdev_copyctx = &copy;
+	if (uio.uio_rw == UIO_READ)
+		error = fo_read(fp, &uio, NULL, FOF_OFFSET, td);
+	else
+		error = fo_write(fp, &uio, NULL, FOF_OFFSET, td);
+	cdev_copyctx = NULL;
+	/* As dofileread(): a transfer that was interrupted gives its
+	 * count.
+	 */
+	if (error != 0 && uio.uio_resid != (ssize_t)req->size &&
+	    (error == ERESTART || error == EINTR || error == EWOULDBLOCK))
+		error = 0;
+	if (error == ERESTART)
+		error = EINTR;
+	return (error != 0 ? -error : (long)(req->size - uio.uio_resid));
+}
+
+static long
+cdev_do_ioctl(struct fbsdkpi_cdev_req *req, struct thread *td, struct file *fp)
+{
+	struct cdev_copy copy = { req->user, -1, -1 };
+	void *data;
+	int error;
+
+	data = malloc(MAX(req->size, sizeof(int)), M_CDEVFILE,
+	    M_WAITOK | M_ZERO);
+	error = 0;
+	if (req->flags & FBSDKPI_CDEV_IN)
+		error = cdev_host->copy_grant(req->endpt, req->grant, 0,
+		    data, req->size, 0);
+	if (error == 0) {
+		if (req->flags & FBSDKPI_CDEV_NONBLOCK)
+			atomic_set_int(&fp->f_flag, FNONBLOCK);
+		else
+			atomic_clear_int(&fp->f_flag, FNONBLOCK);
+		cdev_copyctx = &copy;
+		error = fo_ioctl(fp, req->cmd, data, NULL, td);
+		cdev_copyctx = NULL;
+	}
+	if (error == 0 && (req->flags & FBSDKPI_CDEV_OUT))
+		error = cdev_host->copy_grant(req->endpt, req->grant, 0,
+		    data, req->size, 1);
+	free(data, M_CDEVFILE);
+	if (error == ERESTART)
+		error = EINTR;
+	return (-error);
+}
+
+static long
+cdev_run(struct fbsdkpi_cdev_req *req, struct thread *td)
+{
+	struct file *fp;
+	long r;
+
+	if (req->type == FBSDKPI_CDEV_OPEN)
+		return (cdev_do_open(req, td));
+	if (req->type == FBSDKPI_CDEV_CLOSE) {
+		if ((fp = cdev_file_remove(req->minor)) == NULL)
+			return (-EBADF);
+		return (-fdrop(fp, td));
+	}
+
+	if ((fp = cdev_file(req->minor)) == NULL)
+		return (-EBADF);
+	td->td_fpop = fp;
+	if (req->type == FBSDKPI_CDEV_IOCTL)
+		r = cdev_do_ioctl(req, td, fp);
+	else
+		r = cdev_do_rw(req, td, fp);
+	td->td_fpop = NULL;
+	(void)fdrop(fp, td);
+	return (r);
+}
+
+/*
+ * The queue of the requests for the workers.
+ */
+static struct mtx cdev_qmtx;
+MTX_SYSINIT(cdev_qmtx, &cdev_qmtx, "cdevq", MTX_DEF);
+static struct cv cdev_qcv;
+static struct fbsdkpi_cdev_req *cdev_qhead, **cdev_qtail = &cdev_qhead;
+static int cdev_nworkers;
+
+static void __dead2
+cdev_worker(void *arg __unused)
+{
+	struct thread *td = curthread;
+	struct fbsdkpi_cdev_req *req;
+
+	for (;;) {
+		mtx_lock(&cdev_qmtx);
+		while ((req = cdev_qhead) == NULL)
+			cv_wait(&cdev_qcv, &cdev_qmtx);
+		if ((cdev_qhead = req->next) == NULL)
+			cdev_qtail = &cdev_qhead;
+		req->td = td;
+		mtx_unlock(&cdev_qmtx);
+
+		req->result = cdev_run(req, td);
+
+		mtx_lock(&cdev_qmtx);
+		req->td = NULL;
+		fbsdkpi_thread_uninterrupt(td);
+		mtx_unlock(&cdev_qmtx);
+		cdev_host->done(req);
+	}
+}
+
+void
+fbsdkpi_cdev_start(struct fbsdkpi_cdev_req *req)
+{
+	int error;
+
+	mtx_lock(&cdev_qmtx);
+	if (cdev_nworkers == 0)
+		cv_init(&cdev_qcv, "cdevq");
+	while (cdev_nworkers < CDEV_WORKERS) {
+		error = kthread_add(cdev_worker, NULL, NULL, NULL, 0, 0,
+		    "cdev%d", cdev_nworkers);
+		if (error != 0) {
+			if (cdev_nworkers == 0)
+				panic("fbsdkpi_cdev_start: no worker: %d",
+				    error);
+			break;
+		}
+		cdev_nworkers++;
+	}
+	req->next = NULL;
+	*cdev_qtail = req;
+	cdev_qtail = &req->next;
+	cv_signal(&cdev_qcv);
+	mtx_unlock(&cdev_qmtx);
+}
+
+int
+fbsdkpi_cdev_cancel(struct fbsdkpi_cdev_req *req)
+{
+	struct fbsdkpi_cdev_req **pp;
+
+	mtx_lock(&cdev_qmtx);
+	for (pp = &cdev_qhead; *pp != NULL; pp = &(*pp)->next)
+		if (*pp == req) {
+			if ((*pp = req->next) == NULL)
+				cdev_qtail = pp;
+			mtx_unlock(&cdev_qmtx);
+			return (1);
+		}
+	if (req->td != NULL)
+		fbsdkpi_thread_interrupt(req->td);
+	mtx_unlock(&cdev_qmtx);
+	return (0);
+}
+
+/*
+ * select(2): poll the file on the leader. selrecord() during the poll
+ * records the selinfo with the minor of the file; selwakeup() of the
+ * selinfo tells the host part.
+ */
+struct cdev_sel {
+	struct selinfo	*sip;
+	int		 minor;
+};
+
+static struct mtx cdev_selmtx;
+MTX_SYSINIT(cdev_selmtx, &cdev_selmtx, "cdevsel", MTX_DEF);
+static struct cdev_sel *cdev_sels;
+static int cdev_nsels, cdev_maxsels;
+static __thread int cdev_poll_minor = -1;
+
+void
+selrecord(struct thread *td __unused, struct selinfo *sip)
+{
+	struct cdev_sel *n;
+	int i, minor = cdev_poll_minor;
+
+	if (minor == -1)
+		return;
+	mtx_lock(&cdev_selmtx);
+	for (i = 0; i < cdev_nsels; i++)
+		if (cdev_sels[i].sip == sip && cdev_sels[i].minor == minor) {
+			mtx_unlock(&cdev_selmtx);
+			return;
+		}
+	if (cdev_nsels == cdev_maxsels) {
+		n = malloc((cdev_maxsels * 2 + 8) * sizeof(*n), M_CDEVFILE,
+		    M_NOWAIT);
+		if (n == NULL) {
+			mtx_unlock(&cdev_selmtx);
+			/* No record: the select can end now. */
+			cdev_host->selwake(minor);
+			return;
+		}
+		if (cdev_nsels != 0)
+			memcpy(n, cdev_sels, cdev_nsels * sizeof(*n));
+		free(cdev_sels, M_CDEVFILE);
+		cdev_sels = n;
+		cdev_maxsels = cdev_maxsels * 2 + 8;
+	}
+	cdev_sels[cdev_nsels].sip = sip;
+	cdev_sels[cdev_nsels].minor = minor;
+	cdev_nsels++;
+	mtx_unlock(&cdev_selmtx);
+}
+
+void
+selwakeup(struct selinfo *sip)
+{
+	int i;
+
+	mtx_lock(&cdev_selmtx);
+	for (i = 0; i < cdev_nsels; i++)
+		if (cdev_sels[i].sip == sip) {
+			cdev_host->selwake(cdev_sels[i].minor);
+			cdev_sels[i--] = cdev_sels[--cdev_nsels];
+		}
+	mtx_unlock(&cdev_selmtx);
+}
+
+void
+selwakeuppri(struct selinfo *sip, int pri __unused)
+{
+
+	selwakeup(sip);
+}
+
+void
+seldrain(struct selinfo *sip)
+{
+
+	selwakeup(sip);
+}
+
+int
+fbsdkpi_cdev_poll(int minor, int ops, int record)
+{
+	struct thread *td = curthread;
+	struct file *fp;
+	int events = 0, revents, ready = 0;
+
+	if ((fp = cdev_file(minor)) == NULL)
+		return (-EBADF);
+	if (ops & FBSDKPI_CDEV_OP_RD)
+		events |= POLLIN | POLLRDNORM;
+	if (ops & FBSDKPI_CDEV_OP_WR)
+		events |= POLLOUT | POLLWRNORM;
+	if (ops & FBSDKPI_CDEV_OP_ERR)
+		events |= POLLPRI | POLLRDBAND;
+	td->td_fpop = fp;
+	cdev_poll_minor = record ? minor : -1;
+	revents = fo_poll(fp, events, NULL, td);
+	cdev_poll_minor = -1;
+	td->td_fpop = NULL;
+	(void)fdrop(fp, td);
+
+	/* A hang-up or an error ends a read and a write. */
+	if (revents & (POLLHUP | POLLERR | POLLNVAL))
+		revents |= events & (POLLIN | POLLRDNORM | POLLOUT |
+		    POLLWRNORM);
+	if (revents & (POLLIN | POLLRDNORM))
+		ready |= ops & FBSDKPI_CDEV_OP_RD;
+	if (revents & (POLLOUT | POLLWRNORM))
+		ready |= ops & FBSDKPI_CDEV_OP_WR;
+	if (revents & (POLLPRI | POLLRDBAND | POLLERR))
+		ready |= ops & FBSDKPI_CDEV_OP_ERR;
+	return (ready);
 }

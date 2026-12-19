@@ -25,4 +25,15 @@ int	fbsdkpi_pci_init(void);
 struct cdev;
 struct cdev *fbsdkpi_cdev_find(const char *name);
 
+/* The minor of a device in the character driver of the process, or -1. */
+int	fbsdkpi_cdev_minor(struct cdev *dev);
+
+/*
+ * Run the character driver of the process: VFS sends the requests of the
+ * devices (make_dev(9)) to the process. The calling thread receives the
+ * messages of the process; call it after the start of SEF. It does not
+ * return. Link the program with -lchardriver.
+ */
+void	fbsdkpi_cdev_task(void) __attribute__((__noreturn__));
+
 #endif /* !_FBSDKPI_H_ */

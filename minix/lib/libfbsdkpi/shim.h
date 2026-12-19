@@ -14,4 +14,17 @@ void	fbsdkpi_thread_unlink(struct thread *td);
 /* clock.c: start the clock thread (fbsdkpi_init()). */
 void	fbsdkpi_clock_start(void);
 
+/* sleepq.c: end the interruptible sleeps of td with EINTR, until
+ * fbsdkpi_thread_uninterrupt().
+ */
+void	fbsdkpi_thread_interrupt(struct thread *td);
+void	fbsdkpi_thread_uninterrupt(struct thread *td);
+
+/*
+ * cdev.c: copyin(9) and copyout(9) for a request of the character driver.
+ * Give 0 if the thread runs no request. Else copy, set *error and give 1.
+ */
+int	fbsdkpi_cdev_copy(const void *uaddr, void *kaddr, unsigned long len,
+	    int to, int *error);
+
 #endif /* !_FBSDKPI_SHIM_H_ */
