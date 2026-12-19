@@ -636,6 +636,9 @@ REGRESS_CHECKS = [
     ("a job in the background stops when it reads the terminal (SIGTTIN) "
      "or writes it with TOSTOP (SIGTTOU)",
      "cc -o job_ttin job_ttin.c -lutil", "./job_ttin"),
+    ("the master side of a pseudo-terminal gives the output that the slave "
+     "side wrote before its last close, then EOF",
+     "cc -o pty_drain pty_drain.c -lutil", "./pty_drain"),
     ("kern.proc gives the foreground group of the terminal (p_tpgid)",
      "cc -o job_tpgid job_tpgid.c -lutil", "./job_tpgid"),
     ("getrusage gives the user time after more than 4.3 seconds of CPU time",

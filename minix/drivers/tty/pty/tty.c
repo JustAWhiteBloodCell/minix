@@ -703,7 +703,9 @@ static int do_close(devminor_t minor)
 	tp->tty_fgpgrp = 0;
 	job_fail(tp);
 	tty_icancel(tp);
-	(*tp->tty_ocancel)(tp, 0);
+	/* The output that the line accepted stays: the pty side can read
+	 * it after the close.
+	 */
 	(*tp->tty_close)(tp, 0);
 	tp->tty_termios = termios_defaults;
 	tp->tty_winsize = winsize_defaults;

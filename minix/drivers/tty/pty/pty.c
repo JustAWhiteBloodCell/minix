@@ -215,6 +215,12 @@ static void pty_reset(tty_t *tp)
   if (pp->state & PTY_UNIX98)
 	(void)ptyfs_clear(tp->tty_index);
 
+  /* Output that the pty side did not read is not for the next user of the
+   * pair.
+   */
+  pp->ocount = 0;
+  pp->otail = pp->ohead;
+
   pp->state = 0;
 }
 
@@ -256,8 +262,10 @@ static ssize_t pty_master_read(devminor_t minor, u64_t UNUSED(position),
 	return ENXIO;
   pp = tp->tty_priv;
 
-  /* Check, store information on the reader, do I/O. */
-  if (pp->state & TTY_CLOSED)
+  /* Check, store information on the reader, do I/O. After the tty side
+   * closed, the reader gets the output that is left, then EOF.
+   */
+  if ((pp->state & TTY_CLOSED) && pp->ocount == 0)
 	return 0; /* EOF */
 
   if (pp->rdcaller != NONE || pp->rdleft != 0 || pp->rdcum != 0)
@@ -271,6 +279,14 @@ static ssize_t pty_master_read(devminor_t minor, u64_t UNUSED(position),
   pp->rdgrant = grant;
   pp->rdleft = size;
   pty_start(pp);
+
+  if (pp->state & TTY_CLOSED) {
+	/* No more output can come: reply now. */
+	r = pp->rdcum;
+	pp->rdleft = pp->rdcum = 0;
+	pp->rdcaller = NONE;
+	return r;
+  }
 
   handle_events(tp);
 
