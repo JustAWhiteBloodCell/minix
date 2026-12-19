@@ -171,6 +171,14 @@ int do_rs_update(message *m_ptr)
 	}
 	dst_vmp = &vmproc[dst_p];
 
+	/* The thread slots of a process name the slot of the process, and
+	 * they do not move with a swap. Refuse to swap a process that has
+	 * threads, before the kernel swaps its part.
+	 */
+	if((src_vmp->vm_flags & VMF_THREAD) || src_vmp->vm_threads != 0 ||
+	    (dst_vmp->vm_flags & VMF_THREAD) || dst_vmp->vm_threads != 0)
+		return EBUSY;
+
 	/* Check flags. */
 	if((sys_upd_flags & (SF_VM_ROLLBACK|SF_VM_NOMMAP)) == 0) {
 	        /* Can't preallocate when transfering mmapped regions. */

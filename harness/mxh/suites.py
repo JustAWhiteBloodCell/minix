@@ -680,6 +680,9 @@ REGRESS_CHECKS = [
     ("a thread of a system service has the privileges of the service",
      "cc -static -D_MINIX_SYSTEM=1 -o svc_thread_srv svc_thread_srv.c "
      "-lsys -lpthread", "sh svc_thread.sh"),
+    ("RS restarts a crashed system service that has threads",
+     "cc -static -D_MINIX_SYSTEM=1 -o svc_restart_srv svc_restart_srv.c "
+     "-lsys -lpthread", "sh svc_restart.sh"),
     ("the time stamp of a notification is not before the tick of getticks",
      "true", "sh notify_time.sh"),
     ("devman adds a device and sends one reply (DEVMAN_ADD_DEV)",

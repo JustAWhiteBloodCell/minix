@@ -248,6 +248,13 @@ callouts and the interrupt threads of the drivers.
   privilege structure.
 * The privilege structures are a limited resource (`NR_SYS_PROCS`). When
   no privilege structure is free, `pthread_create()` fails with `EAGAIN`.
+* RS restarts a crashed service with a live update into a replica: the
+  kernel and VM swap the slots of the two processes. The thread slots name
+  the slot of the process and do not move with a swap, thus VM refuses
+  (`EBUSY`) to swap a process that has threads. RS then stops all
+  instances of the service and starts it again with a new endpoint
+  (`SEF_INIT_FRESH`). For the same reason, a live update of a service that
+  has threads fails with `EBUSY`.
 * Limits: the processes that RS starts after the thread cannot send to the
   thread. RS knows only the process: a signal for a thread goes to the
   signal manager of the process. The grant functions of `libsys` are not

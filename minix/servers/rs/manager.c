@@ -1272,8 +1272,16 @@ void restart_service(struct rproc *rp)
   }
   replica_rp = rp->r_next_rp;
 
-  /* Update the service into the replica. */
+  /* Update the service into the replica. VM refuses to swap a process
+   * that has threads (EBUSY): then stop all instances of the service, and
+   * start it again with a new endpoint.
+   */
   r = update_service(&rp, &replica_rp, RS_SWAP, 0);
+  if(r == EBUSY) {
+      rp->r_flags |= RS_EXITING | RS_REINCARNATE;
+      terminate_service(rp);
+      return;
+  }
   if(r != OK) {
       kill_service(rp, "unable to update into new replica", r);
       return;
