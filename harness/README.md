@@ -228,6 +228,45 @@ Examine the device name with `lsblk` first.
 The `usb-boot` suite makes the image and starts it in QEMU from a USB
 stick.
 
+### Real computers with a JetKVM
+
+A JetKVM is a network KVM. It gives the screen of a computer (HDMI) in a
+web browser, a USB keyboard and mouse, and virtual media: it shows an
+image file to the computer as a USB disk or a USB CD. Thus a computer can
+start the USB image without a USB stick and without a person at the
+computer. The address and the password of the JetKVM are local to the
+network of the user. They are not in the repository.
+
+Do these steps:
+
+1. Make the image: `mxh build --arch amd64 --smp`, then
+   `mxh build usb --arch amd64 --smp`. The image is
+   `.mxh/usb/minix-cs-amd64-smp.img`.
+2. Connect the JetKVM to the computer: the HDMI cable to the HDMI output
+   of the computer, and the USB cable to a USB port of the computer.
+3. In the web page of the JetKVM, open "Virtual Media". Upload the image
+   to the storage of the JetKVM, or give a URL to the image (for example
+   from `python3 -m http.server` in `.mxh/usb` on the host). Mount the
+   image as a disk. The image is a hybrid ISO image, thus the CD mode
+   also works.
+4. Set the firmware of the computer (on an Intel NUC, push F2 at power
+   on): legacy (CSM) boot on, Secure Boot off. If the firmware has no
+   legacy boot, the image does not start, because it has GRUB for BIOS
+   only.
+5. Start the computer and open the boot menu (on an Intel NUC, push F10
+   at power on). Select the USB device of the JetKVM.
+6. In the GRUB menu, select an entry. Start with the default entry (all
+   CPUs). If the system stops, try the entry with one CPU, then the entry
+   with the 8259 PIC. The serial console entry needs a serial connection
+   to the computer.
+7. Record the result: a screenshot of the screen in the JetKVM page, the
+   GRUB entry, and the last messages before a stop or a panic.
+
+The system does not use the disks of the computer (`disks=no`), and the
+root file system is in RAM. Thus a test does not change the computer.
+If the computer stops, a power switch on the network can turn it off and
+on. The JetKVM keyboard can then select a different GRUB entry.
+
 ## 5. Nodes
 
 A node is one QEMU process. The harness starts QEMU directly, without
