@@ -273,8 +273,12 @@ int map_ph_writept(struct vmproc *vmp, struct vir_region *vr,
 
 	/* A page of a region without access has no page table entry. The
 	 * page stays in the region: mprotect(2) can give access again.
+	 * A block without memory has no page table entry either: its page
+	 * fault waits for the file system (mappedfile_pagefault), and a
+	 * different thread of the process can fork in that time. The next
+	 * access to the page causes a page fault again.
 	 */
-	if(vr->flags & VR_NOACCESS) {
+	if((vr->flags & VR_NOACCESS) || pb->phys == MAP_NONE) {
 		if(pt_writemap(vmp, &vmp->vm_pt, vr->vaddr + pr->offset,
 		    MAP_NONE, VM_PAGE_SIZE, 0, WMF_OVERWRITE) != OK) {
 			printf("VM: map_writept: pt_writemap failed\n");
