@@ -561,10 +561,13 @@ FBSDKPI_CHECKS = [
     ("a Linux PCI driver for the edu device on LinuxKPI in a service: "
      "pci_register_driver, the resource list of the PCI bus "
      "(pci_request_regions, pci_iomap), request_irq with work, "
-     "dma_alloc_coherent with DMA, remove",
+     "dma_alloc_coherent with DMA, request_firmware from /lib/firmware, "
+     "remove",
      f"{LINUXKPI_CC} -c lkpi_edu.c && cc -static -D_MINIX_SYSTEM=1 -o "
      "lkpi_edu_drv lkpi_edu_main.c lkpi_edu.o -llinuxkpi -lfbsdkpi -lsys "
-     "-lpthread", "sh edu.sh lkpi_edu_drv"),
+     "-lpthread", "mkdir -p /lib/firmware/lkpi_edu && "
+     "printf 'lkpi_edu firmware 1\\n' > /lib/firmware/lkpi_edu/test-fw.bin && "
+     "sh edu.sh lkpi_edu_drv"),
     ("a DRM driver on the DRM core of drm-kmod in a service: the version, "
      "KMS resources and modes of a virtual connector, a dumb buffer (GEM "
      "shmem pages) with mmap through a fault handler, PRIME (a dma-buf "

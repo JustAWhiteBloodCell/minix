@@ -31,6 +31,13 @@ void	 fbsdkpi_host_free(void *ptr);
 extern void *(*fbsdkpi_host_contig_pages)(unsigned long size,
 	    unsigned long long high, int align64k);
 
+/*
+ * Read all of the regular file 'path' into new memory (fbsdkpi_host_free()).
+ * Give 0, or an error number of MINIX-CS as a positive value.
+ */
+int	 fbsdkpi_host_read_file(const char *path, void **data,
+	    unsigned long *size);
+
 /* Console output (standard error) and the end of the process. */
 void	 fbsdkpi_host_write(const char *buf, unsigned long len);
 void	 fbsdkpi_host_abort(void) __attribute__((__noreturn__));

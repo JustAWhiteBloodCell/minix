@@ -22,6 +22,7 @@
  */
 #include <linux/completion.h>
 #include <linux/delay.h>
+#include <linux/firmware.h>
 #include <linux/dma-mapping.h>
 #include <linux/interrupt.h>
 #include <linux/io.h>
@@ -224,6 +225,49 @@ out:
 		dma_free_coherent(dev, EDU_DMA_LEN, dst, dst_bus);
 }
 
+/*
+ * request_firmware() reads the image from /lib/firmware (the suite writes
+ * EDU_FW there). Two requests of the same image share the data. A name
+ * that is not there, and a name with "..", give an error.
+ */
+#define EDU_FW		"lkpi_edu/test-fw.bin"
+#define EDU_FW_DATA	"lkpi_edu firmware 1\n"
+
+static void
+edu_check_firmware(struct pci_dev *pdev)
+{
+	const struct firmware *fw, *fw2;
+	int error;
+
+	if ((error = request_firmware(&fw, EDU_FW, &pdev->dev)) != 0) {
+		FAIL("request_firmware %s: %d\n", EDU_FW, error);
+		return;
+	}
+	if (fw->size != sizeof(EDU_FW_DATA) - 1 ||
+	    memcmp(fw->data, EDU_FW_DATA, fw->size) != 0)
+		FAIL("firmware %s: size %zu, wrong data\n", EDU_FW, fw->size);
+	if ((error = request_firmware(&fw2, EDU_FW, &pdev->dev)) != 0)
+		FAIL("second request_firmware: %d\n", error);
+	else {
+		if (fw2->data != fw->data)
+			FAIL("two requests of the firmware have two copies\n");
+		release_firmware(fw2);
+	}
+	release_firmware(fw);
+
+	if ((error = firmware_request_nowarn(&fw, "lkpi_edu/none.bin",
+	    &pdev->dev)) != -ENOENT) {
+		FAIL("firmware that is not there: %d\n", error);
+		if (error == 0)
+			release_firmware(fw);
+	}
+	if ((error = firmware_request_nowarn(&fw,
+	    "lkpi_edu/../lkpi_edu/test-fw.bin", &pdev->dev)) == 0) {
+		FAIL("firmware name with \"..\" was read\n");
+		release_firmware(fw);
+	}
+}
+
 static int
 edu_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 {
@@ -275,6 +319,7 @@ edu_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 	edu_check_registers(edu);
 	edu_check_interrupts(edu);
 	edu_check_dma(edu);
+	edu_check_firmware(pdev);
 	return (0);
 
 fail_unmap:
