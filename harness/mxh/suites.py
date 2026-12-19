@@ -507,6 +507,13 @@ FBSDKPI_CHECKS = [
      "pci_find_bsf, pci_find_class_from and pci_find_bar",
      f"{FBSDKPI_CC} -c edu.c && cc -static -D_MINIX_SYSTEM=1 -o edu_drv "
      "edu_main.c edu.o -lfbsdkpi -lsys -lpthread", "sh edu.sh"),
+    ("a Linux PCI driver for the edu device on LinuxKPI in a service: "
+     "pci_register_driver, the resource list of the PCI bus "
+     "(pci_request_regions, pci_iomap), request_irq with work, "
+     "dma_alloc_coherent with DMA, remove",
+     f"{LINUXKPI_CC} -c lkpi_edu.c && cc -static -D_MINIX_SYSTEM=1 -o "
+     "lkpi_edu_drv lkpi_edu_main.c lkpi_edu.o -llinuxkpi -lfbsdkpi -lsys "
+     "-lpthread", "sh edu.sh lkpi_edu_drv"),
 ]
 
 # The node of the fbsdkpi suite has the edu PCI device of QEMU.

@@ -1,21 +1,28 @@
 #!/bin/sh
-# Start the FreeBSD driver edu.c in the service edu_drv (edu_main.c), read
-# its result file, and stop the service. The node must have the edu device
-# of QEMU ("-device edu").
-out="$PWD/edu.out"
+# Start a driver for the edu device in a service, read its result file, and
+# stop the service. The node must have the edu device of QEMU ("-device
+# edu").
+#
+# Usage: edu.sh [NAME]
+# NAME is the service (default edu_drv: the FreeBSD driver edu.c). The
+# program is ./NAME. The configuration is NAME without "_drv", with
+# ".conf" (edu.conf, lkpi_edu.conf).
+name=${1:-edu_drv}
+conf="$PWD/${name%_drv}.conf"
+out="$PWD/${name%_drv}.out"
 rm -f "$out"
 : > "$out"
 # The service runs as the user "service": it can write the file, but it
 # cannot make it.
 chmod 666 "$out"
-if ! minix-service up "$PWD/edu_drv" -args "$out" -config "$PWD/edu.conf"
+if ! minix-service up "$PWD/$name" -args "$out" -config "$conf"
 then
 	echo "FAIL: minix-service up failed"
 	exit 1
 fi
 n=0
 while ! grep -q '^done$' "$out" && [ $n -lt 15 ]; do sleep 1; n=$((n+1)); done
-minix-service down edu_drv
+minix-service down "$name"
 cat "$out"
 grep -q '^done$' "$out" || { echo "FAIL: the service did not end"; exit 1; }
 ! grep -q '^FAIL' "$out"

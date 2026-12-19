@@ -12,10 +12,14 @@
  * and pci_find_base_class_from() find the children of the bus. The PCI
  * server does not give the bridges: pci_find_pcie_root_port() gives NULL.
  *
- * Resources: SYS_RES_MEMORY with the rid PCIR_BAR(n) maps a memory BAR
- * into the process (bus space tag X86_BUS_SPACE_MEM); SYS_RES_IRQ with
- * rid 0 is the IRQ line of the device. I/O port BARs and MSI are not
- * available.
+ * The ivars of a child are a struct pci_devinfo, as in FreeBSD: cfg has
+ * the configuration that the PCI server gives, and the resource list has
+ * an entry for each memory BAR (SYS_RES_MEMORY, rid PCIR_BAR(n)) and for
+ * the IRQ line (SYS_RES_IRQ, rid 0). pci_reserve_map() reserves the range
+ * of an entry in the rman of the bus; an allocation reserves the entry
+ * first, thus LinuxKPI and FreeBSD drivers share the same resources. An
+ * active memory resource maps the BAR into the process (bus space tag
+ * X86_BUS_SPACE_MEM). I/O port BARs and MSI are not available.
  *
  * Interrupts: bus_setup_intr() starts an interrupt thread for the handler.
  * The thread gets the notifications of the IRQ line from the kernel, runs
@@ -29,6 +33,7 @@
 #include <sys/lock.h>
 #include <sys/malloc.h>
 #include <sys/module.h>
+#include <sys/pciio.h>
 #include <sys/mutex.h>
 #include <sys/proc.h>
 #include <sys/rman.h>
@@ -39,17 +44,16 @@
 
 #include <dev/pci/pcireg.h>
 #include <dev/pci/pcivar.h>
+#include <dev/pci/pci_private.h>
 
 #include "fbsdkpi.h"
 #include "fbsdkpi_host.h"
 
-/* The device of a child of the bus. */
+/* The device of a child of the bus. The pci_devinfo is the first member:
+ * the ivars of the child point to both. */
 struct fbsdkpi_pci_dev {
+	struct pci_devinfo dinfo;
 	int		devind;		/* index in the PCI server */
-	uint16_t	vendor, device, subvendor, subdevice;
-	uint8_t		class, subclass, progif, revid, intpin, irq;
-	uint8_t		bus, slot, func;
-	STAILQ_HEAD(, pci_map) maps;	/* the BARs */
 };
 
 struct fbsdkpi_pci_softc {
@@ -99,19 +103,24 @@ fbsdkpi_pci_probe(device_t dev)
 	return BUS_PROBE_GENERIC;
 }
 
-/* A pci_map for each BAR that the PCI server gives. */
+/* A pci_map for each BAR that the PCI server gives, and a resource list
+ * entry for each memory BAR. */
 static void
 add_bars(struct fbsdkpi_pci_dev *pd)
 {
+	pcicfgregs *cfg = &pd->dinfo.cfg;
 	unsigned long long base, size;
 	struct pci_map *pm;
 	int io, reg;
 
-	STAILQ_INIT(&pd->maps);
+	STAILQ_INIT(&cfg->maps);
 	for (reg = PCIR_BAR(0); reg <= PCIR_BAR(5); reg += 4) {
 		if (fbsdkpi_host_pci_bar(pd->devind, reg, &base, &size,
 		    &io) != 0)
 			continue;
+		if (!io)
+			resource_list_add(&pd->dinfo.resources, SYS_RES_MEMORY,
+			    reg, base, base + size - 1, size);
 		pm = malloc(sizeof(*pm), M_FBSDKPI_PCI, M_WAITOK | M_ZERO);
 		pm->pm_reg = reg;
 		pm->pm_size = size;
@@ -120,7 +129,8 @@ add_bars(struct fbsdkpi_pci_dev *pd)
 		    (pm->pm_value & PCIM_BAR_MEM_TYPE) == PCIM_BAR_MEM_64)
 			pm->pm_value |= (pci_addr_t)fbsdkpi_host_pci_read(
 			    pd->devind, reg + 4, 4) << 32;
-		STAILQ_INSERT_TAIL(&pd->maps, pm, pm_link);
+		STAILQ_INSERT_TAIL(&cfg->maps, pm, pm_link);
+		cfg->nummaps++;
 	}
 }
 
@@ -128,6 +138,7 @@ static void
 add_device(device_t dev, int devind, unsigned int vid, unsigned int did)
 {
 	struct fbsdkpi_pci_dev *pd;
+	pcicfgregs *cfg;
 	device_t child;
 	int bus, slot, func;
 
@@ -137,25 +148,33 @@ add_device(device_t dev, int devind, unsigned int vid, unsigned int did)
 	}
 	pd = malloc(sizeof(*pd), M_FBSDKPI_PCI, M_WAITOK | M_ZERO);
 	pd->devind = devind;
-	pd->vendor = vid;
-	pd->device = did;
-	pd->subvendor = fbsdkpi_host_pci_read(devind, PCIR_SUBVEND_0, 2);
-	pd->subdevice = fbsdkpi_host_pci_read(devind, PCIR_SUBDEV_0, 2);
-	pd->class = fbsdkpi_host_pci_read(devind, PCIR_CLASS, 1);
-	pd->subclass = fbsdkpi_host_pci_read(devind, PCIR_SUBCLASS, 1);
-	pd->progif = fbsdkpi_host_pci_read(devind, PCIR_PROGIF, 1);
-	pd->revid = fbsdkpi_host_pci_read(devind, PCIR_REVID, 1);
-	pd->intpin = fbsdkpi_host_pci_read(devind, PCIR_INTPIN, 1);
+	resource_list_init(&pd->dinfo.resources);
+	cfg = &pd->dinfo.cfg;
+	cfg->vendor = vid;
+	cfg->device = did;
+	cfg->subvendor = fbsdkpi_host_pci_read(devind, PCIR_SUBVEND_0, 2);
+	cfg->subdevice = fbsdkpi_host_pci_read(devind, PCIR_SUBDEV_0, 2);
+	cfg->baseclass = fbsdkpi_host_pci_read(devind, PCIR_CLASS, 1);
+	cfg->subclass = fbsdkpi_host_pci_read(devind, PCIR_SUBCLASS, 1);
+	cfg->progif = fbsdkpi_host_pci_read(devind, PCIR_PROGIF, 1);
+	cfg->revid = fbsdkpi_host_pci_read(devind, PCIR_REVID, 1);
+	cfg->hdrtype = fbsdkpi_host_pci_read(devind, PCIR_HDRTYPE, 1) &
+	    PCIM_HDRTYPE;
+	cfg->intpin = fbsdkpi_host_pci_read(devind, PCIR_INTPIN, 1);
 	/* The PCI server writes the IRQ line of the device here. */
-	pd->irq = fbsdkpi_host_pci_read(devind, PCIR_INTLINE, 1);
+	cfg->intline = fbsdkpi_host_pci_read(devind, PCIR_INTLINE, 1);
 	if (fbsdkpi_host_pci_slot(devind, &bus, &slot, &func) == 0) {
-		pd->bus = bus;
-		pd->slot = slot;
-		pd->func = func;
+		cfg->bus = bus;
+		cfg->slot = slot;
+		cfg->func = func;
 	}
 	add_bars(pd);
+	if (cfg->intline != 0 && cfg->intline != PCI_INVALID_IRQ)
+		resource_list_add(&pd->dinfo.resources, SYS_RES_IRQ, 0,
+		    cfg->intline, cfg->intline, 1);
 
 	child = device_add_child(dev, NULL, DEVICE_UNIT_ANY);
+	cfg->dev = child;
 	device_set_ivars(child, pd);
 }
 
@@ -189,21 +208,22 @@ fbsdkpi_pci_read_ivar(device_t dev, device_t child, int which,
     uintptr_t *result)
 {
 	struct fbsdkpi_pci_dev *pd = pci_dev(child);
+	pcicfgregs *cfg = &pd->dinfo.cfg;
 
 	switch (which) {
-	case PCI_IVAR_SUBVENDOR:	*result = pd->subvendor; break;
-	case PCI_IVAR_SUBDEVICE:	*result = pd->subdevice; break;
-	case PCI_IVAR_VENDOR:		*result = pd->vendor; break;
-	case PCI_IVAR_DEVICE:		*result = pd->device; break;
+	case PCI_IVAR_SUBVENDOR:	*result = cfg->subvendor; break;
+	case PCI_IVAR_SUBDEVICE:	*result = cfg->subdevice; break;
+	case PCI_IVAR_VENDOR:		*result = cfg->vendor; break;
+	case PCI_IVAR_DEVICE:		*result = cfg->device; break;
 	case PCI_IVAR_DEVID:
-		*result = (uint32_t)pd->device << 16 | pd->vendor;
+		*result = (uint32_t)cfg->device << 16 | cfg->vendor;
 		break;
-	case PCI_IVAR_CLASS:		*result = pd->class; break;
-	case PCI_IVAR_SUBCLASS:		*result = pd->subclass; break;
-	case PCI_IVAR_PROGIF:		*result = pd->progif; break;
-	case PCI_IVAR_REVID:		*result = pd->revid; break;
-	case PCI_IVAR_INTPIN:		*result = pd->intpin; break;
-	case PCI_IVAR_IRQ:		*result = pd->irq; break;
+	case PCI_IVAR_CLASS:		*result = cfg->baseclass; break;
+	case PCI_IVAR_SUBCLASS:		*result = cfg->subclass; break;
+	case PCI_IVAR_PROGIF:		*result = cfg->progif; break;
+	case PCI_IVAR_REVID:		*result = cfg->revid; break;
+	case PCI_IVAR_INTPIN:		*result = cfg->intpin; break;
+	case PCI_IVAR_IRQ:		*result = cfg->intline; break;
 	case PCI_IVAR_CMDREG:
 		*result = fbsdkpi_host_pci_read(pd->devind, PCIR_COMMAND, 2);
 		break;
@@ -219,12 +239,10 @@ fbsdkpi_pci_read_ivar(device_t dev, device_t child, int which,
 	case PCI_IVAR_MAXLAT:
 		*result = fbsdkpi_host_pci_read(pd->devind, PCIR_MAXLAT, 1);
 		break;
-	case PCI_IVAR_DOMAIN:
-		*result = 0;
-		break;
-	case PCI_IVAR_BUS:		*result = pd->bus; break;
-	case PCI_IVAR_SLOT:		*result = pd->slot; break;
-	case PCI_IVAR_FUNCTION:		*result = pd->func; break;
+	case PCI_IVAR_DOMAIN:		*result = cfg->domain; break;
+	case PCI_IVAR_BUS:		*result = cfg->bus; break;
+	case PCI_IVAR_SLOT:		*result = cfg->slot; break;
+	case PCI_IVAR_FUNCTION:		*result = cfg->func; break;
 	default:
 		return ENOENT;
 	}
@@ -239,57 +257,74 @@ fbsdkpi_pci_write_ivar(device_t dev, device_t child, int which,
 	return EINVAL;
 }
 
-static struct resource *
-fbsdkpi_pci_alloc_resource(device_t dev, device_t child, int type, int *rid,
-    rman_res_t start, rman_res_t end, rman_res_t count, u_int flags)
+static struct resource_list *
+fbsdkpi_pci_get_resource_list(device_t dev, device_t child)
+{
+
+	return &pci_dev(child)->dinfo.resources;
+}
+
+/*
+ * pci_reserve_map(): reserve the range of the resource list entry of a
+ * child in the rman of the bus. The resource is not active. The range
+ * comes from the PCI server: start, end, count and num have no effect.
+ */
+struct resource *
+pci_reserve_map(device_t dev, device_t child, int type, int *rid,
+    rman_res_t start __unused, rman_res_t end __unused,
+    rman_res_t count __unused, u_int num __unused, u_int flags)
 {
 	struct fbsdkpi_pci_softc *sc = device_get_softc(dev);
-	struct fbsdkpi_pci_dev *pd;
-	unsigned long long base, size;
+	struct resource_list_entry *rle;
 	struct resource *res;
 	struct rman *rm;
-	int io;
 
-	/* Only the children of the bus have resources of the bus. */
 	if (device_get_parent(child) != dev)
 		return NULL;
-	pd = pci_dev(child);
-
 	switch (type) {
 	case SYS_RES_MEMORY:
-		if (*rid < PCIR_BAR(0) || *rid > PCIR_BAR(PCIR_MAX_BAR_0) ||
-		    fbsdkpi_host_pci_bar(pd->devind, *rid, &base, &size,
-		    &io) != 0 || io)
-			return NULL;
-		start = base;
-		end = base + size - 1;
-		count = size;
 		rm = &sc->mem_rman;
 		break;
 	case SYS_RES_IRQ:
-		if (*rid != 0 || pd->irq == 0 || pd->irq == 0xff)
-			return NULL;
-		start = end = pd->irq;
-		count = 1;
-		flags |= RF_SHAREABLE;
 		rm = &sc->irq_rman;
+		flags |= RF_SHAREABLE;
 		break;
 	default:
 		return NULL;
 	}
-
-	res = rman_reserve_resource(rm, start, end, count, flags & ~RF_ACTIVE,
-	    child);
+	rle = resource_list_find(&pci_dev(child)->dinfo.resources, type, *rid);
+	if (rle == NULL)
+		return NULL;
+	if (rle->res != NULL)
+		return rle->res;
+	res = rman_reserve_resource(rm, rle->start, rle->end, rle->count,
+	    flags & ~RF_ACTIVE, child);
 	if (res == NULL)
 		return NULL;
 	rman_set_rid(res, *rid);
 	rman_set_type(res, type);
-	if ((flags & RF_ACTIVE) &&
-	    bus_activate_resource(child, res) != 0) {
-		rman_release_resource(res);
-		return NULL;
-	}
+	rle->res = res;
+	rle->flags |= RLE_RESERVED;
 	return res;
+}
+
+/* An allocation reserves the entry first (pci_reserve_map()), then takes
+ * it from the resource list. */
+static struct resource *
+fbsdkpi_pci_alloc_resource(device_t dev, device_t child, int type, int *rid,
+    rman_res_t start, rman_res_t end, rman_res_t count, u_int flags)
+{
+	struct resource_list *rl;
+
+	/* Only the children of the bus have resources of the bus. */
+	if (device_get_parent(child) != dev)
+		return NULL;
+	if (pci_reserve_map(dev, child, type, rid, start, end, count, 1,
+	    flags) == NULL)
+		return NULL;
+	rl = &pci_dev(child)->dinfo.resources;
+	return resource_list_alloc(rl, dev, child, type, rid, start, end,
+	    count, flags);
 }
 
 static int
@@ -329,14 +364,9 @@ static int
 fbsdkpi_pci_release_resource(device_t dev, device_t child,
     struct resource *r)
 {
-	int error;
 
-	if (rman_get_flags(r) & RF_ACTIVE) {
-		error = bus_deactivate_resource(child, r);
-		if (error != 0)
-			return error;
-	}
-	return rman_release_resource(r);
+	return resource_list_release(&pci_dev(child)->dinfo.resources, dev,
+	    child, r);
 }
 
 /*
@@ -599,6 +629,19 @@ fbsdkpi_pci_release_msi(device_t dev, device_t child)
 	return ENODEV;
 }
 
+/* The routing ID of a device: bus, slot and function. */
+static int
+fbsdkpi_pci_get_id(device_t dev, device_t child, enum pci_id_type type,
+    uintptr_t *id)
+{
+	pcicfgregs *cfg = &pci_dev(child)->dinfo.cfg;
+
+	if (type != PCI_ID_RID)
+		return ENXIO;
+	*id = PCI_RID(cfg->bus, cfg->slot, cfg->func);
+	return 0;
+}
+
 static int
 fbsdkpi_pci_child_location(device_t dev, device_t child, struct sbuf *sb)
 {
@@ -610,11 +653,12 @@ fbsdkpi_pci_child_location(device_t dev, device_t child, struct sbuf *sb)
 static int
 fbsdkpi_pci_child_pnpinfo(device_t dev, device_t child, struct sbuf *sb)
 {
-	struct fbsdkpi_pci_dev *pd = pci_dev(child);
+	pcicfgregs *cfg = &pci_dev(child)->dinfo.cfg;
 
 	sbuf_printf(sb, "vendor=0x%04x device=0x%04x subvendor=0x%04x "
-	    "subdevice=0x%04x class=0x%02x%02x%02x", pd->vendor, pd->device,
-	    pd->subvendor, pd->subdevice, pd->class, pd->subclass, pd->progif);
+	    "subdevice=0x%04x class=0x%02x%02x%02x", cfg->vendor, cfg->device,
+	    cfg->subvendor, cfg->subdevice, cfg->baseclass, cfg->subclass,
+	    cfg->progif);
 	return 0;
 }
 
@@ -630,6 +674,7 @@ static device_method_t fbsdkpi_pci_methods[] = {
 	DEVMETHOD(bus_print_child,	bus_generic_print_child),
 	DEVMETHOD(bus_read_ivar,	fbsdkpi_pci_read_ivar),
 	DEVMETHOD(bus_write_ivar,	fbsdkpi_pci_write_ivar),
+	DEVMETHOD(bus_get_resource_list, fbsdkpi_pci_get_resource_list),
 	DEVMETHOD(bus_alloc_resource,	fbsdkpi_pci_alloc_resource),
 	DEVMETHOD(bus_release_resource,	fbsdkpi_pci_release_resource),
 	DEVMETHOD(bus_activate_resource, fbsdkpi_pci_activate_resource),
@@ -656,6 +701,7 @@ static device_method_t fbsdkpi_pci_methods[] = {
 	DEVMETHOD(pci_alloc_msi,	fbsdkpi_pci_alloc_msi),
 	DEVMETHOD(pci_alloc_msix,	fbsdkpi_pci_alloc_msi),
 	DEVMETHOD(pci_release_msi,	fbsdkpi_pci_release_msi),
+	DEVMETHOD(pci_get_id,		fbsdkpi_pci_get_id),
 
 	DEVMETHOD_END
 };
@@ -818,7 +864,7 @@ pci_find_bar(device_t dev, int reg)
 
 	if (!is_pci_device(dev))
 		return (NULL);
-	STAILQ_FOREACH(pm, &pci_dev(dev)->maps, pm_link)
+	STAILQ_FOREACH(pm, &pci_dev(dev)->dinfo.cfg.maps, pm_link)
 		if (pm->pm_reg == reg)
 			return (pm);
 	return (NULL);
@@ -828,7 +874,7 @@ struct pci_map *
 pci_first_bar(device_t dev)
 {
 
-	return (is_pci_device(dev) ? STAILQ_FIRST(&pci_dev(dev)->maps) : NULL);
+	return (is_pci_device(dev) ? STAILQ_FIRST(&pci_dev(dev)->dinfo.cfg.maps) : NULL);
 }
 
 struct pci_map *
