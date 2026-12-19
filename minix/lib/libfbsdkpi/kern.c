@@ -9,6 +9,7 @@
 #include <sys/param.h>
 #include <sys/systm.h>
 #include <sys/kernel.h>
+#include <sys/linker.h>
 #include <sys/linker_set.h>
 #include <sys/malloc.h>
 #include <sys/module.h>
@@ -535,8 +536,12 @@ sched_is_bound(struct thread *td)
 
 /*
  * The modules. The shim has no kernel linker: DECLARE_MODULE() registers
- * the module and sends MOD_LOAD at once.
+ * the module and sends MOD_LOAD at once. A program is one linker file,
+ * and has no structure for it: THIS_MODULE of LinuxKPI is the address of
+ * __this_linker_file.
  */
+linker_file_t __this_linker_file;
+
 void
 module_register_init(const void *arg)
 {

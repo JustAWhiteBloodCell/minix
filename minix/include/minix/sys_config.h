@@ -6,7 +6,11 @@
  *===========================================================================*/
 
 #define _NR_PROCS	256
-#define _NR_SYS_PROCS	64
+/* The system processes: the boot processes, the services and each thread
+ * of a service (the kernel gives each a privilege structure). Each process
+ * slot can be a system process.
+ */
+#define _NR_SYS_PROCS	_NR_PROCS
 
 /* Set the FP_FORMAT type based on the machine selected, either hw or sw    */
 #define _FP_NONE		  0	/* no floating point support                */

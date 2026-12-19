@@ -27,6 +27,7 @@
 #include <sys/systm.h>
 #include <sys/condvar.h>
 #include <sys/conf.h>
+#include <sys/event.h>
 #include <sys/fcntl.h>
 #include <sys/file.h>
 #include <sys/filio.h>
@@ -655,7 +656,8 @@ devfs_mmap_f(struct file *fp, vm_map_t map, vm_offset_t *addr,
 	if (error == ENODEV) {
 		if (dev->si_devsw->d_mmap == cdev_no_mmap)
 			return (ENODEV);
-		object = vm_pager_allocate(OBJT_DEVICE, dev, size, prot, foff,
+		object = cdev_pager_allocate(dev, OBJT_DEVICE,
+		    &fbsdkpi_old_dev_pager_ops, size, prot, foff,
 		    td->td_ucred);
 		error = object == NULL ? EINVAL : 0;
 	}
@@ -1164,6 +1166,80 @@ seldrain(struct selinfo *sip)
 {
 
 	selwakeup(sip);
+}
+
+/*
+ * Lists of knotes. The shim has no kqueue: no file gets a kevent filter
+ * (fo_kqfilter), thus the lists stay empty and knote() has nothing to
+ * activate. The drivers make their lists (for example for the Linux files
+ * of LinuxKPI) and call knote() for their events.
+ */
+static struct mtx knlist_lock;
+MTX_SYSINIT(knlist_lock, &knlist_lock, "knlist", MTX_DEF);
+
+static void
+knlist_mtx_lock(void *arg)
+{
+
+	mtx_lock((struct mtx *)arg);
+}
+
+static void
+knlist_mtx_unlock(void *arg)
+{
+
+	mtx_unlock((struct mtx *)arg);
+}
+
+static void
+knlist_mtx_assert_lock(void *arg, int what)
+{
+
+	if (what == LA_LOCKED)
+		mtx_assert((struct mtx *)arg, MA_OWNED);
+	else
+		mtx_assert((struct mtx *)arg, MA_NOTOWNED);
+}
+
+void
+knlist_init(struct knlist *knl, void *lock, void (*kl_lock)(void *),
+    void (*kl_unlock)(void *), void (*kl_assert_lock)(void *, int))
+{
+
+	knl->kl_lockarg = lock != NULL ? lock : &knlist_lock;
+	knl->kl_lock = kl_lock != NULL ? kl_lock : knlist_mtx_lock;
+	knl->kl_unlock = kl_unlock != NULL ? kl_unlock : knlist_mtx_unlock;
+	knl->kl_assert_lock = kl_assert_lock != NULL ? kl_assert_lock :
+	    knlist_mtx_assert_lock;
+	knl->kl_autodestroy = 0;
+	SLIST_INIT(&knl->kl_list);
+}
+
+void
+knlist_init_mtx(struct knlist *knl, struct mtx *lock)
+{
+
+	knlist_init(knl, lock, NULL, NULL, NULL);
+}
+
+/*
+ * The shim has no SIGIO: no file gets an owner (fsetown()), thus there is
+ * nothing to remove.
+ */
+void
+funsetown(struct sigio **sigiop)
+{
+
+	KASSERT(*sigiop == NULL, ("funsetown: a file with an owner"));
+}
+
+void
+knote(struct knlist *list, long hint __unused, int lockflags __unused)
+{
+
+	if (list != NULL)
+		KASSERT(SLIST_EMPTY(&list->kl_list),
+		    ("knote: a knote without a kqueue"));
 }
 
 int

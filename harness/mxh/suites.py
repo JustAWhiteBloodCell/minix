@@ -557,6 +557,15 @@ FBSDKPI_CHECKS = [
      f"{FBSDKPI_CC} -c vmmap_drv.c && cc -static -D_MINIX_SYSTEM=1 -o "
      "vmmap_drv vmmap_main.c vmmap_drv.o -lfbsdkpi -lchardriver -lsys "
      "-lpthread && cc -o vmmap_test vmmap_test.c", "sh vmmap.sh"),
+    ("mmap of a device of a Linux driver on LinuxKPI: RAM pages through a "
+     "fault handler with vmf_insert_pfn, a BAR through a fault handler "
+     "(fictitious pages of a registered range), a BAR with "
+     "io_remap_pfn_range (the scatter/gather pager); a misc device with "
+     "THIS_MODULE",
+     f"{LINUXKPI_CC} -c lkmmap_drv.c && cc -static -D_MINIX_SYSTEM=1 -o "
+     "lkmmap_drv lkmmap_main.c lkmmap_drv.o -llinuxkpi -lfbsdkpi "
+     "-lchardriver -lsys -lpthread && cc -o lkmmap_test lkmmap_test.c",
+     "sh lkmmap.sh"),
     ("character devices of the shim: a FreeBSD cdevsw driver in a service "
      "with fbsdkpi_cdev_task(): private data of each open, read and write "
      "with uiomove, ioctl with copyout, O_NONBLOCK, select, a signal that "
@@ -734,6 +743,9 @@ REGRESS_CHECKS = [
     ("mmap of a character device (CDEV_MMAP), also of a clone device and "
      "of an object that the driver gives to the process",
      "true", "sh memobj_dev.sh"),
+    ("a system service has 100 threads at the same time (a privilege "
+     "structure for each thread)",
+     "true", "sh svc_threads.sh"),
     ("RS gives a static service the aux vector for its TLS (AT_PHDR)",
      "true", "sh rs_tls.sh"),
     ("a thread of a system service has the privileges of the service",

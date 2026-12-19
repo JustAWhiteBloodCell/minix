@@ -34,4 +34,14 @@ int	fbsdkpi_cdev_copy(const void *uaddr, void *kaddr, unsigned long len,
  */
 int	fbsdkpi_cdev_mmap_result(int memobj, unsigned long long offset);
 
+/*
+ * vmpage.c: the pager of d_mmap(9) for vm_pager_allocate(OBJT_DEVICE), and
+ * the function that releases the list of an OBJT_SG object (pager.c sets
+ * it).
+ */
+struct cdev_pager_ops;
+struct vm_object;
+extern const struct cdev_pager_ops fbsdkpi_old_dev_pager_ops;
+extern void (*fbsdkpi_sg_pager_dealloc)(struct vm_object *);
+
 #endif /* !_FBSDKPI_SHIM_H_ */

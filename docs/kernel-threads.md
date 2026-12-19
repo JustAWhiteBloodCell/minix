@@ -246,8 +246,11 @@ callouts and the interrupt threads of the drivers.
 * PM gives the thread the flag `PRIV_PROC`. When the thread ends, PM
   releases its slot with `sys_clear()`, and the kernel releases the
   privilege structure.
-* The privilege structures are a limited resource (`NR_SYS_PROCS`). When
-  no privilege structure is free, `pthread_create()` fails with `EAGAIN`.
+* The privilege structures are a limited resource (`NR_SYS_PROCS`). There
+  is one for each process slot (`NR_PROCS`), because a driver can have
+  many threads (for example the work queues of LinuxKPI). When no
+  privilege structure is free, `pthread_create()` fails with `EAGAIN`.
+  The test is `harness/guest/regress/svc_threads.c` (`regress` suite).
 * RS restarts a crashed service with a live update into a replica: the
   kernel and VM swap the slots of the two processes. The thread slots name
   the slot of the process and do not move with a swap, thus VM refuses

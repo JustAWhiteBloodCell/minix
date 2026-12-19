@@ -14,7 +14,11 @@
  * the object, or from the pager of the object, and gives it to a memory
  * object of VM for the object (fbsdkpi_page_host): a page of a chunk goes
  * as a link, and a fictitious page (device memory) goes as its physical
- * address. The process that maps the device then has the pages. When the
+ * address. A driver can register a range of device memory
+ * (vm_phys_fictitious_reg_range()): then PHYS_TO_VM_PAGE() gives a
+ * fictitious page for each page of the range, as LinuxKPI needs for
+ * vmf_insert_pfn() of a BAR. The scatter/gather pager (OBJT_SG) gives
+ * fictitious pages at the addresses of its list. The process that maps the device then has the pages. When the
  * driver frees a page that went to a memory object, the chunk gets a new
  * page at its place: the processes that map the old page keep it.
  *
@@ -34,6 +38,7 @@
 #include <sys/pctrie.h>
 #include <sys/proc.h>
 #include <sys/rwlock.h>
+#include <sys/sglist.h>
 
 #include <vm/vm.h>
 #include <vm/vm_param.h>
@@ -42,6 +47,7 @@
 #include <vm/vm_page.h>
 #include <vm/vm_pageout.h>
 #include <vm/vm_pager.h>
+#include <vm/vm_phys.h>
 #include <vm/vm_radix.h>
 #include <vm/pmap.h>
 
@@ -402,23 +408,117 @@ vm_page_free(vm_page_t m)
 	page_free_chunk(m);
 }
 
+void	(*fbsdkpi_sg_pager_dealloc)(vm_object_t);
+
+/* The ranges of fictitious pages (vm_phys_fictitious_reg_range()). */
+struct fict_range {
+	LIST_ENTRY(fict_range) link;
+	vm_paddr_t	 start;
+	vm_paddr_t	 end;
+	vm_page_t	 pages;
+};
+static LIST_HEAD(, fict_range) fict_ranges =
+    LIST_HEAD_INITIALIZER(fict_ranges);
+
+int
+vm_phys_fictitious_reg_range(vm_paddr_t start, vm_paddr_t end,
+    vm_memattr_t memattr)
+{
+	struct fict_range *fr, *o;
+	long i, n;
+
+	if ((start & PAGE_MASK) != 0 || (end & PAGE_MASK) != 0 || end <= start)
+		return (EINVAL);
+	n = (end - start) / PAGE_SIZE;
+	fr = malloc(sizeof(*fr), M_VMPAGE, M_WAITOK);
+	fr->pages = malloc(n * sizeof(*fr->pages), M_VMPAGE, M_WAITOK);
+	fr->start = start;
+	fr->end = end;
+	for (i = 0; i < n; i++) {
+		vm_page_initfake(&fr->pages[i], start + i * PAGE_SIZE, memattr);
+		/* The pages stay: an object does not free them. */
+		fr->pages[i].oflags &= ~VPO_UNMANAGED;
+		fr->pages[i].busy_lock = VPB_UNBUSIED;
+	}
+	mtx_lock(&page_mtx);
+	LIST_FOREACH(o, &fict_ranges, link)
+		if (start < o->end && o->start < end)
+			break;
+	if (o == NULL)
+		LIST_INSERT_HEAD(&fict_ranges, fr, link);
+	mtx_unlock(&page_mtx);
+	if (o != NULL) {
+		free(fr->pages, M_VMPAGE);
+		free(fr, M_VMPAGE);
+		return (EBUSY);
+	}
+	return (0);
+}
+
+void
+vm_phys_fictitious_unreg_range(vm_paddr_t start, vm_paddr_t end)
+{
+	struct fict_range *fr;
+
+	mtx_lock(&page_mtx);
+	LIST_FOREACH(fr, &fict_ranges, link)
+		if (fr->start == start && fr->end == end)
+			break;
+	if (fr != NULL)
+		LIST_REMOVE(fr, link);
+	mtx_unlock(&page_mtx);
+	if (fr == NULL)
+		panic("vm_phys_fictitious_unreg_range: %#jx-%#jx is not a "
+		    "range", (uintmax_t)start, (uintmax_t)end);
+	free(fr->pages, M_VMPAGE);
+	free(fr, M_VMPAGE);
+}
+
+/* The fictitious page of 'pa'. Call with page_mtx. */
+static vm_page_t
+fict_find(vm_paddr_t pa)
+{
+	struct fict_range *fr;
+
+	LIST_FOREACH(fr, &fict_ranges, link)
+		if (pa >= fr->start && pa < fr->end)
+			return (&fr->pages[(pa - fr->start) / PAGE_SIZE]);
+	return (NULL);
+}
+
+vm_page_t
+vm_phys_fictitious_to_vm_page(vm_paddr_t pa)
+{
+	vm_page_t m;
+
+	mtx_lock(&page_mtx);
+	m = fict_find(pa);
+	mtx_unlock(&page_mtx);
+	return (m);
+}
+
 vm_page_t
 PHYS_TO_VM_PAGE(vm_paddr_t pa)
 {
 	vm_page_t m;
 
 	mtx_lock(&page_mtx);
-	m = phash_find(pa, NULL, NULL);
+	if ((m = phash_find(pa, NULL, NULL)) == NULL)
+		m = fict_find(pa);
 	mtx_unlock(&page_mtx);
 	return (m);
 }
 
-/* The direct map (machine/vmparam.h). */
+/* The direct map (machine/vmparam.h): the pages of the chunks. */
 int
 fbsdkpi_phys_in_dmap(vm_paddr_t pa)
 {
+	vm_page_t m;
 
-	return (PHYS_TO_VM_PAGE(pa) != NULL);
+	mtx_lock(&page_mtx);
+	m = phash_find(pa, NULL, NULL);
+	mtx_unlock(&page_mtx);
+	return (m != NULL);
 }
 
 vm_offset_t
@@ -483,6 +583,25 @@ pmap_zero_page(vm_page_t m)
 {
 
 	memset((void *)PHYS_TO_DMAP(VM_PAGE_TO_PHYS(m)), 0, PAGE_SIZE);
+}
+
+/*
+ * A page that went to a memory object can be in the mappings of processes.
+ * Device memory can always be.
+ */
+bool
+pmap_page_is_mapped(vm_page_t m)
+{
+	struct chunk *c;
+	u_long i;
+	bool r;
+
+	if ((m->flags & PG_FICTITIOUS) != 0)
+		return (true);
+	mtx_lock(&page_mtx);
+	r = (c = page_chunk(m, &i)) != NULL && c->exported[i];
+	mtx_unlock(&page_mtx);
+	return (r);
 }
 
 void
@@ -832,10 +951,17 @@ vm_object_deallocate(vm_object_t object)
 			    object->un_pager.devp.handle);
 	}
 	VM_OBJECT_WLOCK(object);
-	while ((m = vm_radix_lookup_ge(&object->rtree, 0)) != NULL)
+	while ((m = vm_radix_lookup_ge(&object->rtree, 0)) != NULL) {
 		if (vm_page_remove(m))
 			vm_page_free(m);
+		else if ((m->flags & PG_FICTITIOUS) != 0 &&
+		    (m->oflags & VPO_UNMANAGED) != 0)
+			/* A page of vm_page_getfake(), not of a range. */
+			vm_page_putfake(m);
+	}
 	VM_OBJECT_WUNLOCK(object);
+	if (object->type == OBJT_SG)
+		fbsdkpi_sg_pager_dealloc(object);
 
 	mtx_lock(&page_mtx);
 	LIST_FOREACH(om, &objmos, link)
@@ -958,28 +1084,28 @@ old_dev_pager_fault(vm_object_t object, vm_ooffset_t offset, int prot,
 	return (VM_PAGER_OK);
 }
 
-static const struct cdev_pager_ops old_dev_pager_ops = {
+const struct cdev_pager_ops fbsdkpi_old_dev_pager_ops = {
 	.cdev_pg_ctor	= old_dev_pager_ctor,
 	.cdev_pg_dtor	= old_dev_pager_dtor,
 	.cdev_pg_fault	= old_dev_pager_fault,
 };
 
-vm_object_t
-vm_pager_allocate(objtype_t type, void *handle, vm_ooffset_t size,
-    vm_prot_t prot, vm_ooffset_t off, struct ucred *cred)
+/* The physical address of page 'pindex' of an OBJT_SG object. */
+static int
+sg_pager_paddr(vm_object_t object, vm_pindex_t pindex, vm_paddr_t *pa)
 {
+	struct sglist *sg = object->handle;
+	vm_ooffset_t off = IDX_TO_OFF(pindex);
+	int i;
 
-	switch (type) {
-	case OBJT_DEVICE:
-		return (cdev_pager_allocate(handle, OBJT_DEVICE,
-		    &old_dev_pager_ops, size, prot, off, cred));
-	case OBJT_PHYS:
-	case OBJT_SWAP:
-		return (vm_object_allocate(type,
-		    OFF_TO_IDX(round_page(off + size))));
-	default:
-		return (NULL);
+	for (i = 0; i < sg->sg_nseg; i++) {
+		if (off < sg->sg_segs[i].ss_len) {
+			*pa = sg->sg_segs[i].ss_paddr + off;
+			return (0);
+		}
+		off -= sg->sg_segs[i].ss_len;
 	}
+	return (EFAULT);
 }
 
 /*
@@ -996,6 +1122,20 @@ object_page(vm_object_t object, vm_pindex_t pindex, int prot, vm_page_t *mp)
 	int error;
 
 	if ((m = vm_page_lookup(object, pindex)) != NULL) {
+		*mp = m;
+		return (0);
+	}
+	if (object->type == OBJT_SG) {
+		vm_paddr_t pa;
+
+		if (sg_pager_paddr(object, pindex, &pa) != 0)
+			return (EFAULT);
+		m = vm_page_getfake(pa, object->memattr);
+		if (vm_page_insert(m, object, pindex) != 0) {
+			vm_page_putfake(m);
+			return (ENOMEM);
+		}
+		vm_page_xunbusy(m);
 		*mp = m;
 		return (0);
 	}
