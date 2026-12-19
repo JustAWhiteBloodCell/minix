@@ -59,7 +59,8 @@ int do_irqctl(struct proc * caller, message * m_ptr)
       /* Check if IRQ line is acceptable. */
       if (irq_vec < 0 || irq_vec >= NR_IRQ_VECTORS) return(EINVAL);
 
-      privp= priv(caller);
+      /* A thread has the IRQ lines of its process. */
+      privp= priv(priv_leader(caller));
       if (!privp)
       {
 	printf("do_irqctl: no priv structure!\n");

@@ -241,7 +241,8 @@ int do_privctl(struct proc * caller, message * m_ptr)
 	limit = addr + (phys_bytes) m_ptr->m_lsys_krn_sys_privctl.phys_len - 1;
 	if(limit < addr)
 		return EPERM;
-	if(!(sp = priv(rp)))
+	/* A thread has the memory ranges of its process. */
+	if(!(sp = priv(priv_leader(rp))))
 		return EPERM;
 	for(i = 0; i < sp->s_nr_mem_range; i++) {
 		if(addr >= sp->s_mem_tab[i].mr_base &&

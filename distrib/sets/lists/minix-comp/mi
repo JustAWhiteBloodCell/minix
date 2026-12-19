@@ -450,6 +450,7 @@
 ./usr/include/fbsdkpi/dev/iommu/iommu_types.h           minix-comp
 ./usr/include/fbsdkpi/dev/pci                           minix-comp
 ./usr/include/fbsdkpi/dev/pci/pcireg.h                  minix-comp
+./usr/include/fbsdkpi/dev/pci/pcivar.h                  minix-comp
 ./usr/include/fbsdkpi/device_if.h                       minix-comp
 ./usr/include/fbsdkpi/fbsdkpi.h                         minix-comp
 ./usr/include/fbsdkpi/fbsdkpi_rename.h                  minix-comp
@@ -498,6 +499,7 @@
 ./usr/include/fbsdkpi/opt_bus.h                         minix-comp
 ./usr/include/fbsdkpi/opt_ddb.h                         minix-comp
 ./usr/include/fbsdkpi/opt_iommu.h                       minix-comp
+./usr/include/fbsdkpi/pci_if.h                          minix-comp
 ./usr/include/fbsdkpi/sys                               minix-comp
 ./usr/include/fbsdkpi/sys/_bitset.h                     minix-comp
 ./usr/include/fbsdkpi/sys/_bus_dma.h                    minix-comp

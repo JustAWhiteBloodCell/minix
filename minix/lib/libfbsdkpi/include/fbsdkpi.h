@@ -13,4 +13,10 @@
  */
 void	fbsdkpi_init(void);
 
+/*
+ * Attach the PCI bus and the drivers of its devices: the devices that the
+ * PCI server gives to the service. Give 0, or ENXIO if there is no bus.
+ */
+int	fbsdkpi_pci_init(void);
+
 #endif /* !_FBSDKPI_H_ */

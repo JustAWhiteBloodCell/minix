@@ -224,7 +224,15 @@ callouts and the interrupt threads of the drivers.
   alarm (`sys_setalarm()`), its own interrupt hooks and its own
   asynchronous messages.
 * `s_leader` of the privilege structure of a thread is the slot of the
-  process. The grants of the process are also the grants of its threads:
+  process. The I/O ports, the memory ranges and the IRQ lines of the
+  process are also the resources of its threads: the kernel checks
+  `sys_devio()`, `sys_vdevio()`, `sys_sdevio()`, `sys_irqctl()` and the
+  memory query of VM (`sys_privquery_mem()`) with the privilege structure
+  of the process. Thus a thread that starts before the PCI server gives a
+  device to the process (`pci_reserve()`) can use the device.
+* The thread can send to its process and to the other threads of the
+  process, and they can send to the thread.
+* The grants of the process are also the grants of its threads:
   `verify_grant()` uses the grant table of the process for a grant that a
   thread makes, and a thread can use a grant to the process.
   `sys_setgrant()` from a thread sets the grant table of the process.

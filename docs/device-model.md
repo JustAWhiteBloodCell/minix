@@ -174,8 +174,9 @@ FreeBSD kernel programming interface on MINIX-CS:
   They are compiled as a FreeBSD kernel module (`_KERNEL`, `KLD_MODULE`,
   `__FreeBSD__`) with the FreeBSD headers only (`-nostdinc`). The FreeBSD
   files do not change.
-* The host part (`host.c`): memory, output, POSIX threads and wait
-  queues, with the headers of MINIX-CS. `fbsdkpi_host.h` is the interface
+* The host part (`host.c`, `host_pci.c`): memory, output, POSIX threads,
+  wait queues, the PCI server, physical memory and interrupts, with the
+  headers of MINIX-CS. `fbsdkpi_host.h` is the interface
   between the two parts. It uses only the basic C types.
 
 Some FreeBSD kernel functions have the name of a libc function with
@@ -203,11 +204,15 @@ The parts that work now:
 | `kthread(9)`, `taskqueue(9)`, software interrupts | A POSIX thread for each kernel thread; the FreeBSD `subr_taskqueue.c`. |
 | `callout(9)` | One callout thread, with the rules of FreeBSD for the lock of a callout, `callout_stop` and `callout_drain`. |
 | `malloc(9)` | `malloc(3)` of the process. |
+| PCI bus (`pci.c`) | A bus driver `pci` on the root bus. `fbsdkpi_pci_init()` attaches it. Its children are the devices that the PCI server gives to the service (the `pci device` lines of its configuration): the shim reserves each device. The `pci_if.m` methods read and write the configuration space through the PCI server. The PCI server configures the BARs and the IRQ lines. |
+| `bus_space(9)` for memory | `bus_alloc_resource()` of a memory BAR maps it into the process (`vm_map_phys()`). The tag is `X86_BUS_SPACE_MEM` and the handle is the virtual address, thus the FreeBSD `bus_space` functions of `machine/bus.h` work. |
+| Interrupts | `bus_setup_intr()` starts an interrupt thread. The thread sets the IRQ policy: the kernel sends the notifications of the hook to the thread. For each interrupt the thread runs the filter and the handler, then enables the IRQ line again. `bus_teardown_intr()` stops the thread. |
 
 These parts are not done yet: `sysctl(9)` nodes are not published, the
 kernel environment and the device hints are empty, `devctl` events and
-`make_dev(9)` devices are not published, and `epoch(9)` sections have no
-effect. The `fbsdkpi` suite of the harness checks the parts that work.
+`make_dev(9)` devices are not published, `epoch(9)` sections have no
+effect, `bus_dma(9)`, I/O port BARs and MSI are not available, and the
+extended capabilities of PCI Express are not read. The `fbsdkpi` suite of the harness checks the parts that work.
 
 **LinuxKPI.** The i915 driver of drm-kmod is Linux code. FreeBSD runs it on
 LinuxKPI (`sys/compat/linuxkpi`), which is written on top of the FreeBSD KPI.

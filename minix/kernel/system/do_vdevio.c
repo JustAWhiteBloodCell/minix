@@ -69,7 +69,8 @@ int do_vdevio(struct proc * caller, message * m_ptr)
     KERNEL, (vir_bytes) vdevio_buf, bytes)) != OK)
 	return r;
 
-  privp= priv(caller);
+  /* A thread has the I/O ports of its process. */
+  privp= priv(priv_leader(caller));
   if (privp && (privp->s_flags & CHECK_IO_PORT))
   {
 	/* Check whether the I/O is allowed */

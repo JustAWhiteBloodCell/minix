@@ -36,7 +36,7 @@ it are complete, if it does not need them.
 | DTrace (`dtrace.md`) | Design done | Tracing on running nodes, harness checks, flight recorder in captures, performance work |
 | Memory objects of VM, SHMFS, `shm_open`, `memfd_create`, `CDEV_MMAP` | Done (dma-buf descriptors open) | Graphics, Wayland, Qt, zero-copy IPC |
 | DRM and graphics (`drm.md`) | Design done | LXQt with acceleration, Wayland |
-| Device model and FreeBSD driver shim (`device-model.md`) | In work: registry events and PCI tree done; `libfbsdkpi` with kobj, newbus, mutexes, sleep, kernel threads, taskqueues and callouts | i915 and HDA on the ThinkPad T480 |
+| Device model and FreeBSD driver shim (`device-model.md`) | In work: registry events and PCI tree done; `libfbsdkpi` with kobj, newbus, mutexes, sleep, kernel threads, taskqueues, callouts, and a PCI bus with memory BARs and interrupt threads; next: `bus_dma` | i915 and HDA on the ThinkPad T480 |
 | NVM Express driver (`minix/drivers/storage/nvme`) | Done: one I/O queue, 8 commands at the same time, PRP lists, pin interrupt; a node can boot from it (`mxh up --root-bus nvme`) | The SSD of the T480 and of new computers |
 | USB image with the root file system in RAM (`mxh build usb`) | Done: GRUB for BIOS, no disk driver (`disks=no`); boots to the login prompt on an Intel NUC | First tests on the T480 |
 | USB keyboards and pointers (`minix/drivers/usb/xhci`) | Done: xHCI host controller, devices on the root hub ports, HID boot keyboards, pointers from the report descriptor (absolute pointers give relative motion), key repeat, hot-plug | Input on computers without PS/2, the JetKVM; next: external hubs, USB storage on x86 |

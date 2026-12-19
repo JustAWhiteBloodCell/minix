@@ -13,17 +13,20 @@ FBSD=	${NETBSDSRCDIR}/sys/external/freebsd/sys
 
 LIB=	fbsdkpi
 
-.PATH:	${FBSD}/kern
+.PATH:	${FBSD}/kern ${FBSD}/dev/pci
 
 # The FreeBSD files.
 FBSD_SRCS=	subr_bus.c subr_eventhandler.c subr_hints.c subr_kobj.c \
 		subr_rman.c subr_sbuf.c subr_taskqueue.c
 # The kobj interfaces that makeobjops.awk makes from the .m files.
-FBSD_IFS=	bus_if device_if
+FBSD_IFS=	bus_if device_if pci_if
 # The FreeBSD part of the shim.
-SHIM_SRCS=	callout.c kern.c lock.c stubs.c thread.c
+SHIM_SRCS=	callout.c kern.c lock.c pci.c stubs.c thread.c
+# The host part. host_pci.c uses libsys: only system services use it.
+HOST_SRCS=	host.c host_pci.c
 
-SRCS=		${FBSD_SRCS} ${FBSD_IFS:=.c} ${SHIM_SRCS} host.c
+SRCS=		${FBSD_SRCS} ${FBSD_IFS:=.c} ${SHIM_SRCS} ${HOST_SRCS}
+CPPFLAGS.host_pci.c+=	-D_MINIX_SYSTEM=1
 DPSRCS+=	${FBSD_IFS:=.h} machine x86
 CLEANFILES+=	${FBSD_IFS:=.c} ${FBSD_IFS:=.h} machine x86
 
@@ -73,8 +76,8 @@ x86:
 	ln -s ${FBSD}/x86/include ${.TARGET}
 
 .for i in ${FBSD_IFS}
-${i}.c ${i}.h: ${FBSD}/kern/${i}.m ${FBSD}/tools/makeobjops.awk
-	${TOOL_AWK} -f ${FBSD}/tools/makeobjops.awk ${FBSD}/kern/${i}.m -c -h
+${i}.c ${i}.h: ${i}.m ${FBSD}/tools/makeobjops.awk
+	${TOOL_AWK} -f ${FBSD}/tools/makeobjops.awk ${.ALLSRC:M*.m} -c -h
 .endfor
 
 .include <bsd.lib.mk>

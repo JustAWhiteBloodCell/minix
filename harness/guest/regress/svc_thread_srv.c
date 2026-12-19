@@ -19,7 +19,9 @@
  *   - its own alarm notification from CLOCK (sys_setalarm()),
  *   - a grant from the leader to the leader: the thread copies with it,
  *   - a grant that the thread makes: the leader copies with it,
- *   - write(2) to VFS.
+ *   - write(2) to VFS,
+ *   - a notification from the leader (the process and its threads can
+ *     send to each other).
  * The service writes "ok" or the failures to the file that its first
  * argument gives. Then it waits until RS stops it.
  */
@@ -29,6 +31,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
+#include <sched.h>
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
@@ -46,7 +49,7 @@ static cp_grant_id_t leader_gid;
 
 struct targ {
 	int		index;
-	endpoint_t	ep;
+	volatile endpoint_t ep;
 	char		buf[32];
 	cp_grant_id_t	gid;
 	int		gid_ok;
@@ -69,11 +72,12 @@ static void *thread_main(void *arg)
 	clock_t ticks, realtime;
 	time_t boottime;
 	u32_t value;
+	endpoint_t ep = NONE;
 	message m;
 	char buf[32], name[PROC_NAME_LEN];
 	int r, status, priv_flags, init_flags;
 
-	if ((r = sys_whoami(&t->ep, name, sizeof(name), &priv_flags,
+	if ((r = sys_whoami(&ep, name, sizeof(name), &priv_flags,
 	    &init_flags)) != OK)
 		fail("the kernel call sys_whoami gives %d", t->index, r);
 
@@ -112,6 +116,14 @@ static void *thread_main(void *arg)
 	if (write(out_fd, "", 0) != 0)
 		fail("write(2) gives errno %d", t->index, errno);
 
+	/* Tell the leader the endpoint, and wait for its notification. */
+	t->ep = ep;
+	if ((r = ipc_receive(leader_ep, &m, &status)) != OK)
+		fail("the receive of the notification gives %d", t->index, r);
+	else if (!is_ipc_notify(status))
+		fail("the message of the leader has the type %d", t->index,
+		    m.m_type);
+
 	return NULL;
 }
 
@@ -143,11 +155,16 @@ int main(int argc, char **argv)
 	for (i = 0; i < NTHREADS; i++) {
 		memset(&targs[i], 0, sizeof(targs[i]));
 		targs[i].index = i;
+		targs[i].ep = NONE;
 		if ((r = pthread_create(&tid, NULL, thread_main,
 		    &targs[i])) != 0) {
 			fail("pthread_create gives %d", i, r);
 			continue;
 		}
+		while (targs[i].ep == NONE)
+			sched_yield();
+		if ((r = ipc_notify(targs[i].ep)) != OK)
+			fail("the notification to the thread gives %d", i, r);
 		if ((r = pthread_join(tid, NULL)) != 0) {
 			fail("pthread_join gives %d", i, r);
 			continue;

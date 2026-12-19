@@ -355,9 +355,14 @@ int get_thread_priv(
   sp->s_state_entries = 0;
 
   /* Set the send mask of the thread and the bit for the thread in the send
-   * masks of the processes that it can send to.
+   * masks of the processes that it can send to. The thread, its process and
+   * the other threads of the process can also send to each other.
    */
   fill_sendto_mask(rc, &pp->s_ipc_to);
+  set_sendto_bit(rc, priv_id(proc_addr(sp->s_leader)));
+  for (pp = BEG_DYN_PRIV_ADDR; pp < END_DYN_PRIV_ADDR; ++pp)
+	if (pp != sp && pp->s_proc_nr != NONE && pp->s_leader == sp->s_leader)
+		set_sendto_bit(rc, pp->s_id);
 
   return OK;
 }

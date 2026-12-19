@@ -103,7 +103,8 @@ int do_sdevio(struct proc * caller, message *m_ptr)
 	default: size= 4; break;	/* Be conservative */
   }
 
-  privp= priv(caller);
+  /* A thread has the I/O ports of its process. */
+  privp= priv(priv_leader(caller));
   if (privp && privp->s_flags & CHECK_IO_PORT)
   {
 	port= m_ptr->m_lsys_krn_sys_sdevio.port;

@@ -56,4 +56,40 @@ int	 fbsdkpi_host_wq_wait(int table, const volatile void *chan,
 	    long long ns);
 void	 fbsdkpi_host_wq_wake(int table, const volatile void *chan);
 
+/*
+ * Devices (host_pci.c). A program that uses these functions is a system
+ * service. 'devind' is the index of a device in the PCI server. The
+ * functions give 0 or an error number, unless the comment tells otherwise.
+ */
+/* The first and next PCI device of the service: 1 if there is one. */
+int	 fbsdkpi_host_pci_first(int *devind, unsigned int *vid,
+	    unsigned int *did);
+int	 fbsdkpi_host_pci_next(int *devind, unsigned int *vid,
+	    unsigned int *did);
+int	 fbsdkpi_host_pci_reserve(int devind);
+/* Configuration space; 'width' is 1, 2 or 4 bytes. */
+unsigned int fbsdkpi_host_pci_read(int devind, int reg, int width);
+void	 fbsdkpi_host_pci_write(int devind, int reg, unsigned int val,
+	    int width);
+/* The base, size and type (I/O ports or memory) of the BAR at 'reg'. */
+int	 fbsdkpi_host_pci_bar(int devind, int reg, unsigned long long *base,
+	    unsigned long long *size, int *io);
+/* Map physical memory into the process: NULL on failure. */
+void	*fbsdkpi_host_map_phys(unsigned long long base, unsigned long size);
+void	 fbsdkpi_host_unmap_phys(void *va, unsigned long size);
+/* The endpoint of the calling thread, and a notification to a thread. */
+int	 fbsdkpi_host_self(void);
+int	 fbsdkpi_host_notify(int ep);
+/*
+ * Interrupts. The thread that calls fbsdkpi_host_irq_attach() gets the
+ * notifications of the IRQ line. fbsdkpi_host_irq_wait() gives 1 for an
+ * interrupt and 0 for a notification from another thread of the process.
+ * After an interrupt, the line stays disabled until
+ * fbsdkpi_host_irq_enable().
+ */
+int	 fbsdkpi_host_irq_attach(int irq, int *hook);
+int	 fbsdkpi_host_irq_wait(void);
+void	 fbsdkpi_host_irq_enable(int hook);
+void	 fbsdkpi_host_irq_detach(int hook);
+
 #endif /* !_FBSDKPI_HOST_H_ */

@@ -472,7 +472,26 @@ FBSDKPI_CC = ("cc -nostdinc -ffreestanding -D__FreeBSD__=15 -D_KERNEL -DKLD_MODU
 FBSDKPI_CHECKS = [
     ("kobj, newbus, kthread, mutex, sleep, taskqueue and callout of the FreeBSD driver shim",
      f"{FBSDKPI_CC} -o newbus newbus.c -lfbsdkpi -lpthread", "./newbus"),
+    ("PCI bus of the FreeBSD driver shim: a FreeBSD driver for the edu device "
+     "of QEMU in a service (BAR, interrupt thread, detach); a thread that "
+     "starts before pci_reserve uses the BAR and the IRQ line",
+     f"{FBSDKPI_CC} -c edu.c && cc -static -D_MINIX_SYSTEM=1 -o edu_drv "
+     "edu_main.c edu.o -lfbsdkpi -lsys -lpthread", "sh edu.sh"),
 ]
+
+# The node of the fbsdkpi suite has the edu PCI device of QEMU.
+FBSDKPI_QEMU_ARGS = ["-device", "edu"]
+
+
+def _fbsdkpi(cfg: Config, node: Node, log) -> int:
+    """Run FBSDKPI_CHECKS on the node, started again with FBSDKPI_QEMU_ARGS."""
+    node.machine.stop()
+    try:
+        node.start(extra=FBSDKPI_QEMU_ARGS)
+        return _guest_checks(cfg, node, log, "fbsdkpi", FBSDKPI_CHECKS)
+    finally:
+        node.machine.stop()
+        node.start()
 
 # Checks of the libraries for LXQt in harness/guest/libs.
 LIBS_CHECKS = [
@@ -2149,7 +2168,7 @@ def run_tests(cfg: Config, node: Node, suite: str, only: str | None,
         elif suite == "libs":
             status = _guest_checks(cfg, node, log, "libs", LIBS_CHECKS)
         elif suite == "fbsdkpi":
-            status = _guest_checks(cfg, node, log, "fbsdkpi", FBSDKPI_CHECKS)
+            status = _fbsdkpi(cfg, node, log)
         elif suite == "apic":
             status = _apic(cfg, node, log)
         elif suite == "clock":

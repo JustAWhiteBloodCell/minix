@@ -35,7 +35,8 @@ int do_devio(struct proc * caller, message * m_ptr)
 	default: size= 4; break;	/* Be conservative */
     }
 
-    privp= priv(caller);
+    /* A thread has the I/O ports of its process. */
+    privp= priv(priv_leader(caller));
     if (!privp)
     {
 	printf("no priv structure!\n");

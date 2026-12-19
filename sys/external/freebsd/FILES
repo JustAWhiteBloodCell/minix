@@ -49,7 +49,9 @@ sys/contrib/ck/include/gcc/x86_64/ck_pr.h
 sys/ddb/ddb.h
 sys/dev/iommu/iommu.h
 sys/dev/iommu/iommu_types.h
+sys/dev/pci/pci_if.m
 sys/dev/pci/pcireg.h
+sys/dev/pci/pcivar.h
 sys/kern/bus_if.m
 sys/kern/device_if.m
 sys/kern/subr_bus.c
