@@ -7,6 +7,7 @@
  * the probe of a device of the id table, pci_enable_device(),
  * pci_request_regions(), pci_iomap(), readl() and writel(),
  * request_irq() with completions and work from the interrupt handler,
+ * synchronize_irq() (it returns when the handler has returned),
  * dma_set_mask_and_coherent() and dma_alloc_coherent() with the DMA engine
  * of the device, and the remove at pci_unregister_driver().
  *
@@ -20,6 +21,7 @@
  * (harness/mxh/suites.py).
  */
 #include <linux/completion.h>
+#include <linux/delay.h>
 #include <linux/dma-mapping.h>
 #include <linux/interrupt.h>
 #include <linux/io.h>
@@ -72,6 +74,7 @@ struct edu {
 	struct work_struct	work;
 	struct completion	work_done;
 	u32			irq_status;
+	volatile int		in_handler;	/* the handler runs */
 };
 
 static void
@@ -91,11 +94,15 @@ edu_irq(int irq, void *arg)
 	status = readl(edu->mmio + EDU_IRQ_STATUS);
 	if (status == 0)
 		return (IRQ_NONE);
+	edu->in_handler = 1;
 	writel(status, edu->mmio + EDU_IRQ_ACK);
 	edu->irq_status = status;
 	lkpi_edu_interrupts++;
 	schedule_work(&edu->work);
 	complete(&edu->irq_done);
+	/* The waiter runs now: synchronize_irq() must wait for the end. */
+	mdelay(20);
+	edu->in_handler = 0;
 	return (IRQ_HANDLED);
 }
 
@@ -109,6 +116,10 @@ edu_wait(struct edu *edu, u32 bits, const char *what)
 		FAIL("%s: no interrupt\n", what);
 		return (-ETIMEDOUT);
 	}
+	synchronize_irq(edu->pdev->irq);
+	if (edu->in_handler)
+		FAIL("%s: synchronize_irq returned while the handler runs\n",
+		    what);
 	if ((edu->irq_status & bits) != bits)
 		FAIL("%s: interrupt status 0x%x, not 0x%x\n", what,
 		    edu->irq_status, bits);

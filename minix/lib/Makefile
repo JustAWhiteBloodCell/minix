@@ -15,6 +15,7 @@ SUBDIR+=	libdrmkpi
 SUBDIR+=	libexec
 SUBDIR+=	libfbsdkpi
 SUBDIR+=	libfsdriver
+SUBDIR+=	libi915kpi
 SUBDIR+=	libinputdriver
 SUBDIR+=	liblinuxkpi
 SUBDIR+=	liblwip

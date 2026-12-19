@@ -136,6 +136,13 @@ sysctl_handle_long(SYSCTL_HANDLER_ARGS)
 }
 
 int
+sysctl_handle_64(SYSCTL_HANDLER_ARGS)
+{
+
+	return (EOPNOTSUPP);
+}
+
+int
 sysctl_handle_string(SYSCTL_HANDLER_ARGS)
 {
 
@@ -351,6 +358,23 @@ copyin(const void * __restrict udaddr, void * __restrict kaddr, size_t len)
 		return (error);
 	memcpy(kaddr, udaddr, len);
 	return (0);
+}
+
+/* The copies of the shim do not sleep for a page fault. */
+int
+copyin_nofault(const void * __restrict udaddr, void * __restrict kaddr,
+    size_t len)
+{
+
+	return (copyin(udaddr, kaddr, len));
+}
+
+int
+copyout_nofault(const void * __restrict kaddr, void * __restrict udaddr,
+    size_t len)
+{
+
+	return (copyout(kaddr, udaddr, len));
 }
 
 int

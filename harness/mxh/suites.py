@@ -573,6 +573,13 @@ FBSDKPI_CHECKS = [
      "drmtest_drv drmtest_main.c drmtest_drv.o -ldrmkpi -llinuxkpi -lfbsdkpi "
      "-lchardriver -lsys -lpthread && cc -o drmtest drmtest.c",
      "sh drmtest.sh"),
+    ("the i915 driver of drm-kmod (libi915kpi): a service with all of i915 "
+     "links and starts with no Intel GPU; the stolen memory quirk "
+     "(pci_cfgregread) and the TSC frequency",
+     "cc -static -D_MINIX_SYSTEM=1 -o i915_drv i915_main.c "
+     "-Wl,--whole-archive -li915kpi -Wl,--no-whole-archive -ldrmkpi "
+     "-llinuxkpi -lfbsdkpi -lchardriver -lsys -lpthread",
+     "sh i915.sh"),
     ("a driver sets the pages of a memory object for mmap from a thread: a "
      "RAM page of another object (VM_MEMOBJ_LINK) and device memory of the "
      "edu device (VM_MEMOBJ_SETPHYS); VM refuses memory that the driver may "

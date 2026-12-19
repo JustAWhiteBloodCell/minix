@@ -156,6 +156,11 @@
 ./usr/include/fbsdkpi/compat/linuxkpi/dummy/include/uapi/linux
 ./usr/include/fbsdkpi/compat/linuxkpi/dummy/include/uapi/linux/sched
 ./usr/include/fbsdkpi/compat/linuxkpi/dummy/include/video
+./usr/include/fbsdkpi/contrib
+./usr/include/fbsdkpi/contrib/dev
+./usr/include/fbsdkpi/contrib/dev/acpica
+./usr/include/fbsdkpi/contrib/dev/acpica/include
+./usr/include/fbsdkpi/contrib/dev/acpica/include/platform
 ./usr/include/fbsdkpi/ddb
 ./usr/include/fbsdkpi/dev
 ./usr/include/fbsdkpi/dev/agp
@@ -205,6 +210,7 @@
 ./usr/include/fbsdkpi/teken
 ./usr/include/fbsdkpi/vm
 ./usr/include/fbsdkpi/x86
+./usr/include/fbsdkpi/x86/pci
 ./usr/include/fs
 ./usr/include/g++
 ./usr/include/gssapi

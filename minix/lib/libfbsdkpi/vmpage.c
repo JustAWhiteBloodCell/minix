@@ -49,7 +49,9 @@
 #include <vm/vm_pager.h>
 #include <vm/vm_phys.h>
 #include <vm/vm_radix.h>
+#include <vm/swap_pager.h>
 #include <vm/pmap.h>
+#include <vm/vm_map.h>
 
 #include "fbsdkpi_host.h"
 #include "shim.h"
@@ -583,6 +585,80 @@ pmap_zero_page(vm_page_t m)
 {
 
 	memset((void *)PHYS_TO_DMAP(VM_PAGE_TO_PHYS(m)), 0, PAGE_SIZE);
+}
+
+void
+pmap_copy_page(vm_page_t src, vm_page_t dst)
+{
+
+	memcpy((void *)PHYS_TO_DMAP(VM_PAGE_TO_PHYS(dst)),
+	    (void *)PHYS_TO_DMAP(VM_PAGE_TO_PHYS(src)), PAGE_SIZE);
+}
+
+/* The shim has no page daemon: a reference to a page has no effect. */
+void
+vm_page_reference(vm_page_t m __unused)
+{
+}
+
+/* The shim has no swap space. */
+void
+swap_pager_status(int *total, int *used)
+{
+
+	*total = 0;
+	*used = 0;
+}
+
+/*
+ * The page faults of the shim (copyin(9), the direct map) do not sleep in
+ * the pager, thus there is nothing to disable.
+ */
+int
+vm_fault_disable_pagefaults(void)
+{
+
+	return (0);
+}
+
+void
+vm_fault_enable_pagefaults(int save __unused)
+{
+}
+
+/*
+ * vm_map_find(): the shim cannot map an object into the process that makes
+ * a request, because that process has its own address space in MINIX-CS.
+ * A driver maps a buffer into a process with mmap(2) of its device
+ * (d_mmap_single). The legacy GEM mmap ioctl of i915 thus fails.
+ */
+int
+vm_map_find(vm_map_t map __unused, vm_object_t object __unused,
+    vm_ooffset_t offset __unused, vm_offset_t *addr __unused,
+    vm_size_t length __unused, vm_offset_t max_addr __unused,
+    int find_space __unused, vm_prot_t prot __unused,
+    vm_prot_t max __unused, int cow __unused)
+{
+
+	return (KERN_NO_SPACE);
+}
+
+/* The error of a mapping function as an errno (vm_mmap.c of FreeBSD). */
+int
+vm_mmap_to_errno(int rv)
+{
+
+	switch (rv) {
+	case KERN_SUCCESS:
+		return (0);
+	case KERN_INVALID_ADDRESS:
+	case KERN_NO_SPACE:
+		return (ENOMEM);
+	case KERN_PROTECTION_FAILURE:
+		return (EACCES);
+	default:
+		return (EINVAL);
+	}
 }
 
 /*

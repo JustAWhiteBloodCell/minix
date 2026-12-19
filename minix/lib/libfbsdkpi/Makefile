@@ -13,7 +13,8 @@ FBSD=	${NETBSDSRCDIR}/sys/external/freebsd/sys
 
 LIB=	fbsdkpi
 
-.PATH:	${FBSD}/kern ${FBSD}/dev/pci ${FBSD}/x86/x86 ${FBSD}/dev/backlight \
+.PATH:	${FBSD}/kern ${FBSD}/dev/pci ${FBSD}/x86/x86 ${FBSD}/x86/pci \
+	${FBSD}/dev/backlight \
 	${FBSD}/dev/iicbus ${FBSD}/contrib/ck/src ${FBSD}/libkern \
 	${FBSD}/compat/linuxkpi/common/src
 
@@ -22,7 +23,7 @@ FBSD_SRCS=	busdma_machdep.c ck_epoch.c subr_bus.c subr_bus_dma.c \
 		subr_eventhandler.c subr_gtaskqueue.c subr_hints.c subr_kobj.c \
 		subr_pctrie.c subr_rman.c subr_sbuf.c subr_sglist.c \
 		subr_taskqueue.c subr_ticks.S qsort_r.c iicbb.c iicbus.c \
-		iiconf.c
+		iiconf.c pci_early_quirks.c
 # The kobj interfaces that makeobjops.awk makes from the .m files.
 # lkpi_iic_if is the interface of the I2C adapters of LinuxKPI.
 FBSD_IFS=	bus_if device_if pci_if pci_iov_if backlight_if pcib_if \

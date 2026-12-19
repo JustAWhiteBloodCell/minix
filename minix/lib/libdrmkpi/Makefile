@@ -1,6 +1,6 @@
 # The DRM core of drm-kmod (the Linux DRM subsystem of FreeBSD), for
 # graphics driver processes (docs/drm.md). The library has the DRM core,
-# the DRM scheduler, the display helpers, dma-buf and the video helpers of
+# the DRM scheduler, the display helpers, TTM, dma-buf and the video helpers of
 # drm-kmod, compiled as Linux code on LinuxKPI (liblinuxkpi) and the
 # FreeBSD driver shim (libfbsdkpi).
 #
@@ -14,7 +14,8 @@ DRM=	${DRMKMOD}/drivers/gpu/drm
 
 LIB=	drmkpi
 
-.PATH:	${DRM} ${DRM}/display ${DRM}/scheduler ${DRMKMOD}/drivers/dma-buf \
+.PATH:	${DRM} ${DRM}/display ${DRM}/scheduler ${DRM}/ttm \
+	${DRMKMOD}/drivers/gpu ${DRMKMOD}/drivers/dma-buf \
 	${DRMKMOD}/drivers/video
 
 # The DRM core (drm-kmod drm/Makefile), without the FreeBSD console (vt),
@@ -48,6 +49,12 @@ DRM_SRCS+=	sched_main.c sched_fence.c sched_entity.c \
 DRM_SRCS+=	dma-buf-kmod.c dma-buf.c dma-fence-array.c dma-fence-chain.c \
 		dma-fence-unwrap.c dma-fence.c dma-resv.c sync_file.c \
 		hdmi.c video_kmod.c aperture.c cmdline.c
+# The memory manager TTM (drm-kmod ttm/Makefile, without AGP) and the
+# buddy allocator of GPU memory.
+DRM_SRCS+=	ttm_bo.c ttm_bo_util.c ttm_bo_vm.c ttm_execbuf_util.c \
+		ttm_module.c ttm_pool.c ttm_device.c ttm_sys_manager.c \
+		ttm_range_manager.c ttm_resource.c ttm_tt.c \
+		drm_gem_ttm_helper.c buddy.c
 # The parts of MINIX-CS.
 DRM_SRCS+=	drm_console.c
 
