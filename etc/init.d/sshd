@@ -1,0 +1,20 @@
+#!/sbin/openrc-run
+# The OpenSSH daemon, sshd(8).
+
+description="OpenSSH daemon"
+command=/usr/sbin/sshd
+command_args="${sshd_args}"
+pidfile=/var/run/sshd.pid
+required_files=/etc/ssh/sshd_config
+
+depend()
+{
+	need net
+	use logger
+}
+
+start_pre()
+{
+	# Make the host keys that are not there, then examine the settings.
+	/usr/bin/ssh-keygen -A && /usr/sbin/sshd -t ${sshd_args}
+}

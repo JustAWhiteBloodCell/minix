@@ -447,10 +447,12 @@
 ./usr/libdata/debug/usr/bin/rlogin.debug                minix-debug     debug,obsolete
 ./usr/libdata/debug/usr/bin/rsh.debug                   minix-debug     debug
 ./usr/libdata/debug/usr/bin/rz.debug                    minix-debug     debug
+./usr/libdata/debug/usr/bin/scp.debug                   minix-debug     crypto,debug
 ./usr/libdata/debug/usr/bin/screendump.debug            minix-debug     debug
 ./usr/libdata/debug/usr/bin/sdiff.debug                 minix-debug     debug
 ./usr/libdata/debug/usr/bin/sed.debug                   minix-debug     debug
 ./usr/libdata/debug/usr/bin/seq.debug                   minix-debug     debug
+./usr/libdata/debug/usr/bin/sftp.debug                  minix-debug     crypto,debug
 ./usr/libdata/debug/usr/bin/shlock.debug                minix-debug     debug
 ./usr/libdata/debug/usr/bin/shuffle.debug               minix-debug     debug
 ./usr/libdata/debug/usr/bin/size.debug                  minix-debug     debug
@@ -461,6 +463,11 @@
 ./usr/libdata/debug/usr/bin/sprofalyze.debug            minix-debug     debug
 ./usr/libdata/debug/usr/bin/sprofdiff.debug             minix-debug     debug
 ./usr/libdata/debug/usr/bin/sqlite3.debug               minix-debug     debug
+./usr/libdata/debug/usr/bin/ssh-add.debug               minix-debug     crypto,debug
+./usr/libdata/debug/usr/bin/ssh-agent.debug             minix-debug     crypto,debug
+./usr/libdata/debug/usr/bin/ssh-keygen.debug            minix-debug     crypto,debug
+./usr/libdata/debug/usr/bin/ssh-keyscan.debug           minix-debug     crypto,debug
+./usr/libdata/debug/usr/bin/ssh.debug                   minix-debug     crypto,debug
 ./usr/libdata/debug/usr/bin/stat.debug                  minix-debug     debug
 ./usr/libdata/debug/usr/bin/strings.debug               minix-debug     debug
 ./usr/libdata/debug/usr/bin/strip.debug                 minix-debug     debug
@@ -654,6 +661,11 @@
 ./usr/libdata/debug/usr/libexec/lto1.debug              minix-debug     gcc=5,gcccmds,debug
 ./usr/libdata/debug/usr/libexec/makewhatis.debug        minix-debug     debug
 ./usr/libdata/debug/usr/libexec/rshd.debug              minix-debug     debug
+./usr/libdata/debug/usr/libexec/sftp-server.debug       minix-debug     crypto,debug
+./usr/libdata/debug/usr/libexec/ssh-keysign.debug       minix-debug     crypto,debug
+./usr/libdata/debug/usr/libexec/ssh-pkcs11-helper.debug minix-debug     crypto,debug
+./usr/libdata/debug/usr/libexec/sshd-auth.debug         minix-debug     crypto,debug
+./usr/libdata/debug/usr/libexec/sshd-session.debug      minix-debug     crypto,debug
 ./usr/libdata/debug/usr/libexec/telnetd.debug           minix-debug     debug
 ./usr/libdata/debug/usr/mdec                            minix-debug
 ./usr/libdata/debug/usr/sbin                            minix-debug
@@ -701,6 +713,7 @@
 ./usr/libdata/debug/usr/sbin/rndc.debug                 minix-debug     debug
 ./usr/libdata/debug/usr/sbin/rtadvd.debug               minix-debug     use_inet6,debug
 ./usr/libdata/debug/usr/sbin/services_mkdb.debug        minix-debug     debug
+./usr/libdata/debug/usr/sbin/sshd.debug                 minix-debug     crypto,debug
 ./usr/libdata/debug/usr/sbin/syslogd.debug              minix-debug     debug
 ./usr/libdata/debug/usr/sbin/tcpdump.debug              minix-debug     debug
 ./usr/libdata/debug/usr/sbin/traceroute.debug           minix-debug     debug

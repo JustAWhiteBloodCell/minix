@@ -5,6 +5,6 @@
 FILESDIR=	/etc/conf.d
 FILESMODE=	${NONBINMODE}
 
-CONFIGFILES=	inetd networking syslogd
+CONFIGFILES=	inetd networking sshd syslogd
 
 .include <bsd.prog.mk>

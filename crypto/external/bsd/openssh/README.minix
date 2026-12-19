@@ -1,0 +1,30 @@
+OpenSSH for MINIX-CS
+====================
+
+This directory is OpenSSH 10.6 of NetBSD-current, 2026-10-07: the
+reachover Makefiles and dist, made by openssh2netbsd. The build for
+MINIX-CS is different from the NetBSD build in these items:
+
+* libssh is a private static library (LIBISPRIVATE). It is not
+  installed, and the programs link it statically.
+
+* ssh-sk-helper is not built: MINIX-CS has no libfido2.
+
+* sshd-session and sshd-auth do not use libblocklist. MINIX-CS has no
+  packet filter, thus blocklistd cannot block an address. The Makefiles
+  compile pfilter.c with SMALL.
+
+* getrrsetbyname.c, misc.c and xmalloc.c select the NetBSD libc
+  interfaces with __NetBSD__ (see Makefile.inc). The libc of MINIX-CS
+  is the NetBSD libc, but the compiler does not define __NetBSD__.
+
+Changes to dist (do them again after an import):
+
+* pfilter.c: include <blocklist.h> only if SMALL is not defined. With
+  SMALL, pfilter.c does not use the header.
+
+* sshconnect.c: no #include <rpc/rpc.h>. sshconnect.c does not use RPC,
+  and the libc of MINIX-CS does not have RPC.
+
+The service script is etc/init.d/sshd. At the first start, it makes the
+host keys (ssh-keygen -A).

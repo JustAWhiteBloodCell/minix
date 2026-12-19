@@ -823,6 +823,8 @@ REGRESS_CHECKS = [
      "cc -o select_devnull select_devnull.c", "./select_devnull"),
     ("poll on a pipe: the close of a duplicate of the write end is no EOF",
      "cc -o pipe_select_close pipe_select_close.c", "./pipe_select_close"),
+    ("ssh logs in to sshd with a key, and scp copies a file",
+     "true", "sh ssh_login.sh"),
     ("mlock, munlock, mlockall and munlockall are in libc",
      "cc -o mlock mlock.c", "./mlock"),
     ("a library can call pthread_create in a program without libpthread",
