@@ -1503,16 +1503,20 @@ typedef struct {
 _ASSERT_MSG_SIZE(mess_lsys_vm_vmremap);
 
 typedef struct {
-	uint64_t	offset;		/* MAP: offset in the object */
+	uint64_t	offset;		/* MAP, SETPHYS, LINK: offset in the
+					 * object */
 	dev_t		dev;		/* BIND: device of the file */
 	ino_t		ino;		/* BIND: inode of the file */
 	int		op;		/* VM_MEMOBJ_* */
 	int		id;		/* object */
-	int		flags;		/* MAP: MAP_* */
+	int		flags;		/* MAP: MAP_*; LINK: source object */
 	int		prot;		/* MAP: PROT_* */
 	endpoint_t	ep;		/* MAP, SHARE: process */
-	vir_bytes	addr;		/* MAP: address */
-	size_t		len;		/* CREATE, RESIZE, MAP: bytes */
+	vir_bytes	addr;		/* MAP: address; SETPHYS: physical
+					 * address; LINK: offset in the source
+					 * object */
+	size_t		len;		/* CREATE, RESIZE, MAP, SETPHYS, LINK:
+					 * bytes */
 } mess_lsys_vm_memobj;
 _ASSERT_MSG_SIZE(mess_lsys_vm_memobj);
 

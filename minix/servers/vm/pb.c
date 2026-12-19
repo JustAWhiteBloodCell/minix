@@ -53,7 +53,7 @@ USE(newpb,
 
 void pb_free(struct phys_block *pb)
 {
-	if(pb->phys != MAP_NONE)
+	if(pb->phys != MAP_NONE && !(pb->flags & PBF_DEVICE))
 		free_mem(ABS2CLICK(pb->phys), 1);
 	SLABFREE(pb);
 }

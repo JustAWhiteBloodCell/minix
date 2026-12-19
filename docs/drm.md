@@ -114,6 +114,18 @@ VM gets a new capability: **memory objects**.
   mapping or a reference exists.
 * The owner can give the physical addresses of the pages to a device
   (for DMA), and can lock the pages.
+* A holder can set the pages of an object:
+  * `vm_memobj_link()` (`VM_MEMOBJ_LINK`): the pages of a different object
+    that the holder holds. Thus a driver can map a buffer that it made
+    into a user process, and a driver can put the pages of many buffers
+    together in one object (as `vmap`).
+  * `vm_memobj_setphys()` (`VM_MEMOBJ_SETPHYS`): device memory (a BAR or
+    an aperture). The kernel must let the holder use the memory (the
+    memory ranges of its privilege structure, as for `vm_map_phys()`).
+    VM does not free device memory.
+
+  A process that maps a page already keeps its old page. The test is
+  `harness/guest/fbsdkpi/memobj_phys.c` (`fbsdkpi` suite).
 
 DRM uses memory objects as follows:
 

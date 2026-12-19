@@ -19,6 +19,10 @@
  *
  * Devices: for mmap(2) of a character device, VFS asks the driver
  * (CDEV_MMAP). The driver gives an object that it holds, and VM maps it.
+ * A holder can set the pages of an object: device memory that the kernel
+ * lets it use (MEMOBJ_SETPHYS), or the pages of another object that it
+ * holds (MEMOBJ_LINK). VM does not free device memory (PBF_DEVICE). A
+ * process that maps a page already keeps its old page.
  *
  * Shared anonymous memory (MAP_SHARED | MAP_ANON) is an object without
  * holders. Its mappings keep it.
@@ -350,6 +354,107 @@ static struct memobj *memobj_new(size_t len, int flags)
 }
 
 /*===========================================================================*
+ *				memobj_set_page				     *
+ *===========================================================================*/
+static void memobj_set_page(struct memobj *mo, size_t index,
+	struct phys_block *pb)
+{
+/* Page 'index' of the object becomes 'pb'. Drop the old page. */
+	struct phys_block *old;
+
+	if((old = mo->mo_pages[index]) == pb)
+		return;
+	if(old != NULL) {
+		assert(old->refcount > 0);
+		USE(old, old->refcount--;);
+		if(old->refcount == 0) {
+			assert(!old->firstregion);
+			pb_free(old);
+		}
+	}
+	USE(pb, pb->refcount++;);
+	mo->mo_pages[index] = pb;
+}
+
+/*===========================================================================*
+ *				memobj_range				     *
+ *===========================================================================*/
+static int memobj_range(struct memobj *mo, u64_t offset, size_t len)
+{
+/* Check that 'offset' and 'len' are whole pages in the object. */
+	if(offset % VM_PAGE_SIZE || len % VM_PAGE_SIZE || len == 0)
+		return EINVAL;
+	if(offset / VM_PAGE_SIZE > mo->mo_npages ||
+	    len / VM_PAGE_SIZE > mo->mo_npages - offset / VM_PAGE_SIZE)
+		return EINVAL;
+	return OK;
+}
+
+/*===========================================================================*
+ *				memobj_setphys				     *
+ *===========================================================================*/
+static int memobj_setphys(struct memobj *mo, endpoint_t caller,
+	u64_t offset, phys_bytes phys, size_t len)
+{
+/* The pages at 'offset' become the device memory at 'phys'. The kernel
+ * must let the caller use the memory (the memory ranges of its privilege
+ * structure, as for vm_map_phys()).
+ */
+	struct phys_block *pb;
+	size_t i, n;
+	int r;
+
+	if((r = memobj_range(mo, offset, len)) != OK)
+		return r;
+	if(phys % VM_PAGE_SIZE)
+		return EINVAL;
+	if(sys_privquery_mem(caller, phys, len) != OK)
+		return EPERM;
+	n = len / VM_PAGE_SIZE;
+	for(i = 0; i < n; i++) {
+		if((pb = pb_new(phys + i * VM_PAGE_SIZE)) == NULL)
+			return ENOMEM;
+		USE(pb, pb->flags |= PBF_DEVICE;);
+		memobj_set_page(mo, offset / VM_PAGE_SIZE + i, pb);
+	}
+	return OK;
+}
+
+/*===========================================================================*
+ *				memobj_link				     *
+ *===========================================================================*/
+static int memobj_link(struct memobj *mo, u64_t offset, struct memobj *src,
+	u64_t src_offset, size_t len)
+{
+/* The pages at 'offset' become the pages of object 'src' at 'src_offset'.
+ * A page of 'src' that does not exist yet is made first.
+ */
+	struct phys_block *pb;
+	phys_bytes page_cl;
+	size_t i, n, si;
+	int r;
+
+	if((r = memobj_range(mo, offset, len)) != OK ||
+	    (r = memobj_range(src, src_offset, len)) != OK)
+		return r;
+	n = len / VM_PAGE_SIZE;
+	for(i = 0; i < n; i++) {
+		si = src_offset / VM_PAGE_SIZE + i;
+		if((pb = src->mo_pages[si]) == NULL) {
+			if((page_cl = alloc_mem(1, PAF_CLEAR)) == NO_MEM)
+				return ENOMEM;
+			if((pb = pb_new(CLICK2ABS(page_cl))) == NULL) {
+				free_mem(page_cl, 1);
+				return ENOMEM;
+			}
+			memobj_set_page(src, si, pb);
+		}
+		memobj_set_page(mo, offset / VM_PAGE_SIZE + i, pb);
+	}
+	return OK;
+}
+
+/*===========================================================================*
  *				memobj_mmap_anon			     *
  *===========================================================================*/
 int memobj_mmap_anon(struct vmproc *vmp, vir_bytes addr, int mflags,
@@ -458,6 +563,22 @@ int do_memobj(message *m)
 		memobj_check_free(mo);
 		return OK;
 
+	case VM_MEMOBJ_SETPHYS:
+		return memobj_setphys(mo, caller, m->m_lsys_vm_memobj.offset,
+		    (phys_bytes) m->m_lsys_vm_memobj.addr,
+		    m->m_lsys_vm_memobj.len);
+
+	case VM_MEMOBJ_LINK: {
+		struct memobj *src;
+
+		if((src = memobj_get(m->m_lsys_vm_memobj.flags)) == NULL)
+			return EINVAL;
+		if(memobj_holder(src, caller) < 0)
+			return EPERM;
+		return memobj_link(mo, m->m_lsys_vm_memobj.offset, src,
+		    (u64_t) m->m_lsys_vm_memobj.addr, m->m_lsys_vm_memobj.len);
+	}
+
 	default:
 		return EINVAL;
 	}
@@ -490,7 +611,7 @@ static int memobj_unreference(struct phys_region *pr)
 {
 	/* The object and all mappings have released the page. */
 	assert(pr->ph->refcount == 0);
-	if(pr->ph->phys != MAP_NONE)
+	if(pr->ph->phys != MAP_NONE && !(pr->ph->flags & PBF_DEVICE))
 		free_mem(ABS2CLICK(pr->ph->phys), 1);
 	return OK;
 }
@@ -534,6 +655,8 @@ static int memobj_pagefault(struct vmproc *vmp, struct vir_region *region,
 static int memobj_sanitycheck(struct phys_region *pr, const char *file,
 	int line)
 {
+	if(pr->ph->flags & PBF_DEVICE)
+		return OK;
 	MYASSERT(usedpages_add(pr->ph->phys, VM_PAGE_SIZE) == OK);
 	return OK;
 }

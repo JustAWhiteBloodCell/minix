@@ -92,6 +92,41 @@ int vm_memobj_bind(int id, dev_t dev, ino_t ino)
 	return vm_memobj(&m, VM_MEMOBJ_BIND);
 }
 
+/*
+ * The pages of 'len' bytes at 'offset' of the object become the device
+ * memory at 'phys'. The kernel must let the caller use the memory. A
+ * process that maps a page already keeps its old page.
+ */
+int vm_memobj_setphys(int id, off_t offset, phys_bytes phys, size_t len)
+{
+	message m;
+
+	memset(&m, 0, sizeof(m));
+	m.m_lsys_vm_memobj.id = id;
+	m.m_lsys_vm_memobj.offset = offset;
+	m.m_lsys_vm_memobj.addr = (vir_bytes) phys;
+	m.m_lsys_vm_memobj.len = len;
+	return vm_memobj(&m, VM_MEMOBJ_SETPHYS);
+}
+
+/*
+ * The pages of 'len' bytes at 'offset' of object 'id' become the pages of
+ * object 'src_id' at 'src_offset'. The caller must hold both objects.
+ */
+int vm_memobj_link(int id, off_t offset, int src_id, off_t src_offset,
+	size_t len)
+{
+	message m;
+
+	memset(&m, 0, sizeof(m));
+	m.m_lsys_vm_memobj.id = id;
+	m.m_lsys_vm_memobj.offset = offset;
+	m.m_lsys_vm_memobj.flags = src_id;
+	m.m_lsys_vm_memobj.addr = (vir_bytes) src_offset;
+	m.m_lsys_vm_memobj.len = len;
+	return vm_memobj(&m, VM_MEMOBJ_LINK);
+}
+
 /* Remove the file binding of an object. */
 int vm_memobj_unbind(int id)
 {

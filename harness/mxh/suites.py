@@ -514,6 +514,12 @@ FBSDKPI_CHECKS = [
      f"{LINUXKPI_CC} -c lkpi_edu.c && cc -static -D_MINIX_SYSTEM=1 -o "
      "lkpi_edu_drv lkpi_edu_main.c lkpi_edu.o -llinuxkpi -lfbsdkpi -lsys "
      "-lpthread", "sh edu.sh lkpi_edu_drv"),
+    ("a driver sets the pages of a memory object for mmap: a RAM page of "
+     "another object (VM_MEMOBJ_LINK) and device memory of the edu device "
+     "(VM_MEMOBJ_SETPHYS); VM refuses memory that the driver may not use",
+     "cc -static -D_MINIX_SYSTEM=1 -o memobj_phys_drv memobj_phys_drv.c "
+     "-lchardriver -lsys && cc -o memobj_phys memobj_phys.c",
+     "sh memobj_phys.sh"),
     ("character devices of the shim: a FreeBSD cdevsw driver in a service "
      "with fbsdkpi_cdev_task(): private data of each open, read and write "
      "with uiomove, ioctl with copyout, O_NONBLOCK, select, a signal that "

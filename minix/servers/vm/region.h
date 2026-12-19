@@ -37,6 +37,7 @@ struct phys_block {
 
 #define PBF_INCACHE		0x01
 #define PBF_DIRTY		0x02	/* written through a shared file mapping */
+#define PBF_DEVICE		0x04	/* device memory: VM does not free it */
 
 typedef struct vir_region {
 	vir_bytes	vaddr;	/* virtual address, offset from pagetable */
