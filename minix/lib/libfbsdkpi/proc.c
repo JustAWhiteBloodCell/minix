@@ -6,6 +6,11 @@
  * proc0 has each struct thread; a struct thread stays in the list when its
  * POSIX thread ends (other threads can keep a pointer to it), with the
  * state TDS_INACTIVE. The list allproc has only proc0.
+ *
+ * proc0 has the system call vector of a 64-bit FreeBSD process: LinuxKPI
+ * reads its ABI (SV_PROC_ABI()) for each ioctl. The thread has no system
+ * call arguments (td_sa.code is 0), thus LinuxKPI gives the ioctl data to
+ * the driver through its LINUX_IOCTL_MIN_PTR addresses.
  */
 #include <sys/param.h>
 #include <sys/systm.h>
@@ -14,12 +19,27 @@
 #include <sys/mutex.h>
 #include <sys/proc.h>
 #include <sys/signalvar.h>
+#include <sys/resourcevar.h>
 #include <sys/sx.h>
+#include <sys/sysent.h>
+
+#include <vm/vm.h>
+#include <vm/pmap.h>
+#include <vm/vm_map.h>
 
 #include "fbsdkpi_host.h"
 #include "shim.h"
 
 struct proc proc0;
+struct proc *pageproc;		/* the shim has no page daemon */
+/*
+ * The address space of proc0 is empty: the memory of the process is not a
+ * FreeBSD VM map, and vm_map_find() maps nothing in it.
+ */
+static struct vmspace proc0_vmspace;
+static struct sysentvec proc0_sysent = {
+	.sv_flags = SV_ABI_FREEBSD | SV_LP64,
+};
 struct proclist allproc = LIST_HEAD_INITIALIZER(allproc);
 struct sx allproc_lock;
 SX_SYSINIT(allproc_lock, &allproc_lock, "allproc");
@@ -50,6 +70,8 @@ proc0_init(void)
 		TAILQ_INIT(&proc0.p_threads);
 		proc0.p_pid = fbsdkpi_host_getpid();
 		proc0.p_state = PRS_NORMAL;
+		proc0.p_sysent = &proc0_sysent;
+		proc0.p_vmspace = &proc0_vmspace;
 		strlcpy(proc0.p_comm, "fbsdkpi", sizeof(proc0.p_comm));
 		LIST_INSERT_HEAD(&allproc, &proc0, p_list);
 		atomic_store_rel_int(&proc0_ready, 1);
@@ -130,4 +152,12 @@ tdsignal(struct thread *td __unused, int sig __unused)
 void
 thread_reap_barrier(void)
 {
+}
+
+/* The resource limits: the shim sets no limit. */
+rlim_t
+lim_cur_proc(struct proc *p __unused, int which __unused)
+{
+
+	return (RLIM_INFINITY);
 }

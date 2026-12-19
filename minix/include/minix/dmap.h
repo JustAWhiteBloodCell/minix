@@ -83,8 +83,9 @@
 #define DEVCTL_MAJOR		 137	/* 137 = /dev/devctl (devman)      */
 #define NBAUDIO_MAJOR		 138	/* 138 = /dev/audio0 (NetBSD audio) */
 #define FDESC_MAJOR		 139	/* 139 = /dev/fd/N (VFS: dup of fd N) */
+#define DRM_MAJOR		 140	/* 140 = /dev/dri/card0 (DRM drivers) */
 
-#define NR_DEVICES   		 140	/* number of (major) devices */
+#define NR_DEVICES   		 141	/* number of (major) devices */
 
 /* Minor device numbers for memory driver. */
 #  define RAM_DEV_OLD  		   0	/* minor device for /dev/ram */

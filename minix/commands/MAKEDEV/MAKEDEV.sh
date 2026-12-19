@@ -43,7 +43,7 @@ STD_DEVICES="
 	eepromb3s54 eepromb3s55 eepromb3s56 eepromb3s57
 	fb0 fbd fd filter hello
 	i2c-1 i2c-2 i2c-3
-	devctl dtrace klog mqueue ptmx random
+	devctl dri dtrace klog mqueue ptmx random
 	sht21b1s40 sht21b2s40 sht21b3s40
 	tsl2550b1s39 tsl2550b2s39 tsl2550b3s39
 	ttyp0 ttyp1 ttyp2 ttyp3 ttyp4 ttyp5 ttyp6 ttyp7 ttyp8 ttyp9
@@ -133,6 +133,7 @@ Where key is one of the following:
   audio0		  # Make sound0 audio0 audioctl0 mixer0 (NetBSD audio)
   bpf                     # Make /dev/bpf
   devctl                  # Make /dev/devctl
+  dri                     # Make /dev/dri/card0, /dev/dri/renderD128
   dtrace                  # Make /dev/dtrace/dtrace
   fd                      # Make /dev/fd/0-63, /dev/stdin, stdout, stderr
   klog                    # Make /dev/klog
@@ -362,6 +363,13 @@ do
 	devctl)
 		# The device events of devman. devmand reads them.
 		makedev ${dev} c 137 0 ${uname} ${gname} 600
+		;;
+	dri)
+		# The DRM devices of the first GPU. The minor of a device is
+		# its DRM minor.
+		[ ${MTREE} = "yes" ] || ${ECHO} mkdir -p dri
+		makedev dri/card0 c 140 0 ${uname} ${gname} 666
+		makedev dri/renderD128 c 140 128 ${uname} ${gname} 666
 		;;
 	dtrace)
 		# DTrace. Each open gives a new tracing state.

@@ -28,6 +28,7 @@
 #include <sys/param.h>
 #include <sys/systm.h>
 #include <sys/bus.h>
+#include <sys/interrupt.h>
 #include <sys/kernel.h>
 #include <sys/kthread.h>
 #include <sys/lock.h>
@@ -38,13 +39,17 @@
 #include <sys/proc.h>
 #include <sys/rman.h>
 #include <sys/sbuf.h>
+#include <sys/sx.h>
 
 #include <machine/bus.h>
+#include <machine/md_var.h>
+#include <machine/pci_cfgreg.h>
 #include <machine/resource.h>
 
 #include <dev/pci/pcireg.h>
 #include <dev/pci/pcivar.h>
 #include <dev/pci/pci_private.h>
+#include <dev/pci/pcib_private.h>
 
 #include "fbsdkpi.h"
 #include "fbsdkpi_host.h"
@@ -70,8 +75,16 @@ struct fbsdkpi_intr {
 	int		ep;		/* endpoint of the thread */
 	int		state;		/* see below */
 	int		error;		/* error of fbsdkpi_host_irq_attach() */
+	int		busy;		/* the handlers run */
 	struct mtx	mtx;
+	LIST_ENTRY(fbsdkpi_intr) link;	/* in fbsdkpi_intrs */
 };
+
+/* The interrupt handlers, for _intr_drain(). */
+static LIST_HEAD(, fbsdkpi_intr) fbsdkpi_intrs =
+    LIST_HEAD_INITIALIZER(fbsdkpi_intrs);
+static struct sx fbsdkpi_intrs_lock;
+SX_SYSINIT(fbsdkpi_intrs, &fbsdkpi_intrs_lock, "fbsdkpi intrs");
 
 #define INTR_STARTING	0	/* the thread sets up the IRQ hook */
 #define INTR_RUNNING	1	/* the thread waits for interrupts */
@@ -199,6 +212,8 @@ fbsdkpi_pci_attach(device_t dev)
 	    r = fbsdkpi_host_pci_next(&devind, &vid, &did))
 		add_device(dev, devind, vid, did);
 
+	/* The quirks find the stolen memory of an Intel GPU (i915). */
+	pci_early_quirks();
 	bus_attach_children(dev);
 	return 0;
 }
@@ -397,6 +412,7 @@ intr_thread(void *arg)
 			mtx_unlock(&ih->mtx);
 			break;
 		}
+		ih->busy = run;
 		mtx_unlock(&ih->mtx);
 		if (!run)
 			continue;
@@ -404,6 +420,10 @@ intr_thread(void *arg)
 		    (ih->filter(ih->arg) & FILTER_SCHEDULE_THREAD))
 			if (ih->handler != NULL)
 				ih->handler(ih->arg);
+		mtx_lock(&ih->mtx);
+		ih->busy = 0;
+		wakeup(&ih->busy);
+		mtx_unlock(&ih->mtx);
 		fbsdkpi_host_irq_enable(hook);
 	}
 
@@ -446,6 +466,9 @@ fbsdkpi_pci_setup_intr(device_t dev, device_t child, struct resource *irq,
 	mtx_unlock(&ih->mtx);
 	if (error != 0)
 		goto fail;
+	sx_xlock(&fbsdkpi_intrs_lock);
+	LIST_INSERT_HEAD(&fbsdkpi_intrs, ih, link);
+	sx_xunlock(&fbsdkpi_intrs_lock);
 	*cookiep = ih;
 	return 0;
 
@@ -461,6 +484,9 @@ fbsdkpi_pci_teardown_intr(device_t dev, device_t child, struct resource *irq,
 {
 	struct fbsdkpi_intr *ih = cookie;
 
+	sx_xlock(&fbsdkpi_intrs_lock);
+	LIST_REMOVE(ih, link);
+	sx_xunlock(&fbsdkpi_intrs_lock);
 	mtx_lock(&ih->mtx);
 	ih->state = INTR_STOPPING;
 	mtx_unlock(&ih->mtx);
@@ -472,6 +498,24 @@ fbsdkpi_pci_teardown_intr(device_t dev, device_t child, struct resource *irq,
 	mtx_destroy(&ih->mtx);
 	free(ih, M_FBSDKPI_PCI);
 	return 0;
+}
+
+/* Wait until the handlers of the IRQ that run now return. */
+void
+_intr_drain(int irq)
+{
+	struct fbsdkpi_intr *ih;
+
+	sx_slock(&fbsdkpi_intrs_lock);
+	LIST_FOREACH(ih, &fbsdkpi_intrs, link) {
+		if (ih->irq != irq)
+			continue;
+		mtx_lock(&ih->mtx);
+		while (ih->busy)
+			mtx_sleep(&ih->busy, &ih->mtx, 0, "intrdr", 0);
+		mtx_unlock(&ih->mtx);
+	}
+	sx_sunlock(&fbsdkpi_intrs_lock);
 }
 
 static uint32_t
@@ -827,6 +871,19 @@ match_class(device_t dev, const void *arg)
 	    (c->subclass < 0 || pci_get_subclass(dev) == c->subclass));
 }
 
+struct pci_vd {
+	uint16_t	vendor, device;
+};
+
+static bool
+match_vd(device_t dev, const void *arg)
+{
+	const struct pci_vd *v = arg;
+
+	return (pci_get_vendor(dev) == v->vendor &&
+	    pci_get_device(dev) == v->device);
+}
+
 device_t
 pci_find_class_from(uint8_t class, uint8_t subclass, device_t from)
 {
@@ -882,4 +939,100 @@ pci_next_bar(struct pci_map *pm)
 {
 
 	return (STAILQ_NEXT(pm, pm_link));
+}
+
+/* The default methods of the PCI bridge interface (pcib_if.m). */
+int
+pcib_maxfuncs(device_t dev __unused)
+{
+
+	return (PCI_FUNCMAX);
+}
+
+int
+pcib_get_id(device_t pcib __unused, device_t dev, enum pci_id_type type,
+    uintptr_t *id)
+{
+
+	if (type != PCI_ID_RID)
+		return (ENXIO);
+	*id = pci_get_rid(dev);
+	return (0);
+}
+
+void
+pcib_decode_rid(device_t pcib __unused, uint16_t rid, int *bus, int *slot,
+    int *func)
+{
+
+	*bus = PCI_RID2BUS(rid);
+	*slot = PCI_RID2SLOT(rid);
+	*func = PCI_RID2FUNC(rid);
+}
+
+device_t
+pci_find_device(uint16_t vendor, uint16_t device)
+{
+	struct pci_vd v = { vendor, device };
+
+	return (pci_find_child(NULL, match_vd, &v));
+}
+
+/*
+ * The configuration registers of a device by its address, as the early
+ * configuration access of x86 gives them. The process reads only the
+ * devices of the PCI server that it can use; for a different device the
+ * value is all ones, as for an empty slot.
+ */
+int
+pci_cfgregopen(void)
+{
+
+	return (1);
+}
+
+u_int32_t
+pci_cfgregread(int domain, int bus, int slot, int func, int reg, int bytes)
+{
+	device_t dev;
+
+	if ((dev = pci_find_dbsf(domain, bus, slot, func)) == NULL)
+		return (bytes == 4 ? 0xffffffff : (1U << (8 * bytes)) - 1);
+	return (pci_read_config(dev, reg, bytes));
+}
+
+void
+pci_cfgregwrite(int domain, int bus, int slot, int func, int reg,
+    u_int32_t data, int bytes)
+{
+	device_t dev;
+
+	if ((dev = pci_find_dbsf(domain, bus, slot, func)) != NULL)
+		pci_write_config(dev, reg, data, bytes);
+}
+
+/*
+ * The configuration of the device for a suspend. MINIX-CS does not suspend
+ * the computer, thus nothing is saved.
+ */
+void
+pci_save_state(device_t dev __unused)
+{
+}
+
+/*
+ * The video BIOS of a VGA device. The shim does not map the option ROM:
+ * i915 then reads the VBT from the ACPI OpRegion.
+ */
+void *
+vga_pci_map_bios(device_t dev __unused, size_t *size)
+{
+
+	*size = 0;
+	return (NULL);
+}
+
+void
+vga_pci_unmap_bios(device_t dev __unused, void *bios __unused)
+{
 }

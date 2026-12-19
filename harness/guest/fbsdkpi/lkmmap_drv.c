@@ -14,7 +14,12 @@
  *     (LinuxKPI: an OBJT_SG object).
  *
  * read(2) gives the first bytes of the first RAM page, thus the test sees
- * the writes of the process through the driver.
+ * the writes of the process through the driver. The ioctl LKM_ADD adds
+ * 1000 to an int with copy_from_user() and copy_to_user().
+ *
+ * LinuxKPI selects how it gives the ioctl data to the driver from the
+ * system call vector of the process (SV_PROC_ABI()): the probe checks that
+ * the process of the shim has one.
  *
  * The program is Linux kernel code. Compile it with LINUXKPI_CC
  * (harness/mxh/suites.py).
@@ -25,10 +30,16 @@
 #include <linux/mm.h>
 #include <linux/module.h>
 #include <linux/pci.h>
+#include <linux/shmem_fs.h>
 #include <linux/slab.h>
 #include <linux/uaccess.h>
 
+#include <sys/proc.h>
+#include <sys/sysent.h>
+
 #include <vm/vm.h>
+#include <vm/vm_object.h>
+#include <vm/vm_pager.h>
 #include <vm/vm_phys.h>
 
 #include "lkmmap_test.h"
@@ -146,6 +157,21 @@ lkm_read(struct file *filp, char __user *buf, size_t len, loff_t *off)
 	return (len);
 }
 
+static long
+lkm_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
+{
+	int v;
+
+	if (cmd != LKM_ADD)
+		return (-ENOTTY);
+	if (copy_from_user(&v, (void __user *)arg, sizeof(v)) != 0)
+		return (-EFAULT);
+	v += 1000;
+	if (copy_to_user((void __user *)arg, &v, sizeof(v)) != 0)
+		return (-EFAULT);
+	return (0);
+}
+
 static int
 lkm_open(struct inode *inode, struct file *filp)
 {
@@ -165,6 +191,7 @@ static const struct file_operations lkm_fops = {
 	.open = lkm_open,
 	.release = lkm_release,
 	.read = lkm_read,
+	.unlocked_ioctl = lkm_ioctl,
 	.mmap = lkm_mmap,
 };
 
@@ -176,12 +203,72 @@ static struct miscdevice lkm_misc = {
 
 static void *lkm_freebsd_cdev(struct linux_cdev *);
 
+/*
+ * The shmem file of LinuxKPI (shmem_file_setup(), shmem_read_mapping_page())
+ * gives each page of the file one page, also when the driver reads it
+ * again. The GEM objects of the DRM drivers keep their data there. When
+ * a fault handler inserts a shmem page in the object of a VMA
+ * (vmf_insert_pfn()), LinuxKPI calls the pager methods of the shmem object
+ * (vm_pager_page_unswapped()): each object type has pager methods.
+ */
+#define LKM_SHMEM_NPAGES	20
+
+static int
+lkm_check_shmem(void)
+{
+	struct page *pages[LKM_SHMEM_NPAGES], *p;
+	struct file *filp;
+	int i, n;
+
+	filp = shmem_file_setup("lkmmap", LKM_SHMEM_NPAGES * PAGE_SIZE,
+	    VM_NORESERVE);
+	if (IS_ERR(filp)) {
+		FAIL("shmem_file_setup gives %ld\n", PTR_ERR(filp));
+		return (-ENOMEM);
+	}
+	for (n = 0; n < LKM_SHMEM_NPAGES; n++) {
+		pages[n] = shmem_read_mapping_page(filp->f_shmem, n);
+		if (IS_ERR(pages[n])) {
+			FAIL("shmem_read_mapping_page of page %d gives %ld\n",
+			    n, PTR_ERR(pages[n]));
+			break;
+		}
+		*(int *)page_address(pages[n]) = n + 1;
+	}
+	for (i = OBJT_SWAP; i < OBJT_FIRST_DYN; i++)
+		if (pagertab[i] == NULL)
+			FAIL("object type %d has no pager methods\n", i);
+	if (n > 0 && pagertab[OBJT_SWAP] != NULL) {
+		VM_OBJECT_WLOCK(filp->f_shmem);
+		vm_pager_page_unswapped(pages[0]);
+		VM_OBJECT_WUNLOCK(filp->f_shmem);
+	}
+	for (i = 0; i < n; i++) {
+		p = shmem_read_mapping_page(filp->f_shmem, i);
+		if (p != pages[i] || *(int *)page_address(p) != i + 1)
+			FAIL("shmem page %d: a different page or data\n", i);
+		if (!IS_ERR(p))
+			put_page(p);
+		put_page(pages[i]);
+	}
+	fput(filp);
+	return (n == LKM_SHMEM_NPAGES ? 0 : -ENOMEM);
+}
+
 static int
 lkm_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 {
 	int error, i;
 
 	lkm_probed++;
+	if (curthread->td_proc->p_sysent == NULL ||
+	    SV_PROC_ABI(curthread->td_proc) != SV_ABI_FREEBSD) {
+		FAIL("the process of the shim has no system call vector of "
+		    "the FreeBSD ABI\n");
+		return (-ENXIO);
+	}
+	if ((error = lkm_check_shmem()) != 0)
+		return (error);
 	if ((error = pci_enable_device(pdev)) != 0 ||
 	    (error = pci_request_regions(pdev, "lkmmap")) != 0) {
 		FAIL("cannot enable the device: %d\n", error);

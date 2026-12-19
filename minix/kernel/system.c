@@ -486,8 +486,23 @@ void cause_sig(proc_nr_t proc_nr, int sig_nr)
   int sig_mgr_proc_nr;
   int s;
 
-  /* Lookup signal manager. */
   rp = proc_addr(proc_nr);
+
+  /* A thread of a system process has the signal manager of the process, but
+   * the signal manager knows only the process. A lethal signal of the thread
+   * (for example the SIGSEGV of a page fault) thus goes to the process. The
+   * thread stays stopped until the process exits with its threads: it gets
+   * RTS_SIG_PENDING, but not RTS_SIGNALED, because sys_getksig() gives the
+   * processes with RTS_SIGNALED to the signal manager.
+   */
+  if (SIGS_IS_LETHAL(sig_nr) && priv(rp)->s_leader != NONE &&
+	(priv(rp)->s_flags & SYS_PROC)) {
+	RTS_SET(rp, RTS_SIG_PENDING);
+	cause_sig(priv(rp)->s_leader, sig_nr);
+	return;
+  }
+
+  /* Lookup signal manager. */
   sig_mgr = priv(rp)->s_sig_mgr;
   if(sig_mgr == SELF) sig_mgr = rp->p_endpoint;
 

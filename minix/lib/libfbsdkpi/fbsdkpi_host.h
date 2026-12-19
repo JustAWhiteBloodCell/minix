@@ -31,6 +31,13 @@ void	 fbsdkpi_host_free(void *ptr);
 extern void *(*fbsdkpi_host_contig_pages)(unsigned long size,
 	    unsigned long long high, int align64k);
 
+/*
+ * Read all of the regular file 'path' into new memory (fbsdkpi_host_free()).
+ * Give 0, or an error number of MINIX-CS as a positive value.
+ */
+int	 fbsdkpi_host_read_file(const char *path, void **data,
+	    unsigned long *size);
+
 /* Console output (standard error) and the end of the process. */
 void	 fbsdkpi_host_write(const char *buf, unsigned long len);
 void	 fbsdkpi_host_abort(void) __attribute__((__noreturn__));
@@ -52,6 +59,9 @@ void	 fbsdkpi_host_thread_exit(void) __attribute__((__noreturn__));
 
 /* The time since the start of the process, in nanoseconds. */
 long long fbsdkpi_host_uptime_ns(void);
+
+/* The time of day (UTC), in nanoseconds since the epoch. */
+long long fbsdkpi_host_realtime_ns(void);
 /* Stop the calling thread for at least 'ns' nanoseconds. */
 void	 fbsdkpi_host_sleep_ns(long long ns);
 
@@ -204,6 +214,14 @@ struct fbsdkpi_cdev_host {
 	 * its mapping (vm_memobj_give(3)). Give 0 or an error.
 	 */
 	int	(*mmap_give)(int memobj, int user);
+	/*
+	 * The files of the device in process 'user' (copyfd(2)): make a file
+	 * of the minor and give its descriptor; give the minor of the file
+	 * 'fd'; close the file 'fd'. Give the result or -error.
+	 */
+	int	(*newfd)(int user, int minor, int cloexec);
+	int	(*fdminor)(int user, int fd);
+	int	(*closefd)(int user, int fd);
 };
 
 /*

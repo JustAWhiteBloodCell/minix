@@ -273,6 +273,14 @@ start)
 
     up log -dev /dev/klog
 
+    # The Intel graphics driver (/dev/dri) for an Intel display controller
+    # (PCI class 3/0 or 3/80, vendor 8086), if rc.conf sets i915=YES.
+    if [ "$i915" = YES ] &&
+	grep -E '^[^ ]* 3/(0|80)/[^ ]* 8086:' /proc/pci >/dev/null
+    then
+	up i915 -dev /dev/dri/card0
+    fi
+
     if [ $ARCH = i386 ]
     then
 	up -n printer -dev /dev/lp -period 10HZ

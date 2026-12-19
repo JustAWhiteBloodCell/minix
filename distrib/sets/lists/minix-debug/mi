@@ -57,6 +57,7 @@
 ./usr/lib/libdes_g.a                                    minix-debug     debuglib
 ./usr/lib/libdevman_g.a                                 minix-debug     debuglib
 ./usr/lib/libdns_g.a                                    minix-debug     debuglib
+./usr/lib/libdrmkpi_g.a                                 minix-debug     debuglib
 ./usr/lib/libedit_g.a                                   minix-debug     debuglib
 ./usr/lib/libelf_g.a                                    minix-debug     debuglib
 ./usr/lib/libevent_g.a                                  minix-debug     debuglib
@@ -72,6 +73,7 @@
 ./usr/lib/libgcc_eh_g.a                                 minix-debug     gcc=5,debuglib
 ./usr/lib/libgcc_g.a                                    minix-debug     gcc=5,debuglib
 ./usr/lib/libgcc_s_g.a                                  minix-debug     debuglib
+./usr/lib/libi915kpi_g.a                                minix-debug     debuglib
 ./usr/lib/libiberty_g.a                                 minix-debug     debuglib
 ./usr/lib/libinputdriver_g.a                            minix-debug     debuglib
 ./usr/lib/libintl_g.a                                   minix-debug     debuglib

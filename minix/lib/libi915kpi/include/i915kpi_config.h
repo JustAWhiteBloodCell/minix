@@ -1,0 +1,21 @@
+/*
+ * The i915 options of drm-kmod for MINIX-CS (the CONFIG_DRM_I915_ options
+ * of kconfig.mk in drm-kmod). The library compiles with this header after
+ * drmkpi_config.h (libdrmkpi).
+ */
+#ifndef _I915KPI_CONFIG_H_
+#define _I915KPI_CONFIG_H_
+
+#define CONFIG_DRM_I915_FORCE_PROBE		"*"
+#define CONFIG_DRM_I915_REQUEST_TIMEOUT		20000
+#define CONFIG_DRM_I915_USERFAULT_AUTOSUSPEND	250
+#define CONFIG_DRM_I915_STOP_TIMEOUT		100
+#define CONFIG_DRM_I915_PREEMPT_TIMEOUT		640
+#define CONFIG_DRM_I915_PREEMPT_TIMEOUT_COMPUTE	7500
+#define CONFIG_DRM_I915_HEARTBEAT_INTERVAL	2500
+#define CONFIG_DRM_I915_TIMESLICE_DURATION	1
+#define CONFIG_DRM_I915_MAX_REQUEST_BUSYWAIT	8000
+#define CONFIG_DRM_I915_FENCE_TIMEOUT		10000
+#define CONFIG_DRM_I915_DP_TUNNEL		1
+
+#endif

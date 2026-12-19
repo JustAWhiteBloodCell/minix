@@ -18,6 +18,7 @@
 
 u_int cpu_feature;
 u_int cpu_feature2;
+u_int cpu_stdext_feature;
 u_int cpu_id;
 u_int cpu_vendor_id;
 u_int cpu_clflush_line_size = 64;
@@ -54,6 +55,11 @@ machdep_init(void *arg __unused)
 	cpu_feature2 = regs[2];
 	if (cpu_feature & CPUID_CLFSH)
 		cpu_clflush_line_size = ((regs[1] >> 8) & 0xff) * 8;
+	do_cpuid(0, regs);
+	if (regs[0] >= 7) {
+		cpuid_count(7, 0, regs);
+		cpu_stdext_feature = regs[1];
+	}
 	physmem = (long)fbsdkpi_host_phys_pages();
 }
 SYSINIT(machdep, SI_SUB_CPU, SI_ORDER_FIRST, machdep_init, NULL);

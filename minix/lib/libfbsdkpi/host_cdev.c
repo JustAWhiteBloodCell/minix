@@ -396,12 +396,40 @@ host_mmap_give(int memobj, int user)
 	return (r = vm_memobj_give(memobj, user)) < 0 ? -r : r;
 }
 
+static int
+host_newfd(int user, int minor, int cloexec)
+{
+
+	/* The driver loop accepts the requests of the new file. */
+	chardriver_open_minor(minor);
+	/* The errors of a system process are negative. */
+	return copyfd(user, minor,
+	    COPYFD_NEWCDEV | (cloexec ? COPYFD_CLOEXEC : 0));
+}
+
+static int
+host_fdminor(int user, int fd)
+{
+
+	return copyfd(user, fd, COPYFD_CDEVMINOR);
+}
+
+static int
+host_closefd(int user, int fd)
+{
+
+	return copyfd(user, fd, COPYFD_CLOSE);
+}
+
 static const struct fbsdkpi_cdev_host cdev_host = {
 	.done		= host_cdev_done,
 	.selwake	= host_cdev_selwake,
 	.copy_grant	= host_copy_grant,
 	.copy_user	= host_copy_user,
 	.mmap_give	= host_mmap_give,
+	.newfd		= host_newfd,
+	.fdminor	= host_fdminor,
+	.closefd	= host_closefd,
 };
 
 static const struct chardriver cdev_driver = {

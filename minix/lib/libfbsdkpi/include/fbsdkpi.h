@@ -28,6 +28,30 @@ struct cdev *fbsdkpi_cdev_find(const char *name);
 /* The minor of a device in the character driver of the process, or -1. */
 int	fbsdkpi_cdev_minor(struct cdev *dev);
 
+/* The minor of the device or of the alias (make_dev_alias(9)) with the
+ * name, or -1.
+ */
+int	fbsdkpi_cdev_name_minor(const char *name);
+
+/*
+ * Keep the minors 0 to n-1 for the devices "PREFIX0" to "PREFIX(n-1)", for
+ * example the Linux devices of a major ("drm/0" has minor 0). The other
+ * devices and the aliases get minors from n. Call it before fbsdkpi_init().
+ * Gives 0 or an error number.
+ */
+int	fbsdkpi_cdev_fixed_minors(const char *prefix, int n);
+
+/* The name of the device of the minor (not of an alias), or NULL. */
+const char *fbsdkpi_cdev_minor_name(int minor);
+
+/*
+ * Set the function that changes the data of an ioctl from the ABI of
+ * MINIX-CS to the ABI of the driver, before the driver gets the request
+ * (for example the open(2) flags in the data, which have other values in
+ * FreeBSD).
+ */
+void	fbsdkpi_cdev_ioctl_abi(void (*in)(unsigned long cmd, void *data));
+
 /*
  * Run the character driver of the process: VFS sends the requests of the
  * devices (make_dev(9)) to the process. The calling thread receives the

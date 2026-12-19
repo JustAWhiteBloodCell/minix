@@ -557,6 +557,144 @@ close_filp(struct filp * f, int may_suspend)
 /*===========================================================================*
  *				do_copyfd				     *
  *===========================================================================*/
+/*===========================================================================*
+ *				copyfd_newcdev				     *
+ *===========================================================================*/
+static int copyfd_newcdev(struct fproc *rfp, devmajor_t major,
+	devminor_t minor, int flags)
+{
+/* Give the process 'rfp' a new file descriptor of the character device
+ * (major, minor), as an open of a cloned device does (cdev_clone()). The
+ * driver of the device has the minor open already; the last close of the
+ * file sends CDEV_CLOSE.
+ */
+  struct vmnt *vmp;
+  struct vnode *vp;
+  struct filp *filp;
+  struct node_details res;
+  dev_t dev;
+  int r, fd;
+
+  if (minor < 0) return(EINVAL);
+  dev = makedev(major, minor);
+
+  /* Lock PFS and make the node, as make_sock_fd() does. */
+  if ((vmp = find_vmnt(PFS_PROC_NR)) == NULL)
+	panic("PFS gone");
+  if ((r = lock_vmnt(vmp, VMNT_READ)) != OK)
+	return(r);
+  if ((vp = get_free_vnode()) == NULL) {
+	unlock_vmnt(vmp);
+	return(err_code);
+  }
+  lock_vnode(vp, VNODE_OPCL);
+  if ((r = get_fd(rfp, 0, R_BIT | W_BIT, &fd, &filp)) != OK) {
+	unlock_vnode(vp);
+	unlock_vmnt(vmp);
+	return(r);
+  }
+  if ((r = req_newnode(PFS_PROC_NR, rfp->fp_effuid, rfp->fp_effgid,
+	RWX_MODES | I_CHAR_SPECIAL, dev, &res)) != OK) {
+	unlock_filp(filp);
+	unlock_vnode(vp);
+	unlock_vmnt(vmp);
+	return(r);
+  }
+
+  vp->v_fs_e = res.fs_e;
+  vp->v_inode_nr = res.inode_nr;
+  vp->v_mode = res.fmode;
+  vp->v_sdev = dev;
+  vp->v_fs_count = 1;
+  vp->v_ref_count = 1;
+  vp->v_vmnt = NULL;
+  vp->v_dev = NO_DEV;
+  vp->v_size = 0;
+
+  filp->filp_vno = vp;
+  filp->filp_flags = O_RDWR;
+  filp->filp_count = 1;
+
+  rfp->fp_fdt->fd_filp[fd] = filp;
+  if (flags & COPYFD_CLOEXEC)
+	FD_SET(fd, &rfp->fp_fdt->fd_cloexec_set);
+
+  unlock_filp(filp);	/* this also unlocks the vnode */
+  unlock_vmnt(vmp);
+
+  return(fd);
+}
+
+/*===========================================================================*
+ *				get_dmap_by_caller			     *
+ *===========================================================================*/
+static struct dmap *get_dmap_by_caller(void)
+{
+/* The dmap entry of the device that the process of the caller drives, or
+ * NULL. The caller can be a thread of the driver: a thread has an endpoint
+ * of its own, but it shares the file descriptor table of its leader.
+ */
+  struct dmap *dp;
+  devmajor_t major;
+  int slot;
+
+  if ((dp = get_dmap_by_endpt(who_e)) != NULL || !(fp->fp_flags & FP_THREAD))
+	return(dp);
+  for (major = 0; major < NR_DEVICES; major++) {
+	if (dmap[major].dmap_driver == NONE ||
+		isokendpt(dmap[major].dmap_driver, &slot) != OK)
+		continue;
+	if (fproc[slot].fp_fdt == fp->fp_fdt)
+		return(&dmap[major]);
+  }
+  return(NULL);
+}
+
+/*===========================================================================*
+ *				copyfd_cdev				     *
+ *===========================================================================*/
+static int copyfd_cdev(struct fproc *rfp, int fd, int what, int flags)
+{
+/* The calls of copyfd() for the files of the caller's own character device.
+ * The caller must be the driver of a major, or a thread of it.
+ * COPYFD_NEWCDEV makes a file of
+ * the minor 'fd' in the user process. COPYFD_CDEVMINOR gives the minor of
+ * the file 'fd' of the user process, if it is a file of the device of the
+ * caller. Thus the driver does not get the file itself: the driver would
+ * then hold an open file of its own device, and its close would send a
+ * request to the driver while the driver waits (the UDS problem of
+ * COPYFD_FROM). COPYFD_CLOSE closes the file 'fd' of the user process, if
+ * it is a file of the device of the caller.
+ */
+  struct dmap *dp;
+  struct filp *rfilp;
+  struct vnode *vp;
+  devmajor_t major;
+
+  if ((dp = get_dmap_by_caller()) == NULL)
+	return(EPERM);
+  major = (devmajor_t)(dp - dmap);
+
+  if (what == COPYFD_NEWCDEV)
+	return(copyfd_newcdev(rfp, major, fd, flags));
+
+  if ((rfilp = get_filp2(rfp, fd, VNODE_NONE)) == NULL)
+	return(err_code);
+  vp = rfilp->filp_vno;
+  if (vp == NULL || !S_ISCHR(vp->v_mode) || major(vp->v_sdev) != major)
+	return(EBADF);
+  if (what == COPYFD_CDEVMINOR)
+	return(minor(vp->v_sdev));
+
+  /* COPYFD_CLOSE. A file that the user process uses in an IOCTL stays. */
+  if (rfilp->filp_ioctl_fp == rfp)
+	return(EBADF);
+  return(close_fd(rfp, fd, FALSE /*may_suspend*/));
+}
+
+/*===========================================================================*
+ *				do_copyfd				     *
+ *===========================================================================*/
 int do_copyfd(void)
 {
 /* Copy a file descriptor between processes, or close a remote file descriptor.
@@ -571,9 +709,6 @@ int do_copyfd(void)
   endpoint_t endpt;
   int r, fd, what, flags, slot;
 
-  /* This should be replaced with an ACL check. */
-  if (!super_user) return(EPERM);
-
   endpt = job_m_in.m_lsys_vfs_copyfd.endpt;
   fd = job_m_in.m_lsys_vfs_copyfd.fd;
   what = job_m_in.m_lsys_vfs_copyfd.what;
@@ -583,6 +718,18 @@ int do_copyfd(void)
 
   if (isokendpt(endpt, &slot) != OK) return(EINVAL);
   rfp = &fproc[slot];
+
+  /* A character driver can make and close the files of its own device
+   * without other permission.
+   */
+  if (what == COPYFD_NEWCDEV || what == COPYFD_CDEVMINOR)
+	return(copyfd_cdev(rfp, fd, what, flags));
+  if (what == COPYFD_CLOSE && get_dmap_by_caller() != NULL &&
+	(r = copyfd_cdev(rfp, fd, what, flags)) != EBADF)
+	return(r);
+
+  /* This should be replaced with an ACL check. */
+  if (!super_user) return(EPERM);
 
   /* FIXME: we should now check that the user process is indeed blocked on an
    * IOCTL or socket call, so that we can safely mess with its file

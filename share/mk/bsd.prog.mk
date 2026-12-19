@@ -224,13 +224,17 @@ LIB${_lib:tu}=	${DESTDIR}/usr/lib/lib${_lib:S/xx/++/:S/atf_c/atf-c/}.a
 	ddekit_usb_client \
 	ddekit_usb_server \
 	devman \
+	drmkpi \
 	elf \
 	exec \
+	fbsdkpi \
 	fsdriver \
 	gpio \
 	hgfs \
 	i2cdriver \
+	i915kpi \
 	inputdriver \
+	linuxkpi \
 	lwip \
 	minc \
 	minixfs \

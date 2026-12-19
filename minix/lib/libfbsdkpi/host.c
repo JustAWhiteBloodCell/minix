@@ -2,7 +2,10 @@
  * The host part of libfbsdkpi: the services of MINIX-CS that the FreeBSD
  * part uses (see fbsdkpi_host.h). This file uses the headers of MINIX-CS.
  */
+#include <sys/stat.h>
+
 #include <errno.h>
+#include <fcntl.h>
 #include <pthread.h>
 #include <sched.h>
 #include <stdint.h>
@@ -25,6 +28,43 @@ fbsdkpi_host_write(const char *buf, unsigned long len)
 		buf += r;
 		len -= (unsigned long)r;
 	}
+}
+
+int
+fbsdkpi_host_read_file(const char *path, void **data, unsigned long *size)
+{
+	struct stat st;
+	char *buf;
+	ssize_t r;
+	size_t done;
+	int fd, error = 0;
+
+	if ((fd = open(path, O_RDONLY | O_CLOEXEC)) < 0)
+		return errno;
+	if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
+		close(fd);
+		return EINVAL;
+	}
+	/* One byte more: an empty file also gives memory. */
+	if ((buf = fbsdkpi_host_alloc((unsigned long)st.st_size + 1, 0)) == NULL) {
+		close(fd);
+		return ENOMEM;
+	}
+	for (done = 0; done < (size_t)st.st_size; done += (size_t)r) {
+		r = read(fd, buf + done, (size_t)st.st_size - done);
+		if (r <= 0) {
+			error = r < 0 ? errno : EIO;
+			break;
+		}
+	}
+	close(fd);
+	if (error != 0) {
+		fbsdkpi_host_free(buf);
+		return error;
+	}
+	*data = buf;
+	*size = (unsigned long)st.st_size;
+	return 0;
 }
 
 void
@@ -153,6 +193,15 @@ fbsdkpi_host_uptime_ns(void)
 	clock_gettime(CLOCK_MONOTONIC, &now);
 	return (long long)(now.tv_sec - start.tv_sec) * 1000000000LL +
 	    (now.tv_nsec - start.tv_nsec);
+}
+
+long long
+fbsdkpi_host_realtime_ns(void)
+{
+	struct timespec now;
+
+	clock_gettime(CLOCK_REALTIME, &now);
+	return (long long)now.tv_sec * 1000000000LL + now.tv_nsec;
 }
 
 #define WQ_TABLES	2

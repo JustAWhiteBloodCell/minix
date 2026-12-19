@@ -64,6 +64,8 @@ is not sufficient.
 * `libdrmcore` holds the code that all DRM servers share: the decoder of the
   DRM `ioctl` numbers and structures, the GEM handle table of each open file,
   the KMS object model and the atomic check, the event queue, PRIME.
+  The drivers of drm-kmod (i915) use the DRM core of drm-kmod in its place
+  (`libdrmkpi`, see `device-model.md`), with the same `ioctl` interface.
 * A driver supplies a table of functions, as a `drm_driver` does in Linux.
 * The server is a character driver of `libchardriver`, with `select` support,
   so that `poll`, `select` and `kqueue` work on the descriptors.

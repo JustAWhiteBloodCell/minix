@@ -1,8 +1,16 @@
 /*
- * The offsets of mmap(2) of the device of lkmmap_drv.c, for lkmmap_test.c.
+ * The offsets of mmap(2) and the ioctl command of the device of
+ * lkmmap_drv.c, for lkmmap_test.c.
  */
 #ifndef LKMMAP_TEST_H
 #define LKMMAP_TEST_H
+
+#include <sys/ioccom.h>
+
+/* LKM_ADD: the driver adds 1000 to the value (copy_from_user and
+ * copy_to_user of the argument).
+ */
+#define LKM_ADD		_IOWR('l', 1, int)
 
 #define LKM_RAM		0x000000	/* RAM pages: fault, vmf_insert_pfn */
 #define LKM_BAR		0x100000	/* BAR 0: fault, fictitious pages */

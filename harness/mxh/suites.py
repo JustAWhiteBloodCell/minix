@@ -511,6 +511,24 @@ LINUXKPI_CC = ("cc -nostdinc -ffreestanding -D__FreeBSD__=15 -D_KERNEL -DKLD_MOD
                f"-include {LKPI_INC}/common/include/linux/kconfig.h "
                "-I/usr/include/fbsdkpi")
 
+# The flags for a DRM driver on the DRM core of drm-kmod
+# (minix/lib/libdrmkpi), as in minix/lib/libdrmkpi/Makefile: the LinuxKPI
+# flags with the configuration and the headers of drm-kmod. Programs link
+# statically with -ldrmkpi -llinuxkpi -lfbsdkpi -lchardriver -lsys
+# -lpthread.
+DRM_INC = "/usr/include/fbsdkpi/drm-kmod"
+DRMKPI_CC = ("cc -nostdinc -ffreestanding -D__FreeBSD__=15 -D_KERNEL -DKLD_MODULE "
+             "-DINVARIANTS -DINVARIANT_SUPPORT "
+             "-include /usr/include/fbsdkpi/fbsdkpi_rename.h "
+             f"-I{DRM_INC}/linuxkpi/gplv2/include -I{DRM_INC}/linuxkpi/bsd/include "
+             f"-I{LKPI_INC}/common/include -I{LKPI_INC}/dummy/include "
+             f"-include {LKPI_INC}/common/include/linux/kconfig.h "
+             f"-include {LKPI_INC}/common/include/linux/compiler_types.h "
+             f"-include {DRM_INC}/drmkpi_config.h "
+             f"-I{DRM_INC}/include -I{DRM_INC}/include/drm "
+             f"-I{DRM_INC}/include/uapi -I/usr/include/fbsdkpi "
+             "'-DKBUILD_MODNAME=\"drmtest\"'")
+
 # Checks of the FreeBSD driver shim in harness/guest/fbsdkpi.
 FBSDKPI_CHECKS = [
     ("kobj, newbus, kthread, mutex, sleep, taskqueue and callout of the FreeBSD driver shim",
@@ -543,10 +561,32 @@ FBSDKPI_CHECKS = [
     ("a Linux PCI driver for the edu device on LinuxKPI in a service: "
      "pci_register_driver, the resource list of the PCI bus "
      "(pci_request_regions, pci_iomap), request_irq with work, "
-     "dma_alloc_coherent with DMA, remove",
+     "dma_alloc_coherent with DMA, request_firmware from /lib/firmware, "
+     "remove",
      f"{LINUXKPI_CC} -c lkpi_edu.c && cc -static -D_MINIX_SYSTEM=1 -o "
      "lkpi_edu_drv lkpi_edu_main.c lkpi_edu.o -llinuxkpi -lfbsdkpi -lsys "
-     "-lpthread", "sh edu.sh lkpi_edu_drv"),
+     "-lpthread", "mkdir -p /lib/firmware/lkpi_edu && "
+     "printf 'lkpi_edu firmware 1\\n' > /lib/firmware/lkpi_edu/test-fw.bin && "
+     "sh edu.sh lkpi_edu_drv"),
+    ("a DRM driver on the DRM core of drm-kmod in a service: the version, "
+     "KMS resources and modes of a virtual connector, a dumb buffer (GEM "
+     "shmem pages) with mmap through a fault handler, PRIME (a dma-buf "
+     "descriptor, an import in a child process), select of a dma-buf and "
+     "of its sync_file, a frame buffer and a "
+     "mode set with the atomic helpers",
+     f"{DRMKPI_CC} -c drmtest_drv.c && cc -static -D_MINIX_SYSTEM=1 -o "
+     "drmtest_drv drmtest_main.c drmtest_drv.o -ldrmkpi -llinuxkpi -lfbsdkpi "
+     "-lchardriver -lsys -lpthread && cc -o drmtest drmtest.c",
+     "sh drmtest.sh"),
+    ("the i915 driver of drm-kmod (libi915kpi): a service with all of i915 "
+     "links and starts with no Intel GPU; the stolen memory quirk "
+     "(pci_cfgregread) and the TSC frequency; the installed i915 service: "
+     "an open of /dev/dri/card0 with no GPU fails",
+     "cc -static -D_MINIX_SYSTEM=1 -o i915_drv i915_main.c "
+     "-Wl,--whole-archive -li915kpi -Wl,--no-whole-archive -ldrmkpi "
+     "-llinuxkpi -lfbsdkpi -lchardriver -lsys -lpthread && cc -o i915open "
+     "i915open.c",
+     "sh i915.sh"),
     ("a driver sets the pages of a memory object for mmap from a thread: a "
      "RAM page of another object (VM_MEMOBJ_LINK) and device memory of the "
      "edu device (VM_MEMOBJ_SETPHYS); VM refuses memory that the driver may "
@@ -565,7 +605,10 @@ FBSDKPI_CHECKS = [
      "fault handler with vmf_insert_pfn, a BAR through a fault handler "
      "(fictitious pages of a registered range), a BAR with "
      "io_remap_pfn_range (the scatter/gather pager); a misc device with "
-     "THIS_MODULE",
+     "THIS_MODULE; an ioctl with copy_from_user and copy_to_user (the system "
+     "call vector of the process); shmem pages of 20 pages (the empty "
+     "children of new radix tree nodes) and the pager methods of each "
+     "object type",
      f"{LINUXKPI_CC} -c lkmmap_drv.c && cc -static -D_MINIX_SYSTEM=1 -o "
      "lkmmap_drv lkmmap_main.c lkmmap_drv.o -llinuxkpi -lfbsdkpi "
      "-lchardriver -lsys -lpthread && cc -o lkmmap_test lkmmap_test.c",
@@ -573,7 +616,8 @@ FBSDKPI_CHECKS = [
     ("character devices of the shim: a FreeBSD cdevsw driver in a service "
      "with fbsdkpi_cdev_task(): private data of each open, read and write "
      "with uiomove, ioctl with copyout, O_NONBLOCK, select, a signal that "
-     "interrupts a read that waits, d_close at the last close",
+     "interrupts a read that waits, d_close at the last close; more than 256 "
+     "devices, the list of the devices of the cdevsw, and an alias",
      f"{FBSDKPI_CC} -c cdev_drv.c && cc -static -D_MINIX_SYSTEM=1 -o "
      "cdev_drv cdev_main.c cdev_drv.o -lfbsdkpi -lchardriver -lsys "
      "-lpthread && cc -o cdev_test cdev_test.c", "sh cdev.sh"),

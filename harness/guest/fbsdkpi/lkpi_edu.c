@@ -7,6 +7,7 @@
  * the probe of a device of the id table, pci_enable_device(),
  * pci_request_regions(), pci_iomap(), readl() and writel(),
  * request_irq() with completions and work from the interrupt handler,
+ * synchronize_irq() (it returns when the handler has returned),
  * dma_set_mask_and_coherent() and dma_alloc_coherent() with the DMA engine
  * of the device, and the remove at pci_unregister_driver().
  *
@@ -20,6 +21,8 @@
  * (harness/mxh/suites.py).
  */
 #include <linux/completion.h>
+#include <linux/delay.h>
+#include <linux/firmware.h>
 #include <linux/dma-mapping.h>
 #include <linux/interrupt.h>
 #include <linux/io.h>
@@ -72,6 +75,7 @@ struct edu {
 	struct work_struct	work;
 	struct completion	work_done;
 	u32			irq_status;
+	volatile int		in_handler;	/* the handler runs */
 };
 
 static void
@@ -91,11 +95,15 @@ edu_irq(int irq, void *arg)
 	status = readl(edu->mmio + EDU_IRQ_STATUS);
 	if (status == 0)
 		return (IRQ_NONE);
+	edu->in_handler = 1;
 	writel(status, edu->mmio + EDU_IRQ_ACK);
 	edu->irq_status = status;
 	lkpi_edu_interrupts++;
 	schedule_work(&edu->work);
 	complete(&edu->irq_done);
+	/* The waiter runs now: synchronize_irq() must wait for the end. */
+	mdelay(20);
+	edu->in_handler = 0;
 	return (IRQ_HANDLED);
 }
 
@@ -109,6 +117,10 @@ edu_wait(struct edu *edu, u32 bits, const char *what)
 		FAIL("%s: no interrupt\n", what);
 		return (-ETIMEDOUT);
 	}
+	synchronize_irq(edu->pdev->irq);
+	if (edu->in_handler)
+		FAIL("%s: synchronize_irq returned while the handler runs\n",
+		    what);
 	if ((edu->irq_status & bits) != bits)
 		FAIL("%s: interrupt status 0x%x, not 0x%x\n", what,
 		    edu->irq_status, bits);
@@ -213,6 +225,49 @@ out:
 		dma_free_coherent(dev, EDU_DMA_LEN, dst, dst_bus);
 }
 
+/*
+ * request_firmware() reads the image from /lib/firmware (the suite writes
+ * EDU_FW there). Two requests of the same image share the data. A name
+ * that is not there, and a name with "..", give an error.
+ */
+#define EDU_FW		"lkpi_edu/test-fw.bin"
+#define EDU_FW_DATA	"lkpi_edu firmware 1\n"
+
+static void
+edu_check_firmware(struct pci_dev *pdev)
+{
+	const struct firmware *fw, *fw2;
+	int error;
+
+	if ((error = request_firmware(&fw, EDU_FW, &pdev->dev)) != 0) {
+		FAIL("request_firmware %s: %d\n", EDU_FW, error);
+		return;
+	}
+	if (fw->size != sizeof(EDU_FW_DATA) - 1 ||
+	    memcmp(fw->data, EDU_FW_DATA, fw->size) != 0)
+		FAIL("firmware %s: size %zu, wrong data\n", EDU_FW, fw->size);
+	if ((error = request_firmware(&fw2, EDU_FW, &pdev->dev)) != 0)
+		FAIL("second request_firmware: %d\n", error);
+	else {
+		if (fw2->data != fw->data)
+			FAIL("two requests of the firmware have two copies\n");
+		release_firmware(fw2);
+	}
+	release_firmware(fw);
+
+	if ((error = firmware_request_nowarn(&fw, "lkpi_edu/none.bin",
+	    &pdev->dev)) != -ENOENT) {
+		FAIL("firmware that is not there: %d\n", error);
+		if (error == 0)
+			release_firmware(fw);
+	}
+	if ((error = firmware_request_nowarn(&fw,
+	    "lkpi_edu/../lkpi_edu/test-fw.bin", &pdev->dev)) == 0) {
+		FAIL("firmware name with \"..\" was read\n");
+		release_firmware(fw);
+	}
+}
+
 static int
 edu_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 {
@@ -264,6 +319,7 @@ edu_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 	edu_check_registers(edu);
 	edu_check_interrupts(edu);
 	edu_check_dma(edu);
+	edu_check_firmware(pdev);
 	return (0);
 
 fail_unmap:
