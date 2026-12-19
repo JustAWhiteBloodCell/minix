@@ -9,7 +9,7 @@ FILESDIR=	/etc/init.d
 FILESMODE=	${BINMODE}
 
 CONFIGFILES=	cron hostname inetd loopback networking sysctl sysdb \
-		syslogd update
+		sshd syslogd update
 
 # Service scripts of OpenRC itself.
 .for s in local savecache
@@ -24,7 +24,7 @@ ${s}: ${OPENRC_DIST}/init.d/${s}.in
 # The runlevels. sysinit is empty: /etc/rc.minix starts the MINIX system
 # services (file systems, drivers, lwip) through RS before OpenRC starts.
 RUNLEVEL.boot=		hostname loopback sysctl sysdb update
-RUNLEVEL.default=	syslogd networking inetd cron local
+RUNLEVEL.default=	syslogd networking inetd sshd cron local
 RUNLEVEL.nonetwork=	local
 RUNLEVEL.shutdown=	savecache
 .for l in boot default nonetwork shutdown

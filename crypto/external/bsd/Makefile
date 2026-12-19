@@ -3,7 +3,7 @@
 .include <bsd.own.mk>
 
 .if defined(__MINIX)
-SUBDIR+= heimdal netpgp .WAIT libsaslc
+SUBDIR+= heimdal netpgp .WAIT openssh libsaslc
 .else
 SUBDIR+= openssl .WAIT heimdal netpgp .WAIT openssh libsaslc
 .endif # defined(__MINIX)

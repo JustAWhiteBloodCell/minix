@@ -543,14 +543,19 @@ static int do_select(const struct chardriver *cdp, message *m_ptr)
   unsigned int ops;
   endpoint_t endpt;
 
-  /* Default action if no select hook is in place. */
-  if (cdp->cdr_select == NULL)
-	return EBADF;
-
-  /* Call the select hook. */
   minor = m_ptr->m_vfs_lchardriver_select.minor;
   ops = m_ptr->m_vfs_lchardriver_select.ops;
   endpt = m_ptr->m_source;
+
+  /* A driver with no select hook does not tell when its devices are
+   * ready. As with seltrue(9) of NetBSD, such a device is always ready
+   * for read and write: /dev/null, for example, must not make a select or
+   * poll call fail.
+   */
+  if (cdp->cdr_select == NULL)
+	return ops & (CDEV_OP_RD | CDEV_OP_WR);
+
+  /* Call the select hook. */
 
   return cdp->cdr_select(minor, ops, endpt);
 }

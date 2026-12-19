@@ -1,0 +1,2 @@
+# Settings of sshd(8) (/etc/init.d/sshd). The default is no arguments.
+#sshd_args=""
