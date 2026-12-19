@@ -261,6 +261,13 @@ EXTERNAL_GCC_SUBDIR=	/does/not/exist
 MKGCCCMDS?=	no
 .endif
 
+#
+# OpenSSL. EXTERNAL_OPENSSL_SUBDIR is the subdirectory of src/crypto/external
+# that has the OpenSSL of HAVE_OPENSSL (35: OpenSSL 3.5).
+#
+HAVE_OPENSSL?=	35
+EXTERNAL_OPENSSL_SUBDIR=	apache2/openssl
+
 .if !empty(MACHINE_ARCH:Mearm*)
 _LIBC_COMPILER_RT.${MACHINE_ARCH}=	yes
 .endif

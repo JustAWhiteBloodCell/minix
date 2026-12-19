@@ -275,6 +275,12 @@ int pm_exec(vir_bytes path, size_t path_len, vir_bytes frame, size_t frame_len,
 	Get_read_vp(execi, fullpath, 1, 0, &resolve, fp);
   }
 
+  /* The program gets the name of its file in AT_SUN_EXECNAME. Copy the
+   * name before the lookups below: a lookup changes the path buffer that
+   * it is given.
+   */
+  strlcpy(execi.execname, finalexec, PATH_MAX);
+
   /* If this is a dynamically linked executable, retrieve
    * the name of that interpreter in elf_interpreter and open that
    * executable instead. But open the current executable in an
@@ -310,9 +316,6 @@ int pm_exec(vir_bytes path, size_t path_len, vir_bytes frame, size_t frame_len,
 	 */
 	execi.args.load_offset =
 		 execi.args.stack_high - execi.args.stack_size - 0xa00000;
-
-	/* Remember it */
-	strlcpy(execi.execname, finalexec, PATH_MAX);
 
 	/* The executable we need to execute first (loader)
 	 * is in elf_interpreter, and has to be in fullpath to

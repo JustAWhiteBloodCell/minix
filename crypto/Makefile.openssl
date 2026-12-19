@@ -1,18 +1,49 @@
-#	$NetBSD: Makefile.openssl,v 1.10 2009/09/23 04:02:28 tls Exp $
+#	$NetBSD: Makefile.openssl,v 1.23 2026/01/27 21:29:17 christos Exp $
 
 .ifndef _MAKEFILE_OPENSSL_INCLUDED
 _MAKEFILE_OPENSSL_INCLUDED=1
 
 .include <bsd.own.mk>
+WARNS=3
 
-OPENSSLSRC=	${CRYPTODIST}/external/bsd/openssl/dist
+# would require changing a lot of code
+CWARNFLAGS+= -Wno-error=cast-qual
+CWARNFLAGS+= -Wno-error=char-subscripts # XXX likely real ctype(3) missing cast bugs
+CWARNFLAGS+= -Wno-error=missing-field-initializers
+CWARNFLAGS+= -Wno-error=shadow
+
+CWARNFLAGS.gcc+= -Wno-error=discarded-qualifiers
+CWARNFLAGS.clang+= -Wno-error=ignored-qualifiers
+
+# OpenSSL extensively uses string literals as char *, which clang
+# (reasonably if not exactly rightly) objects to.
+CWARNFLAGS.clang+= -Wno-error=incompatible-pointer-types-discards-qualifiers
+
+# XXX: re-examine the below
+CWARNFLAGS.clang+= -Wno-empty-body -Wno-unused-value -Wno-parentheses
+CWARNFLAGS.clang+= -Wno-implicit-int-float-conversion
+# XXX: This warning seems to trigger incorrectly
+CWARNFLAGS.clang+=	-Wno-atomic-alignment
+
+OSSL_LIBDIR=/usr/lib/openssl
+OSSL_ENGINESDIR=${OSSL_LIBDIR}/engines
+OSSL_MODULESDIR=${OSSL_LIBDIR}/modules
+
+OPENSSLSRC=	${CRYPTODIST}/external/${EXTERNAL_OPENSSL_SUBDIR}/dist
 CPPFLAGS+=	-DOPENSSLDIR=\"/etc/openssl\"
-CPPFLAGS+=	-DENGINESDIR=\"/usr/lib/openssl\"
-CPPFLAGS+=	-DDSO_DLFCN -DHAVE_DLFCN_H
+CPPFLAGS+=	-DENGINESDIR=\"${OSSL_ENGINESDIR}\"
+CPPFLAGS+=	-DMODULESDIR=\"${OSSL_MODULESDIR}\"
 
 .if defined(__MINIX)
-CPPFLAGS+=	-DOPENSSL_NO_SCTP
-CPPFLAGS+=	-DOPENSSL_DISABLE_OLD_DES_SUPPORT
+# MINIX: the OpenSSL sources are not in the tree. fetch.sh gets them. Fetch
+# them while make reads the makefiles, because .PATH ignores a directory
+# that does not exist yet.
+.if !exists(${OPENSSLSRC}/VERSION.dat) && !make(clean) && !make(cleandir)
+_OPENSSL_FETCH!=	cd ${OPENSSLSRC:H} && SED=${TOOL_SED} ${HOST_SH} ./fetch.sh >&2; echo $$?
+.if ${_OPENSSL_FETCH} != "0"
+.error fetch.sh failed: the OpenSSL sources are not available
+.endif
+.endif
 .endif # defined(__MINIX)
 
 .endif

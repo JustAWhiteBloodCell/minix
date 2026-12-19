@@ -24,6 +24,8 @@ static sockevent_socket_cb_t sockevent_socket_cb = NULL;
 static int sockevent_working;
 
 static void socktimer_del(struct sock * sock);
+static void sockevent_abort(struct sock * sock, struct sockevent_proc * spr,
+	int err);
 static void sockevent_cancel_send(struct sock * sock,
 	struct sockevent_proc * spr, int err);
 static void sockevent_cancel_recv(struct sock * sock,
@@ -2201,13 +2203,26 @@ sockevent_shutdown(sockid_t id, int how)
 static int
 sockevent_close(sockid_t id, const struct sockdriver_call * call)
 {
+	struct sockevent_proc *spr;
 	struct sock *sock;
 	int r, force;
 
 	if ((sock = sockhash_get(id)) == NULL)
 		return EINVAL;
 
-	assert(sock->sock_proc == NULL);
+	/*
+	 * A thread can close the socket while a different thread of the
+	 * same process waits in a call on the socket.  As on NetBSD, such a
+	 * call ends with EBADF before the socket closes.
+	 */
+	while ((spr = sock->sock_proc) != NULL) {
+		sock->sock_proc = spr->spr_next;
+
+		sockevent_abort(sock, spr, EBADF);
+
+		sockevent_proc_free(spr);
+	}
+
 	sock->sock_select.ss_endpt = NONE;
 
 	/*
@@ -2356,6 +2371,66 @@ sockevent_cancel_recv(struct sock * sock, struct sockevent_proc * spr, int err)
 }
 
 /*
+ * Abort a suspended request: send the reply that ends the request.  For
+ * a send or receive request that transferred data, the reply gives the
+ * number of data bytes; otherwise the reply gives the error code 'err'.
+ * The caller must take the request off the list of suspended requests
+ * first, and must free the suspension data structure after this call.
+ *
+ * Note that we have to use the call structure from the suspension data
+ * structure: only it includes all the information necessary to resume
+ * the request.
+ */
+static void
+sockevent_abort(struct sock * sock, struct sockevent_proc * spr, int err)
+{
+
+	switch (spr->spr_event) {
+	case SEV_BIND:
+	case SEV_CONNECT:
+		assert(spr->spr_call.sc_endpt != NONE);
+
+		sockdriver_reply_generic(&spr->spr_call, err);
+
+		break;
+
+	case SEV_ACCEPT:
+		sockdriver_reply_accept(&spr->spr_call, err, NULL, 0);
+
+		break;
+
+	case SEV_SEND:
+		sockevent_cancel_send(sock, spr, err);
+
+		break;
+
+	case SEV_RECV:
+		sockevent_cancel_recv(sock, spr, err);
+
+		break;
+
+	case SEV_CLOSE:
+		/*
+		 * Return EINPROGRESS rather than an error, so that the user
+		 * process can tell from the close(2) result that the file
+		 * descriptor has in fact been closed.
+		 */
+		sockdriver_reply_generic(&spr->spr_call, EINPROGRESS);
+
+		/*
+		 * Do not free the sock object here: the socket driver will
+		 * complete the close in the background, and fire SEV_CLOSE
+		 * once it is done.  Only then is the sock object freed.
+		 */
+		break;
+
+	default:
+		panic("libsockevent: process suspended on unknown event 0x%x",
+		    spr->spr_event);
+	}
+}
+
+/*
  * Cancel a previous request that may currently be suspended.  The cancel
  * operation itself does not have a reply.  Instead, if the given request was
  * found to be suspended, that request must be aborted and an appropriate reply
@@ -2387,54 +2462,8 @@ sockevent_cancel(sockid_t id, const struct sockdriver_call * call)
 	/*
 	 * We found the operation.  Cancel it according to its call type.
 	 * Then, once fully done with it, free the suspension data structure.
-	 *
-	 * Note that we have to use the call structure from the suspension data
-	 * structure rather than the given 'call' pointer: only the former
-	 * includes all the information necessary to resume the request!
 	 */
-	switch (spr->spr_event) {
-	case SEV_BIND:
-	case SEV_CONNECT:
-		assert(spr->spr_call.sc_endpt != NONE);
-
-		sockdriver_reply_generic(&spr->spr_call, EINTR);
-
-		break;
-
-	case SEV_ACCEPT:
-		sockdriver_reply_accept(&spr->spr_call, EINTR, NULL, 0);
-
-		break;
-
-	case SEV_SEND:
-		sockevent_cancel_send(sock, spr, EINTR);
-
-		break;
-
-	case SEV_RECV:
-		sockevent_cancel_recv(sock, spr, EINTR);
-
-		break;
-
-	case SEV_CLOSE:
-		/*
-		 * Return EINPROGRESS rather than EINTR, so that the user
-		 * process can tell from the close(2) result that the file
-		 * descriptor has in fact been closed.
-		 */
-		sockdriver_reply_generic(&spr->spr_call, EINPROGRESS);
-
-		/*
-		 * Do not free the sock object here: the socket driver will
-		 * complete the close in the background, and fire SEV_CLOSE
-		 * once it is done.  Only then is the sock object freed.
-		 */
-		break;
-
-	default:
-		panic("libsockevent: process suspended on unknown event 0x%x",
-		    spr->spr_event);
-	}
+	sockevent_abort(sock, spr, EINTR);
 
 	sockevent_proc_free(spr);
 }

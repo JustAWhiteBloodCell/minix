@@ -1,0 +1,66 @@
+# Sources of curl, from dist/src/Makefile.inc.
+
+.PATH:	${CURLDIST}/src/toolx
+
+SRCS+=	config2setopts.c
+SRCS+=	slist_wc.c
+SRCS+=	terminal.c
+SRCS+=	tool_cb_dbg.c
+SRCS+=	tool_cb_hdr.c
+SRCS+=	tool_cb_prg.c
+SRCS+=	tool_cb_rea.c
+SRCS+=	tool_cb_see.c
+SRCS+=	tool_cb_soc.c
+SRCS+=	tool_cb_wrt.c
+SRCS+=	tool_cfgable.c
+SRCS+=	tool_dirhie.c
+SRCS+=	tool_doswin.c
+SRCS+=	tool_easysrc.c
+SRCS+=	tool_filetime.c
+SRCS+=	tool_findfile.c
+SRCS+=	tool_formparse.c
+SRCS+=	tool_getparam.c
+SRCS+=	tool_getpass.c
+SRCS+=	tool_help.c
+SRCS+=	tool_helpers.c
+SRCS+=	tool_hugehelp.c
+SRCS+=	tool_ipfs.c
+SRCS+=	tool_libinfo.c
+SRCS+=	tool_listhelp.c
+SRCS+=	tool_main.c
+SRCS+=	tool_msgs.c
+SRCS+=	tool_operate.c
+SRCS+=	tool_operhlp.c
+SRCS+=	tool_paramhlp.c
+SRCS+=	tool_parsecfg.c
+SRCS+=	tool_progress.c
+SRCS+=	tool_setopt.c
+SRCS+=	tool_ssls.c
+SRCS+=	tool_stderr.c
+SRCS+=	tool_time.c
+SRCS+=	tool_urlglob.c
+SRCS+=	tool_util.c
+SRCS+=	tool_vms.c
+SRCS+=	tool_writeout.c
+SRCS+=	tool_writeout_json.c
+SRCS+=	tool_xattr.c
+SRCS+=	var.c
+
+# The tool also uses the curlx functions of libcurl that are not exported.
+.PATH:	${CURLDIST}/lib/curlx
+SRCS+=	base64.c
+SRCS+=	basename.c
+SRCS+=	dynbuf.c
+SRCS+=	multibyte.c
+SRCS+=	nonblock.c
+SRCS+=	strcopy.c
+SRCS+=	strdup.c
+SRCS+=	strerr.c
+SRCS+=	strparse.c
+SRCS+=	timediff.c
+SRCS+=	timeval.c
+SRCS+=	version_win32.c
+SRCS+=	wait.c
+SRCS+=	warnless.c
+SRCS+=	win32-fopen.c
+SRCS+=	winapi.c

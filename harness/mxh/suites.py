@@ -5,7 +5,9 @@ Each run writes a log or a JSON result below <state>/results or
 """
 
 import datetime
+import functools
 import hashlib
+import http.server
 import json
 import os
 import platform
@@ -18,6 +20,7 @@ import select
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -679,6 +682,8 @@ REGRESS_CHECKS = [
      "cc -o setsid_hup setsid_hup.c -lutil", "./setsid_hup"),
     ("sh: arithmetic expansion knows the POSIX operators (=, +=, ? :)",
      "true", "sh sh_arith.sh"),
+    ("the hard links of the base system are hard links on the disk",
+     "true", "sh image_hardlinks.sh"),
     ("sh: wait gives the status of a background job that ended",
      "true", "sh sh_wait.sh"),
     ("backup(1) copies files with paths longer than 255 bytes",
@@ -805,6 +810,33 @@ REGRESS_CHECKS = [
      "cc -o tick_charge tick_charge.c", "./tick_charge 3"),
     ("setlocale(3) loads a UTF-8 locale in a dynamic program",
      "cc -o locale_utf8 locale_utf8.c", "./locale_utf8"),
+    ("the fixed-width integer types are not macros (token pasting)",
+     "cc -o stdint_names stdint_names.c", "./stdint_names"),
+    ("sendmmsg and recvmmsg send and receive more than one datagram",
+     "cc -o mmsg mmsg.c", "./mmsg"),
+    ("close of a socket ends the calls of other threads on it with EBADF",
+     "cc -o close_blocked close_blocked.c -lpthread", "./close_blocked"),
+    ("ppoll waits with a time limit and a signal mask",
+     "cc -o ppoll ppoll.c", "./ppoll"),
+    ("poll sets POLLNVAL for a descriptor that is not open",
+     "cc -o poll_nval poll_nval.c", "./poll_nval"),
+    ("getpassfd and getpass_r read a password",
+     "cc -o getpassfd getpassfd.c", "./getpassfd"),
+    ("<endian.h>, <net/if_tun.h> and ifa_addrflags of getifaddrs",
+     "cc -o netbsd_api netbsd_api.c", "./netbsd_api"),
+    ("AT_SUN_EXECNAME is the path of the program, static and dynamic",
+     "cc -static -o execname_s execname.c && "
+     "cc -dynamic -o execname_d execname.c",
+     "d=/usr/tmp/execname && mkdir -p $d && cp execname_s execname_d $d && "
+     "$d/execname_s && $d/execname_d"),
+    ("closefrom succeeds if no descriptor in the range is open",
+     "cc -o closefrom closefrom.c", "./closefrom"),
+    ("mlock, munlock, mlockall and munlockall are in libc",
+     "cc -o mlock mlock.c", "./mlock"),
+    ("a library can call pthread_create in a program without libpthread",
+     "cc -o pthread_weak pthread_weak.c && "
+     "cc -DTHREADED -o pthread_weak_mt pthread_weak.c -lpthread",
+     "./pthread_weak && ./pthread_weak_mt"),
 ]
 
 # The checks of the dtrace suite: harness/guest/dtrace.
@@ -1614,6 +1646,90 @@ def _cmake(cfg: Config, node: Node, log) -> int:
     return failures
 
 
+# QEMU user networking: the address of the guest and the address at which
+# the guest finds the host.
+GUEST_WAN_ADDR = "10.0.2.15"
+HOST_FROM_GUEST = "10.0.2.2"
+
+
+class _QuietHTTPHandler(http.server.SimpleHTTPRequestHandler):
+    """An HTTP request handler that does not write a line for each request."""
+
+    def log_message(self, *args) -> None:
+        pass
+
+
+def _guest_wan(node: Node) -> None:
+    """Make sure that the first network card (em0) of the guest has an
+    address and that the guest has a default route.
+
+    The card uses QEMU user networking. At boot, OpenRC starts dhcpcd,
+    which gets the address and the default route from QEMU. The node can
+    be ready before dhcpcd has a lease: thus wait for the default route
+    for a maximum of 30 seconds. If there is no default route then, set
+    the address and the default route of QEMU user networking.
+    """
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        if node.run("route -n get default >/dev/null 2>&1").ok:
+            return
+        time.sleep(1)
+    node.run_checked(f"ifconfig em0 inet {GUEST_WAN_ADDR} netmask 255.255.255.0 up && "
+                     f"route add default {HOST_FROM_GUEST}")
+
+
+def _curl(cfg: Config, node: Node, log) -> int:
+    """Check curl: HTTP to a server on the host, and HTTPS in the guest.
+
+    A Python HTTP server on the host (127.0.0.1) gives a file of random
+    data. The guest finds the host at 10.0.2.2 (QEMU user networking).
+    curl -O must get the same data, and curl -f must fail with status 22
+    for a file that is not there. Then harness/guest/curl/tls.sh checks
+    HTTPS and the verification of certificates. Return the number of
+    failures.
+    """
+    failures = 0
+    data = secrets.token_bytes(256 * 1024)
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "www"
+        root.mkdir()
+        (root / "data.bin").write_bytes(data)
+        handler = functools.partial(_QuietHTTPHandler, directory=str(root))
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            _guest_wan(node)
+            url = f"http://{HOST_FROM_GUEST}:{server.server_address[1]}"
+            node.run_checked("rm -rf /tmp/curl-http && mkdir /tmp/curl-http")
+            result = node.run(f"cd /tmp/curl-http && curl -sSO --max-time 60 {url}/data.bin",
+                              timeout=120)
+            ok = result.ok
+            if ok:
+                node.pull(["/tmp/curl-http/data.bin"], Path(tmp) / "pulled")
+                ok = (Path(tmp) / "pulled" / "data.bin").read_bytes() == data
+            failures += not ok
+            log(f"{'PASS' if ok else 'FAIL'}  curl -O gets a file from an HTTP "
+                f"server on the host\n{result.output}\n")
+            result = node.run(f"curl -sSf -o /dev/null --max-time 60 {url}/missing; "
+                              "echo status $?", timeout=120)
+            ok = "status 22" in result.output
+            failures += not ok
+            log(f"{'PASS' if ok else 'FAIL'}  curl -f fails with status 22 for a "
+                f"file that is not on the server\n{result.output}\n")
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    node.run_checked("rm -rf /tmp/curl")
+    node.push([cfg.guest_dir / "curl"], "/tmp")
+    result = node.run("sh /tmp/curl/tls.sh", timeout=300)
+    failures += not result.ok
+    log(f"{'PASS' if result.ok else 'FAIL'}  curl verifies the certificates of "
+        f"HTTPS servers\n{result.output}\n")
+    return failures
+
+
 def _audio(cfg: Config, node: Node, log) -> int:
     """Check the hdaudio driver on the HD Audio controller of QEMU.
 
@@ -2061,6 +2177,8 @@ SUITES = {
     "himem": "Check memory above 4 GB; needs a node with more than 4.5 GB (mxh up --memory 6144).",
     "cmake": "Cross-build harness/guest/cmake with CMake and minix/cmake, and run the "
              "programs; needs an amd64 node.",
+    "curl": "Check curl with an HTTP server on the host and HTTPS in the guest "
+            "(certificate verification).",
     "audio": "Start the node again with the HD Audio controller of QEMU and check the "
              "hdaudio driver.",
     "nvme": "Start the node again with an NVM Express disk and check the nvme driver "
@@ -2294,6 +2412,8 @@ def run_tests(cfg: Config, node: Node, suite: str, only: str | None,
             status = _guest_checks(cfg, node, log, "himem", HIMEM_CHECKS)
         elif suite == "cmake":
             status = _cmake(cfg, node, log)
+        elif suite == "curl":
+            status = _curl(cfg, node, log)
         elif suite == "audio":
             status = _audio(cfg, node, log)
         elif suite == "nvme":

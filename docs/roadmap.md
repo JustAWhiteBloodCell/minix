@@ -46,6 +46,7 @@ it are complete, if it does not need them.
 | Job control: process groups in sessions, the foreground process group of a terminal | In work: `setpgid`, `tcsetpgrp`, Ctrl+C, Ctrl+Z and stop signals work (open items below) | ksh, bash, Debian |
 | `epoll`, on top of `kqueue` | Not started | Linux programs, Debian |
 | Service manager: OpenRC 0.64 (`external/bsd/openrc`) | Done: `/etc/rc` starts the MINIX system services through RS, then OpenRC starts the daemons (runlevels `boot` and `default`); the `networking` service starts dhcpcd on each Ethernet interface; the directory-relative calls (`openat`, `fstatat`, `unlinkat` and the other `*at` calls) through the VFS call `VFS_AT` (open items below) | Daemons of LXQt and Debian, networking at boot on real computers |
+| Hardware crypto acceleration (notes below) | Not started | Fast TLS, SSH and disk encryption; less CPU time for the desktop |
 | Packages and updates (`packaging.md`) | Design done: stage 1 (sets, pkgsrc and `minix-update`), then stage 2 (dpkg and APT) | Updates on real computers, Debian |
 | A C library and toolchain that Debian can use | Not started | Debian, stage 2 of the packages |
 | Hardware virtualization (VT-x, AMD-V) and IOMMU (VT-d, AMD-Vi) | Not started | Linux driver domains |
@@ -142,6 +143,27 @@ These parts are not complete:
 
 1. A debugger that continues a slot with `ptrace(2)` also continues it
    when a stop signal stopped the process.
+
+## Hardware crypto acceleration
+
+OpenSSL selects its code for each CPU at run time (`OPENSSL_ia32cap`). The
+AES-NI, PCLMULQDQ and SHA instructions use the SSE registers. The kernel
+saves these registers with `fxsave`, thus OpenSSL can use these
+instructions now. These parts are not complete:
+
+1. The kernel does not use `xsave` and does not set `CR4.OSXSAVE`. Thus
+   the AVX, AVX2 and AVX-512 registers are not saved on a context switch,
+   and OpenSSL does not use its AVX code (for example AES-GCM with VAES,
+   ChaCha20 and Poly1305 with AVX2, RSA with AVX-512 IFMA). The kernel must
+   enable the state components in `XCR0` and save the state of each
+   process with `xsave` or `xsaveopt`. The size of the save area comes from
+   `cpuid` leaf 0xd, thus the area cannot be in the fixed `mcontext_t`.
+2. The random number driver does not use `RDRAND` or `RDSEED` as an
+   entropy source.
+3. There is no `/dev/crypto` (cryptodev) for crypto devices, for example
+   Intel QAT, or the crypto engines of ARM computers.
+4. A harness check must show which code OpenSSL uses on a node
+   (`openssl speed -evp aes-128-gcm`, `OPENSSL_ia32cap`).
 
 ## Notes
 

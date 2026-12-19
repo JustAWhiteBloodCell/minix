@@ -57,6 +57,7 @@ structure contains at least the following entries:
     struct sockaddr  *ifa_broadaddr;    /* Interface broadcast address */
     struct sockaddr  *ifa_dstaddr;      /* P2P interface destination */
     void             *ifa_data;		/* Address specific data */
+    unsigned int      ifa_addrflags;	/* Address flags */
 .Ed
 .Pp
 The
@@ -122,6 +123,16 @@ addresses it contains a pointer to the
 which contains various interface attributes and statistics.
 For all other address families, it is
 .Dv NULL .
+.Pp
+The
+.Li ifa_addrflags
+field contains the flags of an
+.Dv AF_INET
+or
+.Dv AF_INET6
+address, for example
+.Dv IN6_IFF_TENTATIVE .
+For all other address families, it is 0.
 .Pp
 The data returned by
 .Fn getifaddrs

@@ -2,7 +2,7 @@
 
 .include <bsd.own.mk>
 
-SUBDIR+=	expat lua
+SUBDIR+=	curl expat lua
 
 # libffi has a configuration for amd64 only.
 .if ${MACHINE_ARCH} == "x86_64"

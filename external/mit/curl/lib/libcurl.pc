@@ -1,0 +1,13 @@
+prefix=/usr
+exec_prefix=${prefix}
+libdir=${exec_prefix}/lib
+includedir=${prefix}/include
+
+Name: libcurl
+URL: https://curl.se/
+Description: Library to transfer files with URLs
+Version: 8.24.0
+Requires.private: libssl libcrypto
+Libs: -L${libdir} -lcurl
+Libs.private: -lssl -lcrypto -lpthread
+Cflags: -I${includedir}

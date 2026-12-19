@@ -96,6 +96,12 @@ int __libc_mutex_catchall_stub(mutex_t *);
 
 __weak_alias(__libc_mutex_init,__libc_mutex_init_stub)
 __weak_alias(__libc_mutex_lock,__libc_mutex_catchall_stub)
+
+/* thread creation attributes */
+
+__weak_alias(__libc_thr_attr_init, __libc_mutex_catchall_stub)
+__weak_alias(__libc_thr_attr_setdetachstate, __libc_mutex_catchall_stub)
+__weak_alias(__libc_thr_attr_destroy, __libc_mutex_catchall_stub)
 __weak_alias(__libc_mutex_trylock,__libc_mutex_catchall_stub)
 __weak_alias(__libc_mutex_unlock,__libc_mutex_catchall_stub)
 __weak_alias(__libc_mutex_destroy,__libc_mutex_catchall_stub)
@@ -416,9 +422,9 @@ __libc_thr_create_stub(thr_t *tp, const thrattr_t *ta,
 	/* LINTED deliberate lack of effect */
 	(void)a;
 
-	DIE();
+	CHECK_NOT_THREADED();
 
-	return (EOPNOTSUPP);
+	return EOPNOTSUPP;
 }
 
 __dead void

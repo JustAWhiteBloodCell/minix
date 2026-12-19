@@ -22,8 +22,6 @@ ktrace
 lfs_*
 mincore
 minherit
-mlock
-mlockall
 munlock
 munlockall
 modctl
