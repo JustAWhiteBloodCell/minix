@@ -94,6 +94,8 @@ Run `mxh COMMAND --help` for all options of a command.
 | `fs ls/cat/get TARGET PATH` | Read the MINIX file system of a node disk or an image. |
 | `mount TARGET DIR` | Mount a MINIX file system with FUSE (read-only). |
 | `umount DIR` | Unmount a FUSE mount. |
+| `power status/on/off/cycle` | Control the network power switch of a real computer. See "Real computers with a JetKVM" in section 4. |
+| `power discover` | Find the Kasa plugs on the local network. |
 
 The node names are `node1` to `node16`. You can also use the numbers `1`
 to `16`. If you do not give a node, the harness uses `node1`. Use `node1`
@@ -271,6 +273,39 @@ The system does not use the disks of the computer (`disks=no`), and the
 root file system is in RAM. Thus a test does not change the computer.
 If the computer stops, a power switch on the network can turn it off and
 on. The JetKVM keyboard can then select a different GRUB entry.
+
+#### The power switch
+
+The computer gets its power through a TP-Link Kasa smart plug (for
+example an HS103). `mxh power` controls the plug through its local
+protocol (TCP port 9999). The plug and the host must be on the same local
+network. The address of the plug is local to the network of the user:
+do not put it in the repository.
+
+1. Find the plug: `mxh power discover`. The command shows the address,
+   the model, the name and the state of each plug that replies.
+2. Give the address of the plug to the harness:
+   `export MXH_POWER_HOST=ADDRESS`, or `--host ADDRESS` for each command.
+   Set a fixed address for the plug in the DHCP server of the router,
+   so that the address does not change.
+3. Set the firmware of the computer to start when it gets power (on an
+   Intel NUC: "After Power Failure" is "Power On"). Otherwise
+   `mxh power cycle` turns the computer off, but it does not start again.
+4. Use these commands:
+
+   | Command | Function |
+   |---|---|
+   | `mxh power status` | Show the state of the plug. |
+   | `mxh power on`, `mxh power off` | Turn the power on or off. |
+   | `mxh power cycle [--off-time S]` | Turn the power off, wait S seconds (default 10), and turn it on. |
+
+If the computer stops, record the screen in the JetKVM page first (step
+7), then use `mxh power cycle`.
+
+Plugs with the newer KLAP firmware do not answer on port 9999. The harness
+cannot control them, because KLAP needs AES and the harness uses only the
+Python standard library. Then `mxh power` writes that the plug refused the
+connection.
 
 The JetKVM is a USB keyboard and a USB pointer with absolute positions.
 After GRUB, the `xhci` driver gives their events to the system (the BIOS
@@ -771,6 +806,7 @@ saved address past the `hlt`.
 | `mxh/ktrace.py` | Kernel event trace: classes, decoder, timeline. |
 | `mxh/mfs.py` | Readers for MFS V3, MBR, raw and qcow2. |
 | `mxh/fuse.py` | FUSE server (kernel protocol, through `fusermount3`). |
+| `mxh/power.py` | Network power switch (Kasa plug, local protocol). |
 | `guest/rc.local` | Agent start script for the guest. |
 | `build/Containerfile` | Build container. |
 | `tests/` | Host unit tests. |

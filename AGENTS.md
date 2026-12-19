@@ -109,6 +109,10 @@ tell how to use it.
 * To start MINIX-CS on a real computer, use the USB image and a JetKVM.
   See "Real computers with a JetKVM" in `harness/README.md`. Do not put
   the address or the password of the JetKVM in the repository.
+* If the real computer stops, record the screen in the JetKVM page, then
+  turn the power off and on with `harness/bin/mxh power cycle`. See
+  "The power switch" in `harness/README.md`. Do not put the address of
+  the plug in the repository.
 
 ### Tests
 

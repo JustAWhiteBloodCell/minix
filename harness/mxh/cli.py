@@ -13,7 +13,7 @@ import time
 import tty
 from pathlib import Path
 
-from . import amd64, build, capture, check, config, fuse, inspect, ktrace, mfs, suites
+from . import amd64, build, capture, check, config, fuse, inspect, ktrace, mfs, power, suites
 from .channel import SerialChannel
 from .config import MAX_NODES, Config, HarnessError
 from .node import FB_DISPLAY_ID, Node, run_root
@@ -397,6 +397,28 @@ def cmd_umount(cfg: Config, args) -> int:
     return 0
 
 
+def cmd_power(cfg: Config, args) -> int:
+    """Control the network power switch of a real computer."""
+    if args.action == "discover":
+        found = power.discover()
+        if not found:
+            print("mxh: no plug replied")
+            return 1
+        for host, info in found:
+            state = "on" if info.get("relay_state") else "off"
+            print(f"{host}\t{info.get('model', '?')}\t{info.get('alias', '')}\t{state}")
+        return 0
+    plug = power.Plug(power.host_from_env(args.host))
+    if args.action == "on":
+        plug.set(True)
+    elif args.action == "off":
+        plug.set(False)
+    elif args.action == "cycle":
+        plug.cycle(args.off_time)
+    print(f"mxh: power {'on' if plug.is_on() else 'off'} ({plug.host})")
+    return 0
+
+
 # --- Parser -----------------------------------------------------------------
 
 def parser() -> argparse.ArgumentParser:
@@ -504,6 +526,15 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("node")
     p.add_argument("command", nargs="*", help="command; put it after '--'")
 
+    p = add("power", cmd_power,
+            "Control the network power switch (Kasa plug) of a real computer.")
+    p.add_argument("action", choices=["status", "on", "off", "cycle", "discover"],
+                   help="status: show the state; on, off; cycle: off, wait, on; "
+                        "discover: find the plugs on the local network")
+    p.add_argument("--host", help="the address of the plug (default: MXH_POWER_HOST)")
+    p.add_argument("--off-time", type=float, default=10.0, metavar="S",
+                   help="cycle: seconds without power (default: 10)")
+
     p = add("test", cmd_test, "Run a test suite on a node.")
     p.add_argument("node", nargs="?", default="node1")
     p.add_argument("--suite", default="smoke", choices=list(suites.SUITES),
@@ -581,7 +612,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.subcommand in ("exec", "ssh") and args.command[:1] == ["--"]:
         args.command = args.command[1:]
     try:
-        if not shutil.which("qemu-system-i386") and args.func not in (cmd_build, cmd_fs, cmd_inspect):
+        if not shutil.which("qemu-system-i386") and args.func not in (
+                cmd_build, cmd_fs, cmd_inspect, cmd_power):
             raise HarnessError("qemu-system-i386 is missing: install QEMU")
         return args.func(config.load(), args)
     except (HarnessError, TimeoutError) as err:
