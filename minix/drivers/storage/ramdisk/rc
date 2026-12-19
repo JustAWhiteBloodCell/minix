@@ -19,6 +19,12 @@ then	if [ -e $ACPI -a -n "`sysenv acpi`" ]
 	# Start procfs so we can access /proc/pci
 	mount -t procfs none /proc >/dev/null
 
+	# USB keyboards and pointers on an xHCI controller (PCI class
+	# C/3/30). Many computers have no PS/2 keyboard controller.
+	if grep '^[^ ]* c/3/30/' /proc/pci >/dev/null
+	then	minix-service -c up /service/xhci || :
+	fi
+
 	# Do we want to use the virtio block device?
 	# If not specified, default to yes if the device is found.
 	if sysenv virtio_blk >/dev/null

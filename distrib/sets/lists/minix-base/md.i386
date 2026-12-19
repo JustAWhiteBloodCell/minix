@@ -71,6 +71,7 @@
 ./service/virtio_net                                    minix-base
 ./service/virtiofs                                      minix-base
 ./service/vt6105                                        minix-base
+./service/xhci                                          minix-base
 ./usr/bin/swifi                                         minix-base
 ./usr/lib/libacpi.a                                     minix-base
 ./usr/lib/libacpi_pic.a                                 minix-base

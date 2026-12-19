@@ -267,6 +267,13 @@ root file system is in RAM. Thus a test does not change the computer.
 If the computer stops, a power switch on the network can turn it off and
 on. The JetKVM keyboard can then select a different GRUB entry.
 
+The JetKVM is a USB keyboard and a USB pointer with absolute positions.
+After GRUB, the `xhci` driver gives their events to the system (the BIOS
+gives the keyboard to GRUB). The driver does not support external USB
+hubs: connect the JetKVM to a port of the computer. Many computers have
+no PS/2 keyboard controller: then `pckbd` writes "Controller self-test
+failed", and this is correct.
+
 ## 5. Nodes
 
 A node is one QEMU process. The harness starts QEMU directly, without
@@ -505,6 +512,7 @@ Speed on KVM (`mxh bench`, median of 3 runs, 64 MiB with `dd bs=64k`):
 | `amd64-init` | Boot test of the amd64 system servers. It does not use a node. Build first with `mxh build --arch amd64 --checks-only`. The suite boots the real boot modules with the init check as the init module. The init check looks for addresses above 4 GB that a 32-bit field truncates, and runs `fork`, `exec` and `wait`. The suite reads the serial console. See `docs/amd64.md`. | 15 seconds |
 | `amd64-disk` | Boot test of the amd64 system from a disk. It does not use a node. Build first with `mxh build --arch amd64`. The suite boots the latest amd64 snapshot with the disk image on an IDE disk (at_wini), through a copy-on-write overlay. It checks that the root file system is mounted, that at_wini uses DMA, and that the system comes to the login prompt with no panic. | 1 minute |
 | `usb-boot` | Boot test of the USB image (see "USB images"). It does not use a node. The suite makes the image from the last amd64 SMP build, and starts it in QEMU from a USB stick on an xHCI controller, with SeaBIOS and GRUB. It selects the serial console entry of the GRUB menu. It checks that the RAM disk is the root file system, that no disk driver starts although the machine has a disk, and that the system comes to the login prompt with no panic. | 1 minute |
+| `usb` | USB input (`minix/drivers/usb/xhci`). The suite starts the node again with the xHCI controller of QEMU, a USB keyboard, a USB mouse and a USB tablet, and reads `/dev/kbdmux` and `/dev/mousemux` (`harness/guest/usb/inputread.c`). It checks the key events in order, key repeat (with the guest clock), relative motion and buttons, absolute motion of the tablet, the removal and the addition of the keyboard, and a stop and start of the driver (a key while the driver is stopped must not give an interrupt storm). | 2 minutes |
 
 ### Parallel checks
 

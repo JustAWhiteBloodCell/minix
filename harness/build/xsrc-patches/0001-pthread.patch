@@ -1,0 +1,221 @@
+diff --git a/external/mit/MesaLib/dist/include/c11/threads_posix.h b/external/mit/MesaLib/dist/include/c11/threads_posix.h
+index 9b9b7235..54579df6 100644
+--- a/external/mit/MesaLib/dist/include/c11/threads_posix.h
++++ b/external/mit/MesaLib/dist/include/c11/threads_posix.h
+@@ -48,12 +48,7 @@ Configuration macro:
+ #endif
+ 
+ 
+-#if defined(__minix)
+-#define _MTHREADIFY_PTHREADS 1
+-#include <minix/mthread.h>
+-#else
+ #include <pthread.h>
+-#endif /* defined(__minix) */
+ 
+ /*---------------------------- macros ----------------------------*/
+ #define ONCE_FLAG_INIT PTHREAD_ONCE_INIT
+diff --git a/external/mit/MesaLib/dist/src/glx/glxclient.h b/external/mit/MesaLib/dist/src/glx/glxclient.h
+index 052fd3b5..74c19c48 100644
+--- a/external/mit/MesaLib/dist/src/glx/glxclient.h
++++ b/external/mit/MesaLib/dist/src/glx/glxclient.h
+@@ -54,12 +54,7 @@
+ #include "glxconfig.h"
+ #include "glxhash.h"
+ #if defined( HAVE_PTHREAD )
+-# if !defined(__minix)
+ # include <pthread.h>
+-# else
+-# define _MTHREADIFY_PTHREADS 1
+-# include <minix/mthread.h>
+-# endif /* !defined(__minix) */
+ #endif
+ 
+ #include "glxextensions.h"
+diff --git a/external/mit/libX11/dist/src/UIThrStubs.c b/external/mit/libX11/dist/src/UIThrStubs.c
+index 3dc2c23c..95873e88 100644
+--- a/external/mit/libX11/dist/src/UIThrStubs.c
++++ b/external/mit/libX11/dist/src/UIThrStubs.c
+@@ -97,12 +97,7 @@ typedef pthread_t xthread_t;
+ #pragma weak tis_cond_signal = _Xthr_zero_stub_
+ #pragma weak tis_cond_broadcast = _Xthr_zero_stub_
+ #else
+-#  if defined(__minix)
+-#define _MTHREADIFY_PTHREADS 1
+-#include <minix/mthread.h>
+-#  else
+ #include <pthread.h>
+-#  endif /* defined(__minix) */
+ typedef pthread_t xthread_t;
+ #if __GNUC__ >= 3 || (__GNUC__ == 2 && __GNUC_MINOR__ >= 95)
+ xthread_t pthread_self()    __attribute__ ((weak, alias ("_Xthr_self_stub_")));
+diff --git a/external/mit/libdrm/dist/intel/intel_bufmgr_fake.c b/external/mit/libdrm/dist/intel/intel_bufmgr_fake.c
+index d943c856..75387b7c 100644
+--- a/external/mit/libdrm/dist/intel/intel_bufmgr_fake.c
++++ b/external/mit/libdrm/dist/intel/intel_bufmgr_fake.c
+@@ -43,12 +43,7 @@
+ #include <assert.h>
+ #include <errno.h>
+ #include <xf86drm.h>
+-#if !defined(__minix)
+ #include <pthread.h>
+-#else
+-#define _MTHREADIFY_PTHREADS 1
+-#include <minix/mthread.h>
+-#endif /* !defined(__minix) */
+ #include "intel_bufmgr.h"
+ #include "intel_bufmgr_priv.h"
+ #include "drm.h"
+diff --git a/external/mit/libdrm/dist/intel/intel_bufmgr_gem.c b/external/mit/libdrm/dist/intel/intel_bufmgr_gem.c
+index d1aa26c6..bf0976d1 100644
+--- a/external/mit/libdrm/dist/intel/intel_bufmgr_gem.c
++++ b/external/mit/libdrm/dist/intel/intel_bufmgr_gem.c
+@@ -46,12 +46,7 @@
+ #include <string.h>
+ #include <unistd.h>
+ #include <assert.h>
+-#if !defined(__minix)
+ #include <pthread.h>
+-#else
+-#define _MTHREADIFY_PTHREADS 1
+-#include <minix/mthread.h>
+-#endif /* !defined(__minix) */
+ #include <stddef.h>
+ #include <sys/ioctl.h>
+ #include <sys/stat.h>
+diff --git a/external/mit/libdrm/dist/radeon/radeon_cs_gem.c b/external/mit/libdrm/dist/radeon/radeon_cs_gem.c
+index b9413d27..d2e25f2f 100644
+--- a/external/mit/libdrm/dist/radeon/radeon_cs_gem.c
++++ b/external/mit/libdrm/dist/radeon/radeon_cs_gem.c
+@@ -36,12 +36,7 @@
+ #include <errno.h>
+ #include <stdlib.h>
+ #include <string.h>
+-#if !defined(__minix)
+ #include <pthread.h>
+-#else
+-#define _MTHREADIFY_PTHREADS 1
+-#include <minix/mthread.h>
+-#endif /* !defined(__minix) */
+ #include <sys/ioctl.h>
+ #include "radeon_cs.h"
+ #include "radeon_cs_int.h"
+diff --git a/external/mit/libpthread-stubs/dist/stubs.c b/external/mit/libpthread-stubs/dist/stubs.c
+index 8393faf4..b63e2d1b 100644
+--- a/external/mit/libpthread-stubs/dist/stubs.c
++++ b/external/mit/libpthread-stubs/dist/stubs.c
+@@ -24,12 +24,7 @@
+  * authorization from the authors.
+  */
+ 
+-#if !defined(__minix)
+ #include <pthread.h>
+-#else
+-#define _MTHREADIFY_PTHREADS 1
+-#include <minix/mthread.h>
+-#endif /* !defined(__minix) */
+ #include <stdlib.h>
+ #include "config.h"
+ 
+diff --git a/external/mit/libxcb/dist/src/xcb.h b/external/mit/libxcb/dist/src/xcb.h
+index e70ab539..11e1a9c8 100644
+--- a/external/mit/libxcb/dist/src/xcb.h
++++ b/external/mit/libxcb/dist/src/xcb.h
+@@ -35,10 +35,7 @@
+ #include <stdint.h>
+ #endif
+ 
+-#if defined(__minix)
+-#define _MTHREADIFY_PTHREADS 1
+-#include <minix/mthread.h>
+-#endif /* defined(__minix) */
++#include <pthread.h>
+ 
+ #ifndef _WIN32
+ #include <sys/uio.h>
+diff --git a/external/mit/xcb-util/dist/reply/xcb_reply.h b/external/mit/xcb-util/dist/reply/xcb_reply.h
+index 3599391c..71d07aca 100644
+--- a/external/mit/xcb-util/dist/reply/xcb_reply.h
++++ b/external/mit/xcb-util/dist/reply/xcb_reply.h
+@@ -39,12 +39,7 @@
+ #define __XCB_REPLY_H__
+ 
+ #include <xcb/xcb.h>
+-#if !defined(__minix)
+ #include <pthread.h>
+-#else
+-#define _MTHREADIFY_PTHREADS 1
+-#include <minix/mthread.h>
+-#endif /* !defined(__minix) */
+ 
+ #ifdef __cplusplus
+ extern "C" {
+diff --git a/external/mit/xf86-video-intel/dist/xvmc/intel_xvmc_private.h b/external/mit/xf86-video-intel/dist/xvmc/intel_xvmc_private.h
+index 790f1173..d3f7b9e1 100644
+--- a/external/mit/xf86-video-intel/dist/xvmc/intel_xvmc_private.h
++++ b/external/mit/xf86-video-intel/dist/xvmc/intel_xvmc_private.h
+@@ -27,12 +27,7 @@
+ #ifndef INTEL_XVMC_H
+ #define INTEL_XVMC_H
+ 
+-#if !defined(__minix)
+ #include <pthread.h>
+-#else
+-#define _MTHREADIFY_PTHREADS 1
+-#include <minix/mthread.h>
+-#endif /* !defined(__minix) */
+ #include <stdio.h>
+ #include <stdlib.h>
+ #include <unistd.h>
+diff --git a/external/mit/xf86-video-openchrome/dist/src/xvmc/viaXvMCPriv.h b/external/mit/xf86-video-openchrome/dist/src/xvmc/viaXvMCPriv.h
+index adf211f1..739818d1 100644
+--- a/external/mit/xf86-video-openchrome/dist/src/xvmc/viaXvMCPriv.h
++++ b/external/mit/xf86-video-openchrome/dist/src/xvmc/viaXvMCPriv.h
+@@ -30,10 +30,7 @@
+ #include <X11/extensions/XvMClib.h>
+ #include <stdlib.h>
+ #include <X11/Xutil.h>
+-#if defined(__minix)
+-#define _MTHREADIFY_PTHREADS 1
+-#include <minix/mthread.h>
+-#endif /* defined(__minix) */
++#include <pthread.h>
+ #include "vldXvMC.h"
+ #include "via_xvmc.h"
+ 
+diff --git a/external/mit/xproto/dist/Xthreads.h b/external/mit/xproto/dist/Xthreads.h
+index d9055d72..2027127e 100644
+--- a/external/mit/xproto/dist/Xthreads.h
++++ b/external/mit/xproto/dist/Xthreads.h
+@@ -220,12 +220,7 @@ typedef mutex_t xmutex_rec;
+ #      define xcondition_signal(c) cond_signal(c)
+ #      define xcondition_broadcast(c) cond_broadcast(c)
+ #     else
+-#      if defined(__minix)
+-#      define _MTHREADIFY_PTHREADS 1
+-#      include <minix/mthread.h>
+-#      else
+ #      include <pthread.h>
+-#      endif /* defined(__minix) */
+ typedef pthread_t xthread_t;
+ typedef pthread_key_t xthread_key_t;
+ typedef pthread_cond_t xcondition_rec;
+diff --git a/external/mit/xterm/dist/charproc.c b/external/mit/xterm/dist/charproc.c
+index 96dee3ce..df6adf49 100644
+--- a/external/mit/xterm/dist/charproc.c
++++ b/external/mit/xterm/dist/charproc.c
+@@ -125,14 +125,9 @@
+ #include <ctype.h>
+ #include <assert.h>
+ 
+-#if !defined(__minix)
+ #if defined(HAVE_SCHED_YIELD)
+ #include <sched.h>
+ #endif
+-#else
+-#define _MTHREADIFY_PTHREADS 1
+-#include <minix/mthread.h>
+-#endif /* !defined(__minix) */
+ 
+ #include <VTparse.h>
+ #include <data.h>
