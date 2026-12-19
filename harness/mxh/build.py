@@ -122,6 +122,26 @@ def obj_dir(cfg: Config, arch: str, smp: bool = False) -> Path:
     return cfg.obj if arch == "i386" else cfg.state / f"obj.{arch}"
 
 
+def tool_dir(obj: Path) -> Path:
+    """The directory of the build tools (cross compiler, nbmake) in obj.
+
+    build.sh names the directory after the host system (uname -s, -r and
+    -m), and the build container has the kernel of the host. Thus each
+    update of the host kernel gives a new name: build.sh then builds the
+    tools again, and the image scripts do not find them. The harness keeps
+    the directory that the first build made, and gives it to build.sh
+    (-T) and to the image scripts (CROSS_TOOLS).
+    """
+    found = sorted(obj.glob("tooldir.*"), key=lambda p: p.stat().st_mtime)
+    return found[-1] if found else obj / "tooldir"
+
+
+def tool_env(obj: Path) -> dict[str, str]:
+    """The environment of the image scripts for the tools of tool_dir(obj)."""
+    tools = tool_dir(obj)
+    return {"BUILDVARS": f"-T {tools}", "CROSS_TOOLS": str(tools / "bin")}
+
+
 def flavor(arch: str, smp: bool = False) -> str:
     """The suffix of the snapshot names of a build: '', '-amd64', '-smp', ..."""
     return ("" if arch == "i386" else f"-{arch}") + ("-smp" if smp else "")
@@ -144,6 +164,7 @@ def build(cfg: Config, image_only: bool = False, x11: bool = False,
     env = {"OBJ": str(obj), "JOBS": str(cfg.jobs), "IMG": str(scratch_img),
            # The image build copies this file to /usr/etc/rc.local.
            "RC": str(cfg.guest_dir / "rc.local")}
+    env.update(tool_env(obj))
     if arch == "amd64":
         env.update(ARCH="amd64", TOOLCHAIN_TRIPLET="x86_64-elf64-minix-")
     if smp:
@@ -202,7 +223,7 @@ def usb_files(cfg: Config, arch: str = "i386", smp: bool = False,
     obj = obj_dir(cfg, arch, smp)
     usb_dir = obj / "usb"
     env = {"OBJ": str(obj), "JOBS": str(cfg.jobs), "USB_DIR": str(usb_dir),
-           "RC": str(cfg.guest_dir / "rc.local")}
+           "RC": str(cfg.guest_dir / "rc.local"), **tool_env(obj)}
     if arch == "amd64":
         env.update(ARCH="amd64", TOOLCHAIN_TRIPLET="x86_64-elf64-minix-")
     if smp:
@@ -309,10 +330,14 @@ def netboot(cfg: Config, url: str, arch: str = "i386", smp: bool = False,
     mods = [f.name for f in files if f.name.startswith("mod")]
     lines = ["#!ipxe", f"menu MINIX-CS {arch}{' SMP' if smp else ''}"]
     lines += [f"item {key} MINIX-CS {arch} ({title})" for key, title, _ in NETBOOT_ENTRIES]
+    # The shell lets a person start a different build from the same
+    # loader: chain http://HOST:PORT/boot.ipxe.
+    lines += ["item --gap", "item shell iPXE shell (for example: chain http://HOST:PORT/boot.ipxe)"]
     lines += ["choose --default all --timeout 10000 entry || goto all",
               "goto ${entry}"]
     for key, _, options in NETBOOT_ENTRIES:
         lines += [f":{key}", f"set options {options}", "goto boot"]
+    lines += [":shell", "echo Type: chain http://HOST:PORT/boot.ipxe", "shell", "goto all"]
     lines += [":boot", "imgfree",
               "kernel kernel bootramdisk=1 disks=no ${options}"]
     lines += [f"module {m} {m}" for m in mods]

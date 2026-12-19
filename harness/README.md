@@ -316,6 +316,11 @@ network of the host, with a DHCP server.
    shows a menu. If the web server does not answer, iPXE tries again
    every 5 seconds.
 
+The menu also has an iPXE shell. To start the build of a different
+checkout with the same loader, start a web server for its files on a
+different port, select the shell, and type
+`chain http://HOST:PORT/boot.ipxe`.
+
 For each new build, do step 2 again, then restart the computer. The
 loader stays in the JetKVM. The RAM disk is the largest file
 (approximately 900 MB): on a 1 Gbit/s network it takes approximately 10

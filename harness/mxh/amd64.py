@@ -13,7 +13,6 @@ disk, and two check programs:
 The suites boot the kernel with qemu-system-x86_64 and read the console.
 """
 
-import glob
 import os
 import select
 import subprocess
@@ -62,9 +61,6 @@ def obj(cfg: Config) -> Path:
     return cfg.state / "obj.amd64"
 
 
-def _tooldir(cfg: Config) -> Path | None:
-    found = glob.glob(str(obj(cfg) / "tooldir.*"))
-    return Path(found[0]) if found else None
 
 
 def kernel(cfg: Config) -> Path:
@@ -93,10 +89,12 @@ def build_amd64(cfg: Config) -> None:
     log = cfg.state / "build-amd64.log"
     log.unlink(missing_ok=True)
     print(f"mxh: building the amd64 kernel with {cfg.jobs} jobs (log: {log})")
-    if _tooldir(cfg) is None or not (_tooldir(cfg) / "bin" / "nbmake-amd64").exists():
+    tooldir = build.tool_dir(obj(cfg))
+    if not (tooldir / "bin" / "nbmake-amd64").exists():
         build.run_in_container(cfg, ["sh", "build.sh", "-j", str(cfg.jobs), "-m", "amd64",
-                                     "-O", str(obj(cfg)), "-U", "-u", "tools"], {}, log)
-    tools = _tooldir(cfg) / "bin"
+                                     "-O", str(obj(cfg)), "-T", str(tooldir), "-U", "-u",
+                                     "tools"], {}, log)
+    tools = tooldir / "bin"
     make = f"{tools}/nbmake-amd64"
     destdir = obj(cfg) / "destdir.amd64"
     jobs = f"-j {cfg.jobs}"
