@@ -82,4 +82,5 @@ int (* const call_vec[NR_VFS_CALLS])(void) = {
 	CALL(VFS_KQUEUE)	= do_kqueue,		/* kqueue1(2) */
 	CALL(VFS_KEVENT)	= do_kevent,		/* kevent(2) */
 	CALL(VFS_RLIMIT)	= do_rlimit,		/* RLIMIT_NOFILE */
+	CALL(VFS_AT)		= do_at,		/* openat(2), fstatat(2), ... */
 };

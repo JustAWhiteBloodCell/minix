@@ -844,7 +844,7 @@
 ./usr/man/man3/addstr.3                                 minix-man
 ./usr/man/man3/affinity.3                               minix-man
 ./usr/man/man3/alarm.3                                  minix-man
-./usr/man/man3/aligned_alloc.3                           minix-man
+./usr/man/man3/aligned_alloc.3                          minix-man
 ./usr/man/man3/alloca.3                                 minix-man
 ./usr/man/man3/allocaddrinfo.3                          minix-man
 ./usr/man/man3/alphasort.3                              minix-man
@@ -2082,8 +2082,8 @@
 ./usr/man/man3/keyname.3                                minix-man
 ./usr/man/man3/keypad.3                                 minix-man
 ./usr/man/man3/killchar.3                               minix-man
-./usr/man/man3/kinfo_getvmmap.3                         minix-man
 ./usr/man/man3/killpg.3                                 minix-man
+./usr/man/man3/kinfo_getvmmap.3                         minix-man
 ./usr/man/man3/kvm.3                                    minix-man
 ./usr/man/man3/kvm_close.3                              minix-man
 ./usr/man/man3/kvm_dump.3                               minix-man
@@ -3076,6 +3076,7 @@
 ./usr/man/man3/strcasestr.3                             minix-man
 ./usr/man/man3/strcat.3                                 minix-man
 ./usr/man/man3/strchr.3                                 minix-man
+./usr/man/man3/strchrnul.3                              minix-man
 ./usr/man/man3/strcmp.3                                 minix-man
 ./usr/man/man3/strcoll.3                                minix-man
 ./usr/man/man3/strcpy.3                                 minix-man
@@ -3209,7 +3210,7 @@
 ./usr/man/man3/timeoff.3                                minix-man
 ./usr/man/man3/timeout.3                                minix-man
 ./usr/man/man3/times.3                                  minix-man
-./usr/man/man3/timespec_get.3                            minix-man
+./usr/man/man3/timespec_get.3                           minix-man
 ./usr/man/man3/timezone.3                               minix-man
 ./usr/man/man3/tiparm.3                                 minix-man
 ./usr/man/man3/tmpfile.3                                minix-man

@@ -21,6 +21,9 @@ struct lookup;
 struct worker_thread;
 struct job;
 
+/* at.c */
+int do_at(void);
+
 /* bdev.c */
 int bdev_open(dev_t dev, int access);
 int bdev_close(dev_t dev);

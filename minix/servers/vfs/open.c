@@ -353,6 +353,7 @@ static struct vnode *new_node(struct lookup *resolve, int oflags, mode_t bits)
   path = resolve->l_path;	/* For easy access */
 
   lookup_init(&findnode, path, resolve->l_flags, &dir_vmp, &dirp);
+  findnode.l_start = resolve->l_start;
   findnode.l_vmnt_lock = VMNT_WRITE;
   findnode.l_vnode_lock = VNODE_WRITE; /* dir node */
 
@@ -410,7 +411,7 @@ static struct vnode *new_node(struct lookup *resolve, int oflags, mode_t bits)
 		downgrade_vmnt_lock(dir_vmp);
 
 		if (r == EEXIST) {
-			struct vnode *slp, *old_wd;
+			struct vnode *slp, *old_start;
 
 
 			/* Resolve path up to symlink */
@@ -453,10 +454,10 @@ static struct vnode *new_node(struct lookup *resolve, int oflags, mode_t bits)
 			unlock_vnode(vp);
 			unlock_vmnt(dir_vmp);
 
-			old_wd = fp->fp_wd; /* Save orig. working dirp */
-			fp->fp_wd = dirp;
+			old_start = resolve->l_start;
+			resolve->l_start = dirp;
 			vp = new_node(resolve, oflags, bits);
-			fp->fp_wd = old_wd; /* Restore */
+			resolve->l_start = old_start;
 
 			if (vp != NULL) {
 				put_vnode(dirp);

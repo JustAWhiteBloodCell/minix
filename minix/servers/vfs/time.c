@@ -34,9 +34,8 @@ int do_utimens(void)
  * . utimens("anything", ) really special case of the above two
  * . lutimens("anything", ) also really special case of the above
  * . utimensat(fd, "/some/absolute/path", , ) although fd is useless here
+ * . utimensat(fd, "some/path", , ) in a VFS_AT request (see at.c)
  * . futimens(fd, )
- * Are not handled the following cases:
- * . utimensat(fd, "some/path", , ) path to a file relative to some open fd
  */
   int r, kind, lookup_flags;
   struct vnode *vp;
