@@ -82,6 +82,7 @@ int sched_start(endpoint_t scheduler_e,
 	m.m_lsys_sched_scheduling_start.parent		= parent_e;
 	m.m_lsys_sched_scheduling_start.maxprio		= maxprio;
 	m.m_lsys_sched_scheduling_start.quantum		= quantum;
+	m.m_lsys_sched_scheduling_start.cpu		= cpu;
 
 	/* Send the request to the scheduler */
 	if ((rv = _taskcall(scheduler_e, SCHEDULING_START, &m))) {

@@ -1289,9 +1289,10 @@ static int check_request(struct rs_start *rs_start)
 	  /* keep the default value */
   } else if (rs_start->rss_cpu < 0)
 	  return EINVAL;
-  else if (rs_start->rss_cpu > machine.processors_count) {
-	  printf("RS: cpu number %d out of range 0-%d, using BSP\n",
-			  rs_start->rss_cpu, machine.processors_count);
+  else if (rs_start->rss_cpu >= machine.processors_count) {
+	  /* The configuration of a service can name a CPU for machines with
+	   * more CPUs. On this machine the service runs on the BSP.
+	   */
 	  rs_start->rss_cpu = machine.bsp_id;
   }
 

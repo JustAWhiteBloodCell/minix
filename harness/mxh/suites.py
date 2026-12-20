@@ -1455,6 +1455,30 @@ def _cpu_affinity(cfg: Config, node: Node, log) -> int:
     return failures
 
 
+def _service_cpu(node: Node, log) -> int:
+    """Check that a system service runs on the CPU of its configuration.
+
+    Issue: all system services ran on the boot CPU, also lwip and the
+    network drivers. On the Intel NUC, TCP into the computer kept the boot
+    CPU busy (lwip 54 %, e1000 43 %) while the other CPUs were idle. The
+    configuration of a service can give a CPU ("cpu 1;"), and RS sends it
+    to sched, but sched_start() did not put the CPU in its message, and
+    pick_cpu() of sched put each system process on the boot CPU. The check:
+    e1000.conf gives CPU 1, thus on a node with two or more CPUs each e1000
+    driver must run on CPU 1. Return the number of failures.
+    """
+    cpus = int(node.run_checked("sysctl -n hw.ncpu").output.split()[-1])
+    if cpus < 2:
+        log("SKIP  a system service runs on the CPU of its configuration: 1 CPU\n")
+        return 0
+    out = node.run_checked("ps -axo cpuid,comm | awk '$2 ~ /e1000$/ { print $1 }'").output
+    found = out.split()
+    ok = bool(found) and all(c == "1" for c in found)
+    log(f"{'PASS' if ok else 'FAIL'}  a system service runs on the CPU of its "
+        f"configuration (CPUs of e1000: {' '.join(found) or 'none'})\n")
+    return not ok
+
+
 def _apic(cfg: Config, node: Node, log) -> int:
     """Check the I/O APIC entries of the PCI interrupts.
 
@@ -1481,6 +1505,7 @@ def _apic(cfg: Config, node: Node, log) -> int:
         failures += _global_pages(node, log)
         failures += _vm_fork_kcalls(node, log)
     failures += _cpu_affinity(cfg, node, log)
+    failures += _service_cpu(node, log)
     failures += _bkl_wait(cfg, node, log)
     failures += _time_page(cfg, node, log)
     used = [pin for pin, entry in pins.items() if entry["vector"] or not entry["masked"]]

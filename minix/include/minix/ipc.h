@@ -1427,6 +1427,7 @@ typedef struct {
 	endpoint_t parent;
 	int maxprio;
 	int quantum;
+	int cpu;	/* SCHEDULING_START: the CPU, or USER_DEFAULT_CPU */
 } mess_lsys_sched_scheduling_start;
 _ASSERT_MSG_SIZE(mess_lsys_sched_scheduling_start);
 
