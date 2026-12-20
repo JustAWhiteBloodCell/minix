@@ -84,11 +84,11 @@ static const unsigned int NETBSD_TF_NODELAY = TF_NODELAY;
  * larger than the TCP window at all times.
  */
 #define TCP_SNDBUF_MIN	1		/* minimum TCP send buffer size */
-#define TCP_SNDBUF_DEF	(2 * TCP_SND_BUF) /* default TCP send buffer size */
-#define TCP_SNDBUF_MAX	(2048 * 1024)	/* maximum TCP send buffer size */
+#define TCP_SNDBUF_DEF	32768		/* default TCP send buffer size */
+#define TCP_SNDBUF_MAX	131072		/* maximum TCP send buffer size */
 #define TCP_RCVBUF_MIN	TCP_WND		/* minimum TCP receive buffer size */
 #define TCP_RCVBUF_DEF	MAX(TCP_WND, 32768) /* default TCP recv buffer size */
-#define TCP_RCVBUF_MAX	MAX(TCP_WND, 1024 * 1024) /* max. TCP recv buffer size */
+#define TCP_RCVBUF_MAX	MAX(TCP_WND, 131072) /* maximum TCP recv buffer size */
 
 /*
  * The total number of buffers that may in use for TCP socket send queues.  The
@@ -125,7 +125,7 @@ static struct tcpsock {
 		struct pbuf **tr_pre_tailp;	/* ptr-ptr to newest pbuf */
 		size_t tr_len;			/* bytes on receive queue */
 		unsigned short tr_head_off;	/* offset into head pbuf */
-		uint32_t tr_unacked;		/* current window reduction */
+		unsigned short tr_unacked;	/* current window reduction */
 	} tcp_rcv;
 } tcp_array[NR_TCPSOCK];
 
@@ -219,25 +219,6 @@ tcpsock_reset_send(struct tcpsock * tcp)
 	tcp->tcp_snd.ts_len = 0;
 	tcp->tcp_snd.ts_unsent_off = 0;
 	tcp->tcp_snd.ts_head_off = 0;
-}
-
-/*
- * Tell lwIP that the socket has taken 'len' bytes of received data, so that
- * lwIP can open the window again by that amount.  The window can be larger
- * than the 16-bit length argument of tcp_recved().
- */
-static void
-tcpsock_recved(struct tcp_pcb * pcb, size_t len)
-{
-	u16_t chunk;
-
-	while (len > 0) {
-		chunk = (len > UINT16_MAX) ? UINT16_MAX : (u16_t)len;
-
-		tcp_recved(pcb, chunk);
-
-		len -= chunk;
-	}
 }
 
 /*
@@ -434,7 +415,7 @@ tcpsock_clear_recv(struct tcpsock * tcp, int ack_data)
 	 * as possible, to keep the full window open at all times.
 	 */
 	if (ack_data && tcp->tcp_pcb != NULL && tcp->tcp_rcv.tr_unacked > 0)
-		tcpsock_recved(tcp->tcp_pcb, tcp->tcp_rcv.tr_unacked);
+		tcp_recved(tcp->tcp_pcb, tcp->tcp_rcv.tr_unacked);
 
 	tcpsock_reset_recv(tcp);
 
@@ -927,7 +908,7 @@ tcpsock_ack_recv(struct tcpsock * tcp)
 			if (ack > tcp->tcp_rcv.tr_unacked)
 				ack = tcp->tcp_rcv.tr_unacked;
 
-			tcpsock_recved(tcp->tcp_pcb, ack);
+			tcp_recved(tcp->tcp_pcb, ack);
 
 			tcp->tcp_rcv.tr_unacked -= ack;
 
