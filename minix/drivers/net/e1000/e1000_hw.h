@@ -171,4 +171,16 @@ union ich8_hws_flash_regacc
  * @}
  */
 
+/**
+ * @name Transmit Status Field Bits.
+ * @{
+ */
+
+/** Descriptor Done (the controller has sent the packet). */
+#define E1000_TX_STATUS_DD	(1 << 0)
+
+/**
+ * @}
+ */
+
 #endif /* __E1000_HW_H */
