@@ -1982,6 +1982,25 @@ def _lan_tcp_synack(port: int, node_mac: bytes) -> tuple[int, int | None] | None
         tx.close()
 
 
+# Sender addresses of the ARP requests of the echo check.
+NET_ECHO_IP = "10.89.0.77"
+NET_OTHER_IP = "10.89.0.78"
+
+
+def _lan_arp_request(port: int, src_mac: bytes, sender_ip: str) -> None:
+    """Broadcast an ARP request for NET_NODE_IP from src_mac and sender_ip."""
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_LOOP, 1)
+        sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 0)
+        arp = (struct.pack("!HHBBH", 1, 0x0800, 6, 4, 1) + src_mac +
+               socket.inet_aton(sender_ip) + bytes(6) + socket.inet_aton(NET_NODE_IP))
+        sock.sendto(b"\xff" * 6 + src_mac + b"\x08\x06" + arp + bytes(18),
+                    (LAN_GROUP, port))
+    finally:
+        sock.close()
+
+
 def _net(cfg: Config, node: Node, log) -> int:
     """Check the e1000 driver with bursts of Ethernet frames from the host.
 
@@ -2006,7 +2025,15 @@ def _net(cfg: Config, node: Node, log) -> int:
     in flight, so TCP was limited to 16 KB per round trip: 22 MB/s to the
     Intel NUC and 10 MB/s from it, with an idle CPU. The check: the SYN-ACK
     of the node offers a window of at least NET_MIN_WINDOW and a window scale
-    option. Return the number of failures.
+    option.
+
+    Issue: the QEMU socket network sends each broadcast and multicast frame
+    of a node back to that node. lwIP took these echoes as frames of a
+    different host: IPv6 duplicate address detection failed on em1, and ARP
+    added entries with the address of the card itself. The check: the host broadcasts an ARP request for the node
+    with the address of the card as source address; the node must not add
+    an ARP entry for the sender. The same request from a different address
+    must add an entry. Return the number of failures.
     """
     index = node.machine.runtime().get("index")
     port = node.machine.runtime().get("lan_port")
@@ -2074,6 +2101,19 @@ def _net(cfg: Config, node: Node, log) -> int:
     failures += not ok
     log(f"{'PASS' if ok else 'FAIL'}  em1 TCP offers a window of at least {NET_MIN_WINDOW} "
         f"bytes with window scaling ({detail})\n")
+
+    _lan_arp_request(port, mac, NET_ECHO_IP)
+    _lan_arp_request(port, NET_HOST_MAC, NET_OTHER_IP)
+    time.sleep(1)
+    arp = node.run("arp -an").output
+    ok = NET_OTHER_IP in arp
+    failures += not ok
+    log(f"{'PASS' if ok else 'FAIL'}  em1 adds an ARP entry for a request from "
+        f"a different host\n{arp}\n")
+    ok = NET_ECHO_IP not in arp
+    failures += not ok
+    log(f"{'PASS' if ok else 'FAIL'}  em1 ignores a broadcast frame with its own "
+        f"source address\n")
     return failures
 
 
