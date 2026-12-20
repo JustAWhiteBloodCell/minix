@@ -16,11 +16,17 @@
 
 #include "fbsdkpi_host.h"
 
+void (*fbsdkpi_host_log)(const char *buf, unsigned long len);
+
 void
 fbsdkpi_host_write(const char *buf, unsigned long len)
 {
 	ssize_t r;
 
+	if (fbsdkpi_host_log != NULL) {
+		fbsdkpi_host_log(buf, len);
+		return;
+	}
 	while (len > 0) {
 		r = write(STDERR_FILENO, buf, len);
 		if (r <= 0)

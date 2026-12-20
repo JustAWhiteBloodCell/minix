@@ -17,6 +17,7 @@ main(void)
 	int r;
 
 	sef_startup();
+	fbsdkpi_log_kernel();
 
 	if ((r = drm_minix_init()) != 0)
 		panic("i915: drm_minix_init gives %d", r);

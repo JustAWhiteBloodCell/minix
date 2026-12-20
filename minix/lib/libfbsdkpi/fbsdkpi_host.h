@@ -38,7 +38,12 @@ extern void *(*fbsdkpi_host_contig_pages)(unsigned long size,
 int	 fbsdkpi_host_read_file(const char *path, void **data,
 	    unsigned long *size);
 
-/* Console output (standard error) and the end of the process. */
+/*
+ * Console output and the end of the process. The console output goes to
+ * fbsdkpi_host_log if it is set (fbsdkpi_log_kernel()), else to standard
+ * error.
+ */
+extern void (*fbsdkpi_host_log)(const char *buf, unsigned long len);
 void	 fbsdkpi_host_write(const char *buf, unsigned long len);
 void	 fbsdkpi_host_abort(void) __attribute__((__noreturn__));
 

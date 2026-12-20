@@ -8,6 +8,15 @@
 #ifndef _FBSDKPI_H_
 #define _FBSDKPI_H_
 
+/*
+ * Send the console output of the shim (printf(9), device_printf(9), the
+ * message of a panic) to the kernel log, not to standard error. RS starts
+ * a system service with no open file descriptors: a service that does not
+ * open standard error itself must call this function, before
+ * fbsdkpi_init(). It uses libsys.
+ */
+void	fbsdkpi_log_kernel(void);
+
 /* Run the SYSINIT functions of the program in their order. Call it once,
  * before other FreeBSD functions.
  */

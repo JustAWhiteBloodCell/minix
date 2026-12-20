@@ -580,6 +580,10 @@ FBSDKPI_CHECKS = [
      f"{LINUXKPI_CC} -c lkpi_vga.c && cc -static -D_MINIX_SYSTEM=1 -o "
      "lkpi_vga_drv lkpi_vga_main.c lkpi_vga.o -llinuxkpi -lfbsdkpi -lsys "
      "-lpthread", "sh edu.sh lkpi_vga_drv"),
+    ("the console output of the shim in a system service (no open file "
+     "descriptors) goes to the kernel log",
+     "cc -static -D_MINIX_SYSTEM=1 -o shimlog_drv shimlog_main.c -lfbsdkpi "
+     "-lsys -lpthread", "sh shimlog.sh"),
     ("a DRM driver on the DRM core of drm-kmod in a service: the version, "
      "KMS resources and modes of a virtual connector, a dumb buffer (GEM "
      "shmem pages) with mmap through a fault handler, PRIME (a dma-buf "
