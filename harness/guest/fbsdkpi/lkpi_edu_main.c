@@ -5,17 +5,19 @@
  *
  * The service writes the messages of the driver and a "FAIL:" line for
  * each failure to the file that its first argument gives, then "done".
- * Then it waits until RS stops it.
+ * Then it waits until RS stops it. With the second argument "msi", the
+ * driver keeps MSI enabled to its end (lkpi_edu_keep_msi).
  */
 #include <minix/drivers.h>
 #include <fcntl.h>
 #include <stdio.h>
+#include <string.h>
 #include <unistd.h>
 
 #include <fbsdkpi/fbsdkpi.h>
 
 extern int lkpi_edu_failures, lkpi_edu_probed, lkpi_edu_removed;
-extern int lkpi_edu_interrupts;
+extern int lkpi_edu_interrupts, lkpi_edu_keep_msi;
 void lkpi_edu_exit(void);
 
 static int
@@ -35,6 +37,8 @@ main(int argc, char **argv)
 	sef_startup();
 	if (argc < 2 || (fd = open(argv[1], O_WRONLY | O_TRUNC)) < 0)
 		return 1;
+	if (argc > 2 && strcmp(argv[2], "msi") == 0)
+		lkpi_edu_keep_msi = 1;
 	/* The messages of the shim go to stderr. */
 	dup2(fd, STDERR_FILENO);
 	setvbuf(stderr, NULL, _IONBF, 0);

@@ -12,6 +12,11 @@
 #
 # The check also examines that i915 runs after its start: on a NUC it
 # stopped at a NULL pointer when it found no PCH (see i915conf.sh).
+#
+# i915 must end its start ("Initialized i915") and get the interrupts of
+# the GPU. The INTx line of the GPU of a NUC stays quiet: with no MSI in
+# the shim, the first page flip of i915 got no interrupt ("flip_done timed
+# out").
 log=/var/log/messages
 if ! grep -q "drmn0: \[drm\] Found " $log; then
 	echo "skip: i915 found no Intel GPU"
@@ -39,5 +44,14 @@ if [ ! -e /proc/service/i915 ]; then
 	echo "FAIL: the i915 service does not run"
 	r=1
 fi
-[ $r = 0 ] && echo "ok: i915 runs, maps the OpRegion and finds the VBT"
+if ! echo "$lines" | grep -q "Initialized i915 "; then
+	echo "FAIL: i915 did not end its start"
+	r=1
+fi
+if echo "$lines" | grep -q "flip_done timed out"; then
+	echo "FAIL: i915 got no interrupt for a page flip:"
+	echo "$lines" | grep "flip_done timed out" | head -3
+	r=1
+fi
+[ $r = 0 ] && echo "ok: i915 starts, maps the OpRegion, finds the VBT and gets interrupts"
 exit $r

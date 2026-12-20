@@ -573,12 +573,13 @@ FBSDKPI_CHECKS = [
      "pci_register_driver, the resource list of the PCI bus "
      "(pci_request_regions, pci_iomap), request_irq with work, "
      "dma_alloc_coherent with DMA, request_firmware from /lib/firmware, "
-     "remove",
+     "remove; MSI (pci_enable_msi, pci_disable_msi), and the INTx line of "
+     "the next driver after a driver that ends with MSI",
      f"{LINUXKPI_CC} -c lkpi_edu.c && cc -static -D_MINIX_SYSTEM=1 -o "
      "lkpi_edu_drv lkpi_edu_main.c lkpi_edu.o -llinuxkpi -lfbsdkpi -lsys "
      "-lpthread", "mkdir -p /lib/firmware/lkpi_edu && "
      "printf 'lkpi_edu firmware 1\\n' > /lib/firmware/lkpi_edu/test-fw.bin && "
-     "sh edu.sh lkpi_edu_drv"),
+     "sh edu.sh lkpi_edu_drv msi && sh edu.sh lkpi_edu_drv"),
     ("a Linux DRM PCI driver (the name \"drmn\") on LinuxKPI in a service: "
      "the vgapci bus of the shim (dev/pci/vga_pci.c) attaches to the display "
      "device 1234:1111, and the DRM driver attaches to vgapci; the "

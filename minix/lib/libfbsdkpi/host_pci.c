@@ -6,6 +6,7 @@
  */
 #include <minix/drivers.h>
 #include <minix/vm.h>
+#include <machine/pci.h>
 #include <sys/mman.h>
 #include <errno.h>
 
@@ -94,6 +95,46 @@ fbsdkpi_host_pci_read(int devind, int reg, int width)
 	case 2:		return pci_attr_r16(devind, reg);
 	default:	return pci_attr_r32(devind, reg);
 	}
+}
+
+int
+fbsdkpi_host_pci_msi_count(int devind)
+{
+
+	return pci_find_cap(devind, CAP_T_MSI) != 0 ? 1 : 0;
+}
+
+int
+fbsdkpi_host_pci_msi_enable(int devind, int *irq)
+{
+	int r;
+
+	if ((r = pci_msi_enable(devind, irq)) != OK)
+		return r < 0 ? -r : r;
+	return 0;
+}
+
+void
+fbsdkpi_host_pci_msi_reset(int devind)
+{
+	u16_t ctrl;
+	int cap;
+
+	if ((cap = pci_find_cap(devind, CAP_T_MSI)) == 0)
+		return;
+	ctrl = pci_attr_r16(devind, cap + CAP_MSI_CTRL);
+	if ((ctrl & MSI_CTRL_EN) == 0)
+		return;
+	pci_attr_w16(devind, cap + CAP_MSI_CTRL, ctrl & ~MSI_CTRL_EN);
+	pci_attr_w16(devind, PCI_CR,
+	    pci_attr_r16(devind, PCI_CR) & ~PCI_CR_INTX_DIS);
+}
+
+void
+fbsdkpi_host_pci_msi_disable(int devind, int irq)
+{
+
+	(void)pci_msi_disable(devind, irq);
 }
 
 void

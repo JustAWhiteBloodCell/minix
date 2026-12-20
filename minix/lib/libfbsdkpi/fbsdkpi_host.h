@@ -114,6 +114,16 @@ int	 fbsdkpi_host_pci_slot(int devind, int *bus, int *slot, int *func);
 unsigned int fbsdkpi_host_pci_read(int devind, int reg, int width);
 void	 fbsdkpi_host_pci_write(int devind, int reg, unsigned int val,
 	    int width);
+/* MSI: the number of messages of the device (0 or 1); enable one
+ * message and give its IRQ; disable it (the INTx line comes back).
+ */
+int	 fbsdkpi_host_pci_msi_count(int devind);
+int	 fbsdkpi_host_pci_msi_enable(int devind, int *irq);
+void	 fbsdkpi_host_pci_msi_disable(int devind, int irq);
+/* Disable the MSI that a driver before this one left enabled: the kernel
+ * released its IRQ at the exit of that driver.
+ */
+void	 fbsdkpi_host_pci_msi_reset(int devind);
 /* The base, size and type (I/O ports or memory) of the BAR at 'reg'. */
 int	 fbsdkpi_host_pci_bar(int devind, int reg, unsigned long long *base,
 	    unsigned long long *size, int *io);

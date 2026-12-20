@@ -19,7 +19,16 @@
  * of an entry in the rman of the bus; an allocation reserves the entry
  * first, thus LinuxKPI and FreeBSD drivers share the same resources. An
  * active memory resource maps the BAR into the process (bus space tag
- * X86_BUS_SPACE_MEM). I/O port BARs and MSI are not available.
+ * X86_BUS_SPACE_MEM). I/O port BARs are not available.
+ *
+ * MSI: a device with an MSI capability can send its interrupts as one
+ * message. pci_alloc_msi() gets an MSI IRQ from the kernel, programs the
+ * capability and disables the INTx line (pci_msi_enable() of libsys), and
+ * adds the IRQ to the resource list (SYS_RES_IRQ, rid 1), as FreeBSD does.
+ * On some devices the INTx line stays quiet: Linux and FreeBSD use MSI
+ * there (i915, and the I219 network controller of a NUC). When the shim
+ * adds a device, it disables an MSI that a driver before it left enabled.
+ * MSI-X is not available.
  *
  * Interrupts: bus_setup_intr() starts an interrupt thread for the handler.
  * The thread gets the notifications of the IRQ line from the kernel, runs
@@ -68,6 +77,7 @@ SYSCTL_NODE(_hw, OID_AUTO, pci, CTLFLAG_RD | CTLFLAG_MPSAFE, 0,
 struct fbsdkpi_pci_dev {
 	struct pci_devinfo dinfo;
 	int		devind;		/* index in the PCI server */
+	int		msi_irq;	/* the IRQ of the MSI, or 0 */
 };
 
 struct fbsdkpi_pci_softc {
@@ -174,6 +184,14 @@ add_device(device_t dev, int devind, unsigned int vid, unsigned int did)
 		device_printf(dev, "device %04x:%04x is in use\n", vid, did);
 		return;
 	}
+	/*
+	 * A driver that ended with MSI enabled leaves the device without
+	 * interrupts: the kernel released its MSI IRQ, and the INTx line is
+	 * disabled. Linux also disables MSI when it finds a device
+	 * (pci_msi_init()).
+	 */
+	if (fbsdkpi_host_pci_read(devind, PCIR_CLASS, 1) != PCIC_BRIDGE)
+		fbsdkpi_host_pci_msi_reset(devind);
 	pd = malloc(sizeof(*pd), M_FBSDKPI_PCI, M_WAITOK | M_ZERO);
 	pd->devind = devind;
 	resource_list_init(&pd->dinfo.resources);
@@ -673,17 +691,64 @@ fbsdkpi_pci_find_next_htcap(device_t dev, device_t child, int capability,
 }
 
 static int
-fbsdkpi_pci_alloc_msi(device_t dev, device_t child, int *count)
+fbsdkpi_pci_msi_count(device_t dev, device_t child)
 {
 
-	return ENXIO;
+	return (fbsdkpi_host_pci_msi_count(pci_dev(child)->devind));
+}
+
+/* One message only: 'count' becomes 1. */
+static int
+fbsdkpi_pci_alloc_msi(device_t dev, device_t child, int *count)
+{
+	struct fbsdkpi_pci_dev *pd = pci_dev(child);
+	int error, irq;
+
+	if (*count < 1)
+		return (EINVAL);
+	if (pd->msi_irq != 0)
+		return (ENXIO);
+	if ((error = fbsdkpi_host_pci_msi_enable(pd->devind, &irq)) != 0)
+		return (ENXIO);
+	pd->msi_irq = irq;
+	resource_list_add(&pd->dinfo.resources, SYS_RES_IRQ, 1, irq, irq, 1);
+	*count = 1;
+	return (0);
+}
+
+static int
+fbsdkpi_pci_alloc_msix(device_t dev, device_t child, int *count)
+{
+
+	return (ENXIO);
 }
 
 static int
 fbsdkpi_pci_release_msi(device_t dev, device_t child)
 {
+	struct fbsdkpi_pci_dev *pd = pci_dev(child);
+	struct resource_list *rl = &pd->dinfo.resources;
+	struct resource_list_entry *rle;
 
-	return ENODEV;
+	if (pd->msi_irq == 0)
+		return (ENODEV);
+	if (resource_list_busy(rl, SYS_RES_IRQ, 1))
+		return (EBUSY);
+	/*
+	 * An allocation reserves the entry in the rman of the bus
+	 * (pci_reserve_map()), and the reservation stays after the release
+	 * of the resource: free it here.
+	 */
+	rle = resource_list_find(rl, SYS_RES_IRQ, 1);
+	if (rle != NULL && rle->res != NULL) {
+		rman_release_resource(rle->res);
+		rle->res = NULL;
+		rle->flags &= ~RLE_RESERVED;
+	}
+	resource_list_delete(rl, SYS_RES_IRQ, 1);
+	fbsdkpi_host_pci_msi_disable(pd->devind, pd->msi_irq);
+	pd->msi_irq = 0;
+	return (0);
 }
 
 /* The routing ID of a device: bus, slot and function. */
@@ -756,7 +821,8 @@ static device_method_t fbsdkpi_pci_methods[] = {
 	DEVMETHOD(pci_find_htcap,	fbsdkpi_pci_find_htcap),
 	DEVMETHOD(pci_find_next_htcap,	fbsdkpi_pci_find_next_htcap),
 	DEVMETHOD(pci_alloc_msi,	fbsdkpi_pci_alloc_msi),
-	DEVMETHOD(pci_alloc_msix,	fbsdkpi_pci_alloc_msi),
+	DEVMETHOD(pci_alloc_msix,	fbsdkpi_pci_alloc_msix),
+	DEVMETHOD(pci_msi_count,	fbsdkpi_pci_msi_count),
 	DEVMETHOD(pci_release_msi,	fbsdkpi_pci_release_msi),
 	DEVMETHOD(pci_get_id,		fbsdkpi_pci_get_id),
 

@@ -11,6 +11,16 @@
  * dma_set_mask_and_coherent() and dma_alloc_coherent() with the DMA engine
  * of the device, and the remove at pci_unregister_driver().
  *
+ * MSI: the driver enables MSI with pci_enable_msi() (the edu device has
+ * an MSI capability), checks the interrupts again with the MSI IRQ, and
+ * goes back to the INTx line with pci_disable_msi(). With
+ * lkpi_edu_keep_msi, the driver keeps MSI to its end and does not disable
+ * it: the next driver of the device must get its INTx line (the shim
+ * disables MSI when it adds a device, as Linux does). The shim had no
+ * pci_alloc_msi(): i915, which uses MSI as on Linux, got no interrupts on
+ * a NUC ("flip_done timed out"), because the INTx line of its GPU stays
+ * quiet, as that of the I219 network controller.
+ *
  * Resources: LinuxKPI finds the BARs and the IRQ line of a device in the
  * resource list of its struct pci_devinfo (the ivars of the device), and
  * reserves a BAR with pci_reserve_map(). The PCI bus of the shim had its
@@ -107,6 +117,11 @@ edu_irq(int irq, void *arg)
 	return (IRQ_HANDLED);
 }
 
+int lkpi_edu_keep_msi;
+
+/* The interrupt mode of the checks, for the messages. */
+static const char *edu_mode = "INTx";
+
 /* Wait for an interrupt and for the work that its handler queues. */
 static int
 edu_wait(struct edu *edu, u32 bits, const char *what)
@@ -114,7 +129,7 @@ edu_wait(struct edu *edu, u32 bits, const char *what)
 
 	if (wait_for_completion_timeout(&edu->irq_done,
 	    msecs_to_jiffies(2000)) == 0) {
-		FAIL("%s: no interrupt\n", what);
+		FAIL("%s, %s: no interrupt\n", edu_mode, what);
 		return (-ETIMEDOUT);
 	}
 	synchronize_irq(edu->pdev->irq);
@@ -166,6 +181,42 @@ edu_check_interrupts(struct edu *edu)
 	if (v != 120)
 		FAIL("factorial of 5 is %u\n", v);
 	writel(0, edu->mmio + EDU_STATUS);
+}
+
+/* The interrupts with MSI, then the INTx line again. */
+static void
+edu_check_msi(struct edu *edu)
+{
+	struct pci_dev *pdev = edu->pdev;
+	unsigned int intx = pdev->irq;
+	int error;
+
+	free_irq(pdev->irq, edu);
+	if ((error = pci_enable_msi(pdev)) != 0)
+		FAIL("pci_enable_msi: %d\n", error);
+	else if (!pdev->msi_enabled || pdev->irq == intx)
+		FAIL("pci_enable_msi: IRQ %u, the INTx IRQ is %u\n", pdev->irq,
+		    intx);
+	else if ((error = request_irq(pdev->irq, edu_irq, 0, "lkpi_edu",
+	    edu)) != 0)
+		FAIL("request_irq of the MSI IRQ %u: %d\n", pdev->irq, error);
+	else {
+		edu_mode = "MSI";
+		edu_check_interrupts(edu);
+		if (lkpi_edu_keep_msi)
+			return;
+		edu_mode = "INTx after MSI";
+		free_irq(pdev->irq, edu);
+	}
+	if (pdev->msi_enabled)
+		pci_disable_msi(pdev);
+	if (pdev->irq != intx)
+		FAIL("pci_disable_msi: IRQ %u, not %u\n", pdev->irq, intx);
+	if ((error = request_irq(pdev->irq, edu_irq, IRQF_SHARED, "lkpi_edu",
+	    edu)) != 0)
+		FAIL("request_irq %u after MSI: %d\n", pdev->irq, error);
+	else
+		edu_check_interrupts(edu);
 }
 
 /* Copy EDU_DMA_LEN bytes between 'addr' and the buffer of the device. */
@@ -318,6 +369,7 @@ edu_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 
 	edu_check_registers(edu);
 	edu_check_interrupts(edu);
+	edu_check_msi(edu);
 	edu_check_dma(edu);
 	edu_check_firmware(pdev);
 	return (0);
