@@ -284,10 +284,28 @@
  * value will also make the LWIP service use more memory.  The data that the
  * peer did not acknowledge stays in this queue, so the queue limits the send
  * rate to TCP_SND_BUF per round trip.  The current definition is as close as
- * possible to 64KB while still a multiple of the MSS: with a round trip of
- * 0.4 ms, this is enough for a gigabit LAN.
+ * possible to 256KB while still a multiple of the MSS: the round trip to a
+ * MINIX computer on a gigabit LAN is approximately 1.4 ms, and 256KB per
+ * round trip is more than the line rate.  The memory pools for the send
+ * queues do not grow with this value (see TCP_SND_POOL_SEGS).
  */
-#define TCP_SND_BUF                     (44 * TCP_MSS)
+#define TCP_SND_BUF                     (176 * TCP_MSS)
+
+/*
+ * The memory pools for the send queues of all TCP PCBs together have room
+ * for this number of maximum-sized segments for each TCP socket (64KB).  One
+ * connection can use more (up to TCP_SND_BUF), because not all sockets fill
+ * their send queues at the same time.  If the pools are empty, tcp_write()
+ * fails with ERR_MEM, and the socket enqueues the data later.
+ */
+#define TCP_SND_POOL_SEGS               44
+
+/*
+ * lwIP uses this value only in the netconn and socket APIs, which we do not
+ * use; tcpsock has its own send buffer.  The default (half of TCP_SND_BUF)
+ * does not pass the sanity check of lwIP for a send queue of 256KB.
+ */
+#define TCP_SNDLOWAT                    (32 * 1024)
 
 /*
  * This setting is an artificial limit that can be used to reduce how many
@@ -295,20 +313,25 @@
  * it such that an application that uses large writes will never hit the limit,
  * while an application that uses small writes will not take up more than its
  * fair share of resources.  The formula is as follows: there can be at most
- * (TCP_SND_BUF / TCP_MSS) maximum-sized segments (44) enqueued, each of which
+ * (TCP_SND_BUF / TCP_MSS) maximum-sized segments (176) enqueued, each of which
  * consists of one header pbuf and (ROUND-UP(TCP_MSS / MEMPOOL_BUFSIZE) + 1)
- * references to data (4), yielding a total of 220 pbufs for a full queue.
+ * references to data (4), yielding a total of 880 pbufs for a full queue.
  * Given that in the very worst case, one single enqueued byte may take two
  * pbufs (one header, one data pbuf), inefficient applications might find
  * themselves unable to enqueue more than half of that number in bytes, i.e.,
- * 110 bytes.  This is exactly as intended: such inefficient senders can not
+ * 440 bytes.  This is exactly as intended: such inefficient senders can not
  * negatively affect other TCP connections, while more of their data will be
  * queued up by the LWIP service, as the default LWIP service send queue
- * (TCP_SNDBUF_DEF, ~128KB) is twice the TCP PCB's send queue size
- * (TCP_SND_BUF, ~64KB).  They
- * will simply experience slow communication as a result.
+ * (TCP_SNDBUF_DEF, ~512KB) is twice the TCP PCB's send queue size
+ * (TCP_SND_BUF, ~256KB).  They will simply experience slow communication as
+ * a result.
  */
 #define TCP_SND_QUEUELEN                ((TCP_SND_BUF / TCP_MSS) * \
+                                         ((TCP_MSS + MEMPOOL_BUFSIZE - 1) / \
+                                          MEMPOOL_BUFSIZE + 2))
+
+/* The part of TCP_SND_QUEUELEN for TCP_SND_POOL_SEGS segments. */
+#define TCP_SND_POOL_QUEUELEN           (TCP_SND_POOL_SEGS * \
                                          ((TCP_MSS + MEMPOOL_BUFSIZE - 1) / \
                                           MEMPOOL_BUFSIZE + 2))
 
@@ -322,29 +345,29 @@
  * PCB's send queue, and multiply it by the supported number of TCP sockets.
  * The maximum we need is the number of references we need per segment, times
  * the number of segments.  For simplicity we base this computation on the
- * PCB_SND_QUEUELEN computation; see its definition for details.  The result
- * should be 176 references per TCP connection right now.  In addition to that,
+ * TCP_SND_POOL_QUEUELEN computation; see its definition for details.  The
+ * result should be 176 references per TCP connection right now.  In addition to that,
  * the ethif module uses PBUF_REF structures for packets enqueued for sending.
  * For that reason, we add another MEMP_NUM_TCP_PCB structures to be able to
  * enqueue at least one packet per TCP PCB at all times.
  */
-#define MEMP_NUM_PBUF                   ((TCP_SND_QUEUELEN - (TCP_SND_BUF / \
-                                          TCP_MSS)) * NR_TCPSOCK + \
+#define MEMP_NUM_PBUF                   ((TCP_SND_POOL_QUEUELEN - \
+                                          TCP_SND_POOL_SEGS) * NR_TCPSOCK + \
                                          MEMP_NUM_TCP_PCB)
 
 /*
  * The maximum number of TCP segments.  Like the PBUF_REF/PBUF_ROM structures,
  * these are small, but we need a lot of these as well.  We allocate as many
- * segment structures as are needed to fill each TCP socket's send queue, which
- * is in this case bounded by TCP_SND_QUEUELEN (see above).  In theory, there
- * could be one segment per queued piece of data.  Each segment also has a
- * separate header, thus a segment takes a minimum of two pbufs.  This means
- * that we need (TCP_SND_QUEUELEN / 2) segment structures (110) per TCP socket.
- * For sane applications this will never be a real limitation: they should use
- * fewer than half of these at most (44, from TCP_SND_BUF).  Less-than-sane
+ * segment structures as are needed to fill a send queue of
+ * TCP_SND_POOL_SEGS segments for each TCP socket (see above).  In theory,
+ * there could be one segment per queued piece of data.  Each segment also has
+ * a separate header, thus a segment takes a minimum of two pbufs.  This means
+ * that we need (TCP_SND_POOL_QUEUELEN / 2) segment structures (110) per TCP
+ * socket.  For sane applications this will never be a real limitation: they
+ * should use fewer than half of these at most (44).  Less-than-sane
  * applications can still not eat up more than their fair share.
  */
-#define MEMP_NUM_TCP_SEG                ((TCP_SND_QUEUELEN / 2) * NR_TCPSOCK)
+#define MEMP_NUM_TCP_SEG                ((TCP_SND_POOL_QUEUELEN / 2) * NR_TCPSOCK)
 
 #define TCP_LISTEN_BACKLOG              1
 

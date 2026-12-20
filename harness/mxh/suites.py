@@ -2016,6 +2016,114 @@ def _lan_tcp_synack(port: int, node_mac: bytes) -> tuple[int, int | None] | None
         tx.close()
 
 
+# The port of the TCP check from the node to the host, the least TCP data in
+# flight that the node must keep (TCP_SND_BUF of lwIP limits it), and the
+# number of segments that the host acknowledges before it stops.
+NET_TCP_SINK_PORT = 7778
+NET_MIN_INFLIGHT = 192 * 1024
+NET_ACKED_SEGMENTS = 400
+
+
+def _tcp_segment(src_ip: bytes, dst_ip: bytes, sport: int, dport: int, seq: int,
+                 ack: int, flags: int, window: int, opts: bytes = b"") -> bytes:
+    """Return an IPv4 packet with a TCP segment without data."""
+    tcp = struct.pack("!HHIIBBHHH", sport, dport, seq & 0xFFFFFFFF, ack & 0xFFFFFFFF,
+                      (20 + len(opts)) // 4 << 4, flags, window, 0, 0) + opts
+    pseudo = src_ip + dst_ip + struct.pack("!BBH", 0, 6, len(tcp))
+    tcp = tcp[:16] + struct.pack("!H", _inet_sum(pseudo + tcp)) + tcp[18:]
+    ip = struct.pack("!BBHHHBBH4s4s", 0x45, 0, 20 + len(tcp), 1, 0, 64, 6, 0,
+                     src_ip, dst_ip)
+    return ip[:10] + struct.pack("!H", _inet_sum(ip)) + ip[12:] + tcp
+
+
+def _lan_tcp_inflight(port: int, node_mac: bytes, start) -> int | None:
+    """Accept a TCP connection from the node, and return its data in flight.
+
+    start() makes the node connect to NET_HOST_IP:NET_TCP_SINK_PORT and send
+    data. The host offers a large window, acknowledges the first
+    NET_ACKED_SEGMENTS segments (thus the congestion window of the node
+    becomes large), and then acknowledges no more data. The node then sends
+    until its send queue is full of data that is not acknowledged. Return
+    the largest amount of data in flight, or None if no connection came.
+    """
+    rx = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
+    tx = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        rx.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        if hasattr(socket, "SO_REUSEPORT"):
+            rx.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
+        rx.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 8 << 20)
+        rx.bind((LAN_GROUP, port))
+        rx.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP,
+                      socket.inet_aton(LAN_GROUP) + socket.inet_aton("0.0.0.0"))
+        tx.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_LOOP, 1)
+        tx.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 0)
+        host_ip = socket.inet_aton(NET_HOST_IP)
+        node_ip = socket.inet_aton(NET_NODE_IP)
+
+        def send(packet: bytes) -> None:
+            tx.sendto(node_mac + NET_HOST_MAC + b"\x08\x00" + packet, (LAN_GROUP, port))
+
+        start()
+        iss, nport, base, acked, segments, top = 1000, None, None, None, 0, None
+        deadline = time.monotonic() + 20
+        quiet = None
+        rx.settimeout(0.2)
+        while time.monotonic() < deadline:
+            if quiet is not None and time.monotonic() > quiet:
+                break
+            try:
+                frame = rx.recv(2048)
+            except socket.timeout:
+                continue
+            if frame[6:12] != node_mac:
+                continue
+            etype = struct.unpack("!H", frame[12:14])[0]
+            if etype == 0x0806 and frame[20:22] == b"\x00\x01" and frame[38:42] == host_ip:
+                tx.sendto(node_mac + NET_HOST_MAC + b"\x08\x06" + frame[14:20] +
+                          b"\x00\x02" + NET_HOST_MAC + host_ip + node_mac + node_ip,
+                          (LAN_GROUP, port))
+                continue
+            if etype != 0x0800 or frame[23] != 6:
+                continue
+            ihl = (frame[14] & 0x0F) * 4
+            seg = frame[14 + ihl:14 + struct.unpack("!H", frame[16:18])[0]]
+            sport, dport, seq = struct.unpack("!HHI", seg[:8])
+            flags = seg[13]
+            if dport != NET_TCP_SINK_PORT:
+                continue
+            if flags & 0x02:
+                # SYN: answer with a window of 64 KB << 7 and window scaling.
+                nport, base = sport, (seq + 1) & 0xFFFFFFFF
+                acked = base
+                opts = struct.pack("!BBHBBBB", 2, 4, 1460, 1, 3, 3, 7)
+                send(_tcp_segment(host_ip, node_ip, NET_TCP_SINK_PORT, sport, iss,
+                                  base, 0x12, 65535, opts))
+                continue
+            if sport != nport or base is None:
+                continue
+            length = len(seg) - (seg[12] >> 4) * 4
+            if length <= 0:
+                continue
+            end = (seq + length - base) & 0xFFFFFFFF
+            top = end if top is None else max(top, end)
+            if segments < NET_ACKED_SEGMENTS and seq == acked:
+                acked = (seq + length) & 0xFFFFFFFF
+                segments += 1
+                send(_tcp_segment(host_ip, node_ip, NET_TCP_SINK_PORT, sport, iss + 1,
+                                  acked, 0x10, 65535))
+                if segments == NET_ACKED_SEGMENTS:
+                    quiet = time.monotonic() + 3
+        if top is None or acked is None:
+            return None
+        # Reset the connection of the node.
+        send(_tcp_segment(host_ip, node_ip, NET_TCP_SINK_PORT, nport, iss + 1, 0,
+                          0x04, 0))
+        return top - ((acked - base) & 0xFFFFFFFF)
+    finally:
+        rx.close()
+        tx.close()
+
 # Sender addresses of the ARP requests of the echo check.
 NET_ECHO_IP = "10.89.0.77"
 NET_OTHER_IP = "10.89.0.78"
@@ -2060,6 +2168,13 @@ def _net(cfg: Config, node: Node, log) -> int:
     Intel NUC and 10 MB/s from it, with an idle CPU. The check: the SYN-ACK
     of the node offers a window of at least NET_MIN_WINDOW and a window scale
     option.
+
+    Issue: the send queue of a lwIP TCP PCB (TCP_SND_BUF) was 64 KB, and the
+    data that the peer did not acknowledge stays in it. TCP from the Intel
+    NUC was thus limited to 64 KB per round trip of 1.4 ms: 39-42 MB/s. The
+    check: the host acknowledges the first segments of a transfer from the
+    node and then no more; the node must then have at least
+    NET_MIN_INFLIGHT bytes in flight.
 
     Issue: the QEMU socket network sends each broadcast and multicast frame
     of a node back to that node. lwIP took these echoes as frames of a
@@ -2135,6 +2250,14 @@ def _net(cfg: Config, node: Node, log) -> int:
     failures += not ok
     log(f"{'PASS' if ok else 'FAIL'}  em1 TCP offers a window of at least {NET_MIN_WINDOW} "
         f"bytes with window scaling ({detail})\n")
+
+    inflight = _lan_tcp_inflight(port, mac, lambda: node.run_checked(
+        f"{tcpbench} -c {NET_HOST_IP} {NET_TCP_SINK_PORT} 20 >/dev/null 2>&1 </dev/null &"))
+    node.run("pkill -x tcpbench")
+    ok = inflight is not None and inflight >= NET_MIN_INFLIGHT
+    failures += not ok
+    log(f"{'PASS' if ok else 'FAIL'}  em1 TCP keeps at least {NET_MIN_INFLIGHT} bytes "
+        f"in flight ({inflight})\n")
 
     _lan_arp_request(port, mac, NET_ECHO_IP)
     _lan_arp_request(port, NET_HOST_MAC, NET_OTHER_IP)
