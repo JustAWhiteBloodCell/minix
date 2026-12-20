@@ -4,9 +4,9 @@
 #include "apic_asm.h"
 #include <machine/asm.h>
 
-#define APIC_IRQ_HANDLER(irq)	\
+#define APIC_IRQ_HANDLER(func, irq)	\
 	push	$irq						;\
-	call	_C_LABEL(irq_handle)		/* intr_handle(irq) */	;\
+	call	_C_LABEL(func)			/* func(irq) */		;\
 	add	$4, %esp					;
 
 /*===========================================================================*/
@@ -14,7 +14,7 @@
 /*		interrupt handlers for 386 32-bit protected mode	     */
 /*		APIC interrupt handlers for 386 32-bit protected mode	     */
 /*===========================================================================*/
-#define apic_hwint(irq)							\
+#define apic_irq_entry(irq, func)					\
 ENTRY(apic_hwint##irq)							\
 	TEST_INT_IN_KERNEL(4, 0f)					;\
 									\
@@ -23,16 +23,21 @@ ENTRY(apic_hwint##irq)							\
 	call	_C_LABEL(context_stop)					;\
 	add	$4, %esp						;\
 	movl	$0, %ebp	/* for stack trace */			;\
-	APIC_IRQ_HANDLER(irq)						;\
+	APIC_IRQ_HANDLER(func, irq)					;\
 	jmp	_C_LABEL(switch_to_user)				;\
 									\
 0:									\
 	pusha								;\
 	IDLE_INT_ENTRY							\
-	APIC_IRQ_HANDLER(irq)						;\
+	APIC_IRQ_HANDLER(func, irq)					;\
 	IDLE_INT_RETURN_FIXUP						;\
 	popa								;\
 	iret								;
+
+#define apic_hwint(irq)	apic_irq_entry(irq, irq_handle)
+
+/* An MSI: msi_irq_handle() keeps it pending while its IRQ is masked. */
+#define apic_msiint(irq) apic_irq_entry(irq, msi_irq_handle)
 
 /* The handler, then the EOI (arch_eoi(): a memory write or an MSR write). */
 #define LAPIC_INTR_HANDLER(func)	\
@@ -179,6 +184,39 @@ apic_hwint(60)
 apic_hwint(61)
 apic_hwint(62)
 apic_hwint(63)
+
+apic_msiint(64)
+apic_msiint(65)
+apic_msiint(66)
+apic_msiint(67)
+apic_msiint(68)
+apic_msiint(69)
+apic_msiint(70)
+apic_msiint(71)
+apic_msiint(72)
+apic_msiint(73)
+apic_msiint(74)
+apic_msiint(75)
+apic_msiint(76)
+apic_msiint(77)
+apic_msiint(78)
+apic_msiint(79)
+apic_msiint(80)
+apic_msiint(81)
+apic_msiint(82)
+apic_msiint(83)
+apic_msiint(84)
+apic_msiint(85)
+apic_msiint(86)
+apic_msiint(87)
+apic_msiint(88)
+apic_msiint(89)
+apic_msiint(90)
+apic_msiint(91)
+apic_msiint(92)
+apic_msiint(93)
+apic_msiint(94)
+apic_msiint(95)
 
 /*
  * The table starts at a handler and ends after a full handler slot, so that

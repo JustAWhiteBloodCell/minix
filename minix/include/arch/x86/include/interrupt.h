@@ -34,7 +34,15 @@
 #ifndef USE_APIC
 #define NR_IRQ_VECTORS    16
 #else
-#define NR_IRQ_VECTORS    64
+/*
+ * IRQs 0 to NR_IOAPIC_IRQS - 1 are the pins of the I/O APICs. The IRQs from
+ * MSI_IRQ_BASE are for message signaled interrupts (MSI) of PCI devices: they
+ * have a vector of the local APIC, but no pin.
+ */
+#define NR_IOAPIC_IRQS    64
+#define MSI_IRQ_BASE      NR_IOAPIC_IRQS
+#define NR_MSI_IRQS       32
+#define NR_IRQ_VECTORS    (NR_IOAPIC_IRQS + NR_MSI_IRQS)
 #endif
 #define CLOCK_IRQ          0
 #define KEYBOARD_IRQ       1

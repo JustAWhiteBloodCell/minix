@@ -12,10 +12,72 @@
 #include "kernel/system.h"
 
 #include <minix/endpoint.h>
+#include "hw_intr.h"
 
 #if USE_IRQCTL
 
 static int generic_handler(irq_hook_t *hook);
+
+#ifdef MSI_IRQ_BASE
+/*
+ * Give the caller an IRQ for an MSI. The IRQ is added to the IRQs that the
+ * process can use, so that it can set a policy for it (IRQ_SETPOLICY).
+ */
+static int msi_irq_alloc(struct proc *caller, message *m_ptr)
+{
+  struct proc *leader = priv_leader(caller);
+  struct priv *privp = priv(leader);
+  u32_t addr, data;
+  int irq, r;
+
+  if (!privp)
+	return EPERM;
+  if ((privp->s_flags & CHECK_IRQ) && privp->s_nr_irq >= NR_IRQ)
+	return ENOSPC;
+
+  if ((r = msi_alloc(leader->p_endpoint, &irq, &addr, &data)) != OK)
+	return r;
+
+  if (privp->s_flags & CHECK_IRQ)
+	privp->s_irq_tab[privp->s_nr_irq++] = irq;
+
+  m_ptr->m_krn_lsys_sys_irqctl.irq = irq;
+  m_ptr->m_krn_lsys_sys_irqctl.msi_addr = addr;
+  m_ptr->m_krn_lsys_sys_irqctl.msi_data = data;
+  return OK;
+}
+
+/*
+ * Release an IRQ of msi_irq_alloc(), and its hooks. Only the threads of the
+ * owner can have hooks on the IRQ.
+ */
+static int msi_irq_free(struct proc *caller, int irq)
+{
+  struct proc *leader = priv_leader(caller);
+  struct priv *privp = priv(leader);
+  int i, r;
+
+  if (!privp)
+	return EPERM;
+  if ((r = msi_free(leader->p_endpoint, irq)) != OK)
+	return r;
+
+  for (i = 0; i < NR_IRQ_HOOKS; i++) {
+	if (irq_hooks[i].proc_nr_e != NONE && irq_hooks[i].irq == irq) {
+		rm_irq_handler(&irq_hooks[i]);
+		irq_hooks[i].proc_nr_e = NONE;
+	}
+  }
+
+  for (i = 0; i < privp->s_nr_irq; i++) {
+	if (privp->s_irq_tab[i] == irq) {
+		privp->s_irq_tab[i] = privp->s_irq_tab[--privp->s_nr_irq];
+		break;
+	}
+  }
+  return OK;
+}
+#endif
 
 /*===========================================================================*
  *				do_irqctl				     *
@@ -131,6 +193,15 @@ int do_irqctl(struct proc * caller, message * m_ptr)
       rm_irq_handler(&irq_hooks[irq_hook_id]);
       irq_hooks[irq_hook_id].proc_nr_e = NONE;
       break;
+
+#ifdef MSI_IRQ_BASE
+  /* Allocate or release an IRQ for a message signaled interrupt (MSI). */
+  case IRQ_MSI_ALLOC:
+      return msi_irq_alloc(caller, m_ptr);
+
+  case IRQ_MSI_FREE:
+      return msi_irq_free(caller, irq_vec);
+#endif
 
   default:
       r = EINVAL;				/* invalid IRQ REQUEST */

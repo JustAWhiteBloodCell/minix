@@ -52,9 +52,9 @@
 #define APIC_ENTRY(...)	APIC_ENTRY_FIRST(, __VA_ARGS__)
 
 /* irq_handle() sends the EOI (hw_intr_ack()). */
-#define APIC_IRQ_HANDLER(irq)						\
+#define APIC_IRQ_HANDLER(func, irq)					\
 	movl	$irq, %edi						;\
-	call	_C_LABEL(irq_handle)
+	call	_C_LABEL(func)
 
 /*
  * A local APIC interrupt: the handler, then the EOI (arch_eoi(): a memory
@@ -66,7 +66,12 @@
 
 #define apic_hwint(irq)							\
 ENTRY(apic_hwint##irq)							\
-	APIC_ENTRY(APIC_IRQ_HANDLER(irq))
+	APIC_ENTRY(APIC_IRQ_HANDLER(irq_handle, irq))
+
+/* An MSI: msi_irq_handle() keeps it pending while its IRQ is masked. */
+#define apic_msiint(irq)						\
+ENTRY(apic_hwint##irq)							\
+	APIC_ENTRY(APIC_IRQ_HANDLER(msi_irq_handle, irq))
 
 	.text
 
@@ -159,6 +164,39 @@ apic_hwint(60)
 apic_hwint(61)
 apic_hwint(62)
 apic_hwint(63)
+
+apic_msiint(64)
+apic_msiint(65)
+apic_msiint(66)
+apic_msiint(67)
+apic_msiint(68)
+apic_msiint(69)
+apic_msiint(70)
+apic_msiint(71)
+apic_msiint(72)
+apic_msiint(73)
+apic_msiint(74)
+apic_msiint(75)
+apic_msiint(76)
+apic_msiint(77)
+apic_msiint(78)
+apic_msiint(79)
+apic_msiint(80)
+apic_msiint(81)
+apic_msiint(82)
+apic_msiint(83)
+apic_msiint(84)
+apic_msiint(85)
+apic_msiint(86)
+apic_msiint(87)
+apic_msiint(88)
+apic_msiint(89)
+apic_msiint(90)
+apic_msiint(91)
+apic_msiint(92)
+apic_msiint(93)
+apic_msiint(94)
+apic_msiint(95)
 
 #ifdef APIC_DEBUG
 
