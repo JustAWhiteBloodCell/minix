@@ -258,12 +258,18 @@
 #define TCP_MSS                         1460
 
 /*
- * The maximum receive window size for TCP connections.  This value must not be
- * too low, because that would affect TCP performance.  It must also not be too
- * high, because it determines the minimum receive buffer size for TCP
- * connections.  The current setting should be reasonable.
+ * The maximum receive window size for TCP connections.  The sender can have
+ * at most one window of data in flight, so the window limits the receive
+ * rate to TCP_WND per round trip: 16 KB at a round trip of 0.4 ms on a
+ * gigabit LAN is only about 40 MB/s, and much less over the Internet.  The
+ * window is also the minimum receive buffer size for TCP connections; the
+ * buffers come from the memory pool when data arrives.  A window above 64 KB
+ * needs window scaling (TCP_RCV_SCALE), and the window shifted right by
+ * TCP_RCV_SCALE must fit in 16 bits.
  */
-#define TCP_WND                         16384
+#define TCP_WND                         (256 * 1024)
+#define LWIP_WND_SCALE                  1
+#define TCP_RCV_SCALE                   3
 
 /*
  * The following setting defines the "send window" size, that is, up to how
@@ -273,12 +279,15 @@
  * this is a static definition and thus cannot be a function of the actual MSS
  * of any individual connection, so our hope is that the vast majority of TCP
  * connections end up using the maximum MSS (i.e., the TCP_MSS value), which is
- * probably usually true.  The current definition is as close as possible to
- * 16KB while still a multiple of the MSS.  Note that various memory pool size
+ * probably usually true.  Note that various memory pool size
  * settings in this file depend on the TCP_SND_BUF value, so increasing this
- * value will also make the LWIP service use more memory.
+ * value will also make the LWIP service use more memory.  The data that the
+ * peer did not acknowledge stays in this queue, so the queue limits the send
+ * rate to TCP_SND_BUF per round trip.  The current definition is as close as
+ * possible to 64KB while still a multiple of the MSS: with a round trip of
+ * 0.4 ms, this is enough for a gigabit LAN.
  */
-#define TCP_SND_BUF                     (11 * TCP_MSS)
+#define TCP_SND_BUF                     (44 * TCP_MSS)
 
 /*
  * This setting is an artificial limit that can be used to reduce how many
@@ -286,16 +295,17 @@
  * it such that an application that uses large writes will never hit the limit,
  * while an application that uses small writes will not take up more than its
  * fair share of resources.  The formula is as follows: there can be at most
- * (TCP_SND_BUF / TCP_MSS) maximum-sized segments (11) enqueued, each of which
+ * (TCP_SND_BUF / TCP_MSS) maximum-sized segments (44) enqueued, each of which
  * consists of one header pbuf and (ROUND-UP(TCP_MSS / MEMPOOL_BUFSIZE) + 1)
- * references to data (4), yielding a total of 55 pbufs for a full queue.
+ * references to data (4), yielding a total of 220 pbufs for a full queue.
  * Given that in the very worst case, one single enqueued byte may take two
  * pbufs (one header, one data pbuf), inefficient applications might find
  * themselves unable to enqueue more than half of that number in bytes, i.e.,
- * 27 bytes.  This is exactly as intended: such inefficient senders can not
+ * 110 bytes.  This is exactly as intended: such inefficient senders can not
  * negatively affect other TCP connections, while more of their data will be
- * queued up by the LWIP service, as the default LWIP service send queue (32KB)
- * is about twice the TCP PCB's send queue size (TCP_SND_BUF, ~16KB).  They
+ * queued up by the LWIP service, as the default LWIP service send queue
+ * (TCP_SNDBUF_DEF, ~128KB) is twice the TCP PCB's send queue size
+ * (TCP_SND_BUF, ~64KB).  They
  * will simply experience slow communication as a result.
  */
 #define TCP_SND_QUEUELEN                ((TCP_SND_BUF / TCP_MSS) * \
@@ -313,7 +323,7 @@
  * The maximum we need is the number of references we need per segment, times
  * the number of segments.  For simplicity we base this computation on the
  * PCB_SND_QUEUELEN computation; see its definition for details.  The result
- * should be 44 references per TCP connection right now.  In addition to that,
+ * should be 176 references per TCP connection right now.  In addition to that,
  * the ethif module uses PBUF_REF structures for packets enqueued for sending.
  * For that reason, we add another MEMP_NUM_TCP_PCB structures to be able to
  * enqueue at least one packet per TCP PCB at all times.
@@ -329,9 +339,9 @@
  * is in this case bounded by TCP_SND_QUEUELEN (see above).  In theory, there
  * could be one segment per queued piece of data.  Each segment also has a
  * separate header, thus a segment takes a minimum of two pbufs.  This means
- * that we need (TCP_SND_QUEUELEN / 2) segment structures (27) per TCP socket.
+ * that we need (TCP_SND_QUEUELEN / 2) segment structures (110) per TCP socket.
  * For sane applications this will never be a real limitation: they should use
- * fewer than half of these at most (11, from TCP_SND_BUF).  Less-than-sane
+ * fewer than half of these at most (44, from TCP_SND_BUF).  Less-than-sane
  * applications can still not eat up more than their fair share.
  */
 #define MEMP_NUM_TCP_SEG                ((TCP_SND_QUEUELEN / 2) * NR_TCPSOCK)
@@ -354,7 +364,6 @@
 #define LWIP_EVENT_API                  0
 #define LWIP_CALLBACK_API               1
 
-/* We do not support TCP window scaling at this time. */
 
 /*
  * We would like to align TCP/IP header field accesses to 32 bits.  lwIP offers

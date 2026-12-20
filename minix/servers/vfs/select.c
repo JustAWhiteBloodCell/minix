@@ -971,8 +971,13 @@ void select_unsuspend_by_endpt(endpoint_t proc_e)
 	for (fd = 0; fd < se->nfds; fd++) {
 		if ((f = se->filps[fd]) == NULL)
 			continue;
+		/* A starting select call can have filps for which it has not
+		 * sent a request yet. Their requests find out about the
+		 * driver later.
+		 */
+		if (f->filp_select_dev == NO_DEV)
+			continue;
 		if (is_char_device(f)) {
-			assert(f->filp_select_dev != NO_DEV);
 			major = major(f->filp_select_dev);
 			if (dmap_driver_match(proc_e, major)) {
 				ops2tab(SEL_RD | SEL_WR, fd, se);
@@ -981,7 +986,6 @@ void select_unsuspend_by_endpt(endpoint_t proc_e)
 				restart = TRUE;
 			}
 		} else if (sp != NULL && is_sock_device(f)) {
-			assert(f->filp_select_dev != NO_DEV);
 			if (get_smap_by_dev(f->filp_select_dev, NULL) == sp) {
 				ops2tab(SEL_RD | SEL_WR, fd, se);
 				se->filps[fd] = NULL;
@@ -1183,7 +1187,12 @@ static void select_reply2(int is_char, dev_t dev, int status)
 		if ((f = se->filps[fd]) == NULL) continue;
 		if (is_char && !is_char_device(f)) continue;
 		if (!is_char && !is_sock_device(f)) continue;
-		assert(f->filp_select_dev != NO_DEV);
+		/* A select call that is starting can have filps for which it
+		 * has not sent a request yet (filp_select_dev is NO_DEV):
+		 * do_select() can block between the two steps. Such a filp
+		 * is not the subject of this reply; its request gets the
+		 * current state.
+		 */
 		if (f->filp_select_dev != dev) continue;
 
 		if (status > 0) {	/* Operations ready */
