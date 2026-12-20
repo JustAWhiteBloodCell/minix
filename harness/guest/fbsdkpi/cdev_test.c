@@ -27,6 +27,8 @@
 #include <string.h>
 #include <unistd.h>
 
+#include <minix/ipc.h>
+
 #include "cdev_test.h"
 
 #define DEV	"/dev/fbtest"
@@ -122,6 +124,36 @@ check_ioctl(int fd)
 		    strerror(errno));
 }
 
+/*
+ * With the receive pool of the kernel, a worker of the pool receives an
+ * ioctl and runs it ("cdevpool"): the request goes to no other thread.
+ * Without the pool, the leader receives each request and gives it to a
+ * worker ("cdev"), which wakes the worker and then the leader again.
+ */
+static void
+check_pool(int fd)
+{
+	struct fbt_thread t;
+	int i, pool = 0;
+
+	if (_minix_ipcvecs.pool_receive == NULL) {
+		printf("the kernel has no receive pool\n");
+		return;
+	}
+	for (i = 0; i < 20; i++) {
+		memset(&t, 0, sizeof(t));
+		if (ioctl(fd, FBT_THREAD, &t) != 0) {
+			FAIL("FBT_THREAD: %s", strerror(errno));
+			return;
+		}
+		if (strncmp(t.name, "cdevpool", 8) == 0)
+			pool++;
+	}
+	if (pool < 20)
+		FAIL("%d of 20 ioctls ran in a worker of the receive pool "
+		    "(the last in \"%s\")", pool, t.name);
+}
+
 static void
 check_nonblock(int fd)
 {
@@ -207,6 +239,7 @@ main(void)
 	check_private(fd1, fd2);
 	check_rw(fd1, fd2);
 	check_ioctl(fd1);
+	check_pool(fd1);
 	check_nonblock(fd1);
 	check_select(fd1);
 	check_interrupt(fd1);

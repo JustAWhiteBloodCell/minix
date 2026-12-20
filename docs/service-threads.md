@@ -19,7 +19,7 @@ same time.
 
 | Service | Model | Who receives | Workers | Parallel |
 |---|---|---|---|---|
-| i915 (`libfbsdkpi`, `liblinuxkpi`, `libdrmkpi`) | Kernel threads (libpthread) | The leader; it gives each request to a worker (condition variable), and the worker gives the reply back (`ipc_notify`) | `CDEV_WORKERS` (4), task queues (`mp_ncpus`, at least 4), callouts, interrupt threads | Yes |
+| i915 (`libfbsdkpi`, `liblinuxkpi`, `libdrmkpi`) | Kernel threads (libpthread) | Pool workers (`CDEV_POOL_WORKERS`, 4) receive read, write and ioctl, run them and reply; the leader receives the other requests and gives them to a worker (condition variable) | Pool workers, `CDEV_WORKERS` (4), task queues (`mp_ncpus`, at least 4), callouts, interrupt threads | Yes |
 | VFS | libmthread (cooperative) | The main thread; it gives each request to a worker (`worker_start()`) | `NR_WTHREADS` (9) | No: one thread runs at a time |
 | ahci, nvme, virtio_blk (`libblockdriver`, `driver_mt.c`) | libmthread | The master thread; it puts requests in a queue for the workers | One for each device and queue (`MAX_WORKERS` 32; nvme 8; virtio_blk 4) | No |
 | hdaudio (`libnbkpi`) | libmthread | The main thread; it gives each request to a worker | One for each request in progress | No |
@@ -40,9 +40,9 @@ threads only to wait for more than one request at a time.
   leader to worker, and worker to leader.
 * A caller accepts a reply only from the endpoint that it called. Thus a
   worker cannot reply; the leader replies for it.
-* SCHED puts all system services on the boot CPU. A service with threads
-  thus runs its threads on one CPU, and the clients of the service follow
-  it to that CPU (`follow_server()` in `proc.c`).
+* SCHED puts a system service on the boot CPU, or on the CPU of its
+  configuration (`cpu`). The clients of the service follow it to that CPU
+  (`follow_server()` in `proc.c`).
 
 ## Design
 
@@ -82,12 +82,16 @@ threads only to wait for more than one request at a time.
 
 ### CPU of the threads
 
-* A thread of a service can have its own CPU: the setting `cpu` of the
-  service applies to the leader, and `sys_pool_join()` gives the thread a
-  home CPU. A service makes one pool thread for each CPU.
-* A client that sends to the service stays on its CPU when a pool thread
-  of that CPU waits. `follow_server()` moves the client only when no
-  thread of the pool is on its CPU.
+* SCHED schedules a thread of a service as a user process: the parent of
+  the thread is the leader, not RS (`is_system_proc()`). Thus each thread
+  goes to the CPU with the fewest user processes (`pick_cpu()`), and the
+  threads of a pool go to different CPUs. The leader stays on the boot
+  CPU or on the CPU of its configuration.
+* The kernel gives a request to the pool thread on the CPU of the sender,
+  if one waits (`pool_pick()`).
+* A client that waits for a reply follows the thread that does the work:
+  `follow_server()` takes the slot that gets the donation of the client,
+  not the leader.
 
 ### Locks in the services
 
@@ -111,6 +115,22 @@ of a service that more than one thread can change must have a lock.
   the region and memory object tables, and the page table code get locks.
   VM is the last step, because a lock error in VM can stop all processes.
 
+### The receive pool of the shim
+
+`host_cdev.c` of `libfbsdkpi` starts `CDEV_POOL_WORKERS` pool workers
+(`fbsdkpi_cdev_pool_start()`) when the kernel has the pool.
+
+* A pool worker receives with `POOLRECV`. It runs a read, a write or an
+  ioctl of VFS itself, and replies with `POOLSENDNB`.
+* If VFS does not wait for the reply (`ENOTREADY`), the reply goes on the
+  done queue, and the leader sends it with `SENDA`.
+* A pool worker gives all other messages to the leader through a mailbox
+  (open, close, select, cancel, the requests of VM, notifications). These
+  requests change the state of `libchardriver` and of the selects, which
+  only the leader uses.
+* The list of busy requests has a lock (`busy_lock`): a pool worker adds
+  its request, and a cancel of the leader finds it.
+
 ## Live update and restart
 
 RS cannot do a live update of a service that has threads (see
@@ -122,7 +142,7 @@ uses this rule.
 | Stage | Content | Test |
 |---|---|---|
 | 1 | Kernel: `SYS_POOL`, receive and send with `IPC_POOL`, choice of the thread on the CPU of the sender. | A test service with a pool of 2 threads: each request goes to a thread of the pool, a reply from a thread comes from the leader, and a request from a client on CPU N goes to the thread on CPU N. |
-| 2 | SCHED: a home CPU for each pool thread. | Each pool thread runs on its own CPU. |
+| 2 | The pool threads on different CPUs (SCHED does this); a client follows the thread that does its work. | Two clients on two CPUs: a thread on the CPU of each client does its requests. |
 | 3 | i915 and the shim: the cdev workers receive and reply. | `drmtest_drv`: no hand-off for each ioctl; two clients on two CPUs do ioctls at the same time. |
 | 4 | VFS: kernel threads for the workers, locks for the global state. | All suites pass; reads of two processes on two CPUs run at the same time. |
 | 5 | VM: locks, page faults on all CPUs. | All suites pass; page faults of two processes on two CPUs run at the same time. |

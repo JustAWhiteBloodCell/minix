@@ -15,6 +15,13 @@
  *
  * Each open of a device makes a clone device (CDEV_CLONED) with a minor of
  * its own, thus the minor of a request after the open tells the open file.
+ *
+ * If the kernel has the receive pool of a service (docs/service-threads.md),
+ * pool workers also receive the requests of VFS. A pool worker runs a read,
+ * write or ioctl itself and replies as the leader: no other thread must
+ * wake up. It gives all other messages to the leader (the mailbox). If VFS
+ * does not wait for the reply, the reply goes on the done queue, and the
+ * leader sends it.
  */
 #include <minix/drivers.h>
 #include <minix/chardriver.h>
@@ -29,10 +36,23 @@
 #include "fbsdkpi_host.h"
 #include "include/fbsdkpi.h"
 
-/* The requests that a worker has, or that wait for a worker. The leader
- * uses this list only.
- */
+/* The requests that a worker has, or that wait for a worker. */
+static pthread_mutex_t busy_lock = PTHREAD_MUTEX_INITIALIZER;
 static struct fbsdkpi_cdev_req *busy;
+
+/* The most workers of the receive pool. */
+#define CDEV_POOL_WORKERS	4
+
+/* Set in a worker of the receive pool. */
+static __thread int in_pool;
+
+/* The messages that pool workers give to the leader, with 'qlock'. */
+struct cdev_fwd {
+	struct cdev_fwd	*next;
+	message		 m;
+	int		 status;
+};
+static struct cdev_fwd *fwd_head, **fwd_tail = &fwd_head;
 
 /* The results that the leader must send, and the minors with a select
  * event. The workers and the leader use them with 'qlock'.
@@ -72,10 +92,34 @@ wake_leader(void)
 		(void)ipc_notify(leader_ep);
 }
 
+static void cdev_unbusy(struct fbsdkpi_cdev_req *req);
+static int cdev_status(const struct fbsdkpi_cdev_req *req);
+
+/*
+ * A pool worker replies to a read, write or ioctl as the leader. Give 0 if
+ * VFS does not wait for the reply now.
+ */
+static int
+pool_reply(struct fbsdkpi_cdev_req *req)
+{
+	message m;
+
+	memset(&m, 0, sizeof(m));
+	m.m_type = CDEV_REPLY;
+	m.m_lchardriver_vfs_reply.status = cdev_status(req);
+	m.m_lchardriver_vfs_reply.id = req->id;
+	return _ipc_pool_sendnb(req->endpt, &m) == OK;
+}
+
 static void
 host_cdev_done(struct fbsdkpi_cdev_req *req)
 {
 
+	if (in_pool && pool_reply(req)) {
+		cdev_unbusy(req);
+		free(req);
+		return;
+	}
 	pthread_mutex_lock(&qlock);
 	req->next = NULL;
 	*done_tail = req;
@@ -139,16 +183,16 @@ host_copy_user(int user, unsigned long addr, void *buf,
 	return r == OK ? 0 : EFAULT;
 }
 
-/* Give a request to a worker. The reply goes later. */
-static int
-cdev_queue(int type, devminor_t minor, int flags, endpoint_t endpt,
+/* Make a request and put it on the busy list. */
+static struct fbsdkpi_cdev_req *
+cdev_req(int type, devminor_t minor, int flags, endpoint_t endpt,
     endpoint_t user, cdev_id_t id, cp_grant_id_t grant, size_t size,
     u64_t pos, unsigned long cmd)
 {
 	struct fbsdkpi_cdev_req *req;
 
 	if ((req = calloc(1, sizeof(*req))) == NULL)
-		return ENOMEM;
+		return NULL;
 	req->type = type;
 	req->minor = minor;
 	req->flags = flags;
@@ -159,8 +203,24 @@ cdev_queue(int type, devminor_t minor, int flags, endpoint_t endpt,
 	req->size = size;
 	req->pos = pos;
 	req->cmd = cmd;
+	pthread_mutex_lock(&busy_lock);
 	req->next = busy;
 	busy = req;
+	pthread_mutex_unlock(&busy_lock);
+	return req;
+}
+
+/* Give a request to a worker. The reply goes later. */
+static int
+cdev_queue(int type, devminor_t minor, int flags, endpoint_t endpt,
+    endpoint_t user, cdev_id_t id, cp_grant_id_t grant, size_t size,
+    u64_t pos, unsigned long cmd)
+{
+	struct fbsdkpi_cdev_req *req;
+
+	if ((req = cdev_req(type, minor, flags, endpt, user, id, grant, size,
+	    pos, cmd)) == NULL)
+		return ENOMEM;
 	fbsdkpi_cdev_start(req);
 	return EDONTREPLY;
 }
@@ -170,11 +230,32 @@ cdev_unbusy(struct fbsdkpi_cdev_req *req)
 {
 	struct fbsdkpi_cdev_req **pp;
 
+	pthread_mutex_lock(&busy_lock);
 	for (pp = &busy; *pp != NULL; pp = &(*pp)->next)
 		if (*pp == req) {
 			*pp = req->next;
-			return;
+			break;
 		}
+	pthread_mutex_unlock(&busy_lock);
+}
+
+/* The flags and the data size of an ioctl. */
+static int
+cdev_ioctl_flags(unsigned long request, int flags, size_t *sizep)
+{
+	int f = 0;
+
+	if (_MINIX_IOCTL_BIG(request))
+		*sizep = _MINIX_IOCTL_SIZE_BIG(request);
+	else
+		*sizep = _MINIX_IOCTL_SIZE(request);
+	if (_MINIX_IOCTL_IOW(request))
+		f |= FBSDKPI_CDEV_IN;
+	if (_MINIX_IOCTL_IOR(request))
+		f |= FBSDKPI_CDEV_OUT;
+	if (flags & CDEV_NONBLOCK)
+		f |= FBSDKPI_CDEV_NONBLOCK;
+	return f;
 }
 
 static int
@@ -242,18 +323,9 @@ cdev_ioctl(devminor_t minor, unsigned long request, endpoint_t endpt,
     cp_grant_id_t grant, int flags, endpoint_t user, cdev_id_t id)
 {
 	size_t size;
-	int f = 0;
+	int f;
 
-	if (_MINIX_IOCTL_BIG(request))
-		size = _MINIX_IOCTL_SIZE_BIG(request);
-	else
-		size = _MINIX_IOCTL_SIZE(request);
-	if (_MINIX_IOCTL_IOW(request))
-		f |= FBSDKPI_CDEV_IN;
-	if (_MINIX_IOCTL_IOR(request))
-		f |= FBSDKPI_CDEV_OUT;
-	if (flags & CDEV_NONBLOCK)
-		f |= FBSDKPI_CDEV_NONBLOCK;
+	f = cdev_ioctl_flags(request, flags, &size);
 	return cdev_queue(FBSDKPI_CDEV_IOCTL, minor, f, endpt, user, id, grant,
 	    size, 0, request);
 }
@@ -262,13 +334,21 @@ static int
 cdev_cancel(devminor_t minor, endpoint_t endpt, cdev_id_t id)
 {
 	struct fbsdkpi_cdev_req *req;
+	int cancelled = 0;
 
+	/* The lock keeps the request: a pool worker frees it only after
+	 * cdev_unbusy().
+	 */
+	pthread_mutex_lock(&busy_lock);
 	for (req = busy; req != NULL; req = req->next)
 		if (req->minor == minor && req->endpt == endpt &&
 		    req->id == id)
 			break;
+	if (req != NULL)
+		cancelled = fbsdkpi_cdev_cancel(req);
+	pthread_mutex_unlock(&busy_lock);
 	/* No request: the reply is on the done queue, or was sent. */
-	if (req == NULL || !fbsdkpi_cdev_cancel(req))
+	if (!cancelled)
 		return EDONTREPLY;
 	cdev_unbusy(req);
 	free(req);
@@ -309,6 +389,18 @@ cdev_select(devminor_t minor, unsigned int ops, endpoint_t endpt)
 	return 0;
 }
 
+/* The status of the reply to VFS. */
+static int
+cdev_status(const struct fbsdkpi_cdev_req *req)
+{
+
+	if (req->result < 0)
+		return cdev_error(-req->result);
+	if (req->type == FBSDKPI_CDEV_OPEN)
+		return CDEV_CLONED | (int)req->result;
+	return (int)req->result;
+}
+
 static void
 cdev_reply(struct fbsdkpi_cdev_req *req)
 {
@@ -318,12 +410,7 @@ cdev_reply(struct fbsdkpi_cdev_req *req)
 	if (req->type == FBSDKPI_CDEV_VMFAULT ||
 	    req->type == FBSDKPI_CDEV_VMUNMAP)
 		return;
-	if (req->result < 0)
-		r = cdev_error(-req->result);
-	else if (req->type == FBSDKPI_CDEV_OPEN)
-		r = CDEV_CLONED | (int)req->result;
-	else
-		r = (int)req->result;
+	r = cdev_status(req);
 
 	if (req->type == FBSDKPI_CDEV_OPEN)
 		chardriver_reply_open(req->endpt, req->id, r);
@@ -451,6 +538,72 @@ host_closefd(int user, int fd)
 	return copyfd(user, fd, COPYFD_CLOSE);
 }
 
+/* Give a message to the leader. */
+static void
+pool_forward(const message *m, int status)
+{
+	struct cdev_fwd *f;
+
+	if ((f = malloc(sizeof(*f))) == NULL)
+		panic("fbsdkpi: no memory for a message to the leader");
+	f->m = *m;
+	f->status = status;
+	f->next = NULL;
+	pthread_mutex_lock(&qlock);
+	*fwd_tail = f;
+	fwd_tail = &f->next;
+	pthread_mutex_unlock(&qlock);
+	(void)ipc_notify(leader_ep);
+}
+
+static struct fbsdkpi_cdev_req *
+host_pool_next(void)
+{
+	struct fbsdkpi_cdev_req *req;
+	message m;
+	size_t size;
+	int r, status, type, f;
+
+	in_pool = 1;
+	for (;;) {
+		if ((r = _ipc_pool_receive(ANY, &m, &status)) != OK) {
+			if (r == EINTR)
+				continue;
+			panic("fbsdkpi: POOLRECV: %d", r);
+		}
+		if (is_ipc_notify(status) || m.m_source != VFS_PROC_NR ||
+		    (m.m_type != CDEV_READ && m.m_type != CDEV_WRITE &&
+		    m.m_type != CDEV_IOCTL)) {
+			pool_forward(&m, status);
+			continue;
+		}
+		if (m.m_type == CDEV_IOCTL) {
+			type = FBSDKPI_CDEV_IOCTL;
+			f = cdev_ioctl_flags(m.m_vfs_lchardriver_readwrite.request,
+			    m.m_vfs_lchardriver_readwrite.flags, &size);
+		} else {
+			type = m.m_type == CDEV_READ ? FBSDKPI_CDEV_READ :
+			    FBSDKPI_CDEV_WRITE;
+			f = (m.m_vfs_lchardriver_readwrite.flags &
+			    CDEV_NONBLOCK) ? FBSDKPI_CDEV_NONBLOCK : 0;
+			size = m.m_vfs_lchardriver_readwrite.count;
+		}
+		req = cdev_req(type, m.m_vfs_lchardriver_readwrite.minor, f,
+		    m.m_source, m.m_vfs_lchardriver_readwrite.user,
+		    m.m_vfs_lchardriver_readwrite.id,
+		    m.m_vfs_lchardriver_readwrite.grant, size,
+		    type == FBSDKPI_CDEV_IOCTL ? 0 :
+		    m.m_vfs_lchardriver_readwrite.pos,
+		    type == FBSDKPI_CDEV_IOCTL ?
+		    m.m_vfs_lchardriver_readwrite.request : 0);
+		if (req == NULL) {
+			pool_forward(&m, status);
+			continue;
+		}
+		return req;
+	}
+}
+
 static const struct fbsdkpi_cdev_host cdev_host = {
 	.done		= host_cdev_done,
 	.selwake	= host_cdev_selwake,
@@ -461,6 +614,7 @@ static const struct fbsdkpi_cdev_host cdev_host = {
 	.newfd		= host_newfd,
 	.fdminor	= host_fdminor,
 	.closefd	= host_closefd,
+	.pool_next	= host_pool_next,
 };
 
 static const struct chardriver cdev_driver = {
@@ -475,6 +629,24 @@ static const struct chardriver cdev_driver = {
 	.cdr_other	= cdev_other,
 };
 
+/* Handle the messages that pool workers gave to the leader. */
+static void
+cdev_forwarded(void)
+{
+	struct cdev_fwd *f, *next;
+
+	pthread_mutex_lock(&qlock);
+	f = fwd_head;
+	fwd_head = NULL;
+	fwd_tail = &fwd_head;
+	pthread_mutex_unlock(&qlock);
+	for (; f != NULL; f = next) {
+		next = f->next;
+		chardriver_process(&cdev_driver, &f->m, f->status);
+		free(f);
+	}
+}
+
 void
 fbsdkpi_cdev_task(void)
 {
@@ -485,9 +657,12 @@ fbsdkpi_cdev_task(void)
 	leader_ep = sef_self();
 	fbsdkpi_service_pages_init();
 	fbsdkpi_cdev_init(&cdev_host);
+	if (_minix_ipcvecs.pool_receive != NULL)
+		(void)fbsdkpi_cdev_pool_start(CDEV_POOL_WORKERS);
 	chardriver_announce();
 	for (;;) {
 		cdev_drain();
+		cdev_forwarded();
 		if ((r = sef_receive_status(ANY, &m, &status)) != OK) {
 			if (r == EINTR)
 				continue;

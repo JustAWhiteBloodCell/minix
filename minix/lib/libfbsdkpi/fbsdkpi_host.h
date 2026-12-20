@@ -258,6 +258,12 @@ struct fbsdkpi_cdev_host {
 	int	(*newfd)(int user, int minor, int cloexec);
 	int	(*fdminor)(int user, int fd);
 	int	(*closefd)(int user, int fd);
+	/*
+	 * A thread of the receive pool of the service: wait for the next
+	 * request that the thread can run itself, and give it. The thread
+	 * gives other messages to the leader. See fbsdkpi_cdev_pool_start().
+	 */
+	struct fbsdkpi_cdev_req *(*pool_next)(void);
 };
 
 /*
@@ -341,6 +347,13 @@ void	*fbsdkpi_host_anon_chunk(unsigned long npages, int flags);
 void	 fbsdkpi_cdev_init(const struct fbsdkpi_cdev_host *host);
 /* FreeBSD part: queue a request for a worker. */
 void	 fbsdkpi_cdev_start(struct fbsdkpi_cdev_req *req);
+/*
+ * Start 'n' workers that receive the requests of VFS themselves through the
+ * receive pool of the service (docs/service-threads.md): the host function
+ * pool_next() gives each request, and done() replies. Give the number of
+ * workers that started.
+ */
+int	 fbsdkpi_cdev_pool_start(int n);
 /* FreeBSD part: end the request. Give 1 if no worker had started it (then
  * there is no call of the done function), else interrupt the
  * interruptible sleeps of the worker and give 0.

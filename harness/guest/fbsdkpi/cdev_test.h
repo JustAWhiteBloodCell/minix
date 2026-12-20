@@ -24,6 +24,11 @@ struct fbt_ptr {
 #define FBT_STATS	_IOR('f', 2, struct fbt_stats)
 #define FBT_ADD		_IOWR('f', 3, int)		/* add 1000 */
 #define FBT_PTR		_IOW('f', 4, struct fbt_ptr)	/* copyout */
+/* The name of the thread of the driver that runs the ioctl. */
+struct fbt_thread {
+	char	name[32];
+};
+#define FBT_THREAD	_IOR('f', 5, struct fbt_thread)
 
 #define FBT_PTR_TEXT	"text from the driver"
 #define FBT_FIFO	8192	/* the size of the data buffer */

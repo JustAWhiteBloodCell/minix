@@ -1476,6 +1476,46 @@ cdev_worker(void *arg __unused)
 	}
 }
 
+/*
+ * A worker of the receive pool: the host part receives the request in this
+ * thread, and the thread runs it. The request goes on no queue, so no
+ * other thread must wake up.
+ */
+static void __dead2
+cdev_pool_worker(void *arg __unused)
+{
+	struct thread *td = curthread;
+	struct fbsdkpi_cdev_req *req;
+
+	for (;;) {
+		req = cdev_host->pool_next();
+
+		mtx_lock(&cdev_qmtx);
+		req->td = td;
+		mtx_unlock(&cdev_qmtx);
+
+		req->result = cdev_run(req, td);
+
+		mtx_lock(&cdev_qmtx);
+		req->td = NULL;
+		fbsdkpi_thread_uninterrupt(td);
+		mtx_unlock(&cdev_qmtx);
+		cdev_host->done(req);
+	}
+}
+
+int
+fbsdkpi_cdev_pool_start(int n)
+{
+	int i;
+
+	for (i = 0; i < n; i++)
+		if (kthread_add(cdev_pool_worker, NULL, NULL, NULL, 0, 0,
+		    "cdevpool%d", i) != 0)
+			break;
+	return (i);
+}
+
 void
 fbsdkpi_cdev_start(struct fbsdkpi_cdev_req *req)
 {

@@ -155,6 +155,10 @@ fbt_ioctl(struct cdev *dev, u_long cmd, caddr_t data, int fflag,
 	case FBT_ADD:
 		*(int *)data += 1000;
 		return (0);
+	case FBT_THREAD:
+		strlcpy(((struct fbt_thread *)data)->name, td->td_name,
+		    sizeof(((struct fbt_thread *)data)->name));
+		return (0);
 	case FBT_PTR:
 		ptr = (struct fbt_ptr *)data;
 		if (ptr->len < sizeof(FBT_PTR_TEXT))
