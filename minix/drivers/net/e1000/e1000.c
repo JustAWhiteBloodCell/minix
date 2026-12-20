@@ -93,7 +93,14 @@ e1000_init(unsigned int instance, netdriver_addr_t * addr, uint32_t * caps,
 	e1000_init_hw(e, addr);
 
 	*caps = NDEV_CAP_MCAST | NDEV_CAP_BCAST | NDEV_CAP_HWADDR;
-	*ticks = sys_hz(); /* read the statistics registers once a second */
+	/*
+	 * Read the statistics registers each E1000_STAT_SECONDS. They are
+	 * 32-bit counters that the controller clears when they are read, thus
+	 * a slow read loses no counts. Each timer wakes the CPU of the driver
+	 * (CPU 1, see e1000.conf), and that CPU wakes the boot CPU from its
+	 * idle without ticks.
+	 */
+	*ticks = sys_hz() * E1000_STAT_SECONDS;
 	return OK;
 }
 
