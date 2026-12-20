@@ -499,9 +499,17 @@ ipsock_setsockopt(struct ipsock * ip, int level, int name,
 			    len)) != OK)
 				return r;
 
-			if (val <= 0 || (size_t)val < ipopts->rcvmin ||
-			    (size_t)val > ipopts->rcvmax)
+			if (val <= 0 || (size_t)val > ipopts->rcvmax)
 				return EINVAL;
+
+			/*
+			 * A TCP receive buffer must hold at least one TCP
+			 * window. As on Linux, a smaller size gives the
+			 * minimum size, so that applications that ask for a
+			 * small buffer still work.
+			 */
+			if ((size_t)val < ipopts->rcvmin)
+				val = ipopts->rcvmin;
 
 			ip->ip_rcvbuf = val;
 
