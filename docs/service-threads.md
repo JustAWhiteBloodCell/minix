@@ -131,6 +131,45 @@ of a service that more than one thread can change must have a lock.
 * The list of busy requests has a lock (`busy_lock`): a pool worker adds
   its request, and a cancel of the leader finds it.
 
+### VFS: the work for parallel workers
+
+These parts of VFS use the fact that only one worker runs at a time
+(`minix/servers/vfs`). Each part must change before two workers can run
+at the same time.
+
+1. **Per-worker globals.** `fp`, `self` and `err_code` (`glo.h`) are
+   per-worker only because `worker_suspend()` and `worker_resume()` save
+   and restore them at each switch. They become thread-local variables.
+2. **Wake-ups.** `worker_sleep()` and `worker_wake()` use a condition
+   variable without a condition: a signal before the wait is lost. The
+   three-level lock (`tll.c`) changes its fields without a lock. Both get
+   a mutex and a condition that the waiter tests.
+3. **Thread IDs.** VFS uses `w_tid` as a small number: the transaction ID
+   of a file system request, `dmap_servicing`, and `worker_get()`. VFS
+   keeps its own worker number.
+4. **The mthread error codes.** `mutex_trylock()` gives `-EDEADLK` (the
+   caller has the mutex) or `-EBUSY`. `filedes.c` and `read.c` use this;
+   libpthread does not give `EDEADLK`. VFS records the owner of these
+   mutexes.
+5. **Replies.** The deferred reply is one slot (`reply_msg`,
+   `reply_dest`, `reply_r` in `main.c`). `cdev.c` and `sdev.c` send a
+   request before they record the worker that waits, so an early reply is
+   lost. The table of `asynsend` (libsys) and the timers (libtimers) are
+   shared by all threads.
+6. **Tables.** VFS finds a free vnode, filp, select entry, file lock or
+   kqueue entry and then takes it, without a lock in between. Reference
+   counts (`filp_count`, `filp_selectors`, `v_ref_count`) and counters
+   (`susp_count`, `reviving`, `sending`, `pending`, `busy`) change without
+   a lock.
+7. **The main thread.** The main thread does the work of PM (`fork`,
+   `setuid`) and changes the `fproc` of a process while a worker can use
+   it. The main thread also writes the fields of other workers when a
+   driver or a file system stops.
+
+The order: 1 to 4 first (no change in behavior while the workers stay
+cooperative), then 5 and 6 with a global lock that a worker releases only
+at a blocking point, then smaller locks where a test shows contention.
+
 ## Live update and restart
 
 RS cannot do a live update of a service that has threads (see
@@ -141,7 +180,7 @@ uses this rule.
 
 | Stage | Content | Test |
 |---|---|---|
-| 1 | Kernel: `SYS_POOL`, receive and send with `IPC_POOL`, choice of the thread on the CPU of the sender. | A test service with a pool of 2 threads: each request goes to a thread of the pool, a reply from a thread comes from the leader, and a request from a client on CPU N goes to the thread on CPU N. |
+| 1 | Kernel: the IPC calls `POOLRECV` and `POOLSENDNB`, choice of the thread on the CPU of the sender. | A test service with a pool of 2 threads: each request goes to a thread of the pool, a reply from a thread comes from the leader, and a request from a client on CPU N goes to the thread on CPU N. |
 | 2 | The pool threads on different CPUs (SCHED does this); a client follows the thread that does its work. | Two clients on two CPUs: a thread on the CPU of each client does its requests. |
 | 3 | i915 and the shim: the cdev workers receive and reply. | `drmtest_drv`: no hand-off for each ioctl; two clients on two CPUs do ioctls at the same time. |
 | 4 | VFS: kernel threads for the workers, locks for the global state. | All suites pass; reads of two processes on two CPUs run at the same time. |

@@ -19,9 +19,13 @@ then
 	echo "FAIL: minix-service up of the server failed"
 	exit 1
 fi
+# The second client runs on CPU 1 (pool_cpu1.conf), if there is one.
+ncpu=$(sysctl -n hw.ncpu)
 for c in pool_c1 pool_c2; do
+	conf=pool.conf
+	[ $c = pool_c2 ] && [ "$ncpu" -gt 1 ] && conf=pool_cpu1.conf
 	minix-service up "$PWD/pool_drv" -label $c \
-	    -args "client $PWD/$c.out pool_srv" -config "$PWD/pool.conf" ||
+	    -args "client $PWD/$c.out pool_srv $ncpu" -config "$PWD/$conf" ||
 	    echo "FAIL: minix-service up of $c failed"
 done
 n=0

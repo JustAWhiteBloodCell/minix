@@ -11,8 +11,12 @@
  * Client: pool_drv client OUT LABEL. It sends ROUNDS requests with SENDREC
  * and ROUNDS requests with SENDA to the server LABEL, and checks each
  * reply: it comes from the endpoint of the server, and a thread of the
- * pool (not the leader) did the work. It writes the count of requests of
- * each thread, then "done".
+ * pool (not the leader) did the work. On a node with more than one CPU,
+ * SCHED puts the pool threads on different CPUs, and the kernel gives a
+ * request to the thread on the CPU of the client: pool.sh runs the two
+ * clients on different CPUs, and each client checks that a thread on its
+ * CPU did most of its requests. It writes the count of requests of each
+ * thread, then "done".
  *
  * Root cause of the work: without the pool, a thread of a service receives
  * only messages to its own endpoint. Each request goes to the leader, and
@@ -24,8 +28,10 @@
 #include <pthread.h>
 #include <sched.h>
 #include <lwp.h>
+#include <sys/lwpctl.h>
 #include <stdarg.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define POOL_THREADS	2
@@ -63,10 +69,13 @@ fail(const char *fmt, ...)
 static void *
 pool_thread(void *arg)
 {
+	struct lwpctl *lc;
 	message m;
 	int r, st, tries;
 
 	(void)arg;
+	if (_lwp_ctl(LWPCTL_FEATURE_CURCPU, &lc) != 0)
+		lc = NULL;
 	for (;;) {
 		if ((r = _ipc_pool_receive(ANY, &m, &st)) != OK) {
 			fail("POOLRECV gave %d\n", r);
@@ -76,6 +85,7 @@ pool_thread(void *arg)
 			continue;
 		m.m_type = PT_REPLY;
 		m.m_u32.data[0] = _lwp_self();
+		m.m_u32.data[1] = lc != NULL ? lc->lc_curcpu : -1;
 		/* After SENDA, the client can still be on its way to the
 		 * receive: then the send is not ready yet.
 		 */
@@ -116,6 +126,8 @@ server(void)
 
 static endpoint_t workers[16];
 static int counts[16], nworkers;
+static struct lwpctl *self_lc;
+static int same_cpu, replies;
 
 static void
 count_reply(const message *m, endpoint_t srv, const char *how)
@@ -133,6 +145,9 @@ count_reply(const message *m, endpoint_t srv, const char *how)
 		return;
 	}
 	w = (endpoint_t)m->m_u32.data[0];
+	replies++;
+	if (self_lc != NULL && (int)m->m_u32.data[1] == (int)self_lc->lc_curcpu)
+		same_cpu++;
 	if (w == srv) {
 		fail("%s: the leader did the request, not a pool thread\n",
 		    how);
@@ -147,11 +162,14 @@ count_reply(const message *m, endpoint_t srv, const char *how)
 }
 
 static void
-client(const char *label)
+client(const char *label, int ncpu)
 {
 	endpoint_t srv;
 	message m;
 	int i, r, st;
+
+	if (_lwp_ctl(LWPCTL_FEATURE_CURCPU, &self_lc) != 0)
+		self_lc = NULL;
 
 	if ((r = ds_retrieve_label_endpt(label, &srv)) != OK) {
 		fail("no endpoint for %s: %d\n", label, r);
@@ -186,6 +204,11 @@ client(const char *label)
 		report("thread %d: %d requests\n", workers[i], counts[i]);
 	if (nworkers == 0)
 		fail("no reply from a pool thread\n");
+	report("CPU %d: %d of %d requests on a thread of this CPU\n",
+	    self_lc != NULL ? (int)self_lc->lc_curcpu : -1, same_cpu, replies);
+	if (ncpu > 1 && same_cpu * 10 < replies * 9)
+		fail("only %d of %d requests ran on a pool thread on the CPU "
+		    "of the client\n", same_cpu, replies);
 }
 
 int
@@ -200,10 +223,10 @@ main(int argc, char **argv)
 
 	if (strcmp(argv[1], "server") == 0)
 		server();
-	else if (argc > 3)
-		client(argv[3]);
+	else if (argc > 4)
+		client(argv[3], atoi(argv[4]));
 	else
-		fail("usage: pool_drv server|client OUT [LABEL]\n");
+		fail("usage: pool_drv server OUT | client OUT LABEL NCPU\n");
 
 	report("done\n");
 	for (;;)

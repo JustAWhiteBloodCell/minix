@@ -793,8 +793,12 @@ static int do_sync_ipc(struct proc * caller_ptr, /* who made the call */
 	}
 	result = mini_receive(caller_ptr, src_dst_e, m_ptr, 0);
 #ifdef CONFIG_SMP
+	/* Follow the slot that does the work: a thread of the receive pool
+	 * of the server gets the donation of the caller.
+	 */
 	if (call_nr == SENDREC && result == OK)
-		follow_server(caller_ptr, proc_addr(src_dst_p));
+		follow_server(caller_ptr, caller_ptr->p_call.d_to != NULL ?
+		    caller_ptr->p_call.d_to : proc_addr(src_dst_p));
 #endif
 	break;
   case REPLYREC:
