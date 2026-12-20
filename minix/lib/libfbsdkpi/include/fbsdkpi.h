@@ -26,6 +26,11 @@ void	fbsdkpi_init(void);
  * Run the early PCI quirks of x86: find the stolen memory of an Intel GPU.
  * A driver that uses the result (i915) calls this function before
  * fbsdkpi_init(), because FreeBSD runs the quirks before it loads modules.
+ * The first access to the PCI server (this function or fbsdkpi_pci_init())
+ * also gives the process the I/O privilege, if the configuration of the
+ * service gives IOPENABLE. Only the threads that the process makes after
+ * that access get the privilege: a driver that uses I/O ports (inb(),
+ * outb()) calls this function before fbsdkpi_init().
  */
 void	fbsdkpi_pci_early(void);
 

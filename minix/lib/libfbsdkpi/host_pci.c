@@ -17,6 +17,17 @@ host_pci_init(void)
 	static int init_done;
 
 	if (!init_done) {
+		/*
+		 * The drivers of the shim use the port instructions of x86
+		 * (inb(), outb()) directly: bus_space(9) for the I/O BARs,
+		 * and i915 for the VGA registers. The I/O privilege level
+		 * (IOPL) of the process allows them, if the configuration of
+		 * the service gives IOPENABLE; else the call fails and port
+		 * access stops the process. A thread gets the IOPL of the
+		 * thread that makes it. IOPL allows all ports, but a PCI
+		 * driver can already reach all memory with DMA.
+		 */
+		(void)sys_enable_iop(SELF);
 		pci_init();
 		/* A driver of a device gives physical addresses of pages. */
 		fbsdkpi_service_pages_init();

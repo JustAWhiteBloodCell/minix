@@ -25,6 +25,12 @@
  * vsnprintf()). i915.conf did not give the bridge: on a NUC, i915 stopped
  * with "bridge device not found".
  *
+ * The driver reads and writes the VGA MSR register (I/O ports 0x3cc and
+ * 0x3c2) with inb() and outb(), as intel_vga_reset_io_mem() of i915 does.
+ * The port instructions need the I/O privilege of the process
+ * (IOPENABLE in lkpi_vga.conf, sys_enable_iop() in the shim). Without it
+ * the instruction stopped i915 with a general protection fault on a NUC.
+ *
  * It also checks si_meminfo(), which i915 calls when it attaches: the
  * free RAM (vm_free_count()) is more than 0 and not more than all RAM. The
  * shim did not give vm_free_count(): the call stopped i915 on a NUC with
@@ -46,6 +52,9 @@
 #define VBE_ID_MASK	0xfff0
 #define VBE_ID_BASE	0xb0c0
 
+#define VGA_MSR_READ	0x3cc	/* the I/O ports of the VGA MSR register */
+#define VGA_MSR_WRITE	0x3c2
+
 #define HOST_BRIDGE_CLASS	0x0600	/* the base class and subclass */
 
 /* The results for lkpi_vga_main.c. */
@@ -66,6 +75,7 @@ vga_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 	struct pci_dev *bridge;
 	struct sysinfo si;
 	u16 bridge_class;
+	u8 msr;
 	device_t parent;
 	u16 vendor;
 	u16 vbe_id;
@@ -99,6 +109,11 @@ vga_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 			    bridge->vendor, bridge->device, bridge_class);
 		pci_dev_put(bridge);
 	}
+
+	msr = inb(VGA_MSR_READ);
+	if (msr == 0xff)
+		FAIL("the VGA MSR register reads 0xff\n");
+	outb(msr, VGA_MSR_WRITE);
 
 	si_meminfo(&si);
 	if (si.freeram == 0 || si.freeram > si.totalram ||
