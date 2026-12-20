@@ -266,6 +266,38 @@ strndup(const char *__restrict s, size_t maxlen, struct malloc_type *type)
 	return (p);
 }
 
+/* vsnprintf(3) of libc: the shim functions below use it. */
+int libc_vsnprintf(char *, size_t, const char *, va_list)
+    __asm__("vsnprintf");
+
+/*
+ * snprintf(9) and vsnprintf(9). As kvprintf(9) of FreeBSD, they accept a
+ * NULL format and write "(fmt null)": LinuxKPI gives the name of a device
+ * as the format of the name of its kobject, and a device with no driver
+ * (for example the ISA bridge that i915 finds with pci_get_class()) has no
+ * name. vsnprintf(3) of libc reads the NULL format.
+ */
+int
+vsnprintf(char *buf, size_t size, const char *fmt, va_list ap)
+{
+
+	if (fmt == NULL)
+		fmt = "(fmt null)\n";
+	return (libc_vsnprintf(buf, size, fmt, ap));
+}
+
+int
+snprintf(char *buf, size_t size, const char *fmt, ...)
+{
+	va_list ap;
+	int len;
+
+	va_start(ap, fmt);
+	len = vsnprintf(buf, size, fmt, ap);
+	va_end(ap);
+	return (len);
+}
+
 /*
  * The console output. The formats are those of vsnprintf(3) of libc; the
  * FreeBSD kernel formats %b and %D are not available.

@@ -603,6 +603,9 @@ FBSDKPI_CHECKS = [
     ("the configuration of the i915 service gives the privileges of i915 "
      "on a real GPU: the host bridge, IOPENABLE and IRQCTL",
      "true", "sh i915conf.sh"),
+    ("i915 on a real Intel GPU maps the IGD OpRegion and finds the VBT "
+     "(no check on a node with no Intel GPU)",
+     "true", "sh i915hw.sh"),
     ("the i915 driver of drm-kmod (libi915kpi): a service with all of i915 "
      "links and starts with no Intel GPU; the stolen memory quirk "
      "(pci_cfgregread) and the TSC frequency; the installed i915 service: "

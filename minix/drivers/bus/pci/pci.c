@@ -2291,6 +2291,41 @@ _pci_next_dev(struct rs_pci *aclp, int *devindp, u16_t *vidp, u16_t *didp)
 	return 1;
 }
 
+/*
+ * The OpRegion of an Intel integrated GPU (IGD): a memory area of the
+ * firmware (ACPI NVS) that holds the video BIOS table (VBT) with the
+ * outputs of the computer. The configuration register ASLS of the GPU gives
+ * its physical address; the area is not a BAR. The driver of the GPU (i915)
+ * maps it, thus it gets the area with the device, as with vfio-pci on Linux.
+ */
+#define IGD_VID			0x8086
+#define IGD_ASLS		0xfc	/* the address of the OpRegion */
+#define IGD_OPREGION_SIZE	0x2000
+
+static void
+grant_igd_opregion(int devind, endpoint_t proc)
+{
+	struct minix_mem_range mr;
+	u32_t asls;
+	int r;
+
+	if (pcidev[devind].pd_vid != IGD_VID ||
+	    ((pcidev[devind].pd_baseclass << 16) |
+	    (pcidev[devind].pd_subclass << 8)) != PCI_T3_VGA)
+		return;
+	asls = __pci_attr_r32(devind, IGD_ASLS);
+	if (asls == 0 || asls == 0xffffffff)
+		return;
+	/* ASLS need not be page aligned (0x3ae0a018 on a NUC), but the
+	 * driver maps whole pages: give the pages of the OpRegion.
+	 */
+	mr.mr_base = asls & ~(phys_bytes)(PAGE_SIZE - 1);
+	mr.mr_limit = ((asls + IGD_OPREGION_SIZE + PAGE_SIZE - 1) &
+	    ~(phys_bytes)(PAGE_SIZE - 1)) - 1;
+	if ((r = sys_privctl(proc, SYS_PRIV_ADD_MEM, &mr)) != OK)
+		printf("PCI: the OpRegion for proc %d: %d\n", proc, r);
+}
+
 /*===========================================================================*
  *				_pci_grant_access			     *
  *===========================================================================*/
@@ -2346,6 +2381,8 @@ _pci_grant_access(int devind, endpoint_t proc)
 			}
 		}
 	}
+	grant_igd_opregion(devind, proc);
+
 	ilr= pcidev[devind].pd_ilr;
 	if (ilr != PCI_ILR_UNKNOWN)
 	{

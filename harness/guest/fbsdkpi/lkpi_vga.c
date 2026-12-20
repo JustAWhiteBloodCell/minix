@@ -25,6 +25,16 @@
  * vsnprintf()). i915.conf did not give the bridge: on a NUC, i915 stopped
  * with "bridge device not found".
  *
+ * The driver finds the ISA bridge with pci_get_class(), as
+ * intel_detect_pch() of i915 does to find the PCH. No FreeBSD driver
+ * attaches to the bridge, thus LinuxKPI gives a NULL format to
+ * vsnprintf() for the name of its kobject. vsnprintf() of the shim must
+ * accept it, as kvprintf(9) of FreeBSD does: vsnprintf(3) of libc read
+ * the NULL format, and i915 stopped on a NUC. The service may use the
+ * bridge (class 6/1 in lkpi_vga.conf), and both QEMU machines have one
+ * (PIIX3 and ICH9). i915.conf did not give the ISA bridge: i915 found no
+ * PCH and read a NULL table of hot plug pins.
+ *
  * The driver reads and writes the VGA MSR register (I/O ports 0x3cc and
  * 0x3c2) with inb() and outb(), as intel_vga_reset_io_mem() of i915 does.
  * The port instructions need the I/O privilege of the process
@@ -72,7 +82,7 @@ static void __iomem *vga_mmio;
 static int
 vga_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 {
-	struct pci_dev *bridge;
+	struct pci_dev *bridge, *isa;
 	struct sysinfo si;
 	u16 bridge_class;
 	u8 msr;
@@ -108,6 +118,15 @@ vga_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 			FAIL("the host bridge is %04x:%04x, class %04x\n",
 			    bridge->vendor, bridge->device, bridge_class);
 		pci_dev_put(bridge);
+	}
+	isa = pci_get_class(PCI_CLASS_BRIDGE_ISA << 8, NULL);
+	if (isa == NULL)
+		FAIL("pci_get_class: no ISA bridge\n");
+	else {
+		if (isa->vendor != PCI_VENDOR_ID_INTEL)
+			FAIL("the ISA bridge is %04x:%04x\n", isa->vendor,
+			    isa->device);
+		pci_dev_put(isa);
 	}
 
 	msr = inb(VGA_MSR_READ);
