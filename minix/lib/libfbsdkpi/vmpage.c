@@ -412,6 +412,58 @@ vm_page_free(vm_page_t m)
 	page_free_chunk(m);
 }
 
+/*
+ * kmem_alloc_contig(9): wired pages of the direct map, which are zero. In
+ * FreeBSD the memory is in the kernel map. A process of MINIX has no
+ * kernel map: LinuxKPI frees memory outside the kernel map as pages of the
+ * direct map (linux_free_kmem() for free_pages()), and virt_to_page() finds
+ * the page of an address of the direct map. One page comes from the free
+ * list; more pages, or pages below a limit, are contiguous pages of a chunk
+ * of their own. Memory below a limit under 4 GB comes from the host, as
+ * contigmalloc(9) gives it: kmem_free() frees it, free_pages() cannot.
+ */
+void *
+kmem_alloc_contig(vm_size_t size, int flags, vm_paddr_t low, vm_paddr_t high,
+    u_long alignment, vm_paddr_t boundary, vm_memattr_t memattr)
+{
+	u_long i, npages = atop(round_page(size));
+	int req = VM_ALLOC_WIRED | VM_ALLOC_ZERO;
+	vm_page_t m;
+
+	if (npages == 1 && low == 0 && high == ~(vm_paddr_t)0 &&
+	    alignment <= PAGE_SIZE) {
+		if ((m = vm_page_alloc_noobj(req)) != NULL)
+			m->md.pat_mode = memattr;
+	} else
+		m = vm_page_alloc_noobj_contig(req, npages, low, high,
+		    alignment, boundary, memattr);
+	if (m == NULL)
+		return (contigmalloc(size, M_DEVBUF, flags, low, high,
+		    alignment, boundary));
+	for (i = 0; i < npages; i++)
+		m[i].flags &= ~PG_ZERO;
+	return ((void *)PHYS_TO_DMAP(VM_PAGE_TO_PHYS(m)));
+}
+
+/* kmem_free(9): the pages of the direct map, or memory of the host. */
+void
+kmem_free(void *addr, vm_size_t size)
+{
+	vm_offset_t va = (vm_offset_t)addr;
+	vm_page_t m;
+	u_long i;
+
+	if (!VIRT_IN_DMAP(va)) {
+		fbsdkpi_host_free(addr);
+		return;
+	}
+	for (i = 0; i < atop(round_page(size)); i++) {
+		m = PHYS_TO_VM_PAGE(DMAP_TO_PHYS(va + ptoa(i)));
+		if (vm_page_unwire_noq(m))
+			vm_page_free(m);
+	}
+}
+
 void	(*fbsdkpi_sg_pager_dealloc)(vm_object_t);
 
 /* The ranges of fictitious pages (vm_phys_fictitious_reg_range()). */

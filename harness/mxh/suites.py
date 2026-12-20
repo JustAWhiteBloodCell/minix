@@ -583,7 +583,9 @@ FBSDKPI_CHECKS = [
     ("a Linux DRM PCI driver (the name \"drmn\") on LinuxKPI in a service: "
      "the vgapci bus of the shim (dev/pci/vga_pci.c) attaches to the display "
      "device 1234:1111, and the DRM driver attaches to vgapci; the "
-     "configuration space, pci_request_regions and pci_iomap through vgapci",
+     "configuration space, pci_request_regions and pci_iomap through vgapci; "
+     "__get_free_pages and free_pages (the direct map), a large "
+     "scatter/gather table",
      f"{LINUXKPI_CC} -c lkpi_vga.c && cc -static -D_MINIX_SYSTEM=1 -o "
      "lkpi_vga_drv lkpi_vga_main.c lkpi_vga.o -llinuxkpi -lfbsdkpi -lsys "
      "-lpthread", "sh edu.sh lkpi_vga_drv"),

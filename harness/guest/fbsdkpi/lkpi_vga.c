@@ -57,6 +57,17 @@
  * shim did not give vm_free_count(): the call stopped i915 on a NUC with
  * a panic.
  *
+ * The driver gets pages with __get_free_pages(), as sg_alloc_table() does
+ * for a table of more than SG_MAX_SINGLE_ALLOC entries (the table of the
+ * pages of a GEM object of i915). LinuxKPI frees such memory with
+ * free_pages(): memory outside the kernel map of FreeBSD must be in the
+ * direct map (PHYS_TO_DMAP()), as virt_to_page() also needs. The
+ * kmem_alloc_contig(9) of the shim gave memory of the host that is in
+ * neither, and i915 stopped on a NUC at the first mmap(2) of a dumb
+ * buffer with "panic: DMAP_TO_PHYS: ... is not a page of the shim". The
+ * driver checks that virt_to_page() gives the page of the memory, then
+ * frees the memory, and allocates and frees a large scatter/gather table.
+ *
  * The program is Linux kernel code. Compile it with LINUXKPI_CC
  * (harness/mxh/suites.py).
  */
@@ -69,6 +80,7 @@
 #include <linux/mm.h>
 #include <linux/module.h>
 #include <linux/pci.h>
+#include <linux/scatterlist.h>
 #include <linux/vmalloc.h>
 
 #define VGA_VENDOR	0x1234
@@ -216,6 +228,45 @@ out:
 			__free_page(pages[i]);
 }
 
+/* The memory of __get_free_pages() and a large scatter/gather table. */
+static void
+check_free_pages(void)
+{
+	struct sg_table st;
+	unsigned long va;
+	struct page *page;
+	int order;
+
+	for (order = 0; order <= 2; order++) {
+		va = __get_free_pages(GFP_KERNEL | __GFP_ZERO, order);
+		if (va == 0) {
+			FAIL("__get_free_pages(order %d): 0\n", order);
+			continue;
+		}
+		page = virt_to_page((void *)va);
+		if (page == NULL || page_address(page) != (void *)va) {
+			/* free_pages() would stop the service. */
+			FAIL("__get_free_pages(order %d) gives 0x%lx, which is "
+			    "not in the direct map (page %p)\n", order, va,
+			    page);
+			return;
+		}
+		if (((volatile char *)va)[(PAGE_SIZE << order) - 1] != 0)
+			FAIL("__get_free_pages(order %d): the memory is not "
+			    "zero\n", order);
+		free_pages(va, order);
+	}
+
+	if (sg_alloc_table(&st, 2 * SG_MAX_SINGLE_ALLOC, GFP_KERNEL) != 0) {
+		FAIL("sg_alloc_table of %lu entries\n",
+		    (unsigned long)(2 * SG_MAX_SINGLE_ALLOC));
+		return;
+	}
+	if (st.nents != 2 * SG_MAX_SINGLE_ALLOC)
+		FAIL("sg_alloc_table: %u entries\n", st.nents);
+	sg_free_table(&st);
+}
+
 static int
 vga_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 {
@@ -299,6 +350,7 @@ vga_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 			FAIL("VBE ID register 0x%04x\n", vbe_id);
 	}
 	check_vmap(pdev);
+	check_free_pages();
 	check_backlight(pdev);
 	return (0);
 }

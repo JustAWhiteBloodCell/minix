@@ -1,6 +1,7 @@
 /*
  * The part of the DRM interface (the Linux uapi headers drm.h, drm_mode.h
- * and drm_fourcc.h) that drmtest.c uses. The base system has no DRM
+ * and drm_fourcc.h) that drmtest.c and the tools drminfo.c and drmshow.c
+ * use. The base system has no DRM
  * headers for programs: libdrm gives them.
  */
 #ifndef DRMTEST_UAPI_H
@@ -140,6 +141,40 @@ struct drm_mode_destroy_dumb {
 	uint32_t	handle;
 };
 
+struct drm_mode_get_encoder {
+	uint32_t	encoder_id;
+	uint32_t	encoder_type;
+	uint32_t	crtc_id;
+	uint32_t	possible_crtcs;
+	uint32_t	possible_clones;
+};
+
+struct drm_mode_crtc_page_flip {
+	uint32_t	crtc_id;
+	uint32_t	fb_id;
+	uint32_t	flags;
+	uint32_t	reserved;
+	uint64_t	user_data;
+};
+
+/* An event that read(2) of the device gives. */
+struct drm_event {
+	uint32_t	type;
+	uint32_t	length;
+};
+
+struct drm_event_vblank {
+	struct drm_event base;
+	uint64_t	user_data;
+	uint32_t	tv_sec;
+	uint32_t	tv_usec;
+	uint32_t	sequence;
+	uint32_t	crtc_id;
+};
+
+#define DRM_EVENT_FLIP_COMPLETE	0x02
+#define DRM_MODE_PAGE_FLIP_EVENT 0x01
+
 #define DRM_CAP_DUMB_BUFFER	0x1
 #define DRM_MODE_TYPE_PREFERRED	(1 << 3)
 #define DRM_MODE_CONNECTED	1
@@ -158,8 +193,10 @@ struct drm_mode_destroy_dumb {
 #define DRM_IOCTL_MODE_GETRESOURCES	DRM_IOWR(0xA0, struct drm_mode_card_res)
 #define DRM_IOCTL_MODE_GETCRTC		DRM_IOWR(0xA1, struct drm_mode_crtc)
 #define DRM_IOCTL_MODE_SETCRTC		DRM_IOWR(0xA2, struct drm_mode_crtc)
+#define DRM_IOCTL_MODE_GETENCODER	DRM_IOWR(0xA6, struct drm_mode_get_encoder)
 #define DRM_IOCTL_MODE_GETCONNECTOR	DRM_IOWR(0xA7, struct drm_mode_get_connector)
 #define DRM_IOCTL_MODE_RMFB		DRM_IOWR(0xAF, unsigned int)
+#define DRM_IOCTL_MODE_PAGE_FLIP	DRM_IOWR(0xB0, struct drm_mode_crtc_page_flip)
 #define DRM_IOCTL_MODE_CREATE_DUMB	DRM_IOWR(0xB2, struct drm_mode_create_dumb)
 #define DRM_IOCTL_MODE_MAP_DUMB		DRM_IOWR(0xB3, struct drm_mode_map_dumb)
 #define DRM_IOCTL_MODE_DESTROY_DUMB	DRM_IOWR(0xB4, struct drm_mode_destroy_dumb)

@@ -172,18 +172,9 @@ contigfree(void *addr, unsigned long size __unused, struct malloc_type *type)
 }
 
 /*
- * kmem(9). The memory attribute (cache mode) has no effect: the memory is
- * write-back memory.
+ * kmem(9). kmem_alloc_contig() and kmem_free() are in vmpage.c. The memory
+ * attribute (cache mode) has no effect: the memory is write-back memory.
  */
-void *
-kmem_alloc_contig(vm_size_t size, int flags, vm_paddr_t low, vm_paddr_t high,
-    u_long alignment, vm_paddr_t boundary, vm_memattr_t memattr __unused)
-{
-
-	return (contigmalloc(size, M_DEVBUF, flags, low, high, alignment,
-	    boundary));
-}
-
 void *
 kmem_alloc_contig_domainset(struct domainset *ds __unused, vm_size_t size,
     int flags, vm_paddr_t low, vm_paddr_t high, u_long alignment,
@@ -224,13 +215,6 @@ kmem_malloc_domainset(struct domainset *ds __unused, vm_size_t size,
 {
 
 	return (kmem_malloc(size, flags));
-}
-
-void
-kmem_free(void *addr, vm_size_t size __unused)
-{
-
-	fbsdkpi_host_free(addr);
 }
 
 char *
