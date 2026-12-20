@@ -209,4 +209,6 @@ const struct fbsdkpi_page_host fbsdkpi_service_pages = {
 	.obj_faulted	= page_obj_faulted,
 	.obj_maps	= page_obj_maps,
 	.obj_cache	= page_obj_cache,
+	.phys_map	= fbsdkpi_host_map_phys_cache,
+	.phys_unmap	= fbsdkpi_host_unmap_phys,
 };

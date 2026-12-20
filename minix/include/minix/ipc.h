@@ -1481,6 +1481,7 @@ _ASSERT_MSG_SIZE(mess_lsys_vm_info);
 
 typedef struct {
 	endpoint_t	ep;
+	int		cache;		/* MEMOBJ_CACHE_* */
 	phys_bytes	phaddr;
 	size_t		len;
 	void		*reply;

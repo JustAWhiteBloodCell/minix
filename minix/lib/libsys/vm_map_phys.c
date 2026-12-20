@@ -5,14 +5,21 @@
 #include <stdarg.h>
 #include <string.h>
 
+/*
+ * Map physical memory into the address space of 'who', with the cache mode
+ * 'cache' (MEMOBJ_CACHE_*). With write-back, the memory type range
+ * registers (MTRR) of the firmware decide: they make device memory
+ * uncached. Write-combining applies also to device memory.
+ */
 void *
-vm_map_phys(endpoint_t who, void *phaddr, size_t len)
+vm_map_phys_cache(endpoint_t who, void *phaddr, size_t len, int cache)
 {
 	message m;
 	int r;
 
 	memset(&m, 0, sizeof(m));
 	m.m_lsys_vm_map_phys.ep = who;
+	m.m_lsys_vm_map_phys.cache = cache;
 	m.m_lsys_vm_map_phys.phaddr = (phys_bytes)phaddr;
 	m.m_lsys_vm_map_phys.len = len;
 
@@ -27,6 +34,13 @@ vm_map_phys(endpoint_t who, void *phaddr, size_t len)
 	}
 
 	return m.m_lsys_vm_map_phys.reply;
+}
+
+void *
+vm_map_phys(endpoint_t who, void *phaddr, size_t len)
+{
+
+	return vm_map_phys_cache(who, phaddr, len, MEMOBJ_CACHE_WB);
 }
 
 int

@@ -17,6 +17,10 @@
  *     in vm_page_prot (pgprot_writecombine(), pgprot_noncached()), as a GPU
  *     driver does for a buffer that the GPU reads.
  *
+ * The driver is also a PCI driver for the ivshmem device of QEMU, whose
+ * BAR 2 is RAM of the host. The ioctl LKM_IOTIME measures writes through
+ * ioremap() and ioremap_wc() of that BAR (pmap_mapdev_attr() of the shim).
+ *
  * read(2) gives the first bytes of the first RAM page, thus the test sees
  * the writes of the process through the driver. The ioctl LKM_ADD adds
  * 1000 to an int with copy_from_user() and copy_to_user(). The ioctl
@@ -32,6 +36,7 @@
  */
 #include <linux/fs.h>
 #include <linux/io.h>
+#include <linux/ktime.h>
 #include <linux/miscdevice.h>
 #include <linux/mm.h>
 #include <linux/module.h>
@@ -52,6 +57,8 @@
 
 #define EDU_VENDOR	0x1234
 #define EDU_DEVICE	0x11e8
+#define IVSHMEM_VENDOR	0x1af4
+#define IVSHMEM_DEVICE	0x1110
 
 int		lkm_failures;
 int		lkm_probed;
@@ -68,6 +75,9 @@ static int lkm_ram_handle, lkm_bar_handle;
 #define LKM_CACHE_MODES	3
 static struct page *lkm_cache_pages[LKM_CACHE_MODES][LKM_CACHE_NPAGES];
 static int lkm_cache_handle[LKM_CACHE_MODES];
+
+/* BAR 2 of the ivshmem device: RAM of the host. */
+static resource_size_t lkm_shm, lkm_shm_len;
 
 #define FAIL(...) do {						\
 	printf("FAIL: " __VA_ARGS__);				\
@@ -204,10 +214,63 @@ lkm_read(struct file *filp, char __user *buf, size_t len, loff_t *off)
 	return (len);
 }
 
+/* The shortest time of 5 runs to write all words of 'p' 4 times. */
+static unsigned long long
+lkm_write_time(volatile uint64_t *p)
+{
+	unsigned long long best = ~0ULL, t;
+	size_t i, n = LKM_IOTIME_LEN / sizeof(*p);
+	int run, k;
+
+	for (run = 0; run < 5; run++) {
+		t = ktime_get_ns();
+		for (k = 0; k < 4; k++)
+			for (i = 0; i < n; i++)
+				p[i] = i + k;
+		t = ktime_get_ns() - t;
+		if (t < best)
+			best = t;
+	}
+	return (best);
+}
+
+static int
+lkm_iotime(struct lkm_iotime *r)
+{
+	void *uc, *wc;
+
+	memset(r, 0, sizeof(*r));
+	if (lkm_shm_len < LKM_IOTIME_LEN) {
+		r->error = ENXIO;
+		return (0);
+	}
+	uc = ioremap(lkm_shm, LKM_IOTIME_LEN);
+	wc = ioremap_wc(lkm_shm, LKM_IOTIME_LEN);
+	if (uc == NULL || wc == NULL)
+		r->error = ENOMEM;
+	else {
+		r->uc_write = lkm_write_time(uc);
+		r->wc_write = lkm_write_time(wc);
+	}
+	if (uc != NULL)
+		iounmap(uc);
+	if (wc != NULL)
+		iounmap(wc);
+	return (0);
+}
+
 static long
 lkm_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 {
+	struct lkm_iotime t;
 	int v;
+
+	if (cmd == LKM_IOTIME) {
+		lkm_iotime(&t);
+		if (copy_to_user((void __user *)arg, &t, sizeof(t)) != 0)
+			return (-EFAULT);
+		return (0);
+	}
 
 	if (cmd == LKM_SWAP) {
 		struct page *page = lkm_pages[0];
@@ -315,6 +378,15 @@ lkm_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 {
 	int error, i;
 
+	if (pdev->vendor == IVSHMEM_VENDOR) {
+		if ((error = pci_enable_device(pdev)) != 0) {
+			FAIL("pci_enable_device of ivshmem gives %d\n", error);
+			return (error);
+		}
+		lkm_shm = pci_resource_start(pdev, 2);
+		lkm_shm_len = pci_resource_len(pdev, 2);
+		return (0);
+	}
 	lkm_probed++;
 	if (curthread->td_proc->p_sysent == NULL ||
 	    SV_PROC_ABI(curthread->td_proc) != SV_ABI_FREEBSD) {
@@ -374,6 +446,7 @@ lkm_remove(struct pci_dev *pdev)
 
 static const struct pci_device_id lkm_ids[] = {
 	{ PCI_DEVICE(EDU_VENDOR, EDU_DEVICE) },
+	{ PCI_DEVICE(IVSHMEM_VENDOR, IVSHMEM_DEVICE) },
 	{ 0 }
 };
 

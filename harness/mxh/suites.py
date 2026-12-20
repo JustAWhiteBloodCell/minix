@@ -616,7 +616,7 @@ FBSDKPI_CHECKS = [
      "object type; unmap_mapping_range and a new page at the next access "
      "(the revoke and the pager of VM); write-combining and uncached "
      "mappings (vm_page_prot, the PAT of the kernel, the cache mode of the "
-     "memory object)",
+     "memory object); ioremap and ioremap_wc (pmap_mapdev_attr)",
      f"{LINUXKPI_CC} -c lkmmap_drv.c && cc -static -D_MINIX_SYSTEM=1 -o "
      "lkmmap_drv lkmmap_main.c lkmmap_drv.o -llinuxkpi -lfbsdkpi "
      "-lchardriver -lsys -lpthread && cc -o lkmmap_test lkmmap_test.c",
@@ -631,8 +631,12 @@ FBSDKPI_CHECKS = [
      "-lpthread && cc -o cdev_test cdev_test.c", "sh cdev.sh"),
 ]
 
-# The node of the fbsdkpi suite has the edu PCI device of QEMU.
-FBSDKPI_QEMU_ARGS = ["-device", "edu"]
+# The devices of the node of the fbsdkpi suite. edu: a PCI device with
+# registers. ivshmem-plain: a PCI device whose BAR 2 is RAM of the host
+# (lkmmap: the cache modes of ioremap()).
+FBSDKPI_QEMU_ARGS = ["-device", "edu",
+                     "-object", "memory-backend-ram,id=lkmshm,size=1M",
+                     "-device", "ivshmem-plain,memdev=lkmshm"]
 
 
 def _fbsdkpi(cfg: Config, node: Node, log) -> int:

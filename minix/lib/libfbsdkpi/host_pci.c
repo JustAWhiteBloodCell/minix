@@ -102,12 +102,28 @@ fbsdkpi_host_pci_slot(int devind, int *bus, int *slot, int *func)
 }
 
 void *
-fbsdkpi_host_map_phys(unsigned long long base, unsigned long size)
+fbsdkpi_host_map_phys_cache(unsigned long long base, unsigned long size,
+    int cache)
 {
+	static const int modes[] = {
+		[FBSDKPI_CACHE_WB] = MEMOBJ_CACHE_WB,
+		[FBSDKPI_CACHE_WC] = MEMOBJ_CACHE_WC,
+		[FBSDKPI_CACHE_UC] = MEMOBJ_CACHE_UC,
+	};
 	void *va;
 
-	va = vm_map_phys(SELF, (void *)(phys_bytes)base, size);
+	if (cache < 0 || cache >= (int)(sizeof(modes) / sizeof(modes[0])))
+		return NULL;
+	va = vm_map_phys_cache(SELF, (void *)(phys_bytes)base, size,
+	    modes[cache]);
 	return va == MAP_FAILED ? NULL : va;
+}
+
+void *
+fbsdkpi_host_map_phys(unsigned long long base, unsigned long size)
+{
+
+	return fbsdkpi_host_map_phys_cache(base, size, FBSDKPI_CACHE_WB);
 }
 
 void

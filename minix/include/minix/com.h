@@ -810,6 +810,7 @@
 						 * holds for the next mmap */
 #	define VM_MEMOBJ_CACHE		16	/* flags: the cache mode of the
 						 * mappings (MEMOBJ_CACHE_*) */
+/* The cache modes of memory objects and of vm_map_phys_cache(). */
 #	define MEMOBJ_CACHE_WB		0	/* write-back (default) */
 #	define MEMOBJ_CACHE_WC		1	/* write-combining */
 #	define MEMOBJ_CACHE_UC		2	/* uncached */

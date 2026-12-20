@@ -38,6 +38,10 @@ static int phys_pt_flags(struct vir_region *vr){
 #if defined(__arm__)
 	return ARM_VM_PTE_DEVICE;
 #else
+	if(vr->flags & VR_WRITECOMB)
+		return PTF_WRITECOMB;
+	if(vr->flags & VR_UNCACHED)
+		return PTF_NOCACHE;
 	return 0;
 #endif
 }

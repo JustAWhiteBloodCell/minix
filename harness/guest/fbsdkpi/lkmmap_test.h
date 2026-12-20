@@ -30,4 +30,18 @@
 #define LKM_CACHE_UC	0x500000
 #define LKM_CACHE_NPAGES 16
 
+/* LKM_IOTIME: the driver maps 64 KB of BAR 2 of the ivshmem device (RAM
+ * of the host) with ioremap() (uncached) and ioremap_wc()
+ * (write-combining), and gives the shortest time of 5 runs, in ns, to
+ * write all 64-bit words of each mapping 4 times. 'error' is not 0 if a
+ * mapping fails.
+ */
+struct lkm_iotime {
+	unsigned long long	uc_write;
+	unsigned long long	wc_write;
+	int			error;
+};
+#define LKM_IOTIME	_IOR('l', 3, struct lkm_iotime)
+#define LKM_IOTIME_LEN	(64 * 1024)
+
 #endif

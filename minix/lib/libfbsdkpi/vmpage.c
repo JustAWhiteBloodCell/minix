@@ -1514,6 +1514,47 @@ object_memobj(vm_object_t object, vm_pindex_t size, int *mop)
 }
 
 /*
+ * Map device memory into the address space of the shim, with a memory
+ * attribute: ioremap(), ioremap_wc() and io_mapping of LinuxKPI. VM maps
+ * whole pages; the address keeps the offset of 'pa' in its page.
+ */
+void *
+pmap_mapdev_attr(vm_paddr_t pa, vm_size_t size, int mode)
+{
+	vm_paddr_t base = trunc_page(pa);
+	char *va;
+	int cache;
+
+	if (page_host == NULL)
+		return (NULL);
+	switch (mode) {
+	case VM_MEMATTR_WRITE_COMBINING:
+		cache = FBSDKPI_CACHE_WC;
+		break;
+	case VM_MEMATTR_WRITE_BACK:
+		cache = FBSDKPI_CACHE_WB;
+		break;
+	default:
+		cache = FBSDKPI_CACHE_UC;
+		break;
+	}
+	va = page_host->phys_map(base, round_page(pa + size) - base, cache);
+	if (va == NULL)
+		return (NULL);
+	return (va + (pa - base));
+}
+
+void
+pmap_unmapdev(void *va, vm_size_t size)
+{
+	vm_offset_t base = trunc_page((vm_offset_t)va);
+
+	if (page_host != NULL)
+		page_host->phys_unmap((void *)base,
+		    round_page((vm_offset_t)va + size) - base);
+}
+
+/*
  * The cache mode of the mappings of a VM object. VM has write-back,
  * write-combining and uncached mappings: write-through and write-protected
  * memory is write-back in the process.

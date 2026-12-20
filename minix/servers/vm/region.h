@@ -91,6 +91,8 @@ typedef struct vir_region {
 #define VR_DIRECT	0x200	/* Mapped, but not managed by VM */
 #define VR_PREALLOC_MAP	0x400   /* Preallocated map. */
 #define VR_LOWER4GB	0x800	/* Physical memory below 4 GB. */
+#define VR_WRITECOMB	0x1000	/* VR_DIRECT: write-combining */
+#define VR_UNCACHED	0x2000	/* VR_DIRECT: uncached */
 
 /* map_page_region_flags */
 #define MF_PREALLOC    0x01

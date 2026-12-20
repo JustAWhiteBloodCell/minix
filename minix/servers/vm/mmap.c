@@ -394,6 +394,7 @@ int do_map_phys(message *m)
 	vir_bytes len;
 	phys_bytes startaddr;
 	size_t offset;
+	int cache;
 
 	target = m->m_lsys_vm_map_phys.ep;
 	len = m->m_lsys_vm_map_phys.len;
@@ -407,6 +408,13 @@ int do_map_phys(message *m)
 		return EINVAL;
 
 	startaddr = (vir_bytes)m->m_lsys_vm_map_phys.phaddr;
+
+	switch(m->m_lsys_vm_map_phys.cache) {
+	case MEMOBJ_CACHE_WB:	cache = 0;		break;
+	case MEMOBJ_CACHE_WC:	cache = VR_WRITECOMB;	break;
+	case MEMOBJ_CACHE_UC:	cache = VR_UNCACHED;	break;
+	default:		return EINVAL;
+	}
 
 	/* First check permission, then round range down/up. Caller can't
 	 * help it if we can't map in lower than page granularity.
@@ -427,7 +435,7 @@ int do_map_phys(message *m)
 		len += VM_PAGE_SIZE - (len % VM_PAGE_SIZE);
 
 	if(!(vr = map_page_region(vmp, VM_MMAPBASE, VM_MMAPTOP, len,
-		VR_DIRECT | VR_WRITABLE, 0, &mem_type_directphys))) {
+		VR_DIRECT | VR_WRITABLE | cache, 0, &mem_type_directphys))) {
 		return ENOMEM;
 	}
 

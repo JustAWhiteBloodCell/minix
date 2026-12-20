@@ -25,9 +25,14 @@
  *    the VM object. If one part is missing, all buffers are write-back.
  *    With KVM on an AMD host (nested paging), the cache mode of the guest
  *    applies.
+ * 7. ioremap() and ioremap_wc() of the driver (pmap_mapdev_attr() of the
+ *    shim, vm_map_phys_cache()): writes to the BAR of the ivshmem device
+ *    (RAM of the host) through the uncached mapping are much slower than
+ *    through the write-combining mapping.
  */
 #include <sys/ioctl.h>
 #include <sys/mman.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
 #include <stdint.h>
@@ -149,6 +154,27 @@ check_cache_modes(int fd)
 	    "the uncached buffer");
 }
 
+static void
+check_iotime(int fd)
+{
+	struct lkm_iotime t;
+
+	if (ioctl(fd, LKM_IOTIME, &t) != 0) {
+		printf("FAIL: LKM_IOTIME: %s\n", strerror(errno));
+		failures++;
+		return;
+	}
+	if (t.error != 0) {
+		printf("FAIL: ioremap of the ivshmem BAR: error %d\n", t.error);
+		failures++;
+		return;
+	}
+	printf("ioremap: write %llu us; ioremap_wc: write %llu us\n",
+	    t.uc_write / 1000, t.wc_write / 1000);
+	check(t.uc_write > 3 * t.wc_write,
+	    "writes through ioremap_wc() are faster than through ioremap()");
+}
+
 int
 main(void)
 {
@@ -203,6 +229,7 @@ main(void)
 	}
 
 	check_cache_modes(fd);
+	check_iotime(fd);
 
 	check(mmap(NULL, PAGE, PROT_READ, MAP_SHARED, fd, 0x600000) ==
 	    MAP_FAILED, "mmap at an offset that the driver refuses fails");

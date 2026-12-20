@@ -110,8 +110,13 @@ void	 fbsdkpi_host_pci_write(int devind, int reg, unsigned int val,
 /* The base, size and type (I/O ports or memory) of the BAR at 'reg'. */
 int	 fbsdkpi_host_pci_bar(int devind, int reg, unsigned long long *base,
 	    unsigned long long *size, int *io);
-/* Map physical memory into the process: NULL on failure. */
+/* Map physical memory into the process: NULL on failure. The cache mode
+ * is FBSDKPI_CACHE_* (fbsdkpi_host_map_phys(): write-back, thus the MTRR
+ * of the firmware decide).
+ */
 void	*fbsdkpi_host_map_phys(unsigned long long base, unsigned long size);
+void	*fbsdkpi_host_map_phys_cache(unsigned long long base,
+	    unsigned long size, int cache);
 void	 fbsdkpi_host_unmap_phys(void *va, unsigned long size);
 /* The endpoint of the calling thread, and a notification to a thread. */
 int	 fbsdkpi_host_self(void);
@@ -274,6 +279,12 @@ struct fbsdkpi_page_host {
 	int	(*obj_maps)(int obj, int *maps);
 	/* The cache mode of the mappings (FBSDKPI_CACHE_*). */
 	int	(*obj_cache)(int obj, int mode);
+	/* Map device memory into the process with a cache mode: NULL on
+	 * failure. 'base' and 'size' are page aligned.
+	 */
+	void	*(*phys_map)(unsigned long long base, unsigned long size,
+		    int cache);
+	void	(*phys_unmap)(void *va, unsigned long size);
 };
 
 /* The cache modes of the mappings of a memory object (obj_cache). */
