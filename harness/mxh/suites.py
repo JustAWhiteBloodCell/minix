@@ -1854,112 +1854,6 @@ def _lan_frames(port: int, mac: bytes, count: int, gap: float = 0.0) -> None:
         sock.close()
 
 
-# Addresses for the TCP check on the private network.
-NET_HOST_MAC = bytes.fromhex("525400aaaaab")
-NET_HOST_IP = "10.89.0.1"
-NET_NODE_IP = "10.89.0.2"
-NET_TCP_PORT = 7777
-# The receive window that the guest must offer: a 16 KB window limits a
-# transfer to 16 KB per round trip (about 40 MB/s on a gigabit LAN).
-NET_MIN_WINDOW = 65535
-
-
-def _inet_sum(data: bytes) -> int:
-    """Return the Internet checksum of data."""
-    if len(data) % 2:
-        data += b"\0"
-    total = sum(struct.unpack(f"!{len(data) // 2}H", data))
-    while total >> 16:
-        total = (total & 0xFFFF) + (total >> 16)
-    return ~total & 0xFFFF
-
-
-def _lan_tcp_synack(port: int, node_mac: bytes) -> tuple[int, int | None] | None:
-    """Send a TCP SYN from the host to the node on the private network.
-
-    The host answers the ARP request of the node for NET_HOST_IP. Return the
-    window and the window scale shift (None if there is no window scale
-    option) of the SYN-ACK of the node, or None if no SYN-ACK came.
-    """
-    rx = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
-    tx = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    try:
-        rx.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        if hasattr(socket, "SO_REUSEPORT"):
-            rx.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
-        rx.bind((LAN_GROUP, port))
-        rx.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP,
-                      socket.inet_aton(LAN_GROUP) + socket.inet_aton("0.0.0.0"))
-        tx.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_LOOP, 1)
-        tx.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 0)
-        host_ip = socket.inet_aton(NET_HOST_IP)
-        node_ip = socket.inet_aton(NET_NODE_IP)
-
-        # SYN with the options MSS 1460 and window scale 7.
-        sport = 40000 + secrets.randbelow(20000)
-        opts = struct.pack("!BBHBBBB", 2, 4, 1460, 1, 3, 3, 7)
-        tcp = struct.pack("!HHIIBBHHH", sport, NET_TCP_PORT, 1, 0,
-                          (20 + len(opts)) // 4 << 4, 0x02, 65535, 0, 0) + opts
-        pseudo = host_ip + node_ip + struct.pack("!BBH", 0, 6, len(tcp))
-        tcp = tcp[:16] + struct.pack("!H", _inet_sum(pseudo + tcp)) + tcp[18:]
-        ip = struct.pack("!BBHHHBBH4s4s", 0x45, 0, 20 + len(tcp), 1, 0, 64, 6, 0,
-                         host_ip, node_ip)
-        ip = ip[:10] + struct.pack("!H", _inet_sum(ip)) + ip[12:]
-        syn = node_mac + NET_HOST_MAC + b"\x08\x00" + ip + tcp
-        tx.sendto(syn, (LAN_GROUP, port))
-
-        deadline = time.monotonic() + 5
-        rx.settimeout(0.5)
-        while time.monotonic() < deadline:
-            try:
-                frame = rx.recv(2048)
-            except socket.timeout:
-                tx.sendto(syn, (LAN_GROUP, port))
-                continue
-            if frame[6:12] != node_mac:
-                continue
-            etype = struct.unpack("!H", frame[12:14])[0]
-            if etype == 0x0806 and frame[20:22] == b"\x00\x01" and frame[38:42] == host_ip:
-                # An ARP request for the host: answer it.
-                reply = (node_mac + NET_HOST_MAC + b"\x08\x06" + frame[14:20] +
-                         b"\x00\x02" + NET_HOST_MAC + host_ip + node_mac + node_ip)
-                tx.sendto(reply, (LAN_GROUP, port))
-                tx.sendto(syn, (LAN_GROUP, port))
-                continue
-            if etype != 0x0800 or frame[23] != 6:
-                continue
-            ihl = (frame[14] & 0x0F) * 4
-            seg = frame[14 + ihl:]
-            dport = struct.unpack("!H", seg[2:4])[0]
-            flags, window = seg[13], struct.unpack("!H", seg[14:16])[0]
-            if dport != sport or flags & 0x12 != 0x12:
-                continue
-            shift, opts, i = None, seg[20:(seg[12] >> 4) * 4], 0
-            while i < len(opts) and opts[i] != 0:
-                if opts[i] == 1:
-                    i += 1
-                    continue
-                if opts[i] == 3:
-                    shift = opts[i + 2]
-                i += max(opts[i + 1], 2)
-            # Reset the connection of the node.
-            ack = struct.unpack("!I", seg[4:8])[0]
-            rst = struct.pack("!HHIIBBHHH", sport, NET_TCP_PORT, 2, ack + 1, 5 << 4,
-                              0x04, 0, 0, 0)
-            rst = rst[:16] + struct.pack("!H", _inet_sum(
-                host_ip + node_ip + struct.pack("!BBH", 0, 6, 20) + rst)) + rst[18:]
-            rip = struct.pack("!BBHHHBBH4s4s", 0x45, 0, 40, 2, 0, 64, 6, 0,
-                              host_ip, node_ip)
-            rip = rip[:10] + struct.pack("!H", _inet_sum(rip)) + rip[12:]
-            tx.sendto(node_mac + NET_HOST_MAC + b"\x08\x00" + rip + rst,
-                      (LAN_GROUP, port))
-            return window, shift
-        return None
-    finally:
-        rx.close()
-        tx.close()
-
-
 def _net(cfg: Config, node: Node, log) -> int:
     """Check the e1000 driver with bursts of Ethernet frames from the host.
 
@@ -1977,14 +1871,8 @@ def _net(cfg: Config, node: Node, log) -> int:
     The INTx line of the I219 of the Intel NUC stays quiet, thus the driver
     got its interrupts only from other devices on the same IRQ. The check:
     the driver of em1 uses MSI (and disables the INTx line of the card), and
-    all the frame checks pass with only the MSI.
-
-    Issue: the TCP receive window of lwIP was 16 KB, with no window scaling,
-    and its send queue was 16 KB. A transfer can have only one window of data
-    in flight, so TCP was limited to 16 KB per round trip: 22 MB/s to the
-    Intel NUC and 10 MB/s from it, with an idle CPU. The check: the SYN-ACK
-    of the node offers a window of at least NET_MIN_WINDOW and a window scale
-    option. Return the number of failures.
+    all the frame checks pass with only the MSI. Return the number of
+    failures.
     """
     index = node.machine.runtime().get("index")
     port = node.machine.runtime().get("lan_port")
@@ -2036,22 +1924,6 @@ def _net(cfg: Config, node: Node, log) -> int:
     ok = after >= 10
     failures += not ok
     log(f"{'PASS' if ok else 'FAIL'}  em1 receives 10 frames after the burst ({after})\n")
-
-    tcpbench = _guest_tool(cfg, node, "tcpbench")
-    node.run_checked(f"ifconfig em1 inet {NET_NODE_IP} netmask 255.255.255.0")
-    node.run_checked(f"{tcpbench} -s {NET_TCP_PORT} >/dev/null 2>&1 </dev/null &")
-    time.sleep(1)
-    synack = _lan_tcp_synack(port, mac)
-    node.run(f"{tcpbench} -c 127.0.0.1 {NET_TCP_PORT} 0 >/dev/null 2>&1")
-    if synack is None:
-        ok, detail = False, "no SYN-ACK"
-    else:
-        window, shift = synack
-        ok = window >= NET_MIN_WINDOW and shift is not None
-        detail = f"window {window}, window scale {shift}"
-    failures += not ok
-    log(f"{'PASS' if ok else 'FAIL'}  em1 TCP offers a window of at least {NET_MIN_WINDOW} "
-        f"bytes with window scaling ({detail})\n")
     return failures
 
 

@@ -35,15 +35,6 @@
 #include "common.h"
 #include "socklib.h"
 
-/*
- * The following constant should be set to the window size used within lwIP.
- * There is currently no way to obtain this constant from the LWIP service, nor
- * would that be information that should ever be used by general applications,
- * but we need it to fill socket receive queues in a reliable way.  TODO: find
- * a better solution for this general problem.
- */
-#define WINDOW_SIZE	(256 * 1024) /* TCP_WND in lwipopts.h, keep in sync! */
-
 #define ITERATIONS	1
 
 static const enum state tcp_states[] = {
@@ -2585,7 +2576,7 @@ test91k(void)
 	val = 123;
 	if (setsockopt(fd, SOL_SOCKET, SO_SNDLOWAT, &val, sizeof(val)) != 0)
 		e(0);
-	val = WINDOW_SIZE * 2;
+	val = 32768;
 	if (setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &val, sizeof(val)) != 0)
 		e(0);
 
@@ -2614,7 +2605,7 @@ test91k(void)
 	val = 456;
 	if (setsockopt(fd, SOL_SOCKET, SO_SNDLOWAT, &val, sizeof(val)) != 0)
 		e(0);
-	val = WINDOW_SIZE;
+	val = 16384;
 	if (setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &val, sizeof(val)) != 0)
 		e(0);
 
@@ -2657,7 +2648,7 @@ test91k(void)
 	len = sizeof(val);
 	if (getsockopt(fd3, SOL_SOCKET, SO_RCVBUF, &val, &len) != 0) e(0);
 	if (len != sizeof(val)) e(0);
-	if (val != WINDOW_SIZE * 2) e(0);
+	if (val != 32768) e(0);
 
 	if ((fl = fcntl(fd3, F_GETFL)) == -1) e(0);
 	if (!(fl & O_NONBLOCK)) e(0);
@@ -2703,7 +2694,7 @@ test91k(void)
 	len = sizeof(val);
 	if (getsockopt(fd3, SOL_SOCKET, SO_RCVBUF, &val, &len) != 0) e(0);
 	if (len != sizeof(val)) e(0);
-	if (val != WINDOW_SIZE) e(0);
+	if (val != 16384) e(0);
 
 	if (recv(fd3, buf, sizeof(buf), 0) != 0) e(0);
 
@@ -3005,6 +2996,15 @@ get_buf_sizes(int type, int * sndbufp, int * rcvbufp)
 
 	return sndbuf + rcvbuf;
 }
+
+/*
+ * The following constant should be set to the window size used within lwIP.
+ * There is currently no way to obtain this constant from the LWIP service, nor
+ * would that be information that should ever be used by general applications,
+ * but we need it to fill socket receive queues in a reliable way.  TODO: find
+ * a better solution for this general problem.
+ */
+#define WINDOW_SIZE	16384	/* TCP_WND in lwipopt.h, keep in sync! */
 
 #define CHUNK		4096	/* base I/O chunk size */
 #define USLEEP_TIME	250000	/* increase on wimpy platforms if needed */
@@ -3909,12 +3909,6 @@ sub91u(int nb, int mode, int intr, int onoff, int linger)
 		/* FALLTHROUGH */
 	case 2:	/* FIN + ACK */
 	case 3:	/* rFIN + FIN */
-		/*
-		 * lwIP sends a window update only when the window grows by
-		 * TCP_WND_UPDATE_THRESHOLD (four segments with the current
-		 * window size), so read two chunks.
-		 */
-		if (recv(fd[1], buf, sizeof(buf), 0) <= 0) e(0);
 		if (recv(fd[1], buf, sizeof(buf), 0) <= 0) e(0);
 		break;
 
@@ -4930,13 +4924,13 @@ test91z(void)
 	 * for receiving purposes.  Since our TCP buffer merging guarantees at
 	 * most a 50% overhead on the receiving side, the minimum ratio of 5:1
 	 * translates to a worst-case ratio is 10:3 which is just above 75%.
-	 * Thus, we should be able to use 5:1.  Instead, we use 8:1,
+	 * Thus, we should be able to use 80K:16K.  Instead, we use 128K:16K,
 	 * because otherwise we will run out of sockets before we run out of
 	 * buffers.  After all, we are not generating any traffic on the socket
 	 * pairs in the other direction--something for which we do provision.
 	 */
-	sndlen = WINDOW_SIZE * 8;
-	rcvlen = WINDOW_SIZE;
+	sndlen = 131072;
+	rcvlen = 16384;
 
 	/*
 	 * Unfortunately, filling up receive queues is not easy, and for any
