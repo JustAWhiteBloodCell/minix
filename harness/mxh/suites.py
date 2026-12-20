@@ -600,6 +600,9 @@ FBSDKPI_CHECKS = [
      "drmtest_drv drmtest_main.c drmtest_drv.o -ldrmkpi -llinuxkpi -lfbsdkpi "
      "-lchardriver -lsys -lpthread && cc -o drmtest drmtest.c",
      "sh drmtest.sh"),
+    ("the configuration of the i915 service gives the privileges of i915 "
+     "on a real GPU: the host bridge, IOPENABLE and IRQCTL",
+     "true", "sh i915conf.sh"),
     ("the i915 driver of drm-kmod (libi915kpi): a service with all of i915 "
      "links and starts with no Intel GPU; the stolen memory quirk "
      "(pci_cfgregread) and the TSC frequency; the installed i915 service: "
