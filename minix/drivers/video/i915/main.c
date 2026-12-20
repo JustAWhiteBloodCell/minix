@@ -10,6 +10,7 @@
 
 #include <fbsdkpi/fbsdkpi.h>
 #include <fbsdkpi/drm-kmod/drmkpi.h>
+#include <fbsdkpi/drm-kmod/i915kpi.h>
 
 int
 main(void)
@@ -32,6 +33,8 @@ main(void)
 	fbsdkpi_init();
 	if ((r = fbsdkpi_pci_init()) != 0)
 		panic("i915: the PCI bus of the shim gives %d", r);
+	if ((r = i915_minix_aperture()) != 0)
+		panic("i915: the GTT aperture gives %d", r);
 	fbsdkpi_cdev_task();
 	return 0;
 }

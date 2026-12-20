@@ -613,6 +613,10 @@ FBSDKPI_CHECKS = [
      "the GEM mmap ioctl (vm_map_find) with a cleared argument (no check on "
      "a node with no Intel GPU or no X11 sets)",
      "true", "sh xintel.sh"),
+    ("a GTT map of an i915 GEM object: the pages of the GTT aperture are "
+     "fictitious pages of the shim; the data of the map and of PREAD are "
+     "the same (no check on a node with no i915 device)",
+     "cc -o i915gtt i915gtt.c", "./i915gtt"),
     ("the i915 driver of drm-kmod (libi915kpi): a service with all of i915 "
      "links and starts with no Intel GPU; the stolen memory quirk "
      "(pci_cfgregread) and the TSC frequency; the installed i915 service: "

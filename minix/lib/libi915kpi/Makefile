@@ -104,7 +104,10 @@ SRCS=	dvo_ch7017.c dvo_ch7xxx.c dvo_ivch.c dvo_ns2501.c \
 		vlv_dsi.c vlv_dsi_pll.c vlv_sideband.c vlv_suspend.c
 
 # The parts of MINIX-CS.
-SRCS+=	i915_minix.c
+SRCS+=	i915_minix.c i915_aperture.c
+INCS=	include/i915kpi.h
+INCSDIR= /usr/include/fbsdkpi/drm-kmod
+INCSNAME_include_i915kpi.h= i915kpi.h
 
 # The flags of libdrmkpi, with the i915 options (include/i915kpi_config.h)
 # and the include directories of i915.
@@ -123,7 +126,7 @@ CPPFLAGS+=	-nostdinc -ffreestanding -D__FreeBSD__=15 -D_KERNEL \
 		-include ${.CURDIR}/include/i915kpi_config.h \
 		-I${DRMKMOD}/include -I${DRMKMOD}/include/drm \
 		-I${DRMKMOD}/include/uapi -I${DRMKMOD}/drivers/gpu \
-		-I${I915} -I${I915}/display \
+		-I${I915} -I${I915}/display -I${.CURDIR}/include \
 		-I${FBSDKPI_INCDIR} -I${FBSD} \
 		'-DKBUILD_MODNAME="i915kms"' '-DLINUXKPI_PARAM_PREFIX=i915_' \
 		-DDRM_SYSCTL_PARAM_PREFIX=_i915kms -DI915
