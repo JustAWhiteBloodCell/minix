@@ -89,6 +89,7 @@ Run `mxh COMMAND --help` for all options of a command.
 | `inspect [CAPTURE] [PROCESS]` | Show the processes of a capture, or examine a process with GDB. |
 | `inspect --timeline [CAPTURE]` | Show the kernel event trace of a capture. See section 9. |
 | `revive [CAPTURE]` | Start a stopped machine from a capture, with a GDB server. |
+| `core FILE` | Open GDB on a core file of a MINIX process. See section 9. |
 | `bench` | Run the benchmarks. |
 | `bench list`, `bench compare A B` | Show and compare benchmark results. |
 | `fs ls/cat/get TARGET PATH` | Read the MINIX file system of a node disk or an image. |
@@ -729,6 +730,34 @@ not connected to the network of the nodes. A capture of a node with a
 shared directory (virtiofs) has no machine state, because QEMU cannot save
 the state of a virtiofs device.
 
+### Core files of processes
+
+```
+mxh pull node2 /tmp/core.698 /tmp/cores/
+mxh core /tmp/cores/core.698 --ex bt
+```
+
+When a process stops on a signal that makes a core file, VFS writes
+`core.PID` in the working directory of the process. To get a core file of a
+process that runs, send it SIGABRT or SIGQUIT. The `mxh core` command reads
+the core file on the host, writes `FILE.gdb` in a format that GDB reads,
+and starts GDB. A MINIX core file has the registers in a "MINIX-CORE" note,
+which GDB does not know.
+
+* The program file is the command of the core file in the installed tree of
+  the latest build (DESTDIR) of the architecture. Give a different file with
+  `--program`, for example a program that you compiled on the node.
+* GDB loads the shared libraries from the installed tree. Give a different
+  tree with `--sysroot`.
+* On amd64, if the process stopped in an IPC entry routine of the kernel,
+  GDB starts at the caller of the routine. The core file does not have the
+  routines.
+* With `--ex`, GDB runs the commands and stops. Without `--ex`, GDB is
+  interactive.
+
+On a real computer, copy the core file with `scp`. The RAM disk is small:
+delete core files after you copy them.
+
 ## 10. Benchmarks
 
 `mxh bench` runs a set of workloads on a node: process creation, file
@@ -830,6 +859,7 @@ saved address past the `hlt`.
 | `mxh/suites.py` | Test suites and benchmarks. |
 | `mxh/check.py` | Suites in parallel on new nodes (`mxh check`). |
 | `mxh/capture.py` | Captures of nodes, and `revive`. |
+| `mxh/core.py` | Core files of MINIX processes, for GDB on the host. |
 | `mxh/inspect.py` | Memory dump reader, page walk, core files for GDB, process report. |
 | `mxh/ktrace.py` | Kernel event trace: classes, decoder, timeline. |
 | `mxh/mfs.py` | Readers for MFS V3, MBR, raw and qcow2. |

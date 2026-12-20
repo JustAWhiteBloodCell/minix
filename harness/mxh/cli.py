@@ -13,7 +13,7 @@ import time
 import tty
 from pathlib import Path
 
-from . import amd64, build, capture, check, config, fuse, inspect, ktrace, mfs, suites
+from . import amd64, build, capture, check, config, core, fuse, inspect, ktrace, mfs, suites
 from .channel import SerialChannel
 from .config import MAX_NODES, Config, HarnessError
 from .node import FB_DISPLAY_ID, Node, run_root
@@ -240,6 +240,33 @@ def cmd_inspect(cfg: Config, args) -> int:
         print(inspect.run_gdb(program, core, commands=args.ex, sysroot=sysroot), end="")
     else:
         inspect.run_gdb(program, core, interactive=True, sysroot=sysroot)
+    return 0
+
+
+def cmd_core(cfg: Config, args) -> int:
+    minix_core = core.MinixCore(args.core.resolve())
+    print(f"mxh: {minix_core.summary()}", file=sys.stderr)
+    out = args.core.resolve().with_name(args.core.name + ".gdb")
+    minix_core.write_gdb_core(out)
+    arch = "amd64" if minix_core.elf64 else "i386"
+    sysroot = args.sysroot
+    if sysroot is None:
+        # The installed tree of the build: SMP if there is one.
+        for smp in (True, False):
+            path = build.obj_dir(cfg, arch, smp) / f"destdir.{arch}"
+            if path.is_dir():
+                sysroot = path
+                break
+    program = args.program
+    if program is None and sysroot is not None and minix_core.command:
+        program = core.find_program(sysroot, minix_core.command)
+    if program is None:
+        print(f"mxh: no program file for '{minix_core.command}': give --program",
+              file=sys.stderr)
+    if args.ex:
+        print(inspect.run_gdb(program, out, commands=args.ex, sysroot=sysroot), end="")
+    else:
+        inspect.run_gdb(program, out, interactive=True, sysroot=sysroot)
     return 0
 
 
@@ -566,6 +593,18 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--cpu", type=int, metavar="N", help="with --timeline: only CPU N")
     p.add_argument("--match", metavar="TEXT",
                    help="with --timeline: only events whose text has TEXT")
+
+    p = add("core", cmd_core,
+            "Open GDB on a core file of a MINIX process (pull it from the node first).")
+    p.add_argument("core", type=Path, help="the core file on the host")
+    p.add_argument("--program", type=Path, metavar="FILE",
+                   help="the program file (default: the command of the core, "
+                        "in the installed tree of the build)")
+    p.add_argument("--sysroot", type=Path, metavar="DIR",
+                   help="the tree for the shared libraries (default: the installed "
+                        "tree of the latest build of the architecture)")
+    p.add_argument("--ex", action="append", metavar="COMMAND",
+                   help="run this GDB command and exit (repeat as needed)")
 
     p = add("revive", cmd_revive,
             "Start a stopped machine from a capture, with a GDB server.")
