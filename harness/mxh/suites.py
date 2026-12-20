@@ -550,6 +550,11 @@ FBSDKPI_CHECKS = [
      "each other, sequentially consistent fences, PCPU and DPCPU, "
      "mi_switch, ck_epoch, pctrie, group taskqueues",
      f"{FBSDKPI_CC} -o kserv kserv.c -lfbsdkpi -lpthread", "./kserv"),
+    ("a taskqueue of the FreeBSD driver shim with more threads than process "
+     "slots: at most max(ncpu, 4) threads run, fork() works, the tasks run, "
+     "and taskqueue_free() ends",
+     f"{FBSDKPI_CC} -o tqthreads tqthreads.c -lfbsdkpi -lpthread",
+     "./tqthreads"),
     ("LinuxKPI on the FreeBSD driver shim: kmalloc, jiffies, kthreads and "
      "their tasks, spin locks and mutexes, completions, work and delayed "
      "work, RCU, tasklets, hrtimers, IDR, xarray; smp_mb() in a process",

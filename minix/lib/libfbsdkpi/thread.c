@@ -19,7 +19,9 @@
 #include <sys/mutex.h>
 #include <sys/proc.h>
 #include <sys/sched.h>
+#include <sys/smp.h>
 #include <sys/stdarg.h>
+#include <sys/taskqueue.h>
 #include <sys/unistd.h>
 
 #include "fbsdkpi_host.h"
@@ -35,7 +37,102 @@ struct kthread {
 	void		(*kt_func)(void *);
 	void		*kt_arg;
 	int		kt_started;
+	int		kt_deferred;	/* it starts when a thread exits */
+	struct tq_threads *kt_tq;	/* the taskqueue of the thread */
+	STAILQ_ENTRY(kthread) kt_deferred_link;
 };
+
+/*
+ * The threads of one taskqueue(9). LinuxKPI makes a thread for each unit of
+ * max_active of a workqueue (alloc_workqueue()): i915 gives 512 for
+ * "i915_flip". A FreeBSD kernel thread is cheap, but here each thread uses
+ * a process slot of MINIX-CS (NR_PROCS for all of the system). Linux uses
+ * max_active only as a limit of the work items that run at the same time.
+ *
+ * Thus at most tq_threads_max() threads of a taskqueue run. kthread_add()
+ * makes the other threads, but defers them: they do not start. A thread
+ * of a taskqueue exits only when taskqueue_free() stops the taskqueue;
+ * then it starts one deferred thread, which sees the stopped taskqueue
+ * and exits also. Thus taskqueue_free() sees all its threads exit.
+ */
+struct tq_threads {
+	LIST_ENTRY(tq_threads) tq_link;
+	void		*tq_arg;	/* the argument of the threads */
+	int		tq_running;	/* the threads that started */
+	STAILQ_HEAD(, kthread) tq_deferred;
+};
+static LIST_HEAD(, tq_threads) tq_list = LIST_HEAD_INITIALIZER(tq_list);
+static struct mtx tq_lock;
+MTX_SYSINIT(tq_lock, &tq_lock, "taskqueue threads", MTX_DEF);
+
+static int kthread_create_td(struct kthread *kt);
+
+#define	TQ_THREADS_MIN	4
+
+static int
+tq_threads_max(void)
+{
+
+	return (MAX(mp_ncpus, TQ_THREADS_MIN));
+}
+
+/*
+ * Count a new thread of the taskqueue of 'arg'. Give 1 if the thread must
+ * not start yet (deferred).
+ */
+static int
+tq_thread_add(struct kthread *kt, void *arg)
+{
+	struct tq_threads *tq, *new;
+	int deferred;
+
+	new = malloc(sizeof(*new), M_KTHREAD, M_WAITOK | M_ZERO);
+	mtx_lock(&tq_lock);
+	LIST_FOREACH(tq, &tq_list, tq_link) {
+		if (tq->tq_arg == arg)
+			break;
+	}
+	if (tq == NULL) {
+		tq = new;
+		new = NULL;
+		tq->tq_arg = arg;
+		STAILQ_INIT(&tq->tq_deferred);
+		LIST_INSERT_HEAD(&tq_list, tq, tq_link);
+	}
+	kt->kt_tq = tq;
+	deferred = tq->tq_running >= tq_threads_max();
+	if (deferred)
+		STAILQ_INSERT_TAIL(&tq->tq_deferred, kt, kt_deferred_link);
+	else
+		tq->tq_running++;
+	kt->kt_deferred = deferred;
+	mtx_unlock(&tq_lock);
+	free(new, M_KTHREAD);
+	return (deferred);
+}
+
+/* The thread 'kt' of a taskqueue exits: start a deferred thread. */
+static void
+tq_thread_exit(struct kthread *kt)
+{
+	struct tq_threads *tq = kt->kt_tq;
+	struct kthread *next;
+
+	if (tq == NULL)
+		return;
+	mtx_lock(&tq_lock);
+	kt->kt_tq = NULL;
+	if ((next = STAILQ_FIRST(&tq->tq_deferred)) != NULL) {
+		STAILQ_REMOVE_HEAD(&tq->tq_deferred, kt_deferred_link);
+		next->kt_deferred = 0;
+	} else if (--tq->tq_running == 0) {
+		LIST_REMOVE(tq, tq_link);
+		free(tq, M_KTHREAD);
+	}
+	mtx_unlock(&tq_lock);
+	if (next != NULL && next->kt_started)
+		kthread_create_td(next);
+}
 
 /* The lock of the "scheduler state" of all threads (td_lock). */
 static struct mtx sched_lock;
@@ -53,16 +150,30 @@ kthread_main(void *arg)
 }
 
 static int
-kthread_start_td(struct kthread *kt)
+kthread_create_td(struct kthread *kt)
 {
 	int error;
 
-	kt->kt_started = 1;
 	error = fbsdkpi_host_thread_create(kthread_main, kt);
 	if (error != 0)
 		printf("kthread %s: cannot start a thread (error %d)\n",
 		    kt->kt_td.td_name, error);
 	return (error);
+}
+
+/* Start the thread, or mark it to start when it is no longer deferred. */
+static int
+kthread_start_td(struct kthread *kt)
+{
+	int deferred;
+
+	mtx_lock(&tq_lock);
+	kt->kt_started = 1;
+	deferred = kt->kt_deferred;
+	mtx_unlock(&tq_lock);
+	if (deferred)
+		return (0);
+	return (kthread_create_td(kt));
 }
 
 static int __printflike(5, 0)
@@ -73,6 +184,8 @@ kthread_vadd(void (*func)(void *), void *arg, struct thread **newtdp,
 	int error;
 
 	kt = malloc(sizeof(*kt), M_KTHREAD, M_WAITOK | M_ZERO);
+	if (func == taskqueue_thread_loop)
+		(void)tq_thread_add(kt, arg);
 	kt->kt_td.td_lock = &sched_lock;
 	fbsdkpi_thread_link(&kt->kt_td);
 	kt->kt_func = func;
@@ -125,6 +238,7 @@ void
 kthread_exit(void)
 {
 
+	tq_thread_exit((struct kthread *)curthread);
 	fbsdkpi_thread_unlink(curthread);
 	fbsdkpi_host_thread_exit();
 }
