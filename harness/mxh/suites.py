@@ -706,6 +706,9 @@ HIMEM_CHECKS = [
 # The checks of harness/guest/regress. Each check shows the root cause of an
 # issue that was found and fixed. The commands run as root.
 REGRESS_CHECKS = [
+    ("each undefined symbol of the intel Xorg driver is defined by Xorg, "
+     "a library or a server module (the SNA code is in the module)",
+     "true", "sh xdrv_symbols.sh"),
     ("fstat of a cloned character device (/dev/ptmx) gives the device "
      "number, mode, owner and group of the node that was opened",
      "cc -o clone_fstat clone_fstat.c", "./clone_fstat"),
