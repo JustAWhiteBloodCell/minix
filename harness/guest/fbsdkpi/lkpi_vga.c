@@ -35,6 +35,12 @@
  * (PIIX3 and ICH9). i915.conf did not give the ISA bridge: i915 found no
  * PCH and read a NULL table of hot plug pins.
  *
+ * The driver maps two pages with vmap() and the register BAR with
+ * vmap_pfn(), as i915 does for the pages of a GEM object
+ * (i915_gem_object_pin_map()). vmap() uses kva_alloc(9) and pmap_qenter(9)
+ * of the shim: the shim did not have them, and i915 stopped on a NUC with
+ * "panic: kva_alloc: not in libfbsdkpi".
+ *
  * The driver reads and writes the VGA MSR register (I/O ports 0x3cc and
  * 0x3c2) with inb() and outb(), as intel_vga_reset_io_mem() of i915 does.
  * The port instructions need the I/O privilege of the process
@@ -53,6 +59,7 @@
 #include <linux/mm.h>
 #include <linux/module.h>
 #include <linux/pci.h>
+#include <linux/vmalloc.h>
 
 #define VGA_VENDOR	0x1234
 #define VGA_DEVICE	0x1111
@@ -78,6 +85,59 @@ int	lkpi_vga_removed;
 } while (0)
 
 static void __iomem *vga_mmio;
+
+#define VMAP_MARK	0x5a5a0000u
+
+/* vmap() of two pages and vmap_pfn() of the register BAR. */
+static void
+check_vmap(struct pci_dev *pdev)
+{
+	struct page *pages[2];
+	unsigned long pfn;
+	uint32_t *va, *p;
+	void *bar;
+	int i;
+
+	for (i = 0; i < 2; i++)
+		pages[i] = alloc_page(GFP_KERNEL | __GFP_ZERO);
+	if (pages[0] == NULL || pages[1] == NULL) {
+		FAIL("alloc_page: NULL\n");
+		goto out;
+	}
+	for (i = 0; i < 2; i++)
+		*(uint32_t *)page_address(pages[i]) = VMAP_MARK + i;
+	va = vmap(pages, 2, VM_MAP, PAGE_KERNEL);
+	if (va == NULL) {
+		FAIL("vmap of 2 pages: NULL\n");
+		goto out;
+	}
+	for (i = 0; i < 2; i++) {
+		p = (uint32_t *)((char *)va + i * PAGE_SIZE);
+		if (*p != VMAP_MARK + i)
+			FAIL("vmap: page %d has 0x%08x, not 0x%08x\n", i, *p,
+			    VMAP_MARK + i);
+		p[1] = VMAP_MARK + 0x10 + i;
+		if (((uint32_t *)page_address(pages[i]))[1] !=
+		    VMAP_MARK + 0x10 + i)
+			FAIL("vmap: a write does not go to page %d\n", i);
+	}
+	vunmap(va);
+
+	pfn = pci_resource_start(pdev, VGA_MMIO_BAR) >> PAGE_SHIFT;
+	bar = vmap_pfn(&pfn, 1, pgprot_noncached(PAGE_KERNEL));
+	if (bar == NULL)
+		FAIL("vmap_pfn of the register BAR: NULL\n");
+	else {
+		if ((readw((char *)bar + VBE_ID) & VBE_ID_MASK) != VBE_ID_BASE)
+			FAIL("vmap_pfn: VBE ID register 0x%04x\n",
+			    readw((char *)bar + VBE_ID));
+		vunmap(bar);
+	}
+out:
+	for (i = 0; i < 2; i++)
+		if (pages[i] != NULL)
+			__free_page(pages[i]);
+}
 
 static int
 vga_probe(struct pci_dev *pdev, const struct pci_device_id *id)
@@ -161,6 +221,7 @@ vga_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 		if ((vbe_id & VBE_ID_MASK) != VBE_ID_BASE)
 			FAIL("VBE ID register 0x%04x\n", vbe_id);
 	}
+	check_vmap(pdev);
 	return (0);
 }
 

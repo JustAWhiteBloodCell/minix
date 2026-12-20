@@ -292,6 +292,16 @@ struct fbsdkpi_page_host {
 	void	*(*phys_map)(unsigned long long base, unsigned long size,
 		    int cache);
 	void	(*phys_unmap)(void *va, unsigned long size);
+	/* Reserve 'size' bytes of address space with no access: at 'va' if
+	 * it is not NULL (the mapping that is there goes). NULL on failure.
+	 */
+	void	*(*kva_reserve)(void *va, unsigned long size);
+	/* Map 'size' bytes of an object (from offset 0) at 'va' for read and
+	 * write, in place of the mapping that is there.
+	 */
+	int	(*obj_map_at)(int obj, void *va, unsigned long size);
+	/* Remove the mappings of an address range. */
+	void	(*kva_release)(void *va, unsigned long size);
 	/* The number of free pages of RAM. */
 	unsigned long (*free_pages)(void);
 };

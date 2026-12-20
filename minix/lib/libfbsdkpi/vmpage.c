@@ -1084,6 +1084,7 @@ vm_object_set_memattr(vm_object_t object, vm_memattr_t memattr)
 static int	object_page(vm_object_t object, vm_pindex_t pindex, int prot,
 		    vm_page_t *mp);
 static int	export_page(int mo, vm_pindex_t pindex, vm_page_t m);
+static int	memattr_cache_mode(vm_memattr_t memattr);
 
 /* Remove all pages from the object. */
 static void
@@ -1556,6 +1557,65 @@ pmap_unmapdev(void *va, vm_size_t size)
 }
 
 /*
+ * Kernel virtual addresses for vmap() of LinuxKPI: kva_alloc(9) reserves
+ * an address range with no access, and pmap_qenter(9) maps pages into it.
+ * The pages of pmap_qenter() go to a new memory object (as for mmap(2) of
+ * a device: export_page()), and VM maps the object at the address in place
+ * of the reserved range. The mapping keeps the object, thus the shim
+ * releases it at once. pmap_qremove(9) reserves the range again. The
+ * memory attribute of the first page is the cache mode of the mapping.
+ */
+vm_offset_t
+kva_alloc(vm_size_t size)
+{
+
+	if (page_host == NULL || size == 0)
+		return (0);
+	return ((vm_offset_t)page_host->kva_reserve(NULL, round_page(size)));
+}
+
+void
+kva_free(vm_offset_t va, vm_size_t size)
+{
+
+	if (page_host != NULL)
+		page_host->kva_release((void *)va, round_page(size));
+}
+
+void
+pmap_qenter(vm_offset_t va, vm_page_t *ma, int count)
+{
+	int error, i, mo;
+
+	if (page_host == NULL || count <= 0)
+		return;
+	if ((error = page_host->obj_create(IDX_TO_OFF(count), &mo)) != 0) {
+		printf("pmap_qenter: no memory object: %d\n", error);
+		return;
+	}
+	for (i = 0; i < count && error == 0; i++)
+		error = export_page(mo, i, ma[i]);
+	if (error == 0)
+		error = page_host->obj_cache(mo,
+		    memattr_cache_mode(ma[0]->md.pat_mode));
+	if (error == 0)
+		error = page_host->obj_map_at(mo, (void *)va,
+		    IDX_TO_OFF(count));
+	page_host->obj_release(mo);
+	if (error != 0)
+		printf("pmap_qenter: %d pages at %#lx: error %d\n", count,
+		    (u_long)va, error);
+}
+
+void
+pmap_qremove(vm_offset_t va, int count)
+{
+
+	if (page_host != NULL && count > 0)
+		(void)page_host->kva_reserve((void *)va, IDX_TO_OFF(count));
+}
+
+/*
  * vm_free_count(9): the free pages of RAM that VM has. A program that is
  * not a service has no page host: it then gives all RAM (physmem).
  */
@@ -1587,10 +1647,10 @@ pmap_mapbios(vm_paddr_t pa, vm_size_t size)
  * memory is write-back in the process.
  */
 static int
-object_cache_mode(vm_object_t object)
+memattr_cache_mode(vm_memattr_t memattr)
 {
 
-	switch (object->memattr) {
+	switch (memattr) {
 	case VM_MEMATTR_WRITE_COMBINING:
 		return (FBSDKPI_CACHE_WC);
 	case VM_MEMATTR_UNCACHEABLE:
@@ -1599,6 +1659,13 @@ object_cache_mode(vm_object_t object)
 	default:
 		return (FBSDKPI_CACHE_WB);
 	}
+}
+
+static int
+object_cache_mode(vm_object_t object)
+{
+
+	return (memattr_cache_mode(object->memattr));
 }
 
 /*

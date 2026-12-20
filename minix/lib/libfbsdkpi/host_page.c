@@ -206,6 +206,35 @@ fbsdkpi_service_pages_init(void)
 	fbsdkpi_page_init(&fbsdkpi_service_pages);
 }
 
+static void *
+page_kva_reserve(void *va, unsigned long size)
+{
+	void *p;
+
+	p = mmap(va, size, PROT_NONE, MAP_ANON | MAP_PRIVATE |
+	    (va != NULL ? MAP_FIXED : 0), -1, 0);
+	return p == MAP_FAILED ? NULL : p;
+}
+
+static int
+page_obj_map_at(int obj, void *va, unsigned long size)
+{
+	void *ret;
+	int r;
+
+	if ((r = vm_memobj_map(obj, sef_self(), va, size, 0,
+	    PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, &ret)) != OK)
+		return page_error(r);
+	return ret == va ? 0 : EFAULT;
+}
+
+static void
+page_kva_release(void *va, unsigned long size)
+{
+
+	(void)munmap(va, size);
+}
+
 const struct fbsdkpi_page_host fbsdkpi_service_pages = {
 	.chunk_alloc	= page_chunk_alloc,
 	.chunk_renew	= page_chunk_renew,
@@ -222,4 +251,7 @@ const struct fbsdkpi_page_host fbsdkpi_service_pages = {
 	.phys_map	= fbsdkpi_host_map_phys_cache,
 	.phys_unmap	= fbsdkpi_host_unmap_phys,
 	.free_pages	= page_free_pages,
+	.kva_reserve	= page_kva_reserve,
+	.obj_map_at	= page_obj_map_at,
+	.kva_release	= page_kva_release,
 };
