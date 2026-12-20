@@ -496,6 +496,7 @@ sys/compat/linuxkpi/dummy/include/video/nomodeset.h
 sys/compat/linuxkpi/dummy/include/video/of_display_timing.h
 sys/compat/linuxkpi/dummy/include/video/of_videomode.h
 sys/compat/linuxkpi/dummy/include/video/videomode.h
+sys/compat/x86bios/x86bios.h
 sys/contrib/ck/include/ck_backoff.h
 sys/contrib/ck/include/ck_cc.h
 sys/contrib/ck/include/ck_epoch.h
@@ -582,6 +583,7 @@ sys/dev/pci/pcib_if.m
 sys/dev/pci/pcib_private.h
 sys/dev/pci/pcireg.h
 sys/dev/pci/pcivar.h
+sys/dev/pci/vga_pci.c
 sys/dev/smbus/smbconf.h
 sys/dev/vt/vt.h
 sys/fs/pseudofs/pseudofs.h

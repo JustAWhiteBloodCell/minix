@@ -1555,6 +1555,19 @@ pmap_unmapdev(void *va, vm_size_t size)
 }
 
 /*
+ * Map memory of the BIOS area below 1 MB (the shadow of the option ROM of
+ * the boot display: vga_pci_map_bios()). VM refuses the mapping if the
+ * process may not use the memory: the result is then NULL.
+ * pmap_unmapbios() is pmap_unmapdev() (machine/pmap.h).
+ */
+void *
+pmap_mapbios(vm_paddr_t pa, vm_size_t size)
+{
+
+	return (pmap_mapdev_attr(pa, size, VM_MEMATTR_WRITE_BACK));
+}
+
+/*
  * The cache mode of the mappings of a VM object. VM has write-back,
  * write-combining and uncached mappings: write-through and write-protected
  * memory is write-back in the process.

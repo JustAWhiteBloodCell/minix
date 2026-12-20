@@ -35,6 +35,7 @@
 #include <sys/malloc.h>
 #include <sys/module.h>
 #include <sys/pciio.h>
+#include <sys/sysctl.h>
 #include <sys/mutex.h>
 #include <sys/proc.h>
 #include <sys/rman.h>
@@ -53,6 +54,13 @@
 
 #include "fbsdkpi.h"
 #include "fbsdkpi_host.h"
+
+/* The vgapci driver (vgapci.c). */
+extern driver_t *fbsdkpi_vgapci_driver;
+
+/* The sysctl node of the PCI bus: vga_pci.c adds its tunables to it. */
+SYSCTL_NODE(_hw, OID_AUTO, pci, CTLFLAG_RD | CTLFLAG_MPSAFE, 0,
+    "PCI bus tuning parameters");
 
 /* The device of a child of the bus. The pci_devinfo is the first member:
  * the ivars of the child point to both. */
@@ -770,6 +778,9 @@ int
 fbsdkpi_pci_init(void)
 {
 
+	/* The reference puts the vgapci driver (vgapci.c) in the program. */
+	if (fbsdkpi_vgapci_driver == NULL)
+		return (ENXIO);
 	if (bus_get_pass() < BUS_PASS_DEFAULT)
 		root_bus_configure();
 	else {
@@ -791,13 +802,23 @@ pci_bus(void)
 	return (devclass_get_device(dc, 0));
 }
 
+/*
+ * A PCI device is a child of the PCI bus, or a DRM device that LinuxKPI
+ * attached to a vgapci device: such a device has the ivars of the PCI
+ * device of its parent (linux_pci_attach_device()).
+ */
 bool
 is_pci_device(device_t dev)
 {
-	device_t parent;
+	device_t parent, bus;
 
-	return (dev != NULL && (parent = device_get_parent(dev)) != NULL &&
-	    parent == pci_bus());
+	if (dev == NULL || (parent = device_get_parent(dev)) == NULL ||
+	    (bus = pci_bus()) == NULL)
+		return (false);
+	if (parent == bus)
+		return (true);
+	return (device_get_parent(parent) == bus &&
+	    device_get_ivars(dev) == device_get_ivars(parent));
 }
 
 /*
@@ -1017,22 +1038,5 @@ pci_cfgregwrite(int domain, int bus, int slot, int func, int reg,
  */
 void
 pci_save_state(device_t dev __unused)
-{
-}
-
-/*
- * The video BIOS of a VGA device. The shim does not map the option ROM:
- * i915 then reads the VBT from the ACPI OpRegion.
- */
-void *
-vga_pci_map_bios(device_t dev __unused, size_t *size)
-{
-
-	*size = 0;
-	return (NULL);
-}
-
-void
-vga_pci_unmap_bios(device_t dev __unused, void *bios __unused)
 {
 }

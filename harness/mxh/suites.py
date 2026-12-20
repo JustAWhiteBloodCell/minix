@@ -573,6 +573,13 @@ FBSDKPI_CHECKS = [
      "-lpthread", "mkdir -p /lib/firmware/lkpi_edu && "
      "printf 'lkpi_edu firmware 1\\n' > /lib/firmware/lkpi_edu/test-fw.bin && "
      "sh edu.sh lkpi_edu_drv"),
+    ("a Linux DRM PCI driver (the name \"drmn\") on LinuxKPI in a service: "
+     "the vgapci bus of the shim (dev/pci/vga_pci.c) attaches to the display "
+     "device 1234:1111, and the DRM driver attaches to vgapci; the "
+     "configuration space, pci_request_regions and pci_iomap through vgapci",
+     f"{LINUXKPI_CC} -c lkpi_vga.c && cc -static -D_MINIX_SYSTEM=1 -o "
+     "lkpi_vga_drv lkpi_vga_main.c lkpi_vga.o -llinuxkpi -lfbsdkpi -lsys "
+     "-lpthread", "sh edu.sh lkpi_vga_drv"),
     ("a DRM driver on the DRM core of drm-kmod in a service: the version, "
      "KMS resources and modes of a virtual connector, a dumb buffer (GEM "
      "shmem pages) with mmap through a fault handler, PRIME (a dma-buf "

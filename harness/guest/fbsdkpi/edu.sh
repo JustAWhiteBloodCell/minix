@@ -1,12 +1,12 @@
 #!/bin/sh
-# Start a driver for the edu device in a service, read its result file, and
-# stop the service. The node must have the edu device of QEMU ("-device
-# edu").
+# Start a PCI driver in a service, read its result file, and stop the
+# service. The node must have the device of the driver: the edu device of
+# QEMU ("-device edu") or the display device 1234:1111 (lkpi_vga_drv).
 #
 # Usage: edu.sh [NAME]
 # NAME is the service (default edu_drv: the FreeBSD driver edu.c). The
 # program is ./NAME. The configuration is NAME without "_drv", with
-# ".conf" (edu.conf, lkpi_edu.conf).
+# ".conf" (edu.conf, lkpi_edu.conf, lkpi_vga.conf).
 name=${1:-edu_drv}
 conf="$PWD/${name%_drv}.conf"
 out="$PWD/${name%_drv}.out"
