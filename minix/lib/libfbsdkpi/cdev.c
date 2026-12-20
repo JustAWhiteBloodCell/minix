@@ -503,21 +503,22 @@ destroy_dev(struct cdev *dev)
 	dev_rel(dev);
 }
 
-struct cdev *
-make_dev_alias(struct cdev *pdev, const char *fmt, ...)
+static int	make_dev_aliasv(struct cdev *pdev, const char *fmt, va_list ap)
+		    __printflike(2, 0);
+
+/* make_dev_alias(9) with the name from 'fmt' and 'ap': an error number. */
+static int
+make_dev_aliasv(struct cdev *pdev, const char *fmt, va_list ap)
 {
 	struct cdev_alias *a, *b;
 	struct cdev *d;
-	va_list ap;
 	int minor, n;
 
 	a = malloc(sizeof(*a), M_CDEV, M_WAITOK | M_ZERO);
-	va_start(ap, fmt);
 	n = vsnprintf(a->name, sizeof(a->name), fmt, ap);
-	va_end(ap);
 	if (n >= (int)sizeof(a->name)) {
 		free(a, M_CDEV);
-		return (NULL);
+		return (ENAMETOOLONG);
 	}
 	a->dev = pdev;
 	dev_lock();
@@ -530,13 +531,41 @@ make_dev_alias(struct cdev *pdev, const char *fmt, ...)
 	    (pdev->si_flags & SI_NAMED) == 0) {
 		dev_unlock();
 		free(a, M_CDEV);
-		return (NULL);
+		return (d != NULL || b != NULL ? EEXIST :
+		    minor == CDEV_NMINOR ? ENFILE : ENOENT);
 	}
 	a->minor = minor;
 	cdev_minor[minor] = pdev;
 	LIST_INSERT_HEAD(&cdev_aliases, a, link);
 	dev_unlock();
-	return (pdev);
+	return (0);
+}
+
+struct cdev *
+make_dev_alias(struct cdev *pdev, const char *fmt, ...)
+{
+	va_list ap;
+	int error;
+
+	va_start(ap, fmt);
+	error = make_dev_aliasv(pdev, fmt, ap);
+	va_end(ap);
+	return (error == 0 ? pdev : NULL);
+}
+
+/* make_dev_alias_p(9). The flags have no effect: the call can sleep. */
+int
+make_dev_alias_p(int flags __unused, struct cdev **cdev, struct cdev *pdev,
+    const char *fmt, ...)
+{
+	va_list ap;
+	int error;
+
+	va_start(ap, fmt);
+	error = make_dev_aliasv(pdev, fmt, ap);
+	va_end(ap);
+	*cdev = error == 0 ? pdev : NULL;
+	return (error);
 }
 
 /* The minor of the device or the alias with the name, or -1. */

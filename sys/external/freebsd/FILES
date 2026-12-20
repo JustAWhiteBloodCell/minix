@@ -563,6 +563,7 @@ sys/ddb/ddb.h
 sys/dev/agp/agp_i810.h
 sys/dev/agp/agpreg.h
 sys/dev/agp/agpvar.h
+sys/dev/backlight/backlight.c
 sys/dev/backlight/backlight.h
 sys/dev/backlight/backlight_if.m
 sys/dev/iicbus/iic.h
@@ -602,6 +603,7 @@ sys/kern/subr_sbuf.c
 sys/kern/subr_sglist.c
 sys/kern/subr_taskqueue.c
 sys/kern/subr_ticks.S
+sys/kern/subr_unit.c
 sys/kern/vnode_if.src
 sys/libkern/qsort.c
 sys/libkern/qsort_r.c
@@ -683,6 +685,7 @@ sys/sys/_types.h
 sys/sys/_ucontext.h
 sys/sys/_uexterror.h
 sys/sys/_uio.h
+sys/sys/_unrhdr.h
 sys/sys/_visible.h
 sys/sys/_winsize.h
 sys/sys/abi_types.h
@@ -692,6 +695,7 @@ sys/sys/backlight.h
 sys/sys/bio.h
 sys/sys/bitcount.h
 sys/sys/bitset.h
+sys/sys/bitstring.h
 sys/sys/buf_ring.h
 sys/sys/bufobj.h
 sys/sys/bus.h

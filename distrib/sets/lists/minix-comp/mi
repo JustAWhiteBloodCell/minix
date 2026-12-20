@@ -1326,6 +1326,7 @@
 ./usr/include/fbsdkpi/sys/_ucontext.h                   minix-comp
 ./usr/include/fbsdkpi/sys/_uexterror.h                  minix-comp
 ./usr/include/fbsdkpi/sys/_uio.h                        minix-comp
+./usr/include/fbsdkpi/sys/_unrhdr.h                     minix-comp
 ./usr/include/fbsdkpi/sys/_visible.h                    minix-comp
 ./usr/include/fbsdkpi/sys/_winsize.h                    minix-comp
 ./usr/include/fbsdkpi/sys/abi_types.h                   minix-comp
@@ -1335,6 +1336,7 @@
 ./usr/include/fbsdkpi/sys/bio.h                         minix-comp
 ./usr/include/fbsdkpi/sys/bitcount.h                    minix-comp
 ./usr/include/fbsdkpi/sys/bitset.h                      minix-comp
+./usr/include/fbsdkpi/sys/bitstring.h                   minix-comp
 ./usr/include/fbsdkpi/sys/buf_ring.h                    minix-comp
 ./usr/include/fbsdkpi/sys/bufobj.h                      minix-comp
 ./usr/include/fbsdkpi/sys/bus.h                         minix-comp

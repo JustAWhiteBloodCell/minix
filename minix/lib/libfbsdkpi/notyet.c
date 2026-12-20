@@ -21,8 +21,6 @@
 NOTYET(VOP_STAT_APV)
 NOTYET(VOP_UNLOCK_APV)
 NOTYET(_vn_lock)
-NOTYET(backlight_destroy)
-NOTYET(backlight_register)
 NOTYET(eventfd_get)
 NOTYET(eventfd_put)
 NOTYET(eventfd_signal)

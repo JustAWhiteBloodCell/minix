@@ -41,6 +41,11 @@
  * of the shim: the shim did not have them, and i915 stopped on a NUC with
  * "panic: kva_alloc: not in libfbsdkpi".
  *
+ * The driver registers a backlight device, as i915 does for the panel of
+ * an eDP output (intel_backlight_device_register()), and calls the
+ * ioctls of backlight(9) on its character device. The shim did not have
+ * backlight_register() (dev/backlight/backlight.c of FreeBSD).
+ *
  * The driver reads and writes the VGA MSR register (I/O ports 0x3cc and
  * 0x3c2) with inb() and outb(), as intel_vga_reset_io_mem() of i915 does.
  * The port instructions need the I/O privilege of the process
@@ -55,6 +60,11 @@
  * The program is Linux kernel code. Compile it with LINUXKPI_CC
  * (harness/mxh/suites.py).
  */
+#include <sys/param.h>
+#include <sys/backlight.h>
+#include <sys/conf.h>
+
+#include <linux/backlight.h>
 #include <linux/io.h>
 #include <linux/mm.h>
 #include <linux/module.h>
@@ -87,6 +97,73 @@ int	lkpi_vga_removed;
 static void __iomem *vga_mmio;
 
 #define VMAP_MARK	0x5a5a0000u
+
+#define BL_MAX		1000
+#define BL_NAME		"lkpi_vga"
+
+static int bl_level = -1;	/* the brightness of the last update */
+
+static int
+bl_update_status(struct backlight_device *bd)
+{
+
+	bl_level = bd->props.brightness;
+	return (0);
+}
+
+static int
+bl_get_brightness(struct backlight_device *bd)
+{
+
+	return (bd->props.brightness);
+}
+
+static const struct backlight_ops bl_ops = {
+	.update_status = bl_update_status,
+	.get_brightness = bl_get_brightness,
+};
+
+/* A backlight device and the ioctls of backlight(9) on its cdev. */
+static void
+check_backlight(struct pci_dev *pdev)
+{
+	struct backlight_properties props;
+	struct backlight_device *bd;
+	struct backlight_props bp;
+	struct backlight_info bi;
+	struct cdev *cdev;
+	int error;
+
+	memset(&props, 0, sizeof(props));
+	props.type = BACKLIGHT_RAW;
+	props.max_brightness = BL_MAX;
+	props.brightness = BL_MAX / 2;
+	bd = backlight_device_register(BL_NAME, &pdev->dev, NULL, &bl_ops,
+	    &props);
+	if (bd == NULL || (cdev = pdev->dev.backlight_dev) == NULL) {
+		FAIL("backlight_device_register: no backlight device\n");
+		return;
+	}
+	memset(&bp, 0, sizeof(bp));
+	error = cdev->si_devsw->d_ioctl(cdev, BACKLIGHTGETSTATUS,
+	    (caddr_t)&bp, 0, curthread);
+	if (error != 0 || bp.brightness != 50)
+		FAIL("BACKLIGHTGETSTATUS: error %d, brightness %u, not 50\n",
+		    error, bp.brightness);
+	bp.brightness = 20;
+	error = cdev->si_devsw->d_ioctl(cdev, BACKLIGHTUPDATESTATUS,
+	    (caddr_t)&bp, 0, curthread);
+	if (error != 0 || bl_level != BL_MAX / 5)
+		FAIL("BACKLIGHTUPDATESTATUS: error %d, level %d, not %d\n",
+		    error, bl_level, BL_MAX / 5);
+	memset(&bi, 0, sizeof(bi));
+	error = cdev->si_devsw->d_ioctl(cdev, BACKLIGHTGETINFO,
+	    (caddr_t)&bi, 0, curthread);
+	if (error != 0 || strcmp(bi.name, BL_NAME) != 0)
+		FAIL("BACKLIGHTGETINFO: error %d, name \"%s\"\n", error,
+		    bi.name);
+	backlight_device_unregister(bd);
+}
 
 /* vmap() of two pages and vmap_pfn() of the register BAR. */
 static void
@@ -222,6 +299,7 @@ vga_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 			FAIL("VBE ID register 0x%04x\n", vbe_id);
 	}
 	check_vmap(pdev);
+	check_backlight(pdev);
 	return (0);
 }
 
