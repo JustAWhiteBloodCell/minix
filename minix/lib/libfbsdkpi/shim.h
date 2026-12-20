@@ -34,6 +34,13 @@ int	fbsdkpi_cdev_copy(const void *uaddr, void *kaddr, unsigned long len,
  */
 int	fbsdkpi_cdev_mmap_result(int memobj, unsigned long long offset);
 /*
+ * cdev.c: map memory object 'memobj' into the user process of the request
+ * that the thread runs (vm_map_find()). Give ENODEV if the thread runs no
+ * request of a user process.
+ */
+int	fbsdkpi_cdev_user_map(int memobj, unsigned long long offset,
+	    unsigned long len, int prot, unsigned long *addr);
+/*
  * The requests of VM to the pager (vmpage.c): give the page at 'offset' of
  * memory object 'memobj' from its VM object, and drop the reference of the
  * VM object when the memory object has no mappings.

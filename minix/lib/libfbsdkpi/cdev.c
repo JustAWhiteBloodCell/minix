@@ -1365,6 +1365,21 @@ fbsdkpi_cdev_mmap_result(int memobj, unsigned long long offset)
 	return (0);
 }
 
+/* The request of a user process that the thread runs. */
+static __thread struct fbsdkpi_cdev_req *cdev_user_req;
+
+int
+fbsdkpi_cdev_user_map(int memobj, unsigned long long offset,
+    unsigned long len, int prot, unsigned long *addr)
+{
+	struct fbsdkpi_cdev_req *req = cdev_user_req;
+
+	if (req == NULL)
+		return (ENODEV);
+	return (cdev_host->user_map(memobj, req->user, offset, len, prot,
+	    addr));
+}
+
 static long
 cdev_do_mmap(struct fbsdkpi_cdev_req *req, struct thread *td, struct file *fp)
 {
@@ -1414,12 +1429,14 @@ cdev_run(struct fbsdkpi_cdev_req *req, struct thread *td)
 	if ((fp = cdev_file(req->minor)) == NULL)
 		return (-EBADF);
 	td->td_fpop = fp;
+	cdev_user_req = req;
 	if (req->type == FBSDKPI_CDEV_IOCTL)
 		r = cdev_do_ioctl(req, td, fp);
 	else if (req->type == FBSDKPI_CDEV_MMAP)
 		r = cdev_do_mmap(req, td, fp);
 	else
 		r = cdev_do_rw(req, td, fp);
+	cdev_user_req = NULL;
 	td->td_fpop = NULL;
 	(void)fdrop(fp, td);
 	return (r);

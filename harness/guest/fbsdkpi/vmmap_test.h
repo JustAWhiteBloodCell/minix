@@ -22,6 +22,11 @@ struct vmt_release {
 	int	reused;		/* pages that the driver wrote after the free */
 };
 
+struct vmt_mapfind {
+	unsigned long long addr; /* the address in the process */
+	int	error;		/* the result of vm_map_find() */
+};
+
 /* The driver reads the pages of the object through the direct map. */
 #define VMT_READ	_IOR('V', 1, struct vmt_text)
 /*
@@ -31,5 +36,10 @@ struct vmt_release {
 #define VMT_RELEASE	_IOR('V', 2, struct vmt_release)
 /* Contiguous pages: 0 if they are correct, else a failure number. */
 #define VMT_CONTIG	_IOR('V', 3, int)
+/*
+ * The driver maps the object into the process with vm_map_find(9), as the
+ * GEM mmap ioctl of i915 does.
+ */
+#define VMT_MAPFIND	_IOR('V', 4, struct vmt_mapfind)
 
 #endif

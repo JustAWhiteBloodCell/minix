@@ -1,0 +1,32 @@
+diff --git a/external/mit/xf86-video-intel/dist/src/intel_device.c b/external/mit/xf86-video-intel/dist/src/intel_device.c
+index 140e1536..3ba629b1 100644
+--- a/external/mit/xf86-video-intel/dist/src/intel_device.c
++++ b/external/mit/xf86-video-intel/dist/src/intel_device.c
+@@ -59,7 +59,8 @@
+ #define VG(x)
+ #endif
+ 
+-#define VG_CLEAR(s) VG(memset(&s, 0, sizeof(s)))
++/* Clear an ioctl argument also without valgrind (see sna/compiler.h). */
++#define VG_CLEAR(s) memset(&s, 0, sizeof(s))
+ 
+ #include "intel_driver.h"
+ #include "fd.h"
+diff --git a/external/mit/xf86-video-intel/dist/src/sna/compiler.h b/external/mit/xf86-video-intel/dist/src/sna/compiler.h
+index ff412179..4f1ff771 100644
+--- a/external/mit/xf86-video-intel/dist/src/sna/compiler.h
++++ b/external/mit/xf86-video-intel/dist/src/sna/compiler.h
+@@ -85,7 +85,12 @@
+ #define VG(x)
+ #endif
+ 
+-#define VG_CLEAR(s) VG(memset(&s, 0, sizeof(s)))
++/*
++ * Clear an ioctl argument also without valgrind: the kernel reads all of
++ * the structure of the header, also fields that the driver does not set
++ * (for example the flags of DRM_IOCTL_I915_GEM_MMAP).
++ */
++#define VG_CLEAR(s) memset(&s, 0, sizeof(s))
+ 
+ #define COMPILE_TIME_ASSERT(E) ((void)sizeof(char[1 - 2*!(E)]))
+ 

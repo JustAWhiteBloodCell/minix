@@ -9,6 +9,8 @@
  *     function gives the registers of edu (fictitious pages).
  *   - VMT_DMMAP: d_mmap_single() gives ENODEV, thus d_mmap() gives the
  *     physical address of the registers.
+ * The ioctl VMT_MAPFIND maps the object into the process with
+ * vm_map_find(9), as the GEM mmap ioctl of i915 does.
  */
 #include <sys/param.h>
 #include <sys/systm.h>
@@ -16,14 +18,18 @@
 #include <sys/conf.h>
 #include <sys/kernel.h>
 #include <sys/lock.h>
+#include <sys/mman.h>
 #include <sys/module.h>
 #include <sys/mutex.h>
 #include <sys/pctrie.h>
+#include <sys/proc.h>
 #include <sys/rman.h>
 #include <sys/rwlock.h>
 
 #include <vm/vm.h>
 #include <vm/vm_param.h>
+#include <vm/pmap.h>
+#include <vm/vm_map.h>
 #include <vm/vm_object.h>
 #include <vm/vm_page.h>
 #include <vm/vm_pager.h>
@@ -238,9 +244,31 @@ vmt_contig(void)
 	return (0);
 }
 
+/* Map the object into the process of the ioctl, as i915_gem_mmap_ioctl(). */
+static void
+vmt_mapfind(struct vmt_mapfind *mf, struct thread *td)
+{
+	vm_map_t map = &td->td_proc->p_vmspace->vm_map;
+	vm_offset_t addr = 0;
+	vm_object_t obj;
+	int rv;
+
+	mtx_lock(&vmt_mtx);
+	obj = vmt_object;
+	vm_object_reference(obj);
+	mtx_unlock(&vmt_mtx);
+	rv = vm_map_find(map, obj, 0, &addr, VMT_NPAGES * PAGE_SIZE, 0,
+	    VMFS_OPTIMAL_SPACE, VM_PROT_READ | VM_PROT_WRITE,
+	    VM_PROT_READ | VM_PROT_WRITE, MAP_INHERIT_SHARE);
+	if (rv != KERN_SUCCESS)
+		vm_object_deallocate(obj);
+	mf->error = rv == KERN_SUCCESS ? 0 : vm_mmap_to_errno(rv);
+	mf->addr = addr;
+}
+
 static int
 vmt_ioctl(struct cdev *dev __unused, u_long cmd, caddr_t data,
-    int fflag __unused, struct thread *td __unused)
+    int fflag __unused, struct thread *td)
 {
 	struct vmt_text *t;
 	vm_page_t m;
@@ -264,6 +292,9 @@ vmt_ioctl(struct cdev *dev __unused, u_long cmd, caddr_t data,
 		return (vmt_release((struct vmt_release *)data));
 	case VMT_CONTIG:
 		*(int *)data = vmt_contig();
+		return (0);
+	case VMT_MAPFIND:
+		vmt_mapfind((struct vmt_mapfind *)data, td);
 		return (0);
 	}
 	return (ENOTTY);

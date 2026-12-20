@@ -680,23 +680,6 @@ vm_fault_enable_pagefaults(int save __unused)
 {
 }
 
-/*
- * vm_map_find(): the shim cannot map an object into the process that makes
- * a request, because that process has its own address space in MINIX-CS.
- * A driver maps a buffer into a process with mmap(2) of its device
- * (d_mmap_single). The legacy GEM mmap ioctl of i915 thus fails.
- */
-int
-vm_map_find(vm_map_t map __unused, vm_object_t object __unused,
-    vm_ooffset_t offset __unused, vm_offset_t *addr __unused,
-    vm_size_t length __unused, vm_offset_t max_addr __unused,
-    int find_space __unused, vm_prot_t prot __unused,
-    vm_prot_t max __unused, int cow __unused)
-{
-
-	return (KERN_NO_SPACE);
-}
-
 /* The error of a mapping function as an errno (vm_mmap.c of FreeBSD). */
 int
 vm_mmap_to_errno(int rv)
@@ -1721,18 +1704,13 @@ object_cache_mode(vm_object_t object)
 }
 
 /*
- * The mapping of a VM object into a user process: the end of mmap(2) of a
- * device (devfs, or the file operations of LinuxKPI). The thread runs an
- * mmap request of the character driver (cdev.c): it gets the memory object
- * and the offset. On success the reference of the object goes.
+ * Give the pages of 'size' bytes of a VM object from 'foff' to the memory
+ * object of the VM object, for a mapping into a user process.
  */
-int
-vm_mmap_object(vm_map_t map __unused, vm_offset_t *addr __unused,
-    vm_size_t size, vm_prot_t prot, vm_prot_t maxprot __unused,
-    int flags __unused, vm_object_t object, vm_ooffset_t foff,
-    boolean_t writecounting __unused, struct thread *td __unused)
+static int
+object_export(vm_object_t object, vm_ooffset_t foff, vm_size_t size,
+    vm_prot_t prot, int *mop)
 {
-	struct objmo *om;
 	vm_pindex_t pindex, end;
 	vm_page_t m;
 	int error, mo;
@@ -1756,12 +1734,21 @@ vm_mmap_object(vm_map_t map __unused, vm_offset_t *addr __unused,
 		if (error != 0)
 			return (error);
 	}
-	/* The memory object keeps one reference while it has mappings. */
-	sx_xlock(&objmo_sx);
-	if ((error = fbsdkpi_cdev_mmap_result(mo, foff)) != 0) {
-		sx_xunlock(&objmo_sx);
-		return (error);
-	}
+	*mop = mo;
+	return (0);
+}
+
+/*
+ * The memory object keeps one reference of the VM object while it has
+ * mappings. Give the reference of the caller to the memory object, or drop
+ * it if the memory object has one. The caller holds objmo_sx.
+ */
+static void
+object_keep(vm_object_t object)
+{
+	struct objmo *om;
+
+	sx_assert(&objmo_sx, SA_XLOCKED);
 	mtx_lock(&page_mtx);
 	LIST_FOREACH(om, &objmos, link)
 		if (om->object == object)
@@ -1771,7 +1758,63 @@ vm_mmap_object(vm_map_t map __unused, vm_offset_t *addr __unused,
 		object = NULL;
 	}
 	mtx_unlock(&page_mtx);
-	sx_xunlock(&objmo_sx);
 	vm_object_deallocate(object);
+}
+
+/*
+ * The mapping of a VM object into a user process: the end of mmap(2) of a
+ * device (devfs, or the file operations of LinuxKPI). The thread runs an
+ * mmap request of the character driver (cdev.c): it gets the memory object
+ * and the offset. On success the reference of the object goes.
+ */
+int
+vm_mmap_object(vm_map_t map __unused, vm_offset_t *addr __unused,
+    vm_size_t size, vm_prot_t prot, vm_prot_t maxprot __unused,
+    int flags __unused, vm_object_t object, vm_ooffset_t foff,
+    boolean_t writecounting __unused, struct thread *td __unused)
+{
+	int error, mo;
+
+	if ((error = object_export(object, foff, size, prot, &mo)) != 0)
+		return (error);
+	sx_xlock(&objmo_sx);
+	if ((error = fbsdkpi_cdev_mmap_result(mo, foff)) != 0) {
+		sx_xunlock(&objmo_sx);
+		return (error);
+	}
+	object_keep(object);
+	sx_xunlock(&objmo_sx);
 	return (0);
+}
+
+/*
+ * vm_map_find(): map a VM object into the user process of the request that
+ * the thread runs (for example the GEM mmap ioctl of i915). The process has
+ * its own address space, thus 'map' is not used, and VM selects the
+ * address. On success the reference of the object goes.
+ */
+int
+vm_map_find(vm_map_t map __unused, vm_object_t object, vm_ooffset_t offset,
+    vm_offset_t *addr, vm_size_t length, vm_offset_t max_addr __unused,
+    int find_space __unused, vm_prot_t prot, vm_prot_t max __unused,
+    int cow __unused)
+{
+	unsigned long va;
+	int error, mo, mprot;
+
+	if (object_export(object, offset, length, prot, &mo) != 0)
+		return (KERN_FAILURE);
+	mprot = ((prot & VM_PROT_READ) != 0 ? PROT_READ : 0) |
+	    ((prot & VM_PROT_WRITE) != 0 ? PROT_WRITE : 0);
+	sx_xlock(&objmo_sx);
+	error = fbsdkpi_cdev_user_map(mo, offset, round_page(length), mprot,
+	    &va);
+	if (error != 0) {
+		sx_xunlock(&objmo_sx);
+		return (error == ENOMEM ? KERN_NO_SPACE : KERN_FAILURE);
+	}
+	object_keep(object);
+	sx_xunlock(&objmo_sx);
+	*addr = va;
+	return (KERN_SUCCESS);
 }

@@ -9,6 +9,10 @@
  *     process maps do not go to the driver again: the process keeps its
  *     data, the driver does not see it, and the next mmap(2) gives the new
  *     object.
+ *   - vm_map_find(9) in an ioctl maps the object into the process that
+ *     makes the ioctl (the GEM mmap ioctl of i915). The shim had no FreeBSD
+ *     map of the process and gave no mapping: i915 then gave the address 0
+ *     with success, and Xorg stopped with SIGSEGV.
  *   - Contiguous pages and the direct map of the shim.
  * The program writes a "FAIL:" line for each failure and exits with 1 if
  * a check fails.
@@ -53,9 +57,10 @@ check_registers(int fd, off_t off, const char *what)
 int
 main(void)
 {
+	struct vmt_mapfind mf;
 	struct vmt_release rel;
 	struct vmt_text t;
-	char *p, *q;
+	char *p, *q, *f = NULL;
 	int fd, i, r;
 
 	alarm(60);
@@ -81,6 +86,28 @@ main(void)
 	    strcmp(t.text[1], "written by the process 1") != 0)
 		FAIL("the driver reads \"%s\" and \"%s\"\n", t.text[0],
 		    t.text[1]);
+
+	/* The driver maps the object with vm_map_find(). */
+	if (ioctl(fd, VMT_MAPFIND, &mf) != 0)
+		FAIL("VMT_MAPFIND: %s\n", strerror(errno));
+	else if (mf.error != 0 || mf.addr == 0)
+		FAIL("vm_map_find gives error %d and address 0x%llx\n",
+		    mf.error, (unsigned long long)mf.addr);
+	else {
+		f = (char *)(uintptr_t)mf.addr;
+		if (strcmp(f + PAGE, "written by the process 1") != 0)
+			FAIL("vm_map_find: page 1 has \"%.30s\"\n", f + PAGE);
+		strcpy(f, "written through vm_map_find");
+		if (strcmp(p, "written through vm_map_find") != 0)
+			FAIL("vm_map_find: the mmap(2) mapping has "
+			    "\"%.30s\"\n", p);
+		if (ioctl(fd, VMT_READ, &t) != 0)
+			FAIL("VMT_READ: %s\n", strerror(errno));
+		else if (strcmp(t.text[0], "written through vm_map_find") != 0)
+			FAIL("vm_map_find: the driver reads \"%s\"\n",
+			    t.text[0]);
+		strcpy(f, "written by the process 0");
+	}
 
 	check_registers(fd, VMT_PAGER, "the device pager");
 	check_registers(fd, VMT_DMMAP, "d_mmap");
@@ -117,6 +144,8 @@ main(void)
 		FAIL("contiguous pages: check %d fails\n", r);
 
 	munmap(p, VMT_NPAGES * PAGE);
+	if (f != NULL)
+		munmap(f, VMT_NPAGES * PAGE);
 	if (q != MAP_FAILED)
 		munmap(q, VMT_NPAGES * PAGE);
 	close(fd);

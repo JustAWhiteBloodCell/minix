@@ -244,6 +244,13 @@ struct fbsdkpi_cdev_host {
 	 */
 	int	(*mmap_give)(int memobj, int user);
 	/*
+	 * Map 'len' bytes of memory object 'memobj' from offset 'off' into
+	 * process 'user' (a shared mapping with the PROT_* bits 'prot').
+	 * Give 0 and the address, or an error.
+	 */
+	int	(*user_map)(int memobj, int user, unsigned long long off,
+		    unsigned long len, int prot, unsigned long *addr);
+	/*
 	 * The files of the device in process 'user' (copyfd(2)): make a file
 	 * of the minor and give its descriptor; give the minor of the file
 	 * 'fd'; close the file 'fd'. Give the result or -error.

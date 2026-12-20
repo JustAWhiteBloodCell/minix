@@ -20,6 +20,7 @@
 #include <minix/chardriver.h>
 #include <minix/vm.h>
 #include <sys/ioccom.h>
+#include <sys/mman.h>
 #include <errno.h>
 #include <pthread.h>
 #include <stdlib.h>
@@ -412,6 +413,20 @@ host_mmap_give(int memobj, int user)
 }
 
 static int
+host_user_map(int memobj, int user, unsigned long long off,
+    unsigned long len, int prot, unsigned long *addr)
+{
+	void *va;
+	int r;
+
+	if ((r = vm_memobj_map(memobj, user, NULL, len, off, prot,
+	    MAP_SHARED, &va)) != OK)
+		return r < 0 ? -r : r;
+	*addr = (unsigned long)va;
+	return 0;
+}
+
+static int
 host_newfd(int user, int minor, int cloexec)
 {
 
@@ -442,6 +457,7 @@ static const struct fbsdkpi_cdev_host cdev_host = {
 	.copy_grant	= host_copy_grant,
 	.copy_user	= host_copy_user,
 	.mmap_give	= host_mmap_give,
+	.user_map	= host_user_map,
 	.newfd		= host_newfd,
 	.fdminor	= host_fdminor,
 	.closefd	= host_closefd,
