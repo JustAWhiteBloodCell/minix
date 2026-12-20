@@ -706,6 +706,10 @@ REGRESS_CHECKS = [
     ("a process with threads has one entry in the process lists of MIB, "
      "and procfs lists it",
      "cc -o proc_threads proc_threads.c -lpthread", "./proc_threads"),
+    ("the end of a thread that waits with a time-out removes its timer "
+     "from PM",
+     "cc -o thread_end_timer thread_end_timer.c -lpthread",
+     "./thread_end_timer"),
     ("stop signals stop a process, and SIGCONT continues it",
      "cc -o job_stop job_stop.c", "./job_stop"),
     ("Ctrl+C stops the command of an interactive sh",

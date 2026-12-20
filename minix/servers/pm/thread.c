@@ -213,6 +213,12 @@ thread_end(struct mproc *rmp)
 	if (rmp->mp_flags & EXITING)
 		return;
 
+	/* A thread that parks or waits for a signal can have a time-out. The
+	 * timer must leave the timer list before the slot is free: a new
+	 * process or thread in the slot calls init_timer() on it.
+	 */
+	wait_cancel(rmp);
+
 	if (!(rmp->mp_flags & PROC_STOPPED)) {
 		if ((r = sys_stop(rmp->mp_endpoint)) != OK)
 			panic("thread_end: sys_stop failed: %d", r);
