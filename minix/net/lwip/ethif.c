@@ -1333,6 +1333,31 @@ ethif_sent(struct ethif * ethif, int32_t result)
 }
 
 /*
+ * Return TRUE if the received packet is a broadcast or multicast frame with
+ * the hardware address of the interface as its source address, or FALSE
+ * otherwise.
+ */
+static int
+ethif_is_echo(struct ethif * ethif, const struct pbuf * pbuf)
+{
+	const uint8_t *hdr;
+	struct netif *netif;
+
+	if (pbuf->len < ETH_HDR_LEN)
+		return FALSE;
+
+	hdr = (const uint8_t *)pbuf->payload;
+	netif = ifdev_get_netif(&ethif->ethif_ifdev);
+
+	/* The group bit of the destination address: broadcast or multicast. */
+	if (!(hdr[0] & 0x01))
+		return FALSE;
+
+	return !memcmp(&hdr[ETHARP_HWADDR_LEN], netif->hwaddr,
+	    ETHARP_HWADDR_LEN);
+}
+
+/*
  * The ndev layer reports that the first buffer on the receive queue has been
  * filled with a packet of 'result' bytes, or if 'result' is negative, the
  * receive request has been aborted.
@@ -1392,6 +1417,23 @@ ethif_received(struct ethif * ethif, int32_t result)
 		pbuf_free(pwalk->next);
 
 		pwalk->next = NULL;
+	}
+
+	/*
+	 * The interface is simplex (see ethif_add), thus a broadcast or
+	 * multicast frame with our own source address is an echo of a frame
+	 * that we sent: some networks, for example the QEMU socket network,
+	 * send each such frame back to its sender.  Drop the echo.  If lwIP
+	 * gets it, lwIP takes it as a frame of a different host: ARP adds
+	 * entries with our own address, and IPv6 duplicate address detection
+	 * fails.
+	 */
+	if (ethif_is_echo(ethif, pbuf)) {
+		ifdev_get_ifdata(&ethif->ethif_ifdev)->ifi_iqdrops++;
+
+		pbuf_free(pbuf);
+
+		return;
 	}
 
 	/*
