@@ -91,23 +91,29 @@ cdev_get(dev_t dev, devminor_t * minor_dev)
 
 /*
  * A new minor device number has been returned.  Request PFS to create a
- * temporary device file to hold it.
+ * temporary device file to hold it.  The vnode uses the new device number
+ * for all I/O.  The node on PFS has the device number, mode, owner and group
+ * of the device node that the process opened: fstat(2) of the descriptor
+ * then gives that node, as on Linux and FreeBSD.  Programs use this to find
+ * the node of a descriptor (for example drmGetDeviceNameFromFd() of libdrm).
  */
 static int
 cdev_clone(int fd, dev_t dev, devminor_t new_minor)
 {
-	struct vnode *vp;
+	struct vnode *vp, *opened;
 	struct node_details res;
 	int r;
 
 	assert(fd != -1);
+	assert(fp->fp_fdt->fd_filp[fd] != NULL);
+	opened = fp->fp_fdt->fd_filp[fd]->filp_vno;
+
+	/* Create a new file system node on PFS for the cloned device. */
+	r = req_newnode(PFS_PROC_NR, opened->v_uid, opened->v_gid,
+	    opened->v_mode, dev, &res);
 
 	/* Device number of the new device. */
 	dev = makedev(major(dev), new_minor);
-
-	/* Create a new file system node on PFS for the cloned device. */
-	r = req_newnode(PFS_PROC_NR, fp->fp_effuid, fp->fp_effgid,
-	    RWX_MODES | I_CHAR_SPECIAL, dev, &res);
 	if (r != OK) {
 		(void)cdev_close(dev);
 		return r;
@@ -121,9 +127,8 @@ cdev_clone(int fd, dev_t dev, devminor_t new_minor)
 	}
 	lock_vnode(vp, VNODE_OPCL);
 
-	assert(fp->fp_fdt->fd_filp[fd] != NULL);
-	unlock_vnode(fp->fp_fdt->fd_filp[fd]->filp_vno);
-	put_vnode(fp->fp_fdt->fd_filp[fd]->filp_vno);
+	unlock_vnode(opened);
+	put_vnode(opened);
 
 	vp->v_fs_e = res.fs_e;
 	vp->v_vmnt = NULL;

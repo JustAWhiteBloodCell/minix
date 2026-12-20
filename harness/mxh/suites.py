@@ -706,6 +706,9 @@ HIMEM_CHECKS = [
 # The checks of harness/guest/regress. Each check shows the root cause of an
 # issue that was found and fixed. The commands run as root.
 REGRESS_CHECKS = [
+    ("fstat of a cloned character device (/dev/ptmx) gives the device "
+     "number, mode, owner and group of the node that was opened",
+     "cc -o clone_fstat clone_fstat.c", "./clone_fstat"),
     ("a select reply from a socket driver does not stop VFS while a "
      "different select call is starting",
      "cc -o select_race select_race.c", "./select_race"),
