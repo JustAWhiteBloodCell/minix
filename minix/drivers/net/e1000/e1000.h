@@ -31,6 +31,11 @@
 /** Number of transmit descriptors per card. */
 #define E1000_TXDESC_NR 256
 
+/**
+ * Seconds between two reads of the statistics registers.
+ */
+#define E1000_STAT_SECONDS 10
+
 /** Size of each I/O buffer per descriptor. */
 #define E1000_IOBUF_SIZE 2048
 
