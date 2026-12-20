@@ -29,6 +29,8 @@ it are complete, if it does not need them.
 | amd64 port (`amd64.md`) | Done: stages 0 to 10, with SMP, memory above 4 GB and X11; PCID (D10) is open (row below) | Speed, Debian, VMs with large memory |
 | Time without IPC: a shared time page (`amd64.md`, D11) | Done | Fast `clock_gettime()` for Qt and GLib event loops |
 | PCID (`amd64.md`, D10) | Design done, with SMP | Fewer TLB flushes on each IPC |
+| Thread park in the kernel (`kernel-threads.md`) | Done: `_lwp_park` and `_lwp_unpark` do not call PM; a thread that unparks and parks gives its CPU to the other thread | A responsive desktop: PM is not in the path of each request of i915 |
+| Services with threads on all CPUs (`service-threads.md`) | Design done; stages 1 to 5: kernel pool, SCHED, i915, VFS, VM | Graphics and file I/O on all CPUs |
 | SMP without the big kernel lock | Not started; after the SMP port of amd64 | Kernel calls and IPC on all CPUs at the same time |
 | Direct switch and IPC fast path (`amd64.md`, D12) | Done: reply-wait call and no implicit FPU in services (calls to PM 15 % and to VFS 42 % faster); a direct switch gives no gain (measured) | Fast IPC for all servers |
 | Concurrent calls to PM (`amd64.md`, D13) | Design done | No short call waits behind fork or exec |
