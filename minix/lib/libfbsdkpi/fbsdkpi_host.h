@@ -290,6 +290,8 @@ struct fbsdkpi_page_host {
 	void	*(*phys_map)(unsigned long long base, unsigned long size,
 		    int cache);
 	void	(*phys_unmap)(void *va, unsigned long size);
+	/* The number of free pages of RAM. */
+	unsigned long (*free_pages)(void);
 };
 
 /* The cache modes of the mappings of a memory object (obj_cache). */

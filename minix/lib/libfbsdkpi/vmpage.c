@@ -40,6 +40,7 @@
 #include <sys/rwlock.h>
 #include <sys/sglist.h>
 #include <sys/sx.h>
+#include <sys/vmmeter.h>
 
 #include <vm/vm.h>
 #include <vm/vm_param.h>
@@ -1552,6 +1553,19 @@ pmap_unmapdev(void *va, vm_size_t size)
 	if (page_host != NULL)
 		page_host->phys_unmap((void *)base,
 		    round_page((vm_offset_t)va + size) - base);
+}
+
+/*
+ * vm_free_count(9): the free pages of RAM that VM has. A program that is
+ * not a service has no page host: it then gives all RAM (physmem).
+ */
+u_int
+vm_free_count(void)
+{
+
+	if (page_host == NULL)
+		return ((u_int)physmem);
+	return ((u_int)page_host->free_pages());
 }
 
 /*

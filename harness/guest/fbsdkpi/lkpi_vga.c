@@ -17,10 +17,16 @@
  * resource list of the PCI device) and pci_iomap() of the register BAR
  * (the VBE ID register of the bochs device).
  *
+ * It also checks si_meminfo(), which i915 calls when it attaches: the
+ * free RAM (vm_free_count()) is more than 0 and not more than all RAM. The
+ * shim did not give vm_free_count(): the call stopped i915 on a NUC with
+ * a panic.
+ *
  * The program is Linux kernel code. Compile it with LINUXKPI_CC
  * (harness/mxh/suites.py).
  */
 #include <linux/io.h>
+#include <linux/mm.h>
 #include <linux/module.h>
 #include <linux/pci.h>
 
@@ -47,6 +53,7 @@ static void __iomem *vga_mmio;
 static int
 vga_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 {
+	struct sysinfo si;
 	device_t parent;
 	u16 vendor;
 	u16 vbe_id;
@@ -64,6 +71,13 @@ vga_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 	if (pci_read_config_word(pdev, PCI_VENDOR_ID, &vendor) != 0 ||
 	    vendor != VGA_VENDOR)
 		FAIL("configuration space: vendor 0x%04x\n", vendor);
+
+	si_meminfo(&si);
+	if (si.freeram == 0 || si.freeram > si.totalram ||
+	    si.mem_unit != PAGE_SIZE)
+		FAIL("si_meminfo: %lu of %lu pages free, page size %u\n",
+		    (unsigned long)si.freeram, (unsigned long)si.totalram,
+		    (unsigned)si.mem_unit);
 
 	if ((error = pci_enable_device(pdev)) != 0) {
 		FAIL("pci_enable_device: %d\n", error);

@@ -188,6 +188,16 @@ page_obj_cache(int obj, int mode)
 	return page_error(vm_memobj_cache(obj, modes[mode]));
 }
 
+static unsigned long
+page_free_pages(void)
+{
+	struct vm_stats_info vsi;
+
+	if (vm_info_stats(&vsi) != OK)
+		return 0;
+	return vsi.vsi_free;
+}
+
 void
 fbsdkpi_service_pages_init(void)
 {
@@ -211,4 +221,5 @@ const struct fbsdkpi_page_host fbsdkpi_service_pages = {
 	.obj_cache	= page_obj_cache,
 	.phys_map	= fbsdkpi_host_map_phys_cache,
 	.phys_unmap	= fbsdkpi_host_unmap_phys,
+	.free_pages	= page_free_pages,
 };
