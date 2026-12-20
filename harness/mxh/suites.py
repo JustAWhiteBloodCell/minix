@@ -423,6 +423,10 @@ def _smoke_virtiofs(node: Node, share: Path, log) -> int:
 
 # The checks of harness/guest/threads.
 THREAD_CHECKS = [
+    ("the threads of the receive pool of a service take the requests to the "
+     "leader (SENDREC and SENDA) and reply as the leader",
+     "cc -static -D_MINIX_SYSTEM=1 -o pool_drv pool_drv.c -lsys -lpthread",
+     "sh pool.sh"),
     ("TLS, dynamic program",
      "cc -o tls -DWITH_MODULE tls.c && cc -shared -fPIC -o tlsmod.so tlsmod.c",
      "./tls"),

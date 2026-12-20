@@ -293,6 +293,8 @@ void kmain(kinfo_t *local_cbi)
   IPCNAME(SENDA);
   IPCNAME(PARK);
   IPCNAME(UNPARK);
+  IPCNAME(POOLRECV);
+  IPCNAME(POOLSENDNB);
 
   /* System and processes initialization */
   memory_init();

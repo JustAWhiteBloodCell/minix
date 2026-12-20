@@ -2784,6 +2784,9 @@ struct minix_ipcvecs {
 	/* The thread park calls. NULL if the kernel does not have them. */
 	int (*park)(endpoint_t unpark, struct minix_park *mp);
 	int (*unpark)(endpoint_t lwp_or_count, const endpoint_t *lwps);
+	/* The receive pool of a service. NULL if the kernel does not have it. */
+	int (*pool_receive)(endpoint_t src, message *m_ptr, int *st);
+	int (*pool_sendnb)(endpoint_t dest, message *m_ptr);
 };
 
 /* kernel-set IPC vectors retrieved by a constructor in
@@ -2855,6 +2858,25 @@ static inline int _ipc_park(endpoint_t unpark, struct minix_park *mp)
 static inline int _ipc_unpark(endpoint_t lwp_or_count, const endpoint_t *lwps)
 {
 	return _minix_ipcvecs.unpark(lwp_or_count, lwps);
+}
+
+/*
+ * Receive as a thread of the receive pool of a service: a message for the
+ * thread, or a request that a process sent to the leader of the service
+ * (see docs/service-threads.md). 'src' must be ANY.
+ */
+static inline int _ipc_pool_receive(endpoint_t src, message *m_ptr, int *st)
+{
+	return _minix_ipcvecs.pool_receive(src, m_ptr, st);
+}
+
+/*
+ * Send without blocking, as _ipc_sendnb(), with the leader of the service
+ * as the source: a thread of the pool replies for the service.
+ */
+static inline int _ipc_pool_sendnb(endpoint_t dest, message *m_ptr)
+{
+	return _minix_ipcvecs.pool_sendnb(dest, m_ptr);
 }
 
 #endif /* _IPC_H */

@@ -56,9 +56,12 @@ static int mini_senda(struct proc *caller_ptr, asynmsg_t *table, size_t
 	size);
 static int deadlock(int function, register struct proc *caller,
 	endpoint_t src_dst_e);
-static int try_async(struct proc *caller_ptr);
+static int try_async(struct proc *dst_ptr, struct proc *into_ptr);
+static int mini_pool_receive(struct proc *caller_ptr, message *m_buff_usr);
+static struct proc *pool_pick(struct proc *leader, struct proc *sender);
+static void pool_add(struct proc *t);
 static int try_one(endpoint_t receive_e, struct proc *src_ptr,
-	struct proc *dst_ptr);
+	struct proc *dst_ptr, struct proc *into_ptr);
 static struct proc * pick_proc(void);
 static void enqueue_head(struct proc *rp);
 static void donate(struct proc *caller, struct proc *server);
@@ -708,7 +711,7 @@ static int do_sync_ipc(struct proc * caller_ptr, /* who made the call */
 
   if (src_dst_e == ANY)
   {
-	if (call_nr != RECEIVE)
+	if (call_nr != RECEIVE && call_nr != POOLRECV)
 	{
 #if 0
 		printf("sys_call: %s by %d with bad endpoint %d\n", 
@@ -735,7 +738,7 @@ static int do_sync_ipc(struct proc * caller_ptr, /* who made the call */
 	 * SENDREC or NOTIFY, verify that the caller is allowed to send to
 	 * the given destination. 
 	 */
-	if (call_nr != RECEIVE)
+	if (call_nr != RECEIVE && call_nr != POOLRECV)
 	{
 		if (!may_send_to(caller_ptr, src_dst_p)) {
 #if DEBUG_ENABLE_IPC_WARNINGS
@@ -761,13 +764,17 @@ static int do_sync_ipc(struct proc * caller_ptr, /* who made the call */
 	return(ETRAPDENIED);		/* trap denied by mask or kernel */
   }
 
-  if (call_nr != SENDREC && call_nr != RECEIVE && iskerneln(src_dst_p)) {
+  if (call_nr != SENDREC && call_nr != RECEIVE && call_nr != POOLRECV &&
+      iskerneln(src_dst_p)) {
 #if DEBUG_ENABLE_IPC_WARNINGS
       printf("sys_call: trap %s not allowed, caller %d, src_dst %d\n",
            callname, proc_nr(caller_ptr), src_dst_e);
 #endif
 	return(ETRAPDENIED);		/* trap denied by mask or kernel */
   }
+
+  /* Only POOLRECV receives for the leader. */
+  caller_ptr->p_misc_flags &= ~MF_POOL_RECV;
 
   switch(call_nr) {
   case SENDREC:
@@ -807,6 +814,19 @@ static int do_sync_ipc(struct proc * caller_ptr, /* who made the call */
   case SENDNB:
         result = mini_send(caller_ptr, src_dst_e, m_ptr, NON_BLOCKING);
         break;
+  case POOLRECV:
+	if (src_dst_e != ANY)
+		return EINVAL;
+	caller_ptr->p_misc_flags &= ~MF_REPLY_PEND;
+	IPC_STATUS_CLEAR(caller_ptr);
+	result = mini_pool_receive(caller_ptr, m_ptr);
+	break;
+  case POOLSENDNB:
+	if (priv_leader(caller_ptr) == caller_ptr)
+		return EPERM;			/* not a thread of a service */
+	result = mini_send(caller_ptr, src_dst_e, m_ptr,
+	    NON_BLOCKING | FROM_POOL);
+	break;
   default:
 	result = EBADCALL;			/* illegal system call */
   }
@@ -880,6 +900,8 @@ int do_ipc(reg_t r1, reg_t r2, reg_t r3)
   	case NOTIFY:
   	case SENDNB:
   	case REPLYREC:
+  	case POOLRECV:
+  	case POOLSENDNB:
   	{
   	    /* Process accounting for scheduling */
 	    caller_ptr->p_accounting.ipc_sync++;
@@ -1109,6 +1131,8 @@ int mini_send(
  */
   register struct proc *dst_ptr;
   register struct proc **xpp;
+  struct proc *pool_ptr;
+  endpoint_t src_e;
   int dst_p;
   dst_p = _ENDPOINT_P(dst_e);
   dst_ptr = proc_addr(dst_p);
@@ -1118,26 +1142,39 @@ int mini_send(
 	return EDEADSRCDST;
   }
 
+  /* A thread of a receive pool can send as its leader (POOLSENDNB). */
+  src_e = (flags & FROM_POOL) ? priv_leader(caller_ptr)->p_endpoint :
+	caller_ptr->p_endpoint;
+
   /* The message answers the requests of the destination. */
   end_requests(caller_ptr, dst_ptr);
+
+  /* A thread of the receive pool of the destination that waits takes the
+   * message, if the destination does not wait for exactly this sender.
+   */
+  if ((pool_ptr = pool_pick(dst_ptr, caller_ptr)) != NULL)
+	dst_ptr = pool_ptr;
 
   /* Check if 'dst' is blocked waiting for this message. The destination's 
    * RTS_SENDING flag may be set when its SENDREC call blocked while sending.  
    */
-  if (WILLRECEIVE(caller_ptr->p_endpoint, dst_ptr, (vir_bytes)m_ptr, NULL)) {
+  if (WILLRECEIVE(src_e, dst_ptr, (vir_bytes)m_ptr, NULL)) {
 	int call;
 	/* Destination is indeed waiting for this message. */
 	assert(!(dst_ptr->p_misc_flags & MF_DELIVERMSG));	
 
 	if (!(flags & FROM_KERNEL)) {
-		if(copy_msg_from_user(m_ptr, &dst_ptr->p_delivermsg))
+		if(copy_msg_from_user(m_ptr, &dst_ptr->p_delivermsg)) {
+			if (pool_ptr != NULL)
+				pool_add(pool_ptr);
 			return EFAULT;
+		}
 	} else {
 		dst_ptr->p_delivermsg = *m_ptr;
 		IPC_STATUS_ADD_FLAGS(dst_ptr, IPC_FLG_MSG_FROM_KERNEL);
 	}
 
-	dst_ptr->p_delivermsg.m_source = caller_ptr->p_endpoint;
+	dst_ptr->p_delivermsg.m_source = src_e;
 	dst_ptr->p_misc_flags |= MF_DELIVERMSG;
 
 	call = (caller_ptr->p_misc_flags & MF_REPLY_PEND ? SENDREC
@@ -1294,9 +1331,9 @@ static int mini_receive(struct proc * caller_ptr,
     /* Check for pending asynchronous messages */
     if (has_pending_asend(caller_ptr, src_p) != NULL_PRIV_ID) {
         if (src_p != ANY)
-		r = try_one(src_e, proc_addr(src_p), caller_ptr);
+		r = try_one(src_e, proc_addr(src_p), caller_ptr, caller_ptr);
         else
-        	r = try_async(caller_ptr);
+        	r = try_async(caller_ptr, caller_ptr);
 
 	if (r == OK) {
             IPC_STATUS_ADD_CALL(caller_ptr, SENDA);
@@ -1373,6 +1410,185 @@ receive_done:
 	  caller_ptr->p_misc_flags &= ~MF_REPLY_PEND;
   end_donation(caller_ptr);
   return OK;
+}
+
+/*
+ * The receive pool of a service (docs/service-threads.md). A thread of a
+ * service that receives with POOLRECV can take the messages that other
+ * processes send to the leader of the service. The leader keeps the threads
+ * that wait in POOLRECV in p_pool_waiting, in the order in which they
+ * started to wait. A thread stays in the list after it stops to wait (for
+ * example for a message to the thread itself): pool_pick() removes such
+ * threads when it finds them.
+ */
+
+/* Tell if pool thread 't' waits in POOLRECV and can take a message now. */
+static int pool_ready(const struct proc *t)
+{
+  return (t->p_misc_flags & (MF_POOL_RECV | MF_DELIVERMSG)) == MF_POOL_RECV &&
+	RTS_ISSET(t, RTS_RECEIVING) && !RTS_ISSET(t, RTS_SENDING) &&
+	t->p_getfrom_e == ANY;
+}
+
+/* Put pool thread 't' at the end of the list of its leader. */
+static void pool_add(struct proc *t)
+{
+  struct proc *leader = priv_leader(t), **pp;
+
+  t->p_misc_flags |= MF_POOL_RECV;
+  if (t->p_misc_flags & MF_POOL_LISTED)
+	return;
+  for (pp = &leader->p_pool_waiting; *pp != NULL; pp = &(*pp)->p_pool_next)
+	;
+  *pp = t;
+  t->p_pool_next = NULL;
+  t->p_misc_flags |= MF_POOL_LISTED;
+}
+
+/*
+ * Select a thread of the receive pool of 'leader' for a message from
+ * 'sender', and remove it from the list. Prefer the thread on the CPU of the
+ * sender; else take the thread that waited the longest. Return NULL if no
+ * thread waits, if the sender is a thread of the same service, or if the
+ * leader waits for a message from exactly this sender (a reply).
+ */
+static struct proc *pool_pick(struct proc *leader, struct proc *sender)
+{
+  struct proc *t, *best = NULL, **pp, **best_pp = NULL;
+
+  if (leader->p_pool_waiting == NULL || priv_leader(sender) == leader)
+	return NULL;
+  if (RTS_ISSET(leader, RTS_RECEIVING) &&
+      leader->p_getfrom_e == sender->p_endpoint)
+	return NULL;
+
+  pp = &leader->p_pool_waiting;
+  while ((t = *pp) != NULL) {
+	if (!pool_ready(t)) {
+		*pp = t->p_pool_next;
+		t->p_pool_next = NULL;
+		t->p_misc_flags &= ~MF_POOL_LISTED;
+		continue;
+	}
+	if (best == NULL) {
+		best = t;
+		best_pp = pp;
+	}
+#ifdef CONFIG_SMP
+	if (t->p_cpu == sender->p_cpu) {
+		best = t;
+		best_pp = pp;
+		break;
+	}
+#endif
+	pp = &t->p_pool_next;
+  }
+
+  if (best != NULL) {
+	*best_pp = best->p_pool_next;
+	best->p_pool_next = NULL;
+	best->p_misc_flags &= ~(MF_POOL_LISTED | MF_POOL_RECV);
+  }
+  return best;
+}
+
+/*
+ * The POOLRECV call: receive a message for the caller, or else a message
+ * for its leader. Block until one comes.
+ */
+static int mini_pool_receive(struct proc *caller_ptr, message *m_buff_usr)
+{
+  struct proc *leader = priv_leader(caller_ptr), **xpp, *sender;
+  int r, call;
+
+  if (leader == caller_ptr)
+	return EPERM;			/* not a thread of a service */
+
+  /* First the messages for the thread itself. */
+  r = mini_receive(caller_ptr, ANY, m_buff_usr, NON_BLOCKING);
+  if (r != ENOTREADY)
+	return r;
+
+  /* Then the asynchronous messages for the leader. */
+  if (has_pending_asend(leader, ANY) != NULL_PRIV_ID &&
+      try_async(leader, caller_ptr) == OK) {
+	IPC_STATUS_ADD_CALL(caller_ptr, SENDA);
+	end_donation(caller_ptr);
+	return OK;
+  }
+
+  /* Then the processes that wait to send to the leader. */
+  xpp = &leader->p_caller_q;
+  while ((sender = *xpp) != NULL) {
+	if (priv_leader(sender) != leader &&
+	    CANRECEIVE(ANY, sender->p_endpoint, leader, 0,
+	    &sender->p_sendmsg)) {
+		caller_ptr->p_delivermsg = sender->p_sendmsg;
+		caller_ptr->p_delivermsg.m_source = sender->p_endpoint;
+		caller_ptr->p_misc_flags |= MF_DELIVERMSG;
+		RTS_UNSET(sender, RTS_SENDING);
+
+		call = (sender->p_misc_flags & MF_REPLY_PEND ? SENDREC : SEND);
+		IPC_STATUS_ADD_CALL(caller_ptr, call);
+		if (sender->p_misc_flags & MF_SENDING_FROM_KERNEL) {
+			IPC_STATUS_ADD_FLAGS(caller_ptr,
+			    IPC_FLG_MSG_FROM_KERNEL);
+			sender->p_misc_flags &= ~MF_SENDING_FROM_KERNEL;
+		}
+		if (sender->p_misc_flags & MF_SIG_DELAY)
+			sig_delay_done(sender);
+		DTK_PROBE(DTK_IPC_RECEIVE, caller_ptr, sender->p_endpoint,
+		    caller_ptr->p_endpoint, caller_ptr->p_delivermsg.m_type,
+		    call, 0);
+
+		*xpp = sender->p_q_link;
+		sender->p_q_link = NULL;
+
+		/* The caller of a SENDREC gives its priority to the thread
+		 * that does the work, not to the leader.
+		 */
+		if (sender->p_misc_flags & MF_REPLY_PEND) {
+			end_donation(sender);
+			donate(sender, caller_ptr);
+		}
+		end_donation(caller_ptr);
+		return OK;
+	}
+	xpp = &sender->p_q_link;
+  }
+
+  /* Nothing: wait for a message for the thread or for the leader. */
+  caller_ptr->p_getfrom_e = ANY;
+  pool_add(caller_ptr);
+  RTS_SET(caller_ptr, RTS_RECEIVING);
+  return OK;
+}
+
+/*
+ * The slot 'rp' ends: remove it from the receive pool of its leader. For a
+ * leader, empty its list of pool threads.
+ */
+void pool_clear(struct proc *rp)
+{
+  struct proc *leader, **pp, *t;
+
+  if (rp->p_misc_flags & MF_POOL_LISTED) {
+	leader = priv_leader(rp);
+	for (pp = &leader->p_pool_waiting; *pp != NULL;
+	    pp = &(*pp)->p_pool_next) {
+		if (*pp == rp) {
+			*pp = rp->p_pool_next;
+			break;
+		}
+	}
+  }
+  while ((t = rp->p_pool_waiting) != NULL) {
+	rp->p_pool_waiting = t->p_pool_next;
+	t->p_pool_next = NULL;
+	t->p_misc_flags &= ~MF_POOL_LISTED;
+  }
+  rp->p_pool_next = NULL;
+  rp->p_misc_flags &= ~(MF_POOL_RECV | MF_POOL_LISTED);
 }
 
 /*===========================================================================*
@@ -1466,7 +1682,7 @@ int try_deliver_senda(struct proc *caller_ptr,
   unsigned int i;
   unsigned flags;
   endpoint_t dst;
-  struct proc *dst_ptr;
+  struct proc *dst_ptr, *pool_ptr;
   struct priv *privp;
   asynmsg_t tabent;
   const vir_bytes table_v = (vir_bytes) table;
@@ -1534,6 +1750,10 @@ int try_deliver_senda(struct proc *caller_ptr,
 	if (r == OK && RTS_ISSET(dst_ptr, RTS_NO_ENDPOINT)) {
 		r = EDEADSRCDST;
 	}
+
+	/* A thread of the receive pool of 'dst' that waits takes it. */
+	if (r == OK && (pool_ptr = pool_pick(dst_ptr, caller_ptr)) != NULL)
+		dst_ptr = pool_ptr;
 
 	/* Check if 'dst' is blocked waiting for this message.
 	 * If AMF_NOREPLY is set, do not satisfy the receiving part of
@@ -1619,14 +1839,17 @@ static int mini_senda(struct proc *caller_ptr, asynmsg_t *table, size_t size)
 /*===========================================================================*
  *				try_async				     * 
  *===========================================================================*/
-static int try_async(struct proc * caller_ptr)
+static int try_async(struct proc *dst_ptr, struct proc *into_ptr)
 {
+/* Give a pending asynchronous message to 'dst_ptr' to 'into_ptr': the
+ * destination itself or a thread of its receive pool.
+ */
   int r;
   struct priv *privp;
   struct proc *src_ptr;
   sys_map_t *map;
 
-  map = &priv(caller_ptr)->s_asyn_pending;
+  map = &priv(dst_ptr)->s_asyn_pending;
 
   /* Try all privilege structures */
   for (privp = BEG_PRIV_ADDR; privp < END_PRIV_ADDR; ++privp)  {
@@ -1649,8 +1872,8 @@ static int try_async(struct proc * caller_ptr)
 	}
 #endif
 
-	assert(!(caller_ptr->p_misc_flags & MF_DELIVERMSG));
-	if ((r = try_one(ANY, src_ptr, caller_ptr)) == OK)
+	assert(!(into_ptr->p_misc_flags & MF_DELIVERMSG));
+	if ((r = try_one(ANY, src_ptr, dst_ptr, into_ptr)) == OK)
 		return(r);
   }
 
@@ -1662,9 +1885,12 @@ static int try_async(struct proc * caller_ptr)
  *				try_one					     *
  *===========================================================================*/
 static int try_one(endpoint_t receive_e, struct proc *src_ptr,
-    struct proc *dst_ptr)
+    struct proc *dst_ptr, struct proc *into_ptr)
 {
-/* Try to receive an asynchronous message from 'src_ptr' */
+/* Try to receive an asynchronous message from 'src_ptr' to 'dst_ptr'. Give
+ * it to 'into_ptr': 'dst_ptr' itself, or a thread of the receive pool of
+ * 'dst_ptr'.
+ */
   int r = EAGAIN, done, do_notify;
   unsigned int flags, i;
   size_t size;
@@ -1739,22 +1965,22 @@ static int try_one(endpoint_t receive_e, struct proc *src_ptr,
 	 * SENDREC and thus should not satisfy the receiving part of the
 	 * SENDREC. This message is to be delivered later.
 	 */
-	if ((flags & AMF_NOREPLY) && (dst_ptr->p_misc_flags & MF_REPLY_PEND)) 
+	if ((flags & AMF_NOREPLY) && (into_ptr->p_misc_flags & MF_REPLY_PEND))
 		continue;
 
 	/* Destination is ready to receive the message; deliver it */
 	r = OK;
-	dst_ptr->p_delivermsg = tabent.msg;
-	dst_ptr->p_delivermsg.m_source = src_ptr->p_endpoint;
-	dst_ptr->p_misc_flags |= MF_DELIVERMSG;
-	end_requests(src_ptr, dst_ptr);
+	into_ptr->p_delivermsg = tabent.msg;
+	into_ptr->p_delivermsg.m_source = src_ptr->p_endpoint;
+	into_ptr->p_misc_flags |= MF_DELIVERMSG;
+	end_requests(src_ptr, into_ptr);
 	if (flags & AMF_REQUEST)
-		donate_request(src_ptr, dst_ptr);
+		donate_request(src_ptr, into_ptr);
 #if DEBUG_IPC_HOOK
-	hook_ipc_msgrecv(&dst_ptr->p_delivermsg, src_ptr, dst_ptr);
+	hook_ipc_msgrecv(&into_ptr->p_delivermsg, src_ptr, into_ptr);
 #endif
-	DTK_PROBE(DTK_IPC_RECEIVE, dst_ptr, src_ptr->p_endpoint,
-	    dst_ptr->p_endpoint, dst_ptr->p_delivermsg.m_type, SENDA, 0);
+	DTK_PROBE(DTK_IPC_RECEIVE, into_ptr, src_ptr->p_endpoint,
+	    into_ptr->p_endpoint, into_ptr->p_delivermsg.m_type, SENDA, 0);
 
 store_result:
 	/* Store results for sender. We may just have started delivering a

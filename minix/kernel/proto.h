@@ -22,6 +22,9 @@ int do_unpark(struct proc *caller, endpoint_t lwp_or_count,
 void park_stop(struct proc *rp);
 void park_clear(struct proc *rp);
 void park_init(struct proc *rp);
+
+/* proc.c: the receive pool of a service */
+void pool_clear(struct proc *rp);
 #ifdef CONFIG_SMP
 void park_follow(struct proc *p);
 #endif

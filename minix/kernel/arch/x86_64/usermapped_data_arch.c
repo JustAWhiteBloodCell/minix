@@ -15,7 +15,9 @@ struct minix_ipcvecs minix_ipcvecs_softint __section(".usermapped") = {
 	.do_kernel_call	= usermapped_do_kernel_call_softint,
 	.senda		= usermapped_senda_softint,
 	.park		= usermapped_park_softint,
-	.unpark		= usermapped_unpark_softint
+	.unpark		= usermapped_unpark_softint,
+	.pool_receive	= usermapped_pool_receive_softint,
+	.pool_sendnb	= usermapped_pool_sendnb_softint
 };
 
 struct minix_ipcvecs minix_ipcvecs_syscall __section(".usermapped") = {
@@ -28,5 +30,7 @@ struct minix_ipcvecs minix_ipcvecs_syscall __section(".usermapped") = {
 	.do_kernel_call	= usermapped_do_kernel_call_syscall,
 	.senda		= usermapped_senda_syscall,
 	.park		= usermapped_park_syscall,
-	.unpark		= usermapped_unpark_syscall
+	.unpark		= usermapped_unpark_syscall,
+	.pool_receive	= usermapped_pool_receive_syscall,
+	.pool_sendnb	= usermapped_pool_sendnb_syscall
 };
