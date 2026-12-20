@@ -714,6 +714,9 @@ HIMEM_CHECKS = [
 # The checks of harness/guest/regress. Each check shows the root cause of an
 # issue that was found and fixed. The commands run as root.
 REGRESS_CHECKS = [
+    ("a core file has all memory regions of the process, also more than "
+     "100, and its stack (VFS put at most 100 regions into a core file)",
+     "cc -o core_regions core_regions.c", "./core_regions"),
     ("each undefined symbol of the intel Xorg driver is defined by Xorg, "
      "a library or a server module (the SNA code is in the module)",
      "true", "sh xdrv_symbols.sh"),

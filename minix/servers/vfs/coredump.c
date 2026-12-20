@@ -1,5 +1,6 @@
 #include "fs.h"
 #include <fcntl.h>
+#include <stdlib.h>
 #include <string.h>
 #include <minix/vm.h>
 #include <sys/mman.h>
@@ -13,7 +14,8 @@ static void fill_elf_header(Elf_Ehdr *elf_header, int phnum);
 static void fill_prog_header(Elf_Phdr *prog_header, Elf_Word
 	p_type, Elf_Off p_offset, Elf_Addr p_vaddr, Elf_Word p_flags,
 	Elf_Off p_filesz, Elf_Off p_memsz);
-static int get_memory_regions(Elf_Phdr phdrs[]);
+static int count_memory_regions(void);
+static int get_memory_regions(Elf_Phdr phdrs[], int max);
 static void fill_note_segment_and_entries_hdrs(Elf_Phdr phdrs[],
 	Elf_Nhdr nhdrs[]);
 static void adjust_offsets(Elf_Phdr phdrs[], int phnum);
@@ -34,14 +36,25 @@ void write_elf_core_file(struct filp *f, int csig, char *proc_name)
 /* First, fill in all the required headers, second, adjust the offsets,
  * third, dump everything into the core file
  */
-#define MAX_REGIONS 100
 #define NR_NOTE_ENTRIES 2
   Elf_Ehdr elf_header;
-  Elf_Phdr phdrs[MAX_REGIONS + 1];
+  Elf_Phdr *phdrs;
   Elf_Nhdr nhdrs[NR_NOTE_ENTRIES];
-  int phnum;
+  int nregions, phnum;
 
-  memset(phdrs, 0, sizeof(phdrs));
+  /* One program header for the notes and one for each memory region. A
+   * process can have many regions (for example graphics buffers), and the
+   * stack has the highest addresses: the core file must have all of them.
+   */
+  if ((nregions = count_memory_regions()) < 0) {
+	printf("VFS: cannot get the memory regions for the core file: %d\n",
+		nregions);
+	return;
+  }
+  if ((phdrs = calloc(nregions + 1, sizeof(Elf_Phdr))) == NULL) {
+	printf("VFS: no memory for the core file of %d regions\n", nregions);
+	return;
+  }
 
   /* Fill in the NOTE Program Header - at phdrs[0] - and
    * note entries' headers
@@ -49,7 +62,7 @@ void write_elf_core_file(struct filp *f, int csig, char *proc_name)
   fill_note_segment_and_entries_hdrs(phdrs, nhdrs);
 
   /* Get the memory segments and fill in the Program headers */
-  phnum = get_memory_regions(phdrs) + 1;
+  phnum = get_memory_regions(phdrs, nregions) + 1;
 
   /* Fill in the ELF header */
   fill_elf_header(&elf_header, phnum);
@@ -72,6 +85,8 @@ void write_elf_core_file(struct filp *f, int csig, char *proc_name)
 
   /* Write segments' contents */
   dump_segments(f, phdrs, phnum);
+
+  free(phdrs);
 }
 
 /*===========================================================================*
@@ -186,13 +201,35 @@ static void write_buf(struct filp *f, char *buf, size_t size)
 }
 
 /*===========================================================================*
+ *				count_memory_regions			     *
+ *===========================================================================*/
+static int count_memory_regions(void)
+{
+/* The number of virtual memory regions of the process, or an error. */
+  struct vm_region_info vri[MAX_VRI_COUNT];
+  vir_bytes next;
+  int r, count;
+
+  count = 0;
+  next = 0;
+
+  do {
+	r = vm_info_region(fp->fp_endpoint, vri, MAX_VRI_COUNT, &next);
+	if (r < 0) return r;
+	count += r;
+  } while (r == MAX_VRI_COUNT);
+
+  return(count);
+}
+
+/*===========================================================================*
  *				get_memory_regions			     *
  *===========================================================================*/
-static int get_memory_regions(Elf_Phdr phdrs[])
+static int get_memory_regions(Elf_Phdr phdrs[], int max)
 {
-  /* Print the virtual memory regions of a process. */
-
-  /* The same as dump_regions from procfs/pid.c */
+/* Fill in a program header for each virtual memory region of the process,
+ * at most 'max' headers after the note header. Give the number of headers.
+ */
   struct vm_region_info vri[MAX_VRI_COUNT];
   vir_bytes next;
   int i, r, count;
@@ -216,11 +253,8 @@ static int get_memory_regions(Elf_Phdr phdrs[])
 				vri[i].vri_length, vri[i].vri_length);
 		count++;
 
-		if (count >= MAX_REGIONS) {
-			printf("VFS: get_memory_regions Warning: "
-				"Program has too many regions\n");
+		if (count >= max)
 			return(count);
-		}
 	}
   } while (r == MAX_VRI_COUNT);
 
