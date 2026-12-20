@@ -8,6 +8,7 @@
  * cdevsw, and the minor of an alias.
  */
 #include <minix/drivers.h>
+#include <sys/lwpctl.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <unistd.h>
@@ -17,6 +18,19 @@
 #include "cdev_test.h"
 
 extern struct cdev *fbt_dev;
+
+int fbt_cpu(void);
+
+/* The CPU of the calling thread, or -1. */
+int
+fbt_cpu(void)
+{
+	static __thread struct lwpctl *lc;
+
+	if (lc == NULL && _lwp_ctl(LWPCTL_FEATURE_CURCPU, &lc) != 0)
+		return -1;
+	return (int)lc->lc_curcpu;
+}
 extern int fbt_alias, fbt_listed, fbt_listed_dev, fbt_many;
 
 int

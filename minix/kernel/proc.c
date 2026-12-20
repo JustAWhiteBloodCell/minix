@@ -58,7 +58,8 @@ static int deadlock(int function, register struct proc *caller,
 	endpoint_t src_dst_e);
 static int try_async(struct proc *dst_ptr, struct proc *into_ptr);
 static int mini_pool_receive(struct proc *caller_ptr, message *m_buff_usr);
-static struct proc *pool_pick(struct proc *leader, struct proc *sender);
+static struct proc *pool_pick(struct proc *leader, struct proc *sender,
+	int cpu);
 static void pool_add(struct proc *t);
 static int try_one(endpoint_t receive_e, struct proc *src_ptr,
 	struct proc *dst_ptr, struct proc *into_ptr);
@@ -1156,7 +1157,7 @@ int mini_send(
   /* A thread of the receive pool of the destination that waits takes the
    * message, if the destination does not wait for exactly this sender.
    */
-  if ((pool_ptr = pool_pick(dst_ptr, caller_ptr)) != NULL)
+  if ((pool_ptr = pool_pick(dst_ptr, caller_ptr, caller_ptr->p_cpu)) != NULL)
 	dst_ptr = pool_ptr;
 
   /* Check if 'dst' is blocked waiting for this message. The destination's 
@@ -1450,13 +1451,32 @@ static void pool_add(struct proc *t)
 }
 
 /*
+ * The CPU for the thread of a receive pool that takes an asynchronous
+ * message: the home CPU of the process of AMF_FOR(), else the CPU of the
+ * sender.
+ */
+static int senda_cpu(const struct proc *sender, unsigned flags)
+{
+#ifdef CONFIG_SMP
+  int slot = AMF_FOR_SLOT(flags);
+
+  if ((flags & AMF_FOR_MASK) && slot >= 0 && slot < NR_PROCS &&
+      !isemptyp(proc_addr(slot)))
+	return proc_addr(slot)->p_home_cpu;
+#endif
+  return sender->p_cpu;
+}
+
+/*
  * Select a thread of the receive pool of 'leader' for a message from
- * 'sender', and remove it from the list. Prefer the thread on the CPU of the
- * sender; else take the thread that waited the longest. Return NULL if no
+ * 'sender', and remove it from the list. Prefer the thread on CPU 'cpu' (the
+ * CPU of the sender, or the home CPU of the process that the request is
+ * for); else take the thread that waited the longest. Return NULL if no
  * thread waits, if the sender is a thread of the same service, or if the
  * leader waits for a message from exactly this sender (a reply).
  */
-static struct proc *pool_pick(struct proc *leader, struct proc *sender)
+static struct proc *pool_pick(struct proc *leader, struct proc *sender,
+	int cpu)
 {
   struct proc *t, *best = NULL, **pp, **best_pp = NULL;
 
@@ -1479,7 +1499,7 @@ static struct proc *pool_pick(struct proc *leader, struct proc *sender)
 		best_pp = pp;
 	}
 #ifdef CONFIG_SMP
-	if (t->p_cpu == sender->p_cpu) {
+	if ((int)t->p_cpu == cpu) {
 		best = t;
 		best_pp = pp;
 		break;
@@ -1730,7 +1750,7 @@ int try_deliver_senda(struct proc *caller_ptr,
 
 	/* 'flags' field must contain only valid bits */
 	if(flags & ~(AMF_VALID|AMF_DONE|AMF_NOTIFY|AMF_NOREPLY|AMF_NOTIFY_ERR|
-	    AMF_REQUEST)) {
+	    AMF_REQUEST|AMF_FOR_MASK)) {
 		r = EINVAL;
 		goto asyn_error;
 	}
@@ -1756,7 +1776,8 @@ int try_deliver_senda(struct proc *caller_ptr,
 	}
 
 	/* A thread of the receive pool of 'dst' that waits takes it. */
-	if (r == OK && (pool_ptr = pool_pick(dst_ptr, caller_ptr)) != NULL)
+	if (r == OK && (pool_ptr = pool_pick(dst_ptr, caller_ptr,
+	    senda_cpu(caller_ptr, flags))) != NULL)
 		dst_ptr = pool_ptr;
 
 	/* Check if 'dst' is blocked waiting for this message.
@@ -1939,7 +1960,7 @@ static int try_one(endpoint_t receive_e, struct proc *src_ptr,
 
 	/* 'flags' field must contain only valid bits */
 	if(flags & ~(AMF_VALID|AMF_DONE|AMF_NOTIFY|AMF_NOREPLY|AMF_NOTIFY_ERR|
-	    AMF_REQUEST))
+	    AMF_REQUEST|AMF_FOR_MASK))
 		r = EINVAL;
 	else if (!(flags & AMF_VALID)) /* Must contain message */
 		r = EINVAL; 
@@ -2068,7 +2089,7 @@ int cancel_async(struct proc *src_ptr, struct proc *dst_ptr)
 
 	/* 'flags' field must contain only valid bits */
 	if(flags & ~(AMF_VALID|AMF_DONE|AMF_NOTIFY|AMF_NOREPLY|AMF_NOTIFY_ERR|
-	    AMF_REQUEST))
+	    AMF_REQUEST|AMF_FOR_MASK))
 		r = EINVAL;
 	else if (!(flags & AMF_VALID)) /* Must contain message */
 		r = EINVAL; 

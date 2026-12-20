@@ -17,6 +17,9 @@
  * a check fails.
  */
 #include <sys/ioctl.h>
+#include <lwp.h>
+#include <sys/lwpctl.h>
+#include <sys/sysctl.h>
 #include <sys/select.h>
 #include <sys/wait.h>
 #include <errno.h>
@@ -154,6 +157,78 @@ check_pool(int fd)
 		    "(the last in \"%s\")", pool, t.name);
 }
 
+#define CPU_CLIENTS	4
+#define CPU_ROUNDS	500
+
+/*
+ * A worker of the receive pool of the driver on the CPU of the client runs
+ * the ioctl: VFS sends the request with the slot of the client (AMF_FOR),
+ * and the kernel gives it to the pool thread on the home CPU of the client.
+ * Without the hint, the kernel takes the thread on the CPU of VFS, so the
+ * work of all clients runs on one CPU. The clients compare the CPU where
+ * they run between ioctls with the CPU of the thread of the driver.
+ */
+static void
+check_cpu(int fd)
+{
+	struct lwpctl *lc;
+	struct fbt_thread t;
+	int fds[2], i, j, n, same, all, status, ncpu;
+	size_t len = sizeof(ncpu);
+	int res[2];
+
+	if (_minix_ipcvecs.pool_receive == NULL)
+		return;
+	if (sysctlbyname("hw.ncpu", &ncpu, &len, NULL, 0) != 0 || ncpu < 2) {
+		printf("one CPU: no check of the CPU of the pool thread\n");
+		return;
+	}
+	if (pipe(fds) != 0) {
+		FAIL("pipe: %s", strerror(errno));
+		return;
+	}
+	for (i = 0; i < CPU_CLIENTS; i++) {
+		if (fork() != 0)
+			continue;
+		close(fds[0]);
+		res[0] = res[1] = 0;
+		if (_lwp_ctl(LWPCTL_FEATURE_CURCPU, &lc) != 0)
+			_exit(1);
+		for (j = 0; j < CPU_ROUNDS; j++) {
+			int c;
+
+			/* Run on the home CPU: the client goes back there
+			 * after the reply, when it uses the CPU.
+			 */
+			for (n = 0; n < 20000; n++)
+				__asm volatile("" ::: "memory");
+			c = (int)lc->lc_curcpu;
+			if (ioctl(fd, FBT_THREAD, &t) != 0)
+				_exit(1);
+			res[1]++;
+			if (t.cpu == c)
+				res[0]++;
+		}
+		write(fds[1], res, sizeof(res));
+		_exit(0);
+	}
+	close(fds[1]);
+	same = all = 0;
+	while (read(fds[0], res, sizeof(res)) == sizeof(res)) {
+		same += res[0];
+		all += res[1];
+	}
+	close(fds[0]);
+	for (i = 0; i < CPU_CLIENTS; i++)
+		if (wait(&status) < 0 || !WIFEXITED(status) ||
+		    WEXITSTATUS(status) != 0)
+			FAIL("a client of the CPU check failed");
+	printf("%d of %d ioctls ran on the CPU of the client\n", same, all);
+	if (all == 0 || same * 10 < all * 8)
+		FAIL("%d of %d ioctls ran on the CPU of the client (at least "
+		    "80 %%)", same, all);
+}
+
 static void
 check_nonblock(int fd)
 {
@@ -240,6 +315,7 @@ main(void)
 	check_rw(fd1, fd2);
 	check_ioctl(fd1);
 	check_pool(fd1);
+	check_cpu(fd1);
 	check_nonblock(fd1);
 	check_select(fd1);
 	check_interrupt(fd1);

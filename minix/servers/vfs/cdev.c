@@ -343,9 +343,11 @@ cdev_io(int op, dev_t dev, endpoint_t proc_e, vir_bytes buf, off_t pos,
 	if (flags & O_NONBLOCK)
 		  dev_mess.m_vfs_lchardriver_readwrite.flags |= CDEV_NONBLOCK;
 
-	/* Send the request to the driver. */
+	/* Send the request to the driver. A driver with a receive pool takes
+	 * it on the CPU of the process (AMF_FOR).
+	 */
 	if ((r = asynsend3(dp->dmap_driver, &dev_mess,
-	    AMF_NOREPLY | AMF_REQUEST)) != OK)
+	    AMF_NOREPLY | AMF_REQUEST | AMF_FOR(_ENDPOINT_P(proc_e)))) != OK)
 		panic("VFS: asynsend in cdev_io failed: %d", r);
 
 	/* Suspend the calling process until a reply arrives. */

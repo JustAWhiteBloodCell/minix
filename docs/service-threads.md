@@ -89,6 +89,10 @@ threads only to wait for more than one request at a time.
   CPU or on the CPU of its configuration.
 * The kernel gives a request to the pool thread on the CPU of the sender,
   if one waits (`pool_pick()`).
+* A request that VFS sends for a process goes to the pool thread on the
+  home CPU of that process: VFS puts the slot of the process in the flags
+  of the asynchronous message (`AMF_FOR()`, in `cdev_io()`). Without this
+  hint, the driver does the work of all processes on the CPU of VFS.
 * A client that waits for a reply follows the thread that does the work:
   `follow_server()` takes the slot that gets the donation of the client,
   not the leader.
@@ -166,9 +170,38 @@ at the same time.
    it. The main thread also writes the fields of other workers when a
    driver or a file system stops.
 
+8. **Threads of VFS.** PM makes a thread only after VFS knows it
+   (`VFS_PM_THREAD`). VFS cannot answer while its only thread waits for
+   PM: PM must start a thread of VFS without this request.
+9. **The identity of VFS.** File systems, drivers, VM, PM and the kernel
+   (`do_copy()`) accept some messages only from `VFS_PROC_NR`. A thread of
+   VFS has its own endpoint. The kernel must send the messages of a VFS
+   thread with the endpoint of VFS, and give a reply to the thread that
+   waits for it.
+
 The order: 1 to 4 first (no change in behavior while the workers stay
 cooperative), then 5 and 6 with a global lock that a worker releases only
 at a blocking point, then smaller locks where a test shows contention.
+
+## Measurements
+
+QEMU with KVM, 4 CPUs. `ioloop` does `DRM_IOCTL_VERSION` through
+`drmtest_drv` (a driver of the DRM shim). `spinloop` does an ioctl of
+`cdev_drv` that does approximately 150 µs of work in the driver.
+
+| Case | Before stages 1 to 3 | After stages 1 to 3 |
+|---|---|---|
+| One `DRM_IOCTL_VERSION` | 14.6 µs | 4.8 µs |
+
+| Clients of `spinloop`, 3000 ioctls each | Without `AMF_FOR()` | With `AMF_FOR()` |
+|---|---|---|
+| 1 | 0.42 s | 0.45 s |
+| 2 | 0.76 s | 0.51 s |
+| 3 | 1.29 s | 0.71 s |
+
+The time of `DRM_IOCTL_VERSION` with more than one client does not get
+better: VFS on one CPU does the work of all clients. Stage 4 removes this
+limit.
 
 ## Live update and restart
 
@@ -183,5 +216,5 @@ uses this rule.
 | 1 | Kernel: the IPC calls `POOLRECV` and `POOLSENDNB`, choice of the thread on the CPU of the sender. | A test service with a pool of 2 threads: each request goes to a thread of the pool, a reply from a thread comes from the leader, and a request from a client on CPU N goes to the thread on CPU N. |
 | 2 | The pool threads on different CPUs (SCHED does this); a client follows the thread that does its work. | Two clients on two CPUs: a thread on the CPU of each client does its requests. |
 | 3 | i915 and the shim: the cdev workers receive and reply. | `drmtest_drv`: no hand-off for each ioctl; two clients on two CPUs do ioctls at the same time. |
-| 4 | VFS: kernel threads for the workers, locks for the global state. | All suites pass; reads of two processes on two CPUs run at the same time. |
+| 4 | VFS: kernel threads for the workers, locks for the global state (see "VFS: the work for parallel workers"). | All suites pass; reads of two processes on two CPUs run at the same time. |
 | 5 | VM: locks, page faults on all CPUs. | All suites pass; page faults of two processes on two CPUs run at the same time. |

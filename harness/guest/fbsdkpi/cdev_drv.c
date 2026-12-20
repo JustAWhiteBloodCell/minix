@@ -133,13 +133,16 @@ fbt_write(struct cdev *dev, struct uio *uio, int ioflag)
 	return (0);
 }
 
+/* The CPU of the calling thread (cdev_main.c). */
+int fbt_cpu(void);
+
 static int
 fbt_ioctl(struct cdev *dev, u_long cmd, caddr_t data, int fflag,
     struct thread *td)
 {
 	struct fbt_priv *p;
 	struct fbt_ptr *ptr;
-	int error;
+	int error, i;
 
 	if ((error = devfs_get_cdevpriv((void **)&p)) != 0)
 		return (error);
@@ -158,6 +161,11 @@ fbt_ioctl(struct cdev *dev, u_long cmd, caddr_t data, int fflag,
 	case FBT_THREAD:
 		strlcpy(((struct fbt_thread *)data)->name, td->td_name,
 		    sizeof(((struct fbt_thread *)data)->name));
+		((struct fbt_thread *)data)->cpu = fbt_cpu();
+		return (0);
+	case FBT_SPIN:
+		for (i = 0; i < *(int *)data; i++)
+			__asm volatile("" ::: "memory");
 		return (0);
 	case FBT_PTR:
 		ptr = (struct fbt_ptr *)data;

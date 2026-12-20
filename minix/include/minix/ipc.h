@@ -2736,6 +2736,12 @@ typedef struct asynmsg
 #define AMF_REQUEST	040	/* A request: the receiver runs with the
 				 * priority of the sender until it sends a
 				 * message to the sender */
+/* The request is for the process in slot 'p' (a hint): a service with a
+ * receive pool takes it on the thread on the home CPU of that process.
+ */
+#define AMF_FOR(p)	(((unsigned)(p) + 1) << 16)
+#define AMF_FOR_MASK	0xffff0000u
+#define AMF_FOR_SLOT(f)	((int)((f) >> 16) - 1)
 
 int _ipc_send_intr(endpoint_t dest, message *m_ptr);
 int _ipc_receive_intr(endpoint_t src, message *m_ptr, int *status_ptr);
