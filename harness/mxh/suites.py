@@ -703,6 +703,9 @@ REGRESS_CHECKS = [
      "cc -o job_setpgid job_setpgid.c", "./job_setpgid"),
     ("a process whose main thread exited is not stopped",
      "cc -o job_thread_exit job_thread_exit.c -lpthread", "./job_thread_exit"),
+    ("a process with threads has one entry in the process lists of MIB, "
+     "and procfs lists it",
+     "cc -o proc_threads proc_threads.c -lpthread", "./proc_threads"),
     ("stop signals stop a process, and SIGCONT continues it",
      "cc -o job_stop job_stop.c", "./job_stop"),
     ("Ctrl+C stops the command of an interactive sh",

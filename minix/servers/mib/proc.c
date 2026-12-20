@@ -119,12 +119,15 @@ update_tables(void)
 	/*
 	 * Build a hash table mapping from process IDs to slot numbers, for
 	 * fast access.  TODO: decide if this is better done on demand only.
+	 * The threads of a process have the PID of the process: the table
+	 * has only the slot of the leader.
 	 */
 	for (hslot = 0; hslot < HASH_SLOTS; hslot++)
 		hash_tab[hslot] = NO_SLOT;
 
 	for (mslot = 0; mslot < NR_PROCS; mslot++) {
-		if (mproc_tab[mslot].mp_flags & IN_USE) {
+		if ((mproc_tab[mslot].mp_flags & (IN_USE | THREAD)) ==
+		    IN_USE) {
 			if ((pid = mproc_tab[mslot].mp_pid) <= 0)
 				continue;
 
@@ -878,7 +881,8 @@ mib_kern_proc2(struct mib_call * call, struct mib_node * node __unused,
 	for (mslot = 0; mslot < NR_PROCS; mslot++) {
 		mp = &mproc_tab[mslot];
 
-		if (!(mp->mp_flags & IN_USE))
+		/* A process with threads has one entry: its leader. */
+		if ((mp->mp_flags & (IN_USE | THREAD)) != IN_USE)
 			continue;
 
 		switch (req) {
@@ -1222,8 +1226,13 @@ mib_minix_proc_list(struct mib_call * call __unused,
 	mplp = mpl;
 	mp = mproc_tab;
 
+	/*
+	 * A process with threads has one entry, in the slot of its leader.
+	 * procfs makes a directory for each entry, with the PID as its name.
+	 */
 	for (mslot = 0; mslot < NR_PROCS; mslot++, mplp++, mp++) {
-		if (!(mp->mp_flags & IN_USE) || mp->mp_pid <= 0)
+		if ((mp->mp_flags & (IN_USE | THREAD)) != IN_USE ||
+		    mp->mp_pid <= 0)
 			continue;
 
 		mplp->mpl_flags = MPLF_IN_USE;
