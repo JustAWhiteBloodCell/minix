@@ -155,6 +155,9 @@ struct proc {
    */
   struct { reg_t r1, r2, r3; } p_defer;
 
+  int p_park_flags;		/* PARK_UNPARKED: see park.c */
+  minix_timer_t p_park_timer;	/* the time-out of the PARK call */
+
 #if DEBUG_TRACE
   int p_schedules;
 #endif
@@ -188,6 +191,7 @@ struct proc {
 				   should be enqueued at the end of some run
 				   queue again */
 #define RTS_BOOTINHIBIT	0x10000	/* not ready until VM has made it */
+#define RTS_PARKED	0x20000	/* thread waits in the PARK call */
 
 /* A process is runnable iff p_rts_flags == 0. */
 #define rts_f_is_runnable(flg)	((flg) == 0)

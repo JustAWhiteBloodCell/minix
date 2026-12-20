@@ -966,6 +966,8 @@ REGRESS_CHECKS = [
      "cc -o pthread_weak pthread_weak.c && "
      "cc -DTHREADED -o pthread_weak_mt pthread_weak.c -lpthread",
      "./pthread_weak && ./pthread_weak_mt"),
+    ("a thread park and unpark do not use PM (the kernel parks threads)",
+     "cc -o park_nopm park_nopm.c -lpthread", "./park_nopm"),
 ]
 
 # The checks of the dtrace suite: harness/guest/dtrace.

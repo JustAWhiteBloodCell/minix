@@ -11,8 +11,13 @@
 #define SENDNB             5    /* nonblocking send */
 #define MINIX_KERNINFO     6    /* request kernel info structure */
 #define REPLYREC	   7	/* SENDNB, then RECEIVE from ANY */
+#define PARK		   8	/* wait for an unpark (threads) */
+#define UNPARK		   9	/* unpark one thread or an array */
 #define SENDA		   16	/* asynchronous send */
 #define IPCNO_HIGHEST	SENDA
+
+/* The most threads that one UNPARK call unparks. */
+#define UNPARK_MAX	64
 /* Check at compile time that a payload type fits in the payload of a message
  * (MSG_PAYLOAD_SIZE, a constant of each architecture). The union of the
  * message sets the size of the message; the payload types need no padding.

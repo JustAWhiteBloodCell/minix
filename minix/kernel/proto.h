@@ -15,6 +15,17 @@
 struct proc;
 struct ipc_filter_s;
 
+/* park.c */
+int do_park(struct proc *caller, endpoint_t unpark, vir_bytes mp_addr);
+int do_unpark(struct proc *caller, endpoint_t lwp_or_count,
+	vir_bytes lwps_addr);
+void park_stop(struct proc *rp);
+void park_clear(struct proc *rp);
+void park_init(struct proc *rp);
+#ifdef CONFIG_SMP
+void park_follow(struct proc *p);
+#endif
+
 /* clock.c */
 void init_clock(void);
 clock_t get_realtime(void);

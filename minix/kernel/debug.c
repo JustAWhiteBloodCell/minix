@@ -156,6 +156,8 @@ rtsflagstr(const u32_t flags)
 	FLAG(RTS_VMREQTARGET);
 	FLAG(RTS_PREEMPTED);
 	FLAG(RTS_NO_QUANTUM);
+	FLAG(RTS_BOOTINHIBIT);
+	FLAG(RTS_PARKED);
 
 	return str;
 }

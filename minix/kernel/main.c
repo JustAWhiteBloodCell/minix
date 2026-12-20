@@ -291,6 +291,8 @@ void kmain(kinfo_t *local_cbi)
   IPCNAME(SENDNB);
   IPCNAME(REPLYREC);
   IPCNAME(SENDA);
+  IPCNAME(PARK);
+  IPCNAME(UNPARK);
 
   /* System and processes initialization */
   memory_init();

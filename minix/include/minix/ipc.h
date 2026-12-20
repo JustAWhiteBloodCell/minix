@@ -2760,6 +2760,17 @@ int ipc_minix_kerninfo(struct minix_kerninfo **);
 
 #define do_kernel_call	_do_kernel_call
 
+/*
+ * The time-out of a PARK call. Without a time-out, the argument of the call
+ * is NULL.
+ */
+struct minix_park {
+	int32_t	mp_clock;	/* CLOCK_MONOTONIC or CLOCK_REALTIME */
+	int32_t	mp_flags;	/* 0 or TIMER_ABSTIME */
+	int64_t	mp_sec;
+	int64_t	mp_nsec;
+};
+
 struct minix_ipcvecs {
 	int (*send)(endpoint_t dest, message *m_ptr);
 	int (*receive)(endpoint_t src, message *m_ptr, int *st);
@@ -2769,6 +2780,9 @@ struct minix_ipcvecs {
 	int (*do_kernel_call)(message *m_ptr);
 	int (*senda)(asynmsg_t *table, size_t count);
 	int (*replyrec)(endpoint_t dest, message *m_ptr, int *st);
+	/* The thread park calls. NULL if the kernel does not have them. */
+	int (*park)(endpoint_t unpark, struct minix_park *mp);
+	int (*unpark)(endpoint_t lwp_or_count, const endpoint_t *lwps);
 };
 
 /* kernel-set IPC vectors retrieved by a constructor in
@@ -2820,6 +2834,26 @@ static inline int _do_kernel_call(message *m_ptr)
 static inline int _ipc_senda(asynmsg_t *table, size_t count)
 {
 	return _minix_ipcvecs.senda(table, count);
+}
+
+/*
+ * Unpark thread 'unpark' if it is not NONE, then wait until another thread
+ * of the process unparks the caller, the caller is stopped (EINTR), or the
+ * time-out in 'mp' comes (ETIMEDOUT). Give EALREADY at once if an unpark
+ * came before the call. The thread IDs are the endpoints of the threads.
+ */
+static inline int _ipc_park(endpoint_t unpark, struct minix_park *mp)
+{
+	return _minix_ipcvecs.park(unpark, mp);
+}
+
+/*
+ * With 'lwps' NULL, unpark thread 'lwp_or_count'. Else unpark the
+ * 'lwp_or_count' threads (at most UNPARK_MAX) in the array 'lwps'.
+ */
+static inline int _ipc_unpark(endpoint_t lwp_or_count, const endpoint_t *lwps)
+{
+	return _minix_ipcvecs.unpark(lwp_or_count, lwps);
 }
 
 #endif /* _IPC_H */

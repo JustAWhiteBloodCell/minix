@@ -128,7 +128,9 @@ calls:
 
 * PM keeps the park state in the flags `PARKED` and `UNPARKED` of the
   slot. The time-out of a park uses the timer `mp_park_timer`. `exit` and
-  a signal stop this timer.
+  a signal stop this timer. libc does not use `PM_THREAD_PARK` and the
+  unpark without a flag: the kernel parks the threads (see "Park in the
+  kernel"). PM keeps the calls for programs that were linked before.
 
 * PM sends a signal for the process to the leader slot. A fatal signal ends
   the whole group.
@@ -262,6 +264,55 @@ callouts and the interrupt threads of the drivers.
   thread. RS knows only the process: a signal for a thread goes to the
   signal manager of the process. The grant functions of `libsys` are not
   thread-safe: the threads of a service must lock around them.
+
+## Park in the kernel
+
+The mutexes and condition variables of libpthread park and unpark threads
+for each wait and wake-up. A call to PM for each park and each unpark makes
+PM the bottleneck of a program with many threads: a request to a driver
+with threads (the i915 service) costs approximately 12 IPC calls to PM, and
+PM runs on the boot CPU with a high priority. Thus the kernel does the
+park and the unpark, and PM is not in the path.
+
+* Two IPC traps, as `SENDREC`:
+
+  | Trap | Registers | Effect |
+  |---|---|---|
+  | `PARK` | the endpoint to unpark first (or `NONE`), the address of a `struct minix_park` (or 0) | Stops the caller until an unpark, a stop of the caller, or the time-out. |
+  | `UNPARK` | an endpoint, or a count; 0, or the address of an array of endpoints | Unparks one thread, or the threads in the array (at most `UNPARK_MAX`). |
+
+* `struct minix_park` gives the time-out: the clock (`CLOCK_MONOTONIC` or
+  `CLOCK_REALTIME`), the flag `TIMER_ABSTIME`, and the seconds and the
+  nanoseconds.
+* The result of `PARK` is `OK` after an unpark, `EALREADY` if an unpark
+  came before the park, `ETIMEDOUT` after the time-out, and `EINTR` if PM
+  or a tracer stopped the thread. `UNPARK` gives `ESRCH` for one thread
+  that is not a thread of the process; in an array, the kernel ignores
+  such an endpoint.
+* A thread can unpark only slots with the same page table: the threads of
+  its own process.
+* The slot keeps the state in `p_park`: the flag `PARK_UNPARKED` (an unpark
+  came while the thread did not park). A parked thread has the run flag
+  `RTS_PARKED`. The time-out uses the kernel timer `p_park_timer` (clock
+  ticks, as the PM time-outs).
+* A stop of the slot (`RTS_PROC_STOP`, `sys_stop`) ends the park with
+  `EINTR`. PM stops a thread before it delivers a signal and in
+  `_lwp_wakeup`, thus a signal or `pthread_cancel` interrupts the park, and
+  PM needs no new code. The return value is in the registers that the
+  signal frame saves.
+* An unpark makes the thread runnable with `RTS_UNSET()`: `enqueue()` puts
+  it on the run queue of its CPU and sends an IPI if that CPU must
+  schedule.
+* A `PARK` that unparks a thread gives the CPU of the caller to that
+  thread (`park_follow()`), if no other user process wants this CPU:
+  `pthread_cond_wait` unparks the next owner of the mutex and parks in one
+  call. Without this, each hand-off between two threads on two CPUs wakes
+  the other CPU (approximately 19 microseconds in QEMU, against 1 with
+  the move).
+* `exit`, `fork` and the clear of a slot reset `p_park` and stop the
+  timer.
+* `_lwp_park`, `_lwp_unpark` and `_lwp_unpark_all` of libc use the traps.
+  `_lwp_wakeup` stays a PM call: it interrupts calls in VFS too.
 
 ## SMP
 

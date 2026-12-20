@@ -117,11 +117,20 @@ raw_call(endpoint_t who, int type, message *m)
 	return m->m_type;
 }
 
+/*
+ * Park and unpark with no errno, as _lwp_park(2) and _lwp_unpark(2) do: in
+ * the kernel if it has the calls, else in PM. The two must use the same
+ * place, because an unpark in PM does not end a park in the kernel.
+ */
 static void
 raw_unpark(lwpid_t lwp)
 {
 	message m;
 
+	if (_minix_ipcvecs.unpark != NULL) {
+		(void)_ipc_unpark(lwp, NULL);
+		return;
+	}
 	memset(&m, 0, sizeof(m));
 	m.m_lc_pm_lwp.lwp = lwp;
 	(void)raw_call(PM_PROC_NR, PM_THREAD_UNPARK, &m);
@@ -132,6 +141,10 @@ raw_park(void)
 {
 	message m;
 
+	if (_minix_ipcvecs.park != NULL) {
+		(void)_ipc_park(NONE, NULL);
+		return;
+	}
 	memset(&m, 0, sizeof(m));
 	(void)raw_call(PM_PROC_NR, PM_THREAD_PARK, &m);
 }

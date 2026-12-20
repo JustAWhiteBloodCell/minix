@@ -87,6 +87,10 @@ int do_runctl(struct proc * caller, message * m_ptr)
 	return(EINVAL);
   }
 
+  /* A stop ends a park with EINTR, as for a call that waits in PM. */
+  if (action == RC_STOP)
+	park_stop(rp);
+
   return(OK);
 }
 

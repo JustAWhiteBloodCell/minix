@@ -94,6 +94,7 @@ int do_fork(struct proc * caller, message * m_ptr)
   rpc->p_requests = 0;
   memset(rpc->p_donors, 0, sizeof(rpc->p_donors));
   rpc->p_priority = rpc->p_base_priority;
+  park_init(rpc);
 
   if(++gen >= _ENDPOINT_MAX_GENERATION)	/* increase generation */
 	gen = 1;			/* generation number wraparound */

@@ -587,14 +587,18 @@ static int is_user_proc(struct proc *p)
 	return !(priv(p)->s_flags & SYS_PROC);
 }
 
-/* Tell if a user process other than p runs on cpu or is ready on it. */
+/*
+ * Tell if a user process other than p runs on cpu or is ready on it. A
+ * current process that is not runnable blocked in this kernel entry: it
+ * does not run.
+ */
 static int cpu_has_other_user(unsigned cpu, struct proc *p)
 {
 	struct proc *q = get_cpu_var(cpu, proc_ptr);
 	struct proc **head = get_cpu_var(cpu, run_q_head);
 	int i;
 
-	if (q != NULL && q != p && is_user_proc(q))
+	if (q != NULL && q != p && is_user_proc(q) && proc_is_runnable(q))
 		return TRUE;
 	for (i = 0; i < NR_SCHED_QUEUES; i++)
 		for (q = head[i]; q != NULL; q = q->p_nextready)
@@ -641,6 +645,23 @@ static void follow_server(struct proc *caller, struct proc *server)
 	assert(caller->p_cpu == cpuid);
 	leave_cpu_fpu(caller);
 	caller->p_cpu = cpu;
+}
+
+/*
+ * The current process of this CPU parks, and in the same call unparks the
+ * parked thread p: the CPU passes from one thread to the other, as for a
+ * SENDREC. Move p to this CPU if no other user process wants it. Then the
+ * CPU of p does not have to wake up for each hand-off.
+ */
+void park_follow(struct proc *p)
+{
+	assert(RTS_ISSET(p, RTS_PARKED));
+
+	if (config_no_ipc_affinity || p->p_cpu == cpuid ||
+	    !is_user_proc(p) || cpu_has_other_user(cpuid, p))
+		return;
+	leave_cpu_fpu(p);
+	p->p_cpu = cpuid;
 }
 
 /* p becomes ready on a CPU that is not its home CPU. */
@@ -884,6 +905,12 @@ int do_ipc(reg_t r1, reg_t r2, reg_t r3)
 	        return EDOM;
   	    return mini_senda(caller_ptr, (asynmsg_t *) r3, msg_size);
   	}
+  	case PARK:
+	    caller_ptr->p_accounting.ipc_sync++;
+	    return do_park(caller_ptr, (endpoint_t) r2, (vir_bytes) r3);
+  	case UNPARK:
+	    caller_ptr->p_accounting.ipc_sync++;
+	    return do_unpark(caller_ptr, (endpoint_t) r2, (vir_bytes) r3);
   	case MINIX_KERNINFO:
 	{
 		/* It might not be initialized yet. */

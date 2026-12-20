@@ -13,7 +13,9 @@ struct minix_ipcvecs minix_ipcvecs_softint __section(".usermapped") = {
 	.replyrec	= usermapped_replyrec_softint,
 	.notify		= usermapped_notify_softint,
 	.do_kernel_call	= usermapped_do_kernel_call_softint,
-	.senda		= usermapped_senda_softint
+	.senda		= usermapped_senda_softint,
+	.park		= usermapped_park_softint,
+	.unpark		= usermapped_unpark_softint
 };
 
 struct minix_ipcvecs minix_ipcvecs_syscall __section(".usermapped") = {
@@ -24,5 +26,7 @@ struct minix_ipcvecs minix_ipcvecs_syscall __section(".usermapped") = {
 	.replyrec	= usermapped_replyrec_syscall,
 	.notify		= usermapped_notify_syscall,
 	.do_kernel_call	= usermapped_do_kernel_call_syscall,
-	.senda		= usermapped_senda_syscall
+	.senda		= usermapped_senda_syscall,
+	.park		= usermapped_park_syscall,
+	.unpark		= usermapped_unpark_syscall
 };
