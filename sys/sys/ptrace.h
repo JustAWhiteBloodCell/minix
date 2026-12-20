@@ -199,7 +199,12 @@ int	ptrace_machdep_dorequest(struct lwp *, struct lwp *, int,
 #include <sys/cdefs.h>
 
 __BEGIN_DECLS
+#if defined(__minix)
+/* The MINIX requests (T_GETDATA, T_SETUSER and others) move a word. */
+long	ptrace(int _request, pid_t _pid, void *_addr, long _data);
+#else
 int	ptrace(int _request, pid_t _pid, void *_addr, int _data);
+#endif
 __END_DECLS
 
 #endif /* !_KERNEL */

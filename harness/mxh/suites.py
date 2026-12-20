@@ -727,6 +727,11 @@ REGRESS_CHECKS = [
      "dlopen() (the stub path of libpthread called itself for ever)",
      "cc -shared -fPIC -o dlpthread_mod.so dlpthread_mod.c -lpthread && "
      "cc -o dlpthread_yield dlpthread_yield.c", "./dlpthread_yield"),
+    ("ptrace(T_GETDATA) and ptrace(T_SETDATA) move a whole long (the "
+     "upper 32 bits were lost on amd64, and trace(1) failed)",
+     "cc -o ptrace_word ptrace_word.c", "./ptrace_word"),
+    ("trace(1) traces a program",
+     "true", "trace -o /tmp/trace.out true && grep -q exit /tmp/trace.out"),
     ("a select reply from a socket driver does not stop VFS while a "
      "different select call is starting",
      "cc -o select_race select_race.c", "./select_race"),
