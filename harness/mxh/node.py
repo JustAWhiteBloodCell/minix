@@ -439,19 +439,25 @@ class Node:
                             root_bus=self.root_bus(), host_cpus=host_cpus)
         if not wait:
             return None
-        try:
-            seconds = self.machine.wait_ready()
-        except HarnessError as err:
-            if not self.machine.running():
-                raise
-            # The guest does not answer: keep its state for 'mxh inspect'.
-            raise HarnessError(f"{err}; {capture.capture_on_failure(self, f'boot: {err}')}") \
-                from None
+        seconds = self.wait_ready()
         if share is not None:
             self.run_checked(f"mkdir -p {SHARE_MOUNTPOINT} && "
                              f"mount -t virtiofs -o tag={SHARE_TAG} none {SHARE_MOUNTPOINT}",
                              timeout=60)
         return seconds
+
+    def wait_ready(self) -> float:
+        """Wait until the agent of a started node answers. Return the boot time.
+
+        If the guest runs but does not answer, capture it for 'mxh inspect'.
+        """
+        try:
+            return self.machine.wait_ready()
+        except HarnessError as err:
+            if not self.machine.running():
+                raise
+            raise HarnessError(f"{err}; {capture.capture_on_failure(self, f'boot: {err}')}") \
+                from None
 
     def destroy(self) -> None:
         self.machine.stop(force=True)

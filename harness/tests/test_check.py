@@ -3,8 +3,9 @@
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
-from mxh import check, config
+from mxh import capture, check, config, node
 
 
 class JobsTest(unittest.TestCase):
@@ -66,6 +67,34 @@ class ResultsTest(unittest.TestCase):
         self.assertEqual(line.split()[:3], ["posix", "1", "2"])
         self.assertIn("not ok: 2 3", line)
         self.assertIn("posix 3: did not run", text)
+
+
+
+class _HungMachine:
+    """A guest that runs but whose agent does not answer."""
+
+    def wait_ready(self):
+        raise config.HarnessError("node9: the agent did not answer in 180 s")
+
+    def running(self):
+        return True
+
+
+class BootHangTest(unittest.TestCase):
+    def test_check_captures_a_node_that_does_not_boot(self):
+        # A node of 'mxh check' that stopped in its boot was stopped with no
+        # capture: the check started it with machine.wait_ready(), not with
+        # the wait of Node.start(), which captures the node.
+        fake = mock.Mock(spec=node.Node)
+        fake.machine = _HungMachine()
+        fake.wait_ready = lambda: node.Node.wait_ready(fake)
+        runner = check.Runner(config.load(), "build", None, None, ["node9"])
+        with mock.patch.object(capture, "capture_on_failure",
+                               return_value="capture: CAPTURED") as cap:
+            with self.assertRaises(config.HarnessError) as err:
+                runner.new_node(fake)
+        cap.assert_called_once()
+        self.assertIn("CAPTURED", str(err.exception))
 
 
 if __name__ == "__main__":

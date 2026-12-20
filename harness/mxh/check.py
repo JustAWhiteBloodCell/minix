@@ -139,7 +139,7 @@ class Runner:
         node.set_memory_mb(self.memory_mb)
         with self.launch_lock:
             node.start(wait=False)
-        node.machine.wait_ready()
+        node.wait_ready()
 
     def run_job(self, job: Job, node: Node, warm: bool) -> bool:
         """Run a job. Return True if the node runs and can take the next posix test.
