@@ -13,6 +13,7 @@ import os
 import platform
 import re
 import shutil
+import socket
 import statistics
 import struct
 import secrets
@@ -1815,6 +1816,105 @@ def _curl(cfg: Config, node: Node, log) -> int:
     return failures
 
 
+# The private network of the nodes: a QEMU socket network on this multicast
+# group (node.py). Each datagram on the group is one Ethernet frame.
+LAN_GROUP = "230.77.88.1"
+# An EtherType for local experiments (IEEE 802): no protocol of the guest
+# uses the frames.
+NET_ETHERTYPE = 0x88B5
+NET_BURST = 2000
+NET_RING = 256  # E1000_RXDESC_NR
+
+
+def _lan_frames(port: int, mac: bytes, count: int, gap: float = 0.0) -> None:
+    """Send count Ethernet frames to the card with the address mac."""
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_LOOP, 1)
+        sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 0)
+        src = bytes.fromhex("525400aaaaaa")
+        for i in range(count):
+            frame = mac + src + struct.pack(">HI", NET_ETHERTYPE, i) + bytes(50)
+            sock.sendto(frame, (LAN_GROUP, port))
+            if gap:
+                time.sleep(gap)
+    finally:
+        sock.close()
+
+
+def _net(cfg: Config, node: Node, log) -> int:
+    """Check the e1000 driver with bursts of Ethernet frames from the host.
+
+    The host sends frames to the second network card of the node (em1,
+    the private network). Issue: e1000_recv() took RDH == RDT as an empty
+    receive queue, but the controller makes RDH equal to RDT also when it
+    has filled all the descriptors that it owns. A burst that filled the
+    queue before the driver ran stopped the reception for ever (the Intel
+    NUC lost its network after some minutes of use). The check: after a
+    burst of NET_BURST frames, the driver must get more than one queue of
+    frames, and then frames sent one at a time must all arrive.
+
+    em1 is an 82574L, which has message signaled interrupts (MSI). Issue:
+    the kernel had no MSI, and the driver used the INTx line of the card.
+    The INTx line of the I219 of the Intel NUC stays quiet, thus the driver
+    got its interrupts only from other devices on the same IRQ. The check:
+    the driver of em1 uses MSI (and disables the INTx line of the card), and
+    all the frame checks pass with only the MSI. Return the number of
+    failures.
+    """
+    index = node.machine.runtime().get("index")
+    port = node.machine.runtime().get("lan_port")
+    if index is None or port is None:
+        log("FAIL  the node has no private network\n")
+        return 1
+    mac = bytes.fromhex(f"5254004d4c{index:02x}")
+
+    def ipkts() -> int:
+        out = node.run_checked("netstat -in -I em1 | sed -n 2p").output.split()
+        return int(out[4])
+
+    def settle() -> int:
+        """Return the counter when it stops changing (5 s at most)."""
+        count = ipkts()
+        for _ in range(10):
+            time.sleep(0.5)
+            now = ipkts()
+            if now == count:
+                break
+            count = now
+        return count
+
+    failures = 0
+    msi = node.run("grep -c 'em1: interrupts by MSI' /var/log/messages").output.strip()
+    ok = msi.isdigit() and int(msi) > 0
+    failures += not ok
+    log(f"{'PASS' if ok else 'FAIL'}  em1 uses MSI\n")
+
+    node.run_checked("ifconfig em1 up")
+    before = settle()
+    _lan_frames(port, mac, 10, gap=0.01)
+    single = settle() - before
+    ok = single >= 10
+    failures += not ok
+    log(f"{'PASS' if ok else 'FAIL'}  em1 receives 10 frames from the host ({single})\n")
+
+    before = settle()
+    _lan_frames(port, mac, NET_BURST)
+    burst = settle() - before
+    ok = burst > NET_RING
+    failures += not ok
+    log(f"{'PASS' if ok else 'FAIL'}  em1 receives more than {NET_RING} frames of a "
+        f"burst of {NET_BURST} ({burst})\n")
+
+    before = settle()
+    _lan_frames(port, mac, 10, gap=0.01)
+    after = settle() - before
+    ok = after >= 10
+    failures += not ok
+    log(f"{'PASS' if ok else 'FAIL'}  em1 receives 10 frames after the burst ({after})\n")
+    return failures
+
+
 def _audio(cfg: Config, node: Node, log) -> int:
     """Check the hdaudio driver on the HD Audio controller of QEMU.
 
@@ -2264,6 +2364,8 @@ SUITES = {
              "programs; needs an amd64 node.",
     "curl": "Check curl with an HTTP server on the host and HTTPS in the guest "
             "(certificate verification).",
+    "net": "Send bursts of Ethernet frames from the host to the e1000 driver of the "
+           "private network card.",
     "audio": "Start the node again with the HD Audio controller of QEMU and check the "
              "hdaudio driver.",
     "nvme": "Start the node again with an NVM Express disk and check the nvme driver "
@@ -2499,6 +2601,8 @@ def run_tests(cfg: Config, node: Node, suite: str, only: str | None,
             status = _cmake(cfg, node, log)
         elif suite == "curl":
             status = _curl(cfg, node, log)
+        elif suite == "net":
+            status = _net(cfg, node, log)
         elif suite == "audio":
             status = _audio(cfg, node, log)
         elif suite == "nvme":

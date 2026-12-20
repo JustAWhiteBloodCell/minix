@@ -309,6 +309,8 @@
 #  define IRQ_RMPOLICY      2	/* remove a slot of the IRQ table */
 #  define IRQ_ENABLE        3	/* enable interrupts */
 #  define IRQ_DISABLE       4	/* disable interrupts */
+#  define IRQ_MSI_ALLOC     5	/* get an IRQ for a message signaled intr. */
+#  define IRQ_MSI_FREE      6	/* release an IRQ of IRQ_MSI_ALLOC */
 #  define IRQ_REENABLE  0x001	/* reenable IRQ line after interrupt */
 #  define IRQ_BYTE      0x100	/* byte values */      
 #  define IRQ_WORD      0x200	/* word values */

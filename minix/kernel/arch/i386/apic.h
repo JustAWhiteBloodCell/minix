@@ -174,6 +174,10 @@ void lapic_restart_timer(void);
 void lapic_timer_expired(void);
 
 void ioapic_set_irq(unsigned irq);
+int msi_alloc(endpoint_t owner, int *irq, u32_t *addr, u32_t *data);
+int msi_free(endpoint_t owner, int irq);
+void msi_free_all(endpoint_t owner);
+void msi_irq_handle(int irq);
 void ioapic_unset_irq(unsigned irq);
 
 /* signal the end of interrupt handler to apic */

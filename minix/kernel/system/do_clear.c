@@ -8,6 +8,7 @@
 #include "kernel/system.h"
 
 #include <minix/endpoint.h>
+#include "hw_intr.h"
 
 #if USE_CLEAR
 
@@ -44,6 +45,11 @@ int do_clear(struct proc * caller, message * m_ptr)
         irq_hooks[i].proc_nr_e = NONE;	/* mark hook as free */
       } 
   }
+
+#ifdef MSI_IRQ_BASE
+  /* Release the IRQs of the message signaled interrupts of the process. */
+  msi_free_all(rc->p_endpoint);
+#endif
 
   /* Remove the process' ability to send and receive messages */
   clear_endpoint(rc);

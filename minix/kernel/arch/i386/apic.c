@@ -122,6 +122,30 @@ struct irq {
 
 static struct irq io_apic_irq[NR_IRQ_VECTORS];
 
+/*
+ * The IRQs for message signaled interrupts (MSI). A PCI device sends its MSI
+ * as a write to the local APIC of the boot CPU. Thus an MSI has no pin that
+ * the kernel can mask: the kernel masks it in software. An MSI that comes
+ * while its IRQ is masked is pending, and the kernel sends it again to itself
+ * (an IPI) when the IRQ is unmasked.
+ */
+struct msi_irq {
+	int		used;
+	endpoint_t	owner;		/* the process that allocated the IRQ */
+	int		masked;
+	int		pending;
+};
+
+static struct msi_irq msi_irq[NR_MSI_IRQS];
+
+#define is_msi_irq(irq)	\
+	((irq) >= MSI_IRQ_BASE && (irq) < MSI_IRQ_BASE + NR_MSI_IRQS)
+#define msi_of_irq(irq)	(&msi_irq[(irq) - MSI_IRQ_BASE])
+
+#define MSI_ADDR_BASE		0xfee00000	/* the local APIC window */
+#define MSI_ADDR_DEST_SHIFT	12		/* the destination APIC ID */
+#define MSI_DEST_MAX		0xff
+
 /* 
  * to make APIC work if SMP is not configured, we need to set the maximal number
  * of CPUS to 1, cpuid to return 0 and the current cpu is always BSP
@@ -298,6 +322,10 @@ static void ioapic_eoi_edge(__unused struct irq * irq)
 
 void ioapic_eoi(int irq)
 {
+	if (is_msi_irq(irq)) {
+		apic_eoi();
+		return;
+	}
 	if (ioapic_enabled) {
 		io_apic_irq[irq].eoi(&io_apic_irq[irq]);
 	}
@@ -395,9 +423,30 @@ static void ioapic_enable_irq(unsigned irq)
 	io_apic_irq[irq].state &= ~IOAPIC_IRQ_STATE_MASKED;
 }
 
+/* Send the interrupt of a vector again to this CPU. */
+static void msi_resend(unsigned vector)
+{
+	while (!x2apic_mode && (lapic_read_icr1() & APIC_ICR_DELIVERY_PENDING))
+		arch_pause();
+	lapic_write_icr(0, APIC_ICR_DEST_SELF | vector);
+}
+
+static void msi_unmask(unsigned irq)
+{
+	struct msi_irq *m = msi_of_irq(irq);
+
+	m->masked = FALSE;
+	if (m->pending) {
+		m->pending = FALSE;
+		msi_resend(LAPIC_VECTOR(irq));
+	}
+}
+
 void ioapic_unmask_irq(unsigned irq)
 {
-	if (ioapic_enabled)
+	if (is_msi_irq(irq))
+		msi_unmask(irq);
+	else if (ioapic_enabled)
 		ioapic_enable_irq(irq);
 	else
 		/* FIXME unlikely */
@@ -406,7 +455,9 @@ void ioapic_unmask_irq(unsigned irq)
 
 void ioapic_mask_irq(unsigned irq)
 {
-	if (ioapic_enabled)
+	if (is_msi_irq(irq))
+		msi_of_irq(irq)->masked = TRUE;
+	else if (ioapic_enabled)
 		ioapic_disable_irq(irq);
 	else
 		/* FIXME unlikely */
@@ -888,6 +939,38 @@ static struct gate_table_s gate_table_ioapic[] = {
 	{ apic_hwint61, LAPIC_VECTOR(61), INTR_PRIVILEGE },
 	{ apic_hwint62, LAPIC_VECTOR(62), INTR_PRIVILEGE },
 	{ apic_hwint63, LAPIC_VECTOR(63), INTR_PRIVILEGE },
+	{ apic_hwint64, LAPIC_VECTOR(64), INTR_PRIVILEGE },
+	{ apic_hwint65, LAPIC_VECTOR(65), INTR_PRIVILEGE },
+	{ apic_hwint66, LAPIC_VECTOR(66), INTR_PRIVILEGE },
+	{ apic_hwint67, LAPIC_VECTOR(67), INTR_PRIVILEGE },
+	{ apic_hwint68, LAPIC_VECTOR(68), INTR_PRIVILEGE },
+	{ apic_hwint69, LAPIC_VECTOR(69), INTR_PRIVILEGE },
+	{ apic_hwint70, LAPIC_VECTOR(70), INTR_PRIVILEGE },
+	{ apic_hwint71, LAPIC_VECTOR(71), INTR_PRIVILEGE },
+	{ apic_hwint72, LAPIC_VECTOR(72), INTR_PRIVILEGE },
+	{ apic_hwint73, LAPIC_VECTOR(73), INTR_PRIVILEGE },
+	{ apic_hwint74, LAPIC_VECTOR(74), INTR_PRIVILEGE },
+	{ apic_hwint75, LAPIC_VECTOR(75), INTR_PRIVILEGE },
+	{ apic_hwint76, LAPIC_VECTOR(76), INTR_PRIVILEGE },
+	{ apic_hwint77, LAPIC_VECTOR(77), INTR_PRIVILEGE },
+	{ apic_hwint78, LAPIC_VECTOR(78), INTR_PRIVILEGE },
+	{ apic_hwint79, LAPIC_VECTOR(79), INTR_PRIVILEGE },
+	{ apic_hwint80, LAPIC_VECTOR(80), INTR_PRIVILEGE },
+	{ apic_hwint81, LAPIC_VECTOR(81), INTR_PRIVILEGE },
+	{ apic_hwint82, LAPIC_VECTOR(82), INTR_PRIVILEGE },
+	{ apic_hwint83, LAPIC_VECTOR(83), INTR_PRIVILEGE },
+	{ apic_hwint84, LAPIC_VECTOR(84), INTR_PRIVILEGE },
+	{ apic_hwint85, LAPIC_VECTOR(85), INTR_PRIVILEGE },
+	{ apic_hwint86, LAPIC_VECTOR(86), INTR_PRIVILEGE },
+	{ apic_hwint87, LAPIC_VECTOR(87), INTR_PRIVILEGE },
+	{ apic_hwint88, LAPIC_VECTOR(88), INTR_PRIVILEGE },
+	{ apic_hwint89, LAPIC_VECTOR(89), INTR_PRIVILEGE },
+	{ apic_hwint90, LAPIC_VECTOR(90), INTR_PRIVILEGE },
+	{ apic_hwint91, LAPIC_VECTOR(91), INTR_PRIVILEGE },
+	{ apic_hwint92, LAPIC_VECTOR(92), INTR_PRIVILEGE },
+	{ apic_hwint93, LAPIC_VECTOR(93), INTR_PRIVILEGE },
+	{ apic_hwint94, LAPIC_VECTOR(94), INTR_PRIVILEGE },
+	{ apic_hwint95, LAPIC_VECTOR(95), INTR_PRIVILEGE },
 	{ apic_spurios_intr, APIC_SPURIOUS_INT_VECTOR, INTR_PRIVILEGE },
 	{ apic_error_intr, APIC_ERROR_INT_VECTOR, INTR_PRIVILEGE },
 	{ NULL, 0, 0}
@@ -1277,7 +1360,11 @@ void ioapic_set_irq(unsigned irq)
 	unsigned ioa;
 
 	assert(irq < NR_IRQ_VECTORS);
-	
+
+	/* An MSI has no pin: msi_alloc() set it up. */
+	if (is_msi_irq(irq))
+		return;
+
 	/* shared irq, already set */
 	if (io_apic_irq[irq].ioa && io_apic_irq[irq].eoi)
 		return;
@@ -1309,6 +1396,11 @@ void ioapic_set_irq(unsigned irq)
 void ioapic_unset_irq(unsigned irq)
 {
 	assert(irq < NR_IRQ_VECTORS);
+
+	if (is_msi_irq(irq)) {
+		msi_of_irq(irq)->masked = TRUE;
+		return;
+	}
 
 	ioapic_disable_irq(irq);
 	io_apic_irq[irq].ioa = NULL;
@@ -1377,4 +1469,76 @@ void dump_apic_irq_state(void)
 		irq_lapic_status(irq);
 	}
 	printf("--- all ---\n");
+}
+
+/*
+ * Allocate an IRQ for an MSI of a device of process 'owner'. Return the IRQ,
+ * and the address and the data that the device must write for the MSI: a
+ * fixed delivery of the vector of the IRQ to the boot CPU, edge triggered.
+ */
+int msi_alloc(endpoint_t owner, int *irq, u32_t *addr, u32_t *data)
+{
+	int i;
+
+	if (!ioapic_enabled || bsp_lapic_id > MSI_DEST_MAX)
+		return ENOSYS;
+
+	for (i = 0; i < NR_MSI_IRQS; i++)
+		if (!msi_irq[i].used)
+			break;
+	if (i == NR_MSI_IRQS)
+		return ENOSPC;
+
+	msi_irq[i].used = TRUE;
+	msi_irq[i].owner = owner;
+	msi_irq[i].masked = TRUE;
+	msi_irq[i].pending = FALSE;
+
+	*irq = MSI_IRQ_BASE + i;
+	*addr = MSI_ADDR_BASE | ((u32_t) bsp_lapic_id << MSI_ADDR_DEST_SHIFT);
+	*data = LAPIC_VECTOR(*irq);
+	return OK;
+}
+
+/* Release an IRQ of msi_alloc(). */
+int msi_free(endpoint_t owner, int irq)
+{
+	struct msi_irq *m;
+
+	if (!is_msi_irq(irq))
+		return EINVAL;
+	m = msi_of_irq(irq);
+	if (!m->used || m->owner != owner)
+		return EPERM;
+
+	m->used = FALSE;
+	m->masked = TRUE;
+	m->pending = FALSE;
+	return OK;
+}
+
+/* Release all IRQs of msi_alloc() that process 'owner' has. */
+void msi_free_all(endpoint_t owner)
+{
+	int i;
+
+	for (i = 0; i < NR_MSI_IRQS; i++)
+		if (msi_irq[i].used && msi_irq[i].owner == owner)
+			(void) msi_free(owner, MSI_IRQ_BASE + i);
+}
+
+/*
+ * The handler of the vector of an MSI. An MSI that comes while its IRQ is
+ * masked stays pending until msi_unmask().
+ */
+void msi_irq_handle(int irq)
+{
+	struct msi_irq *m = msi_of_irq(irq);
+
+	if (m->masked) {
+		m->pending = TRUE;
+		apic_eoi();
+		return;
+	}
+	irq_handle(irq);
 }

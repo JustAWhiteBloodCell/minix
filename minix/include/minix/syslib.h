@@ -131,6 +131,8 @@ int sys_vtimer(endpoint_t proc_nr, int which, clock_t *newval, clock_t
 #define sys_irqrmpolicy(hook_id) \
     sys_irqctl(IRQ_RMPOLICY, 0, 0, hook_id)
 int sys_irqctl(int request, int irq_vec, int policy, int *irq_hook_id);
+int sys_irqmsialloc(int *irq, u32_t *msi_addr, u32_t *msi_data);
+int sys_irqmsifree(int irq);
 
 /* Shorthands for sys_vircopy() and sys_physcopy() system calls. */
 #define sys_datacopy(p1, v1, p2, v2, len) sys_vircopy(p1, v1, p2, v2, len, 0)
@@ -258,6 +260,9 @@ int pci_set_acl(struct rs_pci *rs_pci);
 int pci_del_acl(endpoint_t proc_ep);
 int pci_get_bar(int devind, int port, phys_bytes *base, phys_bytes *size, int
 	*ioflag);
+int pci_find_cap(int devind, int type);
+int pci_msi_enable(int devind, int *irq);
+int pci_msi_disable(int devind, int irq);
 
 /* Profiling. */
 int sys_sprof(int action, int size, int freq, int type, endpoint_t

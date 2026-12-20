@@ -231,10 +231,12 @@ class Machine:
         if network:
             ssh_port = _free_port()
             lan_port = _lan_port(cfg)
+            # The first card (em0) is an 82540EM, which has only an INTx
+            # interrupt. The second card (em1) is an 82574L, which has MSI.
             cmd += ["-netdev", f"user,id=wan,hostfwd=tcp:127.0.0.1:{ssh_port}-:22",
                     "-device", f"e1000,netdev=wan,mac=52:54:00:4d:58:{index:02x}",
                     "-netdev", f"socket,id=lan,mcast=230.77.88.1:{lan_port}",
-                    "-device", f"e1000,netdev=lan,mac=52:54:00:4d:4c:{index:02x}"]
+                    "-device", f"e1000e,netdev=lan,mac=52:54:00:4d:4c:{index:02x}"]
             runtime.update(ssh_port=ssh_port, lan_port=lan_port)
         else:
             cmd += ["-nic", "none"]  # QEMU adds a network card by default.

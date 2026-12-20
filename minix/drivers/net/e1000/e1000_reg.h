@@ -286,6 +286,9 @@
 /** Receive Buffer Size. */
 #define E1000_REG_RCTL_BSIZE	((1 << 16) | (1 << 17))
 
+/** Strip Ethernet CRC. */
+#define E1000_REG_RCTL_SECRC	(1 << 26)
+
 /**
  * @}
  */

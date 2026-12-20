@@ -11,6 +11,7 @@ Created:	Jan 2000 by Philip Homburg <philip@cs.vu.nl>
 #define		PCI_CR_MAST_EN	0x0004	/* Enable Busmaster Access */
 #define		PCI_CR_MEM_EN	0x0002	/* Enable Mem Cycles */
 #define		PCI_CR_IO_EN	0x0001	/* Enable I/O Cycles */
+#define		PCI_CR_INTX_DIS	0x0400	/* Disable INTx interrupts */
 #define PCI_SR		0x06	/* PCI status, 16-bit */
 #define		 PSR_SSE	0x4000	/* Signaled System Error */
 #define		 PSR_RMAS	0x2000	/* Received Master Abort Status */
@@ -113,6 +114,16 @@ Created:	Jan 2000 by Philip Homburg <philip@cs.vu.nl>
 #define CAP_TYPE	0x00	/* Type field in capability */
 #define CAP_NEXT	0x01	/* Next field in capability */
 
+/* The MSI capability (CAP_T_MSI) */
+#define CAP_MSI_CTRL	0x02	/* Message control, 16-bit */
+#define		MSI_CTRL_EN	0x0001	/* MSI enable */
+#define		MSI_CTRL_MME	0x0070	/* Multiple message enable */
+#define		MSI_CTRL_64	0x0080	/* 64-bit message address */
+#define CAP_MSI_ADDR	0x04	/* Message address, low 32 bits */
+#define CAP_MSI_ADDR_HI	0x08	/* Message address, high 32 bits (64-bit) */
+#define CAP_MSI_DATA32	0x08	/* Message data, 16-bit (32-bit address) */
+#define CAP_MSI_DATA64	0x0C	/* Message data, 16-bit (64-bit address) */
+
 #define PCI_BCR_MASS_STORAGE	0x01	/* Mass Storage class */
 #define 	PCI_MS_IDE		0x01	/* IDE storage class */
 #define			PCI_IDE_PRI_NATIVE	0x01	/* Primary channel is
@@ -135,6 +146,7 @@ Created:	Jan 2000 by Philip Homburg <philip@cs.vu.nl>
 #define NO_VID		0xffff	/* No PCI card present */
 
 /* Capabilities */
+#define CAP_T_MSI		0x05		/* Message signaled interrupts */
 #define CAP_T_SECURE_DEV	0x0f		/* (AMD) Secure device
 						 * capability
 						 */

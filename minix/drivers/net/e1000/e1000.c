@@ -217,8 +217,17 @@ e1000_probe(e1000_t * e, int skip)
 	/* Reserve PCI resources found. */
 	pci_reserve(devind);
 
-	/* Read PCI configuration. */
-	e->irq = pci_attr_r8(devind, PCI_ILR);
+	/*
+	 * Use a message signaled interrupt (MSI) if the device and the system
+	 * can. The INTx line of the PCH LAN controller (I219) can stay
+	 * quiet while the controller has interrupts to report: then only MSI
+	 * works.
+	 */
+	if (pci_msi_enable(devind, &e->irq) == OK)
+		printf("%s: interrupts by MSI (IRQ %d)\n", netdriver_name(),
+		    e->irq);
+	else
+		e->irq = pci_attr_r8(devind, PCI_ILR);
 
 	if ((r = pci_get_bar(devind, PCI_BAR, &base, &size, &ioflag)) != OK)
 		panic("failed to get PCI BAR: %d", r);
@@ -436,7 +445,13 @@ e1000_init_buf(e1000_t * e)
 	e1000_reg_write(e, E1000_REG_RDH, 0);
 	e1000_reg_write(e, E1000_REG_RDT, e->rx_desc_count - 1);
 	e1000_reg_unset(e, E1000_REG_RCTL, E1000_REG_RCTL_BSIZE);
-	e1000_reg_set(e, E1000_REG_RCTL, E1000_REG_RCTL_EN);
+
+	/*
+	 * Remove the Ethernet CRC from received frames: the network stack
+	 * does not use it. Without this, the 82574L of QEMU writes the CRC
+	 * to a second descriptor, and the driver cannot receive the frame.
+	 */
+	e1000_reg_set(e, E1000_REG_RCTL, E1000_REG_RCTL_SECRC | E1000_REG_RCTL_EN);
 
 	/* Set up the transmit ring registers. */
 	e1000_reg_write(e, E1000_REG_TDBAL, tx_desc_p);
@@ -457,7 +472,11 @@ e1000_init_hw(e1000_t * e, netdriver_addr_t * addr)
 {
 	int r, i;
 
-	e->irq_hook = e->irq;
+	/*
+	 * The hook ID is the bit of the IRQ in the interrupt notifications,
+	 * from 0 to 31. The driver has one IRQ, and an MSI IRQ is above 31.
+	 */
+	e->irq_hook = 0;
 
 	/*
 	 * Set the interrupt handler and policy.  Do not automatically
@@ -604,25 +623,23 @@ e1000_recv(struct netdriver_data * data, size_t max)
 {
 	e1000_t *e;
 	e1000_rx_desc_t *desc;
-	unsigned int head, tail, cur;
+	unsigned int cur;
 	char *ptr;
 	size_t size;
 
 	e = &e1000_state;
 
-	/* If the queue head and tail are equal, the queue is empty. */
-	head = e1000_reg_read(e, E1000_REG_RDH);
-	tail = e1000_reg_read(e, E1000_REG_RDT);
-
-	E1000_DEBUG(4, ("%s: head=%u, tail=%u\n",
-	    netdriver_name(), head, tail));
-
-	if (head == tail)
-		return SUSPEND;
-
-	/* Has a packet been received? */
-	cur = (tail + 1) % e->rx_desc_count;
+	/*
+	 * The descriptor after the tail is the next one to receive. Its DONE
+	 * status tells if the controller has put a packet in it. The head
+	 * does not tell it: when the controller has filled all descriptors
+	 * that it owns, the head is equal to the tail, as in an empty queue.
+	 */
+	cur = (e1000_reg_read(e, E1000_REG_RDT) + 1) % e->rx_desc_count;
 	desc = &e->rx_desc[cur];
+
+	E1000_DEBUG(4, ("%s: next=%u, status=0x%x\n",
+	    netdriver_name(), cur, desc->status));
 
 	if (!(desc->status & E1000_RX_STATUS_DONE))
 		return SUSPEND;
