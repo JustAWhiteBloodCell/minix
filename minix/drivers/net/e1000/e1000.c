@@ -442,8 +442,14 @@ e1000_init_buf(e1000_t * e)
 	e1000_reg_write(e, E1000_REG_RDBAH, 0);
 	e1000_reg_write(e, E1000_REG_RDLEN,
 	    e->rx_desc_count * sizeof(e1000_rx_desc_t));
+	/*
+	 * The driver keeps copies of the tail registers (and of the transmit
+	 * progress) in memory: a register read is slow, on a real controller
+	 * and much more on an emulated one.
+	 */
+	e->rx_tail = e->rx_desc_count - 1;
 	e1000_reg_write(e, E1000_REG_RDH, 0);
-	e1000_reg_write(e, E1000_REG_RDT, e->rx_desc_count - 1);
+	e1000_reg_write(e, E1000_REG_RDT, e->rx_tail);
 	e1000_reg_unset(e, E1000_REG_RCTL, E1000_REG_RCTL_BSIZE);
 
 	/*
@@ -458,8 +464,9 @@ e1000_init_buf(e1000_t * e)
 	e1000_reg_write(e, E1000_REG_TDBAH, 0);
 	e1000_reg_write(e, E1000_REG_TDLEN,
 	    e->tx_desc_count * sizeof(e1000_tx_desc_t));
+	e->tx_tail = e->tx_clean = 0;
 	e1000_reg_write(e, E1000_REG_TDH, 0);
-	e1000_reg_write(e, E1000_REG_TDT, 0);
+	e1000_reg_write(e, E1000_REG_TDT, e->tx_tail);
 	e1000_reg_set(e, E1000_REG_TCTL,
 	    E1000_REG_TCTL_EN | E1000_REG_TCTL_PSP);
 }
@@ -577,7 +584,7 @@ e1000_send(struct netdriver_data * data, size_t size)
 {
 	e1000_t *e;
 	e1000_tx_desc_t *desc;
-	unsigned int head, tail, next;
+	unsigned int next;
 	char *ptr;
 
 	e = &e1000_state;
@@ -586,21 +593,27 @@ e1000_send(struct netdriver_data * data, size_t size)
 		panic("packet too large to send");
 
 	/*
-	 * The queue tail must not advance to the point that it is equal to the
-	 * queue head, since this condition indicates that the queue is empty.
+	 * The tail must not advance to the point that it is equal to the
+	 * head, since this condition indicates that the queue is empty.
+	 * The controller sets the DD status bit of each descriptor that it
+	 * has sent (all descriptors have the RS command bit), in the order
+	 * of the queue. These bits tell which descriptors the driver can
+	 * use again, without a read of the head register.
 	 */
-	head = e1000_reg_read(e, E1000_REG_TDH);
-	tail = e1000_reg_read(e, E1000_REG_TDT);
-	next = (tail + 1) % e->tx_desc_count;
+	next = (e->tx_tail + 1) % e->tx_desc_count;
 
-	if (next == head)
-		return SUSPEND;
+	while (next == e->tx_clean) {
+		desc = &e->tx_desc[e->tx_clean];
+		if (!(*(volatile uint8_t *)&desc->status & E1000_TX_STATUS_DD))
+			return SUSPEND;
+		e->tx_clean = (e->tx_clean + 1) % e->tx_desc_count;
+	}
 
 	/* The descriptor to use is the one pointed to by the current tail. */
-	desc = &e->tx_desc[tail];
+	desc = &e->tx_desc[e->tx_tail];
 
 	/* Copy the packet from the caller. */
-	ptr = e->tx_buffer + tail * E1000_IOBUF_SIZE;
+	ptr = e->tx_buffer + e->tx_tail * E1000_IOBUF_SIZE;
 
 	netdriver_copyin(data, 0, ptr, size);
 
@@ -610,7 +623,8 @@ e1000_send(struct netdriver_data * data, size_t size)
 	desc->command = E1000_TX_CMD_EOP | E1000_TX_CMD_FCS | E1000_TX_CMD_RS;
 
 	/* Increment tail.  Start transmission. */
-	e1000_reg_write(e, E1000_REG_TDT, next);
+	e->tx_tail = next;
+	e1000_reg_write(e, E1000_REG_TDT, e->tx_tail);
 
 	return OK;
 }
@@ -635,7 +649,7 @@ e1000_recv(struct netdriver_data * data, size_t max)
 	 * does not tell it: when the controller has filled all descriptors
 	 * that it owns, the head is equal to the tail, as in an empty queue.
 	 */
-	cur = (e1000_reg_read(e, E1000_REG_RDT) + 1) % e->rx_desc_count;
+	cur = (e->rx_tail + 1) % e->rx_desc_count;
 	desc = &e->rx_desc[cur];
 
 	E1000_DEBUG(4, ("%s: next=%u, status=0x%x\n",
@@ -668,7 +682,8 @@ e1000_recv(struct netdriver_data * data, size_t max)
 	desc->status = 0;
 
 	/* Increment tail. */
-	e1000_reg_write(e, E1000_REG_RDT, cur);
+	e->rx_tail = cur;
+	e1000_reg_write(e, E1000_REG_RDT, e->rx_tail);
 
 	/* Return the size of the received packet. */
 	return size;

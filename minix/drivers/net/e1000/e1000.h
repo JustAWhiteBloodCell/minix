@@ -127,11 +127,17 @@ typedef struct e1000
     int rx_desc_count;		  /**< Number of Receive Descriptors. */
     char *rx_buffer;		  /**< Receive buffer returned by malloc(). */
     int rx_buffer_size;		  /**< Size of the receive buffer. */
+    unsigned int rx_tail;	  /**< Value of RDT: the last descriptor
+				       that the driver owns. */
 
     e1000_tx_desc_t *tx_desc;	  /**< Transmit Descriptor table. */
     int tx_desc_count;		  /**< Number of Transmit Descriptors. */
     char *tx_buffer;		  /**< Transmit buffer returned by malloc(). */
     int tx_buffer_size;		  /**< Size of the transmit buffer. */
+    unsigned int tx_tail;	  /**< Value of TDT: the next descriptor
+				       to fill. */
+    unsigned int tx_clean;	  /**< The oldest descriptor that the
+				       controller can still own. */
 } e1000_t;
 
 #endif /* __E1000_H */

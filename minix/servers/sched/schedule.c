@@ -59,17 +59,22 @@ static int schedule_process(struct schedproc * rmp, unsigned flags);
  */
 static int cpu_proc[CONFIG_MAX_CPUS];
 
-static void pick_cpu(struct schedproc * proc)
+static void pick_cpu(struct schedproc * proc, int want)
 {
 #ifdef CONFIG_SMP
 	unsigned cpu, c;
 	int cpu_load = INT_MAX;
 
-	/* Schedule the system processes only on the boot CPU. Put a user
-	 * process on the CPU with the fewest user processes.
+	/* Schedule a system process on the CPU of its service configuration
+	 * (WANT), or else on the boot CPU. Put a user process on the CPU
+	 * with the fewest user processes.
 	 */
 	if (is_system_proc(proc)) {
-		proc->cpu = machine.bsp_id;
+		if (want >= 0 && (unsigned)want < machine.processors_count &&
+		    cpu_is_available(want))
+			proc->cpu = want;
+		else
+			proc->cpu = machine.bsp_id;
 		return;
 	}
 	cpu = machine.bsp_id;
@@ -148,7 +153,7 @@ int do_stop_scheduling(message *m_ptr)
 int do_start_scheduling(message *m_ptr)
 {
 	register struct schedproc *rmp;
-	int rv, proc_nr_n, parent_nr_n;
+	int rv, proc_nr_n, parent_nr_n, want;
 	
 	/* we can handle two kinds of messages here */
 	assert(m_ptr->m_type == SCHEDULING_START || 
@@ -239,12 +244,16 @@ int do_start_scheduling(message *m_ptr)
 	}
 	rmp->flags = IN_USE;
 
-	/* Schedule the process, giving it some quantum */
-	pick_cpu(rmp);
+	/* Schedule the process, giving it some quantum. Only RS gives a CPU
+	 * (SCHEDULING_START), from the configuration of a service.
+	 */
+	want = (m_ptr->m_type == SCHEDULING_START) ?
+	    m_ptr->m_lsys_sched_scheduling_start.cpu : USER_DEFAULT_CPU;
+	pick_cpu(rmp, want);
 	while ((rv = schedule_process(rmp, SCHEDULE_CHANGE_ALL)) == EBADCPU) {
 		/* don't try this CPU ever again */
 		cpu_proc[rmp->cpu] = CPU_DEAD;
-		pick_cpu(rmp);
+		pick_cpu(rmp, USER_DEFAULT_CPU);
 	}
 
 	if (rv != OK) {
