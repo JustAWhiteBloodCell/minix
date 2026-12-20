@@ -23,6 +23,13 @@ void	fbsdkpi_log_kernel(void);
 void	fbsdkpi_init(void);
 
 /*
+ * Run the early PCI quirks of x86: find the stolen memory of an Intel GPU.
+ * A driver that uses the result (i915) calls this function before
+ * fbsdkpi_init(), because FreeBSD runs the quirks before it loads modules.
+ */
+void	fbsdkpi_pci_early(void);
+
+/*
  * Attach the PCI bus and the drivers of its devices: the devices that the
  * PCI server gives to the service. Give 0, or ENXIO if there is no bus.
  */

@@ -29,8 +29,8 @@ FBSD_SRCS=	busdma_machdep.c ck_epoch.c subr_bus.c subr_bus_dma.c \
 FBSD_IFS=	bus_if device_if pci_if pci_iov_if backlight_if pcib_if \
 		iicbus_if iicbb_if lkpi_iic_if
 # The FreeBSD part of the shim.
-SHIM_SRCS=	busdma.c callout.c cdev.c clock.c counter.c kern.c lock.c \
-		machdep.c notyet.c pci.c proc.c rwsx.c sleepq.c stubs.c \
+SHIM_SRCS=	busdma.c callout.c cdev.c clock.c counter.c hostb.c kern.c \
+		lock.c machdep.c notyet.c pci.c proc.c rwsx.c sleepq.c stubs.c \
 		firmware.c pager.c thread.c uma.c vmdata.c vgapci.c vmpage.c
 # The host part. host_cdev.c, host_log.c and host_pci.c use libsys: only
 # system services use them.
@@ -63,7 +63,9 @@ CPPFLAGS.${f}+=	${FBSDKPI_CPPFLAGS} -DINVARIANT_SUPPORT -I${.CURDIR}
 .for f in ${FBSD_SRCS} ${FBSD_IFS:=.c}
 COPTS.${f}+=	-Wno-error
 .endfor
-# vgapci.c includes the FreeBSD file dev/pci/vga_pci.c.
+# hostb.c and vgapci.c include the FreeBSD files dev/pci/hostb_pci.c and
+# dev/pci/vga_pci.c.
+COPTS.hostb.c+=		-Wno-error
 COPTS.vgapci.c+=	-Wno-error
 
 # The headers for FreeBSD code, in /usr/include/fbsdkpi with the paths that

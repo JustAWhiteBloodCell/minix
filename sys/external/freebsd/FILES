@@ -575,6 +575,7 @@ sys/dev/iicbus/iiconf.c
 sys/dev/iicbus/iiconf.h
 sys/dev/iommu/iommu.h
 sys/dev/iommu/iommu_types.h
+sys/dev/pci/hostb_pci.c
 sys/dev/pci/pci_if.m
 sys/dev/pci/pci_iov.h
 sys/dev/pci/pci_iov_if.m

@@ -105,6 +105,8 @@ int	 fbsdkpi_host_pci_first(int *devind, unsigned int *vid,
 	    unsigned int *did);
 int	 fbsdkpi_host_pci_next(int *devind, unsigned int *vid,
 	    unsigned int *did);
+/* The device at a bus, slot and function, if the service may use it. */
+int	 fbsdkpi_host_pci_find(int bus, int slot, int func, int *devind);
 int	 fbsdkpi_host_pci_reserve(int devind);
 /* The bus, slot (device) and function numbers of a device. */
 int	 fbsdkpi_host_pci_slot(int devind, int *bus, int *slot, int *func);

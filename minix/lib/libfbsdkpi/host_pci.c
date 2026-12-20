@@ -11,12 +11,10 @@
 
 #include "fbsdkpi_host.h"
 
-int
-fbsdkpi_host_pci_first(int *devind, unsigned int *vid, unsigned int *did)
+static void
+host_pci_init(void)
 {
 	static int init_done;
-	u16_t v, d;
-	int r;
 
 	if (!init_done) {
 		pci_init();
@@ -24,6 +22,15 @@ fbsdkpi_host_pci_first(int *devind, unsigned int *vid, unsigned int *did)
 		fbsdkpi_service_pages_init();
 		init_done = 1;
 	}
+}
+
+int
+fbsdkpi_host_pci_first(int *devind, unsigned int *vid, unsigned int *did)
+{
+	u16_t v, d;
+	int r;
+
+	host_pci_init();
 	if ((r = pci_first_dev(devind, &v, &d)) == 0)
 		return 0;
 	*vid = v;
@@ -42,6 +49,22 @@ fbsdkpi_host_pci_next(int *devind, unsigned int *vid, unsigned int *did)
 	*vid = v;
 	*did = d;
 	return r;
+}
+
+int
+fbsdkpi_host_pci_find(int bus, int slot, int func, int *devind)
+{
+
+	unsigned int vid, did;
+	int b, s, f, r;
+
+	for (r = fbsdkpi_host_pci_first(devind, &vid, &did); r != 0;
+	    r = fbsdkpi_host_pci_next(devind, &vid, &did)) {
+		if (fbsdkpi_host_pci_slot(*devind, &b, &s, &f) == 0 &&
+		    b == bus && s == slot && f == func)
+			return 0;
+	}
+	return ENODEV;
 }
 
 int

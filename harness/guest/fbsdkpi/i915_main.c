@@ -41,6 +41,7 @@ main(int argc, char **argv)
 		fprintf(stderr, "FAIL: drm_minix_init gives %d\n", r);
 		return 1;
 	}
+	fbsdkpi_pci_early();
 	fbsdkpi_init();
 	if ((r = fbsdkpi_pci_init()) != 0) {
 		fprintf(stderr, "FAIL: fbsdkpi_pci_init gives %d\n", r);

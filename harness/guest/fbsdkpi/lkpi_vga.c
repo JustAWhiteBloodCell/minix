@@ -17,6 +17,14 @@
  * resource list of the PCI device) and pci_iomap() of the register BAR
  * (the VBE ID register of the bochs device).
  *
+ * The driver also finds the host bridge 0:0.0, as i915 does
+ * (intel_gmch_bridge_setup()). The service may use the bridge (class 6/0
+ * in lkpi_vga.conf), the shim does not reserve it, and the driver hostb
+ * attaches to it: LinuxKPI names the struct pci_dev with the name of the
+ * device, and a device with no driver has no name (a NULL pointer in
+ * vsnprintf()). i915.conf did not give the bridge: on a NUC, i915 stopped
+ * with "bridge device not found".
+ *
  * It also checks si_meminfo(), which i915 calls when it attaches: the
  * free RAM (vm_free_count()) is more than 0 and not more than all RAM. The
  * shim did not give vm_free_count(): the call stopped i915 on a NUC with
@@ -38,6 +46,8 @@
 #define VBE_ID_MASK	0xfff0
 #define VBE_ID_BASE	0xb0c0
 
+#define HOST_BRIDGE_CLASS	0x0600	/* the base class and subclass */
+
 /* The results for lkpi_vga_main.c. */
 int	lkpi_vga_failures;
 int	lkpi_vga_probed;
@@ -53,7 +63,9 @@ static void __iomem *vga_mmio;
 static int
 vga_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 {
+	struct pci_dev *bridge;
 	struct sysinfo si;
+	u16 bridge_class;
 	device_t parent;
 	u16 vendor;
 	u16 vbe_id;
@@ -71,6 +83,22 @@ vga_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 	if (pci_read_config_word(pdev, PCI_VENDOR_ID, &vendor) != 0 ||
 	    vendor != VGA_VENDOR)
 		FAIL("configuration space: vendor 0x%04x\n", vendor);
+
+	bridge = pci_get_domain_bus_and_slot(pci_domain_nr(pdev->bus), 0,
+	    PCI_DEVFN(0, 0));
+	if (bridge == NULL)
+		FAIL("the host bridge 0:0.0 is not on the PCI bus\n");
+	else {
+		/* LinuxKPI gives only the base class in bridge->class. */
+		if (pci_read_config_word(bridge, PCIR_SUBCLASS,
+		    &bridge_class) != 0)
+			bridge_class = 0;
+		if (bridge->vendor != PCI_VENDOR_ID_INTEL ||
+		    bridge_class != HOST_BRIDGE_CLASS)
+			FAIL("the host bridge is %04x:%04x, class %04x\n",
+			    bridge->vendor, bridge->device, bridge_class);
+		pci_dev_put(bridge);
+	}
 
 	si_meminfo(&si);
 	if (si.freeram == 0 || si.freeram > si.totalram ||

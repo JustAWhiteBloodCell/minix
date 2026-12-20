@@ -55,7 +55,8 @@
 #include "fbsdkpi.h"
 #include "fbsdkpi_host.h"
 
-/* The vgapci driver (vgapci.c). */
+/* The host bridge driver (hostb.c) and the vgapci driver (vgapci.c). */
+extern driver_t *fbsdkpi_hostb_driver;
 extern driver_t *fbsdkpi_vgapci_driver;
 
 /* The sysctl node of the PCI bus: vga_pci.c adds its tunables to it. */
@@ -163,7 +164,13 @@ add_device(device_t dev, int devind, unsigned int vid, unsigned int did)
 	device_t child;
 	int bus, slot, func;
 
-	if (fbsdkpi_host_pci_reserve(devind) != 0) {
+	/*
+	 * The service reserves its devices. A bridge stays free for other
+	 * services: a driver reads only the configuration registers of a
+	 * bridge (i915 reads those of the host bridge 0:0.0).
+	 */
+	if (fbsdkpi_host_pci_read(devind, PCIR_CLASS, 1) != PCIC_BRIDGE &&
+	    fbsdkpi_host_pci_reserve(devind) != 0) {
 		device_printf(dev, "device %04x:%04x is in use\n", vid, did);
 		return;
 	}
@@ -220,8 +227,6 @@ fbsdkpi_pci_attach(device_t dev)
 	    r = fbsdkpi_host_pci_next(&devind, &vid, &did))
 		add_device(dev, devind, vid, did);
 
-	/* The quirks find the stolen memory of an Intel GPU (i915). */
-	pci_early_quirks();
 	bus_attach_children(dev);
 	return 0;
 }
@@ -778,8 +783,10 @@ int
 fbsdkpi_pci_init(void)
 {
 
-	/* The reference puts the vgapci driver (vgapci.c) in the program. */
-	if (fbsdkpi_vgapci_driver == NULL)
+	/* The references put the drivers of hostb.c and vgapci.c in the
+	 * program.
+	 */
+	if (fbsdkpi_hostb_driver == NULL || fbsdkpi_vgapci_driver == NULL)
 		return (ENXIO);
 	if (bus_get_pass() < BUS_PASS_DEFAULT)
 		root_bus_configure();
@@ -1001,9 +1008,11 @@ pci_find_device(uint16_t vendor, uint16_t device)
 
 /*
  * The configuration registers of a device by its address, as the early
- * configuration access of x86 gives them. The process reads only the
- * devices of the PCI server that it can use; for a different device the
- * value is all ones, as for an empty slot.
+ * configuration access of x86 gives them. The access goes to the PCI
+ * server, thus it works before the PCI bus of the shim attaches
+ * (fbsdkpi_pci_early()). The process reads only the devices of the PCI
+ * server that it can use; for a different device the value is all ones,
+ * as for an empty slot. MINIX-CS has one PCI domain.
  */
 int
 pci_cfgregopen(void)
@@ -1015,21 +1024,35 @@ pci_cfgregopen(void)
 u_int32_t
 pci_cfgregread(int domain, int bus, int slot, int func, int reg, int bytes)
 {
-	device_t dev;
+	int devind;
 
-	if ((dev = pci_find_dbsf(domain, bus, slot, func)) == NULL)
+	if (domain != 0 ||
+	    fbsdkpi_host_pci_find(bus, slot, func, &devind) != 0)
 		return (bytes == 4 ? 0xffffffff : (1U << (8 * bytes)) - 1);
-	return (pci_read_config(dev, reg, bytes));
+	return (fbsdkpi_host_pci_read(devind, reg, bytes));
 }
 
 void
 pci_cfgregwrite(int domain, int bus, int slot, int func, int reg,
     u_int32_t data, int bytes)
 {
-	device_t dev;
+	int devind;
 
-	if ((dev = pci_find_dbsf(domain, bus, slot, func)) != NULL)
-		pci_write_config(dev, reg, data, bytes);
+	if (domain == 0 &&
+	    fbsdkpi_host_pci_find(bus, slot, func, &devind) == 0)
+		fbsdkpi_host_pci_write(devind, reg, data, bytes);
+}
+
+/*
+ * FreeBSD runs the early PCI quirks of x86 at boot, before it loads
+ * modules: the quirk of an Intel GPU finds its stolen memory, and
+ * i915_init() (module_init()) reads the result.
+ */
+void
+fbsdkpi_pci_early(void)
+{
+
+	pci_early_quirks();
 }
 
 /*

@@ -22,6 +22,9 @@ main(void)
 	if ((r = drm_minix_init()) != 0)
 		panic("i915: drm_minix_init gives %d", r);
 
+	/* i915_init() reads the stolen memory that the quirks find. */
+	fbsdkpi_pci_early();
+
 	/* The SYSINITs of module_init() start the DRM core and register
 	 * i915. The PCI bus of the shim then attaches the GPUs that the PCI
 	 * server gives to the process.
