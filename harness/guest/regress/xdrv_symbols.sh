@@ -11,8 +11,14 @@
 # sna_init_scrn"). The linker does not find such a symbol, because a
 # module may use the symbols of Xorg and of other modules.
 #
-# The check writes a FAIL line for each missing symbol. Without the X11
-# sets it writes "skip".
+# A driver module that needs libpthread also needs an Xorg that is linked
+# with libpthread. libc initializes libpthread only when the program has
+# it at start. A libpthread that comes with dlopen() of the module stays
+# in its stub mode, and Xorg with the intel driver stopped in an endless
+# sched_yield() (see dlpthread_yield.c).
+#
+# The check writes a FAIL line for each missing symbol or library.
+# Without the X11 sets it writes "skip".
 
 X=/usr/X11R7
 DRIVERS="intel"
@@ -63,6 +69,11 @@ for drv in $DRIVERS; do
 		echo "FAIL: no module $mod"
 		failures=$((failures + 1))
 		continue
+	fi
+	if needed $mod | grep -q '^libpthread\.' &&
+	    ! needed $X/bin/Xorg | grep -q '^libpthread\.'; then
+		echo "FAIL: $drv needs libpthread, but Xorg does not have it"
+		failures=$((failures + 1))
 	fi
 	{
 		cat $tmp/server

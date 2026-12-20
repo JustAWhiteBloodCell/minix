@@ -154,8 +154,12 @@ pthread__sched_yield(void)
 	pthread_t self;
 	int error;
 
+	/*
+	 * The stub of libc, not __libc_thr_yield(): that name is the alias
+	 * of this function in libpthread.
+	 */
 	if (__predict_false(__uselibcstub))
-		return __libc_thr_yield();
+		return __libc_thr_yield_stub();
 
 	self = pthread__self();
 

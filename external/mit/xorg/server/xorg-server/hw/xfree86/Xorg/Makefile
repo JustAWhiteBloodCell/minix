@@ -77,12 +77,14 @@ LDADD+=	-lalpha
 DPADD+=	${LIBALPHA}
 .endif
 
+.endif # !defined(__MINIX)
+
 .if ${MACHINE_ARCH} == "i386" || ${MACHINE_ARCH} == "x86_64"
-# Needed by current xf86-video-intel for SNA.
+# Needed by current xf86-video-intel for SNA. A libpthread that comes
+# with the module (dlopen) is not initialized: Xorg must have it.
 LDADD+=	-lpthread
 DPADD+=	${LIBPTHREAD}
 .endif
-.endif # !defined(__MINIX)
 
 LDADD+=	-lm
 

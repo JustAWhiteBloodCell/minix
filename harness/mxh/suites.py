@@ -723,6 +723,10 @@ REGRESS_CHECKS = [
     ("fstat of a cloned character device (/dev/ptmx) gives the device "
      "number, mode, owner and group of the node that was opened",
      "cc -o clone_fstat clone_fstat.c", "./clone_fstat"),
+    ("sched_yield() returns in a module that brings libpthread with "
+     "dlopen() (the stub path of libpthread called itself for ever)",
+     "cc -shared -fPIC -o dlpthread_mod.so dlpthread_mod.c -lpthread && "
+     "cc -o dlpthread_yield dlpthread_yield.c", "./dlpthread_yield"),
     ("a select reply from a socket driver does not stop VFS while a "
      "different select call is starting",
      "cc -o select_race select_race.c", "./select_race"),

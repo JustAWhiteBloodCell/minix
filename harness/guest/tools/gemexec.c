@@ -2,7 +2,7 @@
  * gemexec: check that an Intel GPU (i915) runs commands. Use it on a real
  * computer with an Intel GPU of generation 8 or later.
  *
- *   gemexec [-n COUNT] [DEVICE]
+ *   gemexec [-n COUNT] [-N] [-s] [-t MS] [DEVICE]
  *
  * For each engine (render and blitter), the program makes a batch buffer
  * with MI_STORE_DWORD_IMM, which writes a value to a target buffer, and
@@ -12,12 +12,22 @@
  * the COUNT (default 100) batches writes a different value. The program
  * shows the time of one batch.
  *
+ * With -s (stream), the program submits all batches without a wait, and
+ * waits only for the last one, as the intel driver of Xorg does. With -t,
+ * a timer sends SIGALRM each MS milliseconds (with SA_RESTART), as the
+ * scheduler of Xorg does: the ioctls must not fail because of the signal.
+ * With -N, the program opens the device with O_NONBLOCK, as the intel
+ * driver of Xorg does: then EXECBUFFER2 gives EAGAIN while the ring is
+ * full, and the program tries again.
+ *
  * The program writes a "FAIL:" line for each failure, and exits with 1 if
  * a check fails. DEVICE is /dev/dri/card0 if not given. Compile it with
  * -I/usr/X11R7/include/libdrm (the uapi headers of libdrm).
  */
 #include <sys/ioctl.h>
 #include <sys/time.h>
+
+#include <signal.h>
 
 #include <errno.h>
 #include <fcntl.h>
@@ -36,6 +46,15 @@
 #define WAIT_NS			1000000000LL	/* one second */
 
 static int failures;
+static int stream;
+static volatile unsigned long alarms;
+
+static void
+on_alarm(int sig __unused)
+{
+
+	alarms++;
+}
 
 #define FAIL(...) do {							\
 	printf("FAIL: " __VA_ARGS__);					\
@@ -46,7 +65,10 @@ static int
 xioctl(int fd, unsigned long req, void *arg, const char *name)
 {
 
-	for (;;) {
+	unsigned long tries;
+
+	/* Try again after EINTR and EAGAIN, as libdrm does, a limited time. */
+	for (tries = 0; tries < 100000; tries++) {
 		if (ioctl(fd, req, arg) == 0)
 			return 0;
 		if (errno != EINTR && errno != EAGAIN)
@@ -128,7 +150,7 @@ run_engine(int fd, unsigned int engine, const char *name, int count)
 	for (i = 0; i < count && !bad; i++) {
 		value = 0xc0de0000u + (engine << 12) + i;
 		got = 0;
-		if (gem_rw(fd, target, &got, sizeof(got), 1))
+		if (!stream && gem_rw(fd, target, &got, sizeof(got), 1))
 			break;
 		memset(cmd, 0, sizeof(cmd));
 		cmd[0] = MI_STORE_DWORD_IMM;
@@ -161,6 +183,8 @@ run_engine(int fd, unsigned int engine, const char *name, int count)
 			break;
 		}
 
+		if (stream && i < count - 1)
+			continue;
 		memset(&wait, 0, sizeof(wait));
 		wait.bo_handle = target;
 		wait.timeout_ns = WAIT_NS;
@@ -191,22 +215,47 @@ int
 main(int argc, char **argv)
 {
 	const char *path = "/dev/dri/card0";
-	int c, fd, count = 100, devid = 0, value = 0;
+	struct itimerval it;
+	struct sigaction sa;
+	int c, fd, count = 100, devid = 0, value = 0, ms = 0, oflags = O_RDWR;
 
 	setvbuf(stdout, NULL, _IOLBF, 0);
-	while ((c = getopt(argc, argv, "n:")) != -1)
+	while ((c = getopt(argc, argv, "n:Nst:")) != -1)
 		switch (c) {
 		case 'n':
 			count = atoi(optarg);
 			break;
+		case 'N':
+			oflags |= O_NONBLOCK;
+			break;
+		case 's':
+			stream = 1;
+			break;
+		case 't':
+			ms = atoi(optarg);
+			break;
 		default:
-			fprintf(stderr, "usage: gemexec [-n COUNT] [DEVICE]\n");
+			fprintf(stderr, "usage: gemexec [-n COUNT] [-N] [-s] "
+			    "[-t MS] [DEVICE]\n");
 			return 2;
 		}
 	if (optind < argc)
 		path = argv[optind];
-	alarm(60);
-	if ((fd = open(path, O_RDWR)) < 0) {
+	if (ms > 0) {
+		/* SIGALRM is the timer: the time limit is a CPU time limit. */
+		memset(&sa, 0, sizeof(sa));
+		sa.sa_handler = on_alarm;
+		sa.sa_flags = SA_RESTART;
+		sigaction(SIGALRM, &sa, NULL);
+		memset(&it, 0, sizeof(it));
+		it.it_interval.tv_usec = it.it_value.tv_usec = ms * 1000;
+		setitimer(ITIMER_REAL, &it, NULL);
+		memset(&it, 0, sizeof(it));
+		it.it_value.tv_sec = 60;
+		setitimer(ITIMER_VIRTUAL, &it, NULL);
+	} else
+		alarm(60);
+	if ((fd = open(path, oflags)) < 0) {
 		printf("FAIL: %s: %s\n", path, strerror(errno));
 		return 1;
 	}
@@ -222,6 +271,8 @@ main(int argc, char **argv)
 	if (get_param(fd, I915_PARAM_HAS_BLT, &value) == 0 && value)
 		run_engine(fd, I915_EXEC_BLT, "blitter", count);
 	close(fd);
+	if (ms > 0)
+		printf("%lu timer signals\n", alarms);
 	printf("%d failures\n", failures);
 	return failures != 0;
 }
