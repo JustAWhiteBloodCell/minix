@@ -10,6 +10,19 @@ MINIX-CS is the name of this MINIX 3 spin.
    the virtual machine some PCI devices, for example a wireless network
    adapter or a GPU. A MINIX-CS server shows the function of the device to
    MINIX-CS programs, for example as a network interface or as a display.
+3. ZFS: the file system of MINIX-CS disks, ported from FreeBSD (OpenZFS).
+
+## Design principles
+
+1. Servers are not tied to CPUs. A system call of a user process must be
+   able to run the code of the server on the CPU of the process, with
+   little other work (no wait for a server thread on another CPU, no
+   global lock). The servers must run in parallel on all CPUs. This rule
+   sets the design of IPC without the big kernel lock
+   (`ipc-without-bkl.md`), the locks of VFS and the locks of the other
+   servers.
+2. Keep all CPUs busy: a CPU must not wait for a lock or for a server
+   while other work can run.
 
 ## Near goal
 
@@ -41,13 +54,17 @@ it are complete, if it does not need them.
 | Device model and FreeBSD driver shim (`device-model.md`) | In work: registry events and PCI tree done; `libfbsdkpi` with kobj, newbus, mutexes, sleep, kernel threads, taskqueues, callouts, a PCI bus with memory BARs and interrupt threads, and `bus_dma`; `liblinuxkpi` with the core of LinuxKPI, a Linux PCI driver for `edu`, and character devices (L2 to L4); pages, VM objects and `mmap` of devices (L5); the DRM core with PRIME and `firmware(9)` (L6.1); the i915 service (L6.2), which on an Intel NUC (Skylake) sets a mode with page flips (`drmshow`) and runs batch buffers on the render and blitter engines (`gemexec`); HDA audio (NetBSD `hdaudio`); next: the tests of i915 on the T480 | i915 and HDA on the ThinkPad T480 |
 | NVM Express driver (`minix/drivers/storage/nvme`) | Done: one I/O queue, 8 commands at the same time, PRP lists, pin interrupt; a node can boot from it (`mxh up --root-bus nvme`) | The SSD of the T480 and of new computers |
 | USB image with the root file system in RAM (`mxh build usb`) | Done: GRUB for BIOS, no disk driver (`disks=no`); boots to the login prompt and to X on an Intel NUC (NUC6i7KYK); its I219-LM Ethernet (e1000) gets a DHCP lease | First tests on the T480 |
+| A writable disk image (`mxh build qcow2`): a qcow2 image with GRUB, the root file system on the disk (changes stay), to start in QEMU, libvirt or other hypervisors | Done: GRUB for BIOS on an ext2 boot partition, root, `/usr` and `/home` in 13 GB; boots from IDE and virtio (`qcow2-boot` suite) | Tests by hand on a persistent system |
+| UEFI boot: GRUB for UEFI in the USB, netboot and disk images | Not started | Computers without legacy (CSM) boot |
 | USB keyboards and pointers (`minix/drivers/usb/xhci`) | Done: xHCI host controller, devices on the root hub ports, HID boot keyboards, pointers from the report descriptor (relative and absolute, `INPUT_ABS_MAX`), key repeat, hot-plug | Input on computers without PS/2, the JetKVM; next: external hubs, USB storage on x86 |
 | Sound: NetBSD HD Audio and `audio(4)` (`audio.md`) | In work: play, record, mixing and select work in QEMU (steps 1-3); the T480 (step 4) next | Sound on the T480 and in QEMU |
 | Items of `lxqt-port-gaps.md` | Open: items 1 to 5 and 7 done | LXQt |
 | `kqueue` | Done (open items below) | LXQt (GLib, libevent), Debian |
 | Job control: process groups in sessions, the foreground process group of a terminal | In work: `setpgid`, `tcsetpgrp`, Ctrl+C, Ctrl+Z and stop signals work (open items below) | ksh, bash, Debian |
 | `epoll`, on top of `kqueue` | Not started | Linux programs, Debian |
-| `lsblk`: a list of the disks, partitions and their mount points (from devfs, `/dev/minix` and the mount table) | Not started | Use of the disks on real computers, the installer (devfs F6) |
+| `lsblk`: a list of the disks, partitions and their mount points (from devfs, `/dev/minix` and the mount table) | Done: `lsblk(8)` with the columns and options of Linux lsblk, the file systems MFS, ext2, ISO 9660, UFS and FAT (open items below) | Use of the disks on real computers, the installer (devfs F6) |
+| UFS from FreeBSD: the file system server and the utilities (`newfs`, `fsck_ffs`, `tunefs`, `dumpfs`, `growfs`), so that a user can make and repair UFS disks easily | Not started; next after `lsblk` | Disks on real computers, the installer; a step to ZFS |
+| An installer: partitions a disk, makes the file systems, copies the sets and installs the boot loader | Not started; after UFS | MINIX-CS on real computers |
 | NetBSD binary compatibility: a system call shim that runs NetBSD/amd64 programs without changes (design document first) | Not started | NetBSD packages without a port, a list of the gaps for Firefox |
 | A list of what Firefox needs and MINIX-CS does not have (system calls, libraries, kernel functions) | Not started; after the design of the NetBSD shim | Firefox on MINIX-CS |
 | Service manager: OpenRC 0.64 (`external/bsd/openrc`) | Done: `/etc/rc` starts the MINIX system services through RS, then OpenRC starts the daemons (runlevels `boot` and `default`); the `networking` service starts dhcpcd on each Ethernet interface; the directory-relative calls (`openat`, `fstatat`, `unlinkat` and the other `*at` calls) through the VFS call `VFS_AT` (open items below) | Daemons of LXQt and Debian, networking at boot on real computers |
@@ -148,6 +165,23 @@ These parts are not complete:
 
 1. A debugger that continues a slot with `ptrace(2)` also continues it
    when a stop signal stopped the process.
+
+## Open items of disks
+
+1. VFS sends the block I/O of a device that is not mounted (`partition`,
+   `mkfs`, `fsck`, `lsblk`) to the root file system. If the image of a
+   `vnd` disk is on the root file system, this I/O stops the system: the
+   root file system waits for `vnd`, and `vnd` waits for the root file
+   system to read the image. Put the images of `vnd` disks on another file
+   system until this is fixed.
+2. The system does not start from a SATA disk (AHCI). With the boot option
+   `ahci=yes` the boot RAM disk starts `ahci`, but the root file system
+   does not mount: "/dev/c0d0p0: Device not configured". Without the
+   option, the boot RAM disk does not start `ahci` for an AHCI controller.
+   The installer and real computers need this.
+3. devfs adds the nodes of new partitions only at a lookup of their names
+   (`ls /dev/vnd0s1`). A read of the directory `/dev` does not find them,
+   thus `lsblk` does not show them until a lookup.
 
 ## Hardware crypto acceleration
 

@@ -10,8 +10,10 @@ import hashlib
 import json
 import os
 import shutil
+import struct
 import subprocess
 import sys
+import tempfile
 import urllib.parse
 from pathlib import Path
 
@@ -268,6 +270,179 @@ def usb_image(cfg: Config, arch: str = "i386", smp: bool = False,
         subprocess.run(["grub-mkrescue", "-d", str(pc_dir), "-o", str(image), str(usb_dir)],
                        check=True, stdout=f, stderr=subprocess.STDOUT)
     print(f"mxh: USB image {image} ({image.stat().st_size >> 20} MB)")
+    return image
+
+
+# The layout of the writable disk image (qcow2_image()), in MiB. The first
+# MiB holds the MBR and the core image of GRUB. Slots 1 to 3 of the MBR are
+# root, /usr and /home, as in the disk image of the nodes, thus the MINIX
+# names (c0d0p0 to c0d0p2) and /etc/fstab do not change. Slot 4 is an ext2
+# file system with the kernel, the boot modules and GRUB.
+QCOW2_GAP_SECTORS = 2048
+QCOW2_SIZES_MB = {"root": 1024, "usr": 8192, "home": 4096, "boot": 128}
+# The GRUB modules in the core image: the minimum to read the boot partition.
+# GRUB loads the other modules from /boot/grub/i386-pc of the boot partition.
+QCOW2_CORE_MODULES = ["biosdisk", "part_msdos", "ext2", "normal", "configfile",
+                      "serial", "terminal"]
+MBR_TABLE = 446
+MBR_ENTRY = 16
+# The blocklist of the first sector of the GRUB core image (diskboot.img):
+# the start sector (8 bytes), the number of sectors (2 bytes), the segment.
+DISKBOOT_BLOCKLIST = 512 - 12
+
+
+def mbr_entries(image: Path) -> list[tuple[int, int, int]]:
+    """Return the (type, first sector, sectors) of the four MBR slots."""
+    with open(image, "rb") as f:
+        mbr = f.read(512)
+    if mbr[510:512] != b"\x55\xaa":
+        raise HarnessError(f"{image}: no MBR signature")
+    return [(mbr[MBR_TABLE + i * MBR_ENTRY + 4],
+             *struct.unpack_from("<II", mbr, MBR_TABLE + i * MBR_ENTRY + 8))
+            for i in range(4)]
+
+
+def set_mbr_entry(image: Path, slot: int, ptype: int, start: int, sectors: int) -> None:
+    """Write MBR slot 'slot' (0 to 3): not active, LBA only (CHS 1023/254/63)."""
+    entry = bytes([0x00, 0xfe, 0xff, 0xff, ptype, 0xfe, 0xff, 0xff]) + \
+        struct.pack("<II", start, sectors)
+    with open(image, "r+b") as f:
+        f.seek(MBR_TABLE + slot * MBR_ENTRY)
+        f.write(entry)
+
+
+def install_grub_mbr(image: Path, boot_img: bytes, core_img: bytes) -> None:
+    """Put GRUB for BIOS on a disk image: boot.img in the MBR (the partition
+    table stays) and the core image in the sectors after the MBR.
+
+    This is the work of grub-bios-setup for a disk image file, which that
+    tool does not do without a device. boot.img reads the core image from
+    sector 1; the blocklist of its first sector gives the other sectors.
+    """
+    sectors = -(-len(core_img) // 512)
+    first = min(start for ptype, start, size in mbr_entries(image) if ptype)
+    if 1 + sectors > first:
+        raise HarnessError(f"the GRUB core image ({sectors} sectors) does not fit "
+                           f"before the first partition (sector {first})")
+    core = bytearray(core_img)
+    segment = struct.unpack_from("<H", core, DISKBOOT_BLOCKLIST + 10)[0]
+    struct.pack_into("<QHH", core, DISKBOOT_BLOCKLIST, 2, sectors - 1, segment)
+    with open(image, "r+b") as f:
+        mbr = bytearray(f.read(512))
+        mbr[0:MBR_TABLE - 6] = boot_img[0:MBR_TABLE - 6]  # to the disk signature
+        f.seek(0)
+        f.write(mbr)
+        f.write(core)
+
+
+def _qcow2_grub_cfg(arch: str, modules: list[str]) -> str:
+    """The GRUB menu of the writable disk image. The menu is on the screen and
+    on the first serial port."""
+    def entry(title: str, options: str) -> str:
+        lines = [f'menuentry "MINIX-CS {arch}{title}" {{',
+                 f"\tmultiboot /boot/minix/kernel rootdevname=c0d0p0 {options}".rstrip()]
+        lines += [f"\tmodule /boot/minix/{m} {m}" for m in modules]
+        return "\n".join(lines + ["}"]) + "\n"
+    return ("serial --unit=0 --speed=115200\n"
+            "terminal_input console serial\n"
+            "terminal_output console serial\n"
+            "set timeout=5\nset default=0\n" +
+            # Without no_apic=0, the kernel uses the 8259 PIC and one CPU.
+            entry("", "acpi=1 no_apic=0") +
+            entry(", one CPU", "acpi=1 no_apic=0 no_smp=1") +
+            entry(", PIC, one CPU", "") +
+            entry(", serial console", "acpi=1 no_apic=0 console=tty00 consdev=com0") +
+            entry(", single user", "acpi=1 no_apic=0 bootopts=-s"))
+
+
+# The GRUB menu entry of the writable disk image with the serial console,
+# counted from 0 (_qcow2_grub_cfg()).
+QCOW2_SERIAL_ENTRY = 3
+
+
+def qcow2_image(cfg: Config, arch: str = "i386", smp: bool = False,
+                x11: bool = False, sets: str | None = None) -> Path:
+    """Make a writable disk image (qcow2) from the last build, with GRUB for
+    BIOS, and return its path.
+
+    releasetools/x86_hdimage.sh makes the MFS file systems root, /usr and
+    /home of QCOW2_SIZES_MB after a gap of QCOW2_GAP_SECTORS. This function
+    adds the boot partition (ext2) and GRUB, then converts the image to
+    qcow2. The image has no files of the harness (rc.local of the agent).
+    """
+    pc_dir = grub_pc_dir(cfg)
+    obj = obj_dir(cfg, arch, smp)
+    raw = obj / f"minix_{arch}_qcow2.img"
+    sizes = {k: v << 20 for k, v in QCOW2_SIZES_MB.items()}
+    # A work directory of its own, without the rc.local of the harness agent.
+    work = obj / "work-qcow2"
+    shutil.rmtree(work, ignore_errors=True)
+    env = {"OBJ": str(obj), "JOBS": str(cfg.jobs), "IMG": str(raw), **tool_env(obj),
+           "WORK_DIR": str(work), "RC": "/nonexistent",
+           "CREATE_IMAGE_ONLY": "1", "BOOTXX_SECS": str(QCOW2_GAP_SECTORS),
+           "ROOT_SIZE": str(sizes["root"] - QCOW2_GAP_SECTORS * 512),
+           "USR_SIZE": str(sizes["usr"]), "HOME_SIZE": str(sizes["home"])}
+    if arch == "amd64":
+        env.update(ARCH="amd64", TOOLCHAIN_TRIPLET="x86_64-elf64-minix-")
+    if smp:
+        env.update(CONFIG_SMP="yes", CONFIG_MAX_CPUS=str(SMP_MAX_CPUS))
+    if sets:
+        env["SETS"] = sets
+    log = cfg.state / f"qcow2{flavor(arch, smp)}.log"
+    log.unlink(missing_ok=True)
+    print(f"mxh: making the file systems of the disk image (log: {log})")
+    run_in_container(cfg, ["bash", "releasetools/x86_hdimage.sh", *(["-x"] if x11 else [])],
+                     env, log)
+
+    # The boot partition: the kernel, the boot modules and GRUB.
+    moddir = obj / f"destdir.{arch}" / "boot" / "minix" / ".temp"
+    kernel = obj / "minix" / "kernel" / "kernel32" if arch == "amd64" else moddir / "kernel"
+    modules = sorted(p.name for p in moddir.glob("mod*"))
+    with tempfile.TemporaryDirectory(dir=cfg.state) as tmp:
+        root = Path(tmp) / "root"
+        (root / "boot" / "minix").mkdir(parents=True)
+        shutil.copy2(kernel, root / "boot" / "minix" / "kernel")
+        for m in modules:
+            shutil.copy2(moddir / m, root / "boot" / "minix" / m)
+        grub_dir = root / "boot" / "grub"
+        shutil.copytree(pc_dir, grub_dir / "i386-pc",
+                        ignore=lambda d, names: [n for n in names
+                                                 if not n.endswith((".mod", ".lst"))])
+        (grub_dir / "grub.cfg").write_text(_qcow2_grub_cfg(arch, modules))
+
+        entries = mbr_entries(raw)
+        end = max(start + size for ptype, start, size in entries if ptype)
+        boot_start = -(-end // 2048) * 2048
+        boot_sectors = sizes["boot"] // 512
+        part = Path(tmp) / "boot.ext2"
+        with open(part, "wb") as f:
+            f.truncate(sizes["boot"])
+        # No ext2 features that the MINIX ext2 server does not know.
+        subprocess.run(["mke2fs", "-q", "-F", "-t", "ext2", "-b", "4096", "-I", "128",
+                        "-O", "^dir_index,^ext_attr,^resize_inode", "-L", "minixboot",
+                        "-d", str(root), str(part)], check=True)
+        with open(raw, "r+b") as out, open(part, "rb") as src:
+            out.seek(boot_start * 512)
+            shutil.copyfileobj(src, out)
+        set_mbr_entry(raw, 3, 0x83, boot_start, boot_sectors)
+
+        core = Path(tmp) / "core.img"
+        subprocess.run(["grub-mkimage", "-O", "i386-pc", "-d", str(pc_dir),
+                        "-p", "(hd0,msdos4)/boot/grub", "-o", str(core),
+                        *QCOW2_CORE_MODULES], check=True)
+        install_grub_mbr(raw, (pc_dir / "boot.img").read_bytes(), core.read_bytes())
+
+    out_dir = cfg.state / "qcow2"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    image = out_dir / f"minix-cs{flavor(arch, smp)}.qcow2"
+    # A new file: a QEMU that uses the old image (as a backing file) keeps it.
+    new = image.with_suffix(".new")
+    subprocess.run(["qemu-img", "convert", "-f", "raw", "-O", "qcow2", str(raw), str(new)],
+                   check=True)
+    new.replace(image)
+    raw.unlink()
+    print(f"mxh: disk image {image} ({image.stat().st_size >> 20} MB used, "
+          f"{sum(sizes.values()) >> 30} GB disk)")
     return image
 
 

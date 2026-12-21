@@ -111,6 +111,16 @@ ENTRY(_ipc_pool_replyrec_intr)
 	popq	%rbx
 	ret
 
+ENTRY(_ipc_faultrec_intr)
+	pushq	%rbx
+	movq	%rdi, %rax	/* rax = process with the page fault */
+	movq	%rsi, %rbx	/* rbx = message pointer */
+	movl	$FAULTREC, %ecx	/* _ipc_faultrec(proc, ptr, status) */
+	int	$IPCVEC_INTR	/* trap to the kernel */
+	movl	%ebx, (%rdx)	/* *status = rbx */
+	popq	%rbx
+	ret
+
 ENTRY(_ipc_pool_sendnb_intr)
 	pushq	%rbx
 	movq	%rdi, %rax	/* rax = destination */

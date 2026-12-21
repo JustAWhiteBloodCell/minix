@@ -73,6 +73,37 @@ char *pf_errstr(u32_t err)
 
 static void pf_cont(struct vmproc *vmp, message *m, void *arg, void *statearg);
 
+/* The process whose page fault VM handled, or NONE. VM lets it run again
+ * in the trap of its next receive (FAULTREC, see main.c): this saves the
+ * kernel call VMCTL_CLEAR_PAGEFAULT.
+ */
+static endpoint_t fault_end = NONE;
+
+/*===========================================================================*
+ *				pagefault_end_take			     *
+ *===========================================================================*/
+endpoint_t pagefault_end_take(void)
+{
+/* Return the process whose page fault ends with the next receive, and
+ * forget it.
+ */
+	endpoint_t ep = fault_end;
+
+	fault_end = NONE;
+	return ep;
+}
+
+static void pagefault_end(endpoint_t ep)
+{
+/* Let process 'ep' run again after its page fault, with the next receive. */
+	int s;
+
+	if (fault_end != NONE &&
+	    (s = sys_vmctl(fault_end, VMCTL_CLEAR_PAGEFAULT, 0)) != OK)
+		panic("do_pagefaults: sys_vmctl failed: %d", s);
+	fault_end = ep;
+}
+
 static void handle_memory_continue(struct vmproc *vmp, message *m, void *arg, void *statearg);
 
 static void handle_pagefault(endpoint_t ep, vir_bytes addr, u32_t err, int retry)
@@ -159,8 +190,7 @@ static void handle_pagefault(endpoint_t ep, vir_bytes addr, u32_t err, int retry
         pt_clearmapcache();
 
 	/* Pagefault is handled, so now reactivate the process. */
-	if((s=sys_vmctl(ep, VMCTL_CLEAR_PAGEFAULT, 0 /*unused*/)) != OK)
-		panic("do_pagefaults: sys_vmctl failed: %d", ep);
+	pagefault_end(ep);
 }
 
 

@@ -725,6 +725,11 @@ REGRESS_CHECKS = [
      "FreeBSD name: a node comes when the driver starts and goes when it "
      "stops (/dev had the ~550 nodes of MAKEDEV)",
      "true", "sh devfs.sh"),
+    ("lsblk lists the disks and partitions of devfs in a tree, with the "
+     "sizes, the MBR types, the file systems and the mount points (the "
+     "root file system has the boot name /dev/c0d0p0, which is not in "
+     "devfs: the mount point comes from st_dev)",
+     "true", "sh lsblk.sh"),
     ("the time-outs of select() and kevent() end in time, also in "
      "several processes at a time (a VFS worker thread set an alarm of "
      "its own, which went to the worker)",
@@ -914,6 +919,9 @@ REGRESS_CHECKS = [
      "worker that held the VFS lock)",
      "cc -static -D_MINIX_SYSTEM=1 -o svc_vfsprio svc_vfsprio.c -lsys "
      "-lpthread", "sh svc_vfsprio.sh"),
+    ("the last close of one end of a pipe releases the waiters on the "
+     "other end (EPIPE for writers, end of file for readers)",
+     "cc -o pipe_end_close pipe_end_close.c", "./pipe_end_close"),
     ("/dev lists the partitions of a disk that a running driver gets, "
      "without a lookup (devfs probed a driver only when it started)",
      "cc -o devfs_newdisk devfs_newdisk.c", "./devfs_newdisk"),
@@ -1051,10 +1059,13 @@ DTRACE_CHECKS = [
      "sh dtrace.sh cpus"),
     ("the framework accepts a buffer of 80 % of its limit", "true",
      "sh dtrace.sh bufsize"),
-    ("VM makes one kernel call for a page fault that only adds a mapping",
+    ("VM makes no kernel call (amd64) or one kernel call for a page fault "
+     "that only adds a mapping",
      "cc -o dtfault dtfault.c", "sh dtrace.sh vmfaults"),
     ("VM clears and copies pages through its direct map, without kernel "
      "calls (amd64)", "true", "sh dtrace.sh vmclear"),
+    ("VM does not stop a space that waits for VM before it changes the "
+     "page table (SMP)", "true", "sh dtrace.sh vminhibit"),
     ("stack() and ustack() have the stacks of the time of the probe",
      "cc -O1 -fno-omit-frame-pointer -o dtustack dtustack.c",
      "sh dtrace.sh stacks"),
@@ -2966,10 +2977,13 @@ SUITES = {
     "amd64-disk": "Boot the latest amd64 snapshot from an IDE disk to the login prompt (no node).",
     "usb-boot": "Make the USB image of the last amd64 SMP build and boot it from a USB stick "
                 "with GRUB (no node).",
+    "qcow2-boot": "Boot the writable disk image of the last 'mxh build qcow2 --arch amd64 --smp' "
+                  "with GRUB from an IDE disk, write a file, and boot again from a virtio "
+                  "disk (no node).",
 }
 
 # Suites that start their own QEMU and do not use a node.
-HOST_SUITES = {"amd64-boot", "amd64-init", "amd64-disk", "usb-boot"}
+HOST_SUITES = {"amd64-boot", "amd64-init", "amd64-disk", "usb-boot", "qcow2-boot"}
 
 
 def _amd64_boot(cfg: Config, log) -> int:
@@ -3123,6 +3137,109 @@ def _usb_boot(cfg: Config, log) -> int:
     return failures
 
 
+class _SerialQemu:
+    """A QEMU process with the serial console on its standard input and output."""
+
+    def __init__(self, cmd: list[str], qmp: Path, log):
+        self.qmp = qmp
+        self.log = log
+        self.text = ""
+        self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                     stdin=subprocess.PIPE)
+        os.set_blocking(self.proc.stdout.fileno(), False)
+
+    def wait_for(self, pattern: str, timeout: float) -> bool:
+        """Read the console until the text after the last write has pattern."""
+        start = len(self.text)
+        deadline = time.monotonic() + timeout
+        while pattern not in self.text[start:]:
+            if time.monotonic() > deadline or self.proc.poll() is not None:
+                return False
+            ready, _, _ = select.select([self.proc.stdout], [], [], 0.2)
+            if ready:
+                data = (self.proc.stdout.read() or b"").decode(errors="replace")
+                data = data.replace("\r", "")
+                self.text += data
+                self.log(data)
+        return True
+
+    def type(self, line: str) -> None:
+        self.proc.stdin.write(line.encode() + b"\n")
+        self.proc.stdin.flush()
+
+    def keys(self, keys: list[str]) -> None:
+        with Qmp(self.qmp) as monitor:
+            for key in keys:
+                monitor.execute("send-key", keys=[{"type": "qcode", "data": key}])
+                time.sleep(0.2)
+
+    def stop(self) -> None:
+        if self.proc.poll() is None:
+            self.proc.kill()
+        self.proc.wait()
+
+
+def _qcow2_boot(cfg: Config, log) -> int:
+    """Boot the writable disk image (mxh build qcow2) in QEMU with SeaBIOS and
+    GRUB: first from an IDE disk (at_wini), then from a virtio disk
+    (virtio_blk). In the first boot, write a file; in the second boot, the
+    file must be there."""
+    image = cfg.state / "qcow2" / f"minix-cs{build.flavor('amd64', True)}.qcow2"
+    if not image.is_file():
+        raise HarnessError(f"no {image}: run 'mxh build qcow2 --arch amd64 --smp' first")
+    token = f"qcow2-{secrets.token_hex(4)}"
+    results: dict[str, bool] = {}
+    with tempfile.TemporaryDirectory(dir=cfg.state) as tmp:
+        disk = Path(tmp) / "disk.qcow2"
+        qmp = Path(tmp) / "qmp.sock"
+        subprocess.run(["qemu-img", "create", "-q", "-f", "qcow2", "-F", "qcow2", "-b",
+                        str(image), str(disk)], check=True)
+        for boot, drive in [("ide", [f"file={disk},if=ide,format=qcow2"]),
+                            ("virtio", [f"file={disk},if=none,id=d0,format=qcow2",
+                                        "virtio-blk-pci,drive=d0,disable-legacy=on"])]:
+            cmd = ["qemu-system-x86_64", "-machine", "pc",
+                   "-accel", "kvm" if kvm_available() else "tcg",
+                   "-cpu", "host" if kvm_available() else "max", "-m", "2048", "-smp", "2",
+                   "-display", "none", "-no-reboot", "-nic", "none", "-serial", "stdio",
+                   "-qmp", f"unix:{qmp},server=on,wait=off", "-drive", drive[0]]
+            if len(drive) > 1:
+                cmd += ["-device", drive[1]]
+            log(f"# {' '.join(cmd)}\n")
+            vm = _SerialQemu(cmd, qmp, log)
+            try:
+                results[f"{boot}: GRUB shows its menu"] = vm.wait_for("MINIX-CS amd64", 30)
+                vm.keys(["down"] * build.QCOW2_SERIAL_ENTRY + ["ret"])
+                results[f"{boot}: the root file system is mounted"] = \
+                    vm.wait_for("/dev/c0d0p0 is mounted on /", 120)
+                results[f"{boot}: the system comes to the login prompt"] = \
+                    vm.wait_for("login:", 180)
+                vm.type("root")
+                results[f"{boot}: root logs in"] = vm.wait_for("# ", 30)
+                if boot == "ide":
+                    vm.type(f"echo {token} > /root/persist; sync; echo wrote-$?")
+                    results["ide: a file is written"] = vm.wait_for("wrote-0", 30)
+                else:
+                    vm.type("cat /root/persist")
+                    results["virtio: the file of the first boot is there"] = \
+                        vm.wait_for(token, 30)
+                vm.type("lsblk -l -n -o NAME,TYPE,FSTYPE,MOUNTPOINT; echo lsblk-$?")
+                results[f"{boot}: lsblk shows the boot partition"] = \
+                    vm.wait_for("ext2", 30) and vm.wait_for("lsblk-0", 10)
+                # A sync before the stop: QEMU stops without the shutdown.
+                vm.type("sync; shutdown -h now")
+                vm.wait_for("halt", 30)
+            finally:
+                vm.stop()
+            for word in ["panic", "VM: pagefault", "coredump signal"]:
+                results[f"{boot}: no '{word}' on the console"] = word not in vm.text
+    log("\n")
+    failures = 0
+    for title, ok in results.items():
+        log(f"{'PASS' if ok else 'FAIL'}  {title}\n")
+        failures += not ok
+    return failures
+
+
 def run_host_suite(cfg: Config, suite: str) -> int:
     """Run a suite that does not use a node and return its number of failures."""
     results = cfg.state / "results"
@@ -3143,6 +3260,8 @@ def run_host_suite(cfg: Config, suite: str) -> int:
             status = _amd64_disk(cfg, log)
         elif suite == "usb-boot":
             status = _usb_boot(cfg, log)
+        elif suite == "qcow2-boot":
+            status = _qcow2_boot(cfg, log)
         else:
             raise HarnessError(f"unknown host suite '{suite}'")
         log(f"# {status} failures, log: {log_path}\n")

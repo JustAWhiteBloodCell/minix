@@ -35,3 +35,47 @@ class ToolDirTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Qcow2BootTest(unittest.TestCase):
+    """The writable disk image gets GRUB without grub-bios-setup: boot.img in
+    the MBR must keep the partition table, and the blocklist of the core
+    image must give all its sectors after the first."""
+
+    def _disk(self, d: Path) -> Path:
+        disk = d / "disk.img"
+        with open(disk, "wb") as f:
+            f.truncate(4 << 20)
+            f.seek(510)
+            f.write(b"\x55\xaa")
+        build.set_mbr_entry(disk, 0, 0x81, 2048, 4096)
+        build.set_mbr_entry(disk, 3, 0x83, 6144, 2048)
+        return disk
+
+    def test_mbr_entries(self):
+        with tempfile.TemporaryDirectory() as d:
+            disk = self._disk(Path(d))
+            self.assertEqual(build.mbr_entries(disk),
+                             [(0x81, 2048, 4096), (0, 0, 0), (0, 0, 0), (0x83, 6144, 2048)])
+
+    def test_install_keeps_the_table_and_sets_the_blocklist(self):
+        with tempfile.TemporaryDirectory() as d:
+            disk = self._disk(Path(d))
+            before = disk.read_bytes()[440:512]
+            boot = bytes([0xeb]) + bytes(511)
+            core = bytearray(b"\xcc" * (512 * 10 + 100))
+            core[512 - 2:512] = (0x820).to_bytes(2, "little")
+            build.install_grub_mbr(disk, boot, bytes(core))
+            data = disk.read_bytes()
+            self.assertEqual(data[0], 0xeb)
+            self.assertEqual(data[440:512], before)
+            start = int.from_bytes(data[512 + 500:512 + 508], "little")
+            count = int.from_bytes(data[512 + 508:512 + 510], "little")
+            self.assertEqual((start, count), (2, 10))
+            self.assertEqual(data[512 * 2:512 * 3], b"\xcc" * 512)
+
+    def test_core_image_must_fit_before_the_first_partition(self):
+        with tempfile.TemporaryDirectory() as d:
+            disk = self._disk(Path(d))
+            with self.assertRaises(build.HarnessError):
+                build.install_grub_mbr(disk, bytes(512), bytes(512 * 2048))

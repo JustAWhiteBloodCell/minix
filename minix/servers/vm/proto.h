@@ -112,6 +112,7 @@ void memobj_exit(endpoint_t ep);
 
 /* pagefaults.c */
 void do_pagefaults(message *m);
+endpoint_t pagefault_end_take(void);
 void do_memory(void);
 char *pf_errstr(u32_t err);
 int handle_memory_start(struct vmproc *vmp, vir_bytes mem, vir_bytes len,

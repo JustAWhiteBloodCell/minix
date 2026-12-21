@@ -460,17 +460,18 @@ close_filp(struct filp * f, int may_suspend)
 	/* A kqueue has a vnode with no device. */
 	kqueue_close(f);
   } else if (f->filp_count - 1 == 0 && f->filp_mode != FILP_CLOSED) {
-	/* Mark the filp closed before the close of the device. A blocking
-	 * close lets other threads run while this thread waits for the
-	 * driver. A socket driver frees the socket ID when it handles the
-	 * close, and can give the same ID to a new socket at once:
-	 * make_sock_fd() must not find this filp for that ID then.
-	 */
-	f->filp_mode = FILP_CLOSED;
-
 	/* Check to see if the file is special. */
 	if (S_ISCHR(vp->v_mode) || S_ISBLK(vp->v_mode) ||
 	    S_ISSOCK(vp->v_mode)) {
+		/* Mark the filp closed before the close of the device. A
+		 * blocking close lets other threads run while this thread
+		 * waits for the driver. A socket driver frees the socket ID
+		 * when it handles the close, and can give the same ID to a
+		 * new socket at once: make_sock_fd() must not find this filp
+		 * for that ID then. The mode of the filp of a pipe stays: the
+		 * code below uses it to find the end that closes.
+		 */
+		f->filp_mode = FILP_CLOSED;
 		dev = vp->v_sdev;
 		if (S_ISBLK(vp->v_mode))  {
 			lock_bsf();

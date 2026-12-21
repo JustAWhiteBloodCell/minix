@@ -16,6 +16,7 @@
 #define POOLRECV	  10	/* RECEIVE, also for the leader (pool) */
 #define POOLSENDNB	  11	/* SENDNB with the leader as source */
 #define POOLREPLYREC	  12	/* SENDNB, then POOLRECV */
+#define FAULTREC	  13	/* VM: end a page fault, then RECEIVE */
 #define SENDA		   16	/* asynchronous send */
 #define IPCNO_HIGHEST	SENDA
 

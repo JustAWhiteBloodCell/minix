@@ -26,6 +26,7 @@ struct minix_ipcvecs _minix_ipcvecs = {
 	.pool_receive	= _ipc_pool_receive_intr,
 	.pool_sendnb	= _ipc_pool_sendnb_intr,
 	.pool_replyrec	= _ipc_pool_replyrec_intr,
+	.faultrec	= _ipc_faultrec_intr,
 #endif
 };
 

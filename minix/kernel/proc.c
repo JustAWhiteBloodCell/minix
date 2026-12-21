@@ -52,6 +52,7 @@ static int mini_send(struct proc *caller_ptr, endpoint_t dst_e, message
 */
 static int mini_receive(struct proc *caller_ptr, endpoint_t src,
 	message *m_buff_usr, int flags);
+static int end_pagefault(struct proc *caller_ptr, struct proc *p);
 static void ipc_seq_add(struct proc *p, endpoint_t from);
 static int mini_senda(struct proc *caller_ptr, asynmsg_t *table, size_t
 	size);
@@ -968,6 +969,17 @@ static int do_sync_ipc(struct proc * caller_ptr, /* who made the call */
 	if (result == OK)
 		result = mini_pool_receive(caller_ptr, m_ptr);
 	break;
+  case FAULTREC:
+	/* VM ends the page fault of a process and receives its next
+	 * message, in one kernel call (the work of VMCTL_CLEAR_PAGEFAULT and
+	 * of RECEIVE). If the end fails, the call does not receive.
+	 */
+	caller_ptr->p_misc_flags &= ~MF_REPLY_PEND;
+	IPC_STATUS_CLEAR(caller_ptr);
+	result = end_pagefault(caller_ptr, proc_addr(src_dst_p));
+	if (result == OK)
+		result = mini_receive(caller_ptr, ANY, m_ptr, 0);
+	break;
   case POOLSENDNB:
 	if (priv_leader(caller_ptr) == caller_ptr)
 		return EPERM;			/* not a thread of a service */
@@ -1445,6 +1457,7 @@ int do_ipc(reg_t r1, reg_t r2, reg_t r3)
    *   - NOTIFY:  asynchronous call; deliver notification or mark pending
    *   - REPLYREC: SENDNB to a process, then RECEIVE from ANY
    *   - POOLRECV, POOLSENDNB, POOLREPLYREC: the receive pool of a service
+   *   - FAULTREC: VM ends a page fault, then RECEIVE from ANY
    *   - SENDA:   list of asynchronous send requests
    */
   switch(call_nr) {
@@ -1457,6 +1470,7 @@ int do_ipc(reg_t r1, reg_t r2, reg_t r3)
   	case POOLRECV:
   	case POOLSENDNB:
   	case POOLREPLYREC:
+  	case FAULTREC:
   	{
   	    /* Process accounting for scheduling */
 	    caller_ptr->p_accounting.ipc_sync++;
@@ -1984,6 +1998,19 @@ receive_done:
   if (caller_ptr->p_misc_flags & MF_REPLY_PEND)
 	  caller_ptr->p_misc_flags &= ~MF_REPLY_PEND;
   end_donation(caller_ptr);
+  return OK;
+}
+
+/*
+ * VM ends the page fault of process 'p' (FAULTREC): 'p' can run again.
+ */
+static int end_pagefault(struct proc *caller_ptr, struct proc *p)
+{
+  if (caller_ptr->p_endpoint != VM_PROC_NR)
+	return EPERM;
+  if (!RTS_ISSET(p, RTS_PAGEFAULT))
+	return EINVAL;
+  RTS_UNSET(p, RTS_PAGEFAULT);
   return OK;
 }
 

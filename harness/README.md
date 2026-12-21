@@ -238,6 +238,37 @@ Examine the device name with `lsblk` first.
 The `usb-boot` suite makes the image and starts it in QEMU from a USB
 stick.
 
+### Writable disk images
+
+`mxh build qcow2 --arch amd64 --smp` makes a disk image with GRUB from the
+last build: `.mxh/qcow2/minix-cs-amd64-smp.qcow2`. The system is on the
+disk, and changes stay. Use it in QEMU, libvirt or other hypervisors that
+start from a BIOS:
+
+```
+qemu-system-x86_64 -accel kvm -m 2048 -smp 2 -drive file=minix-cs-amd64-smp.qcow2
+virt-install --name minix-cs --memory 2048 --vcpus 2 --osinfo generic \
+    --disk minix-cs-amd64-smp.qcow2,bus=virtio --import
+```
+
+* The disk is 13 GB: root 1 GB, `/usr` 8 GB, `/home` 4 GB (MFS), and a
+  boot partition of 128 MB (ext2, slot 4) with the kernel, the boot
+  modules and GRUB. Slots 1 to 3 have the same MINIX names as the disk of
+  the nodes (`c0d0p0` to `c0d0p2`).
+* The image has all sets of the disk image of the nodes. With `--x11` it
+  also has the X11 sets. `--sets` gives other sets.
+* The image does not have the files of the harness: no agent, and no
+  `rc.local` of the harness. Log in as root on the console; root has no
+  password.
+* GRUB shows its menu on the screen and on the first serial port. The
+  entries are: all CPUs with the APIC (the default), one CPU, the 8259 PIC,
+  the serial console, and single user.
+* The system finds an IDE, virtio or NVMe disk itself. Do not use a SATA
+  (AHCI) disk: the system does not start from it (see the open items of
+  disks in `docs/roadmap.md`).
+* The `qcow2-boot` suite boots the image from an IDE disk, writes a file,
+  and boots it again from a virtio disk.
+
 ### Real computers with a JetKVM
 
 A JetKVM is a network KVM. It gives the screen of a computer (HDMI) in a
@@ -590,6 +621,7 @@ Speed on KVM (`mxh bench`, median of 3 runs, 64 MiB with `dd bs=64k`):
 | `amd64-init` | Boot test of the amd64 system servers. It does not use a node. Build first with `mxh build --arch amd64 --checks-only`. The suite boots the real boot modules with the init check as the init module. The init check looks for addresses above 4 GB that a 32-bit field truncates, and runs `fork`, `exec` and `wait`. The suite reads the serial console. See `docs/amd64.md`. | 15 seconds |
 | `amd64-disk` | Boot test of the amd64 system from a disk. It does not use a node. Build first with `mxh build --arch amd64`. The suite boots the latest amd64 snapshot with the disk image on an IDE disk (at_wini), through a copy-on-write overlay. It checks that the root file system is mounted, that at_wini uses DMA, and that the system comes to the login prompt with no panic. | 1 minute |
 | `usb-boot` | Boot test of the USB image (see "USB images"). It does not use a node. The suite makes the image from the last amd64 SMP build, and starts it in QEMU from a USB stick on an xHCI controller, with SeaBIOS and GRUB. It selects the serial console entry of the GRUB menu. It checks that the RAM disk is the root file system, that no disk driver starts although the machine has a disk, and that the system comes to the login prompt with no panic. | 1 minute |
+| `qcow2-boot` | Boot test of the writable disk image (see "Writable disk images"). It does not use a node. Make the image first with `mxh build qcow2 --arch amd64 --smp`. The suite starts the image in QEMU with SeaBIOS and GRUB, first from an IDE disk and then from a virtio disk, on a copy-on-write overlay. It selects the serial console entry of the GRUB menu and logs in as root. In the first boot it writes a file; in the second boot the file must be there. It also checks that `lsblk` shows the boot partition, and that there is no panic. | 2 minutes |
 | `usb` | USB input (`minix/drivers/usb/xhci`). The suite starts the node again with the xHCI controller of QEMU, a USB keyboard, a USB mouse and a USB tablet, and reads `/dev/kbdmux0` and `/dev/sysmouse` (`harness/guest/usb/inputread.c`). It checks the key events in order, key repeat (with the guest clock), relative motion and buttons, absolute positions of the tablet, the removal and the addition of the keyboard, and a stop and start of the driver (a key while the driver is stopped must not give an interrupt storm). | 2 minutes |
 
 ### Parallel checks
