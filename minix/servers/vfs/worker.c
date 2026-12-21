@@ -4,20 +4,13 @@
 
 static void *worker_main(void *arg);
 static void worker_sleep(void);
+static int worker_sleep_pool(void);
 static void worker_wake(struct worker_thread *worker);
 
-static mthread_attr_t tattr;
 static unsigned int pending;
 static unsigned int busy;
 static int block_all;
-
-#if defined(_MINIX_MAGIC)
-# define TH_STACKSIZE (64 * 1024)
-#elif defined(MKCOVERAGE)
-# define TH_STACKSIZE (40 * 1024)
-#else
-# define TH_STACKSIZE (28 * 1024)
-#endif
+static int pool_wait;			/* idle workers receive requests */
 
 #define ASSERTW(w) assert((w) >= &workers[0] && (w) < &workers[NR_WTHREADS])
 
@@ -30,11 +23,6 @@ void worker_init(void)
   struct worker_thread *wp;
   int i;
 
-  if (mthread_attr_init(&tattr) != 0)
-	panic("failed to initialize attribute");
-  if (mthread_attr_setstacksize(&tattr, TH_STACKSIZE) != 0)
-	panic("couldn't set default thread stack size");
-
   pending = 0;
   busy = 0;
   block_all = FALSE;
@@ -42,6 +30,7 @@ void worker_init(void)
   for (i = 0; i < NR_WTHREADS; i++) {
 	wp = &workers[i];
 
+	wp->w_tid = i;
 	wp->w_fp = NULL;		/* Mark not in use */
 	wp->w_next = NULL;
 	wp->w_task = NONE;
@@ -49,7 +38,7 @@ void worker_init(void)
 		panic("failed to initialize mutex");
 	if (cond_init(&wp->w_event, NULL) != 0)
 		panic("failed to initialize condition variable");
-	if (mthread_create(&wp->w_tid, &tattr, worker_main, (void *) wp) != 0)
+	if (thread_start(&wp->w_vt, worker_main, (void *) wp) != 0)
 		panic("unable to start thread");
   }
 
@@ -88,17 +77,17 @@ void worker_cleanup(void)
   for (i = 0; i < NR_WTHREADS; i++) {
 	wp = &workers[i];
 
-	if (mthread_join(wp->w_tid, NULL) != 0)
+#ifdef VFS_KERNEL_THREADS
+	panic("worker_cleanup: VFS does not end its kernel threads");
+#else
+	if (mthread_join(wp->w_vt.vt_tid, NULL) != 0)
 		panic("worker_cleanup: could not join thread %d", i);
+#endif
 	if (cond_destroy(&wp->w_event) != 0)
 		panic("failed to destroy condition variable");
 	if (mutex_destroy(&wp->w_event_mutex) != 0)
 		panic("failed to destroy mutex");
   }
-
-  /* Finally, clean up global resources. */
-  if (mthread_attr_destroy(&tattr) != 0)
-	panic("failed to destroy attribute");
 
   memset(workers, 0, sizeof(workers));
 }
@@ -124,6 +113,16 @@ static void worker_assign(struct fproc *rfp)
   struct worker_thread *worker;
   int i;
 
+  /* The worker that received the request does the work: the caller gave
+   * its priority to that worker.
+   */
+  if (taker != NULL && taker->w_fp == NULL) {
+	rfp->fp_worker = taker;
+	taker->w_fp = rfp;
+	busy++;
+	return;
+  }
+
   /* Find a free worker thread. */
   for (i = 0; i < NR_WTHREADS; i++) {
 	worker = &workers[i];
@@ -139,6 +138,18 @@ static void worker_assign(struct fproc *rfp)
   busy++;
 
   worker_wake(worker);
+}
+
+/*===========================================================================*
+ *				worker_pool				     *
+ *===========================================================================*/
+void worker_pool(void)
+{
+/* From now on, an idle worker receives the requests for VFS while it waits
+ * for work (worker_sleep_pool()). The main thread calls this function when
+ * VFS has started.
+ */
+  pool_wait = TRUE;
 }
 
 /*===========================================================================*
@@ -217,9 +228,15 @@ static int worker_get_work(void)
   }
 
   /* Wait for work to come to us */
-  worker_sleep();
-
-  return (self->w_fp != NULL);
+  if (!pool_wait) {
+	worker_sleep();
+	return (self->w_fp != NULL);
+  }
+  while (!worker_sleep_pool()) {
+	if (worker_may_do_pending())
+		return worker_get_work();
+  }
+  return TRUE;
 }
 
 /*===========================================================================*
@@ -294,6 +311,7 @@ static void *worker_main(void *arg)
 	busy--;
   }
 
+  thread_end();
   return(NULL);
 }
 
@@ -393,8 +411,10 @@ void worker_start(struct fproc *rfp, void (*func)(void), message *m_ptr,
 
 	/* The process cannot make more than one call at once. */
 	if (!is_pm_work && has_normal_work)
-		panic("process has two calls (%x, %x)",
-			rfp->fp_msg.m_type, m_ptr->m_type);
+		panic("process %d has two calls (%x, %x from %d); flags %x, "
+			"worker %d", rfp->fp_endpoint, rfp->fp_msg.m_type,
+			m_ptr->m_type, m_ptr->m_source, rfp->fp_flags,
+			rfp->fp_worker != NULL ? rfp->fp_worker->w_tid : -1);
 
 	/* PM will not send more than one job per process to us at once. */
 	if (is_pm_work && has_pm_work)
@@ -440,7 +460,7 @@ void worker_yield(void)
 {
 /* Yield to all worker threads. To be called from the main thread only. */
 
-  mthread_yield_all();
+  thread_yield();
 
   self = NULL;
 }
@@ -459,6 +479,47 @@ static void worker_sleep(void)
   if (mutex_unlock(&worker->w_event_mutex) != 0)
 	panic("unable to unlock event mutex");
   self = worker;
+}
+
+/*===========================================================================*
+ *				worker_sleep_pool			     *
+ *===========================================================================*/
+static int worker_sleep_pool(void)
+{
+/* Wait for work, and receive a request for VFS in the meantime. Handle the
+ * request as the main thread does: the work for it comes to this worker
+ * (worker_assign()). Return TRUE if the worker has work.
+ */
+  struct worker_thread *worker = self;
+  message m;
+  int r, status;
+
+  ASSERTW(worker);
+
+  /* First the work of the main thread. */
+  taker = worker;
+  self = NULL;
+  worker_main_work();
+  taker = NULL;
+  self = worker;
+  if (worker->w_fp != NULL)
+	return TRUE;
+
+  if (mutex_lock(&worker->w_event_mutex) != 0)
+	panic("unable to lock event mutex");
+  if ((r = cond_wait_pool(&worker->w_event, &worker->w_event_mutex, &m,
+      &status)) < 0)
+	panic("could not wait on conditional variable: %d", r);
+  if (mutex_unlock(&worker->w_event_mutex) != 0)
+	panic("unable to unlock event mutex");
+  if (r == 1) {
+	taker = worker;
+	self = NULL;
+	worker_dispatch(&m, status);
+	taker = NULL;
+  }
+  self = worker;
+  return (worker->w_fp != NULL);
 }
 
 /*===========================================================================*
@@ -579,13 +640,28 @@ void worker_stop_by_endpt(endpoint_t proc_e)
  *===========================================================================*/
 struct worker_thread *worker_get(thread_t worker_tid)
 {
+  if (worker_tid < 0 || worker_tid >= NR_WTHREADS)
+	return(NULL);
+  return(&workers[worker_tid]);
+}
+
+/*===========================================================================*
+ *				worker_dump				     *
+ *===========================================================================*/
+void worker_dump(void)
+{
+/* Print the state of the worker threads. */
+  struct worker_thread *wp;
   int i;
 
-  for (i = 0; i < NR_WTHREADS; i++)
-	if (workers[i].w_tid == worker_tid)
-		return(&workers[i]);
-
-  return(NULL);
+  for (i = 0; i < NR_WTHREADS; i++) {
+	wp = &workers[i];
+	printf("VFS: worker %d: process %d, call 0x%x, waits for %d (%s)\n",
+	    wp->w_tid, wp->w_fp != NULL ? wp->w_fp->fp_endpoint : NONE,
+	    wp->w_fp != NULL ? wp->w_m_in.m_type : 0, wp->w_task,
+	    wp->w_drv_sendrec != NULL ? "driver" :
+	    wp->w_sendrec != NULL ? "file system" : "-");
+  }
 }
 
 /*===========================================================================*

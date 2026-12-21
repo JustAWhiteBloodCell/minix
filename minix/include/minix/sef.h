@@ -8,6 +8,7 @@
 /* SEF entry points for system processes. */
 void sef_startup(void);
 int sef_receive_status(endpoint_t src, message *m_ptr, int *status_ptr);
+int sef_handle_message(message *m_ptr, int status);
 int sef_reply_receive_status(endpoint_t dest, message *reply,
 	int *reply_r, endpoint_t src, message *m_ptr, int *status_ptr);
 endpoint_t sef_self(void);

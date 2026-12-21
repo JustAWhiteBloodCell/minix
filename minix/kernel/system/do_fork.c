@@ -101,7 +101,9 @@ int do_fork(struct proc * caller, message * m_ptr)
   park_init(rpc);
   rpc->p_pool_waiting = NULL;
   rpc->p_pool_next = NULL;
-  rpc->p_misc_flags &= ~(MF_POOL_RECV | MF_POOL_LISTED);
+  rpc->p_reply_waiting = NULL;
+  rpc->p_rwait_next = NULL;
+  rpc->p_misc_flags &= ~(MF_POOL_RECV | MF_POOL_LISTED | MF_RWAIT_LISTED);
 
   if(++gen >= _ENDPOINT_MAX_GENERATION)	/* increase generation */
 	gen = 1;			/* generation number wraparound */

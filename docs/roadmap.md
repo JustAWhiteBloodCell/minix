@@ -47,6 +47,9 @@ it are complete, if it does not need them.
 | `kqueue` | Done (open items below) | LXQt (GLib, libevent), Debian |
 | Job control: process groups in sessions, the foreground process group of a terminal | In work: `setpgid`, `tcsetpgrp`, Ctrl+C, Ctrl+Z and stop signals work (open items below) | ksh, bash, Debian |
 | `epoll`, on top of `kqueue` | Not started | Linux programs, Debian |
+| `lsblk`: a list of the disks, partitions and their mount points (from devfs, `/dev/minix` and the mount table) | Not started | Use of the disks on real computers, the installer (devfs F6) |
+| NetBSD binary compatibility: a system call shim that runs NetBSD/amd64 programs without changes (design document first) | Not started | NetBSD packages without a port, a list of the gaps for Firefox |
+| A list of what Firefox needs and MINIX-CS does not have (system calls, libraries, kernel functions) | Not started; after the design of the NetBSD shim | Firefox on MINIX-CS |
 | Service manager: OpenRC 0.64 (`external/bsd/openrc`) | Done: `/etc/rc` starts the MINIX system services through RS, then OpenRC starts the daemons (runlevels `boot` and `default`); the `networking` service starts dhcpcd on each Ethernet interface; the directory-relative calls (`openat`, `fstatat`, `unlinkat` and the other `*at` calls) through the VFS call `VFS_AT` (open items below) | Daemons of LXQt and Debian, networking at boot on real computers |
 | Hardware crypto acceleration (notes below) | Not started | Fast TLS, SSH and disk encryption; less CPU time for the desktop |
 | Packages and updates (`packaging.md`) | Design done: stage 1 (sets, pkgsrc and `minix-update`), then stage 2 (dpkg and APT) | Updates on real computers, Debian |

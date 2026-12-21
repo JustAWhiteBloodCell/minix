@@ -725,6 +725,10 @@ REGRESS_CHECKS = [
      "FreeBSD name: a node comes when the driver starts and goes when it "
      "stops (/dev had the ~550 nodes of MAKEDEV)",
      "true", "sh devfs.sh"),
+    ("the time-outs of select() and kevent() end in time, also in "
+     "several processes at a time (a VFS worker thread set an alarm of "
+     "its own, which went to the worker)",
+     "cc -o vfs_timeout vfs_timeout.c", "./vfs_timeout"),
     ("a core file has all memory regions of the process, also more than "
      "100, and its stack (VFS put at most 100 regions into a core file)",
      "cc -o core_regions core_regions.c", "./core_regions"),
@@ -887,6 +891,16 @@ REGRESS_CHECKS = [
      "true", "sh svc_threads.sh"),
     ("RS gives a static service the aux vector for its TLS (AT_PHDR)",
      "true", "sh rs_tls.sh"),
+    ("the threads of VFS have the priority of VFS (threads that a "
+     "service made before RS gave its scheduling to the kernel kept the "
+     "priority of a user process)",
+     "cc -o svc_thread_prio svc_thread_prio.c", "./svc_thread_prio"),
+    ("VFS serves the calls of a service with a priority above VFS, also "
+     "when the service keeps the CPU of VFS busy (the donation of a caller "
+     "went only to the VFS worker that received the call, not to the "
+     "worker that held the VFS lock)",
+     "cc -static -D_MINIX_SYSTEM=1 -o svc_vfsprio svc_vfsprio.c -lsys "
+     "-lpthread", "sh svc_vfsprio.sh"),
     ("a thread of a system service has the privileges of the service",
      "cc -static -D_MINIX_SYSTEM=1 -o svc_thread_srv svc_thread_srv.c "
      "-lsys -lpthread", "sh svc_thread.sh"),

@@ -61,6 +61,9 @@ static int mini_pool_receive(struct proc *caller_ptr, message *m_buff_usr);
 static struct proc *pool_pick(struct proc *leader, struct proc *sender,
 	int cpu);
 static void pool_add(struct proc *t);
+static endpoint_t queued_src(struct proc *sender);
+static void rwait_add(struct proc *t);
+static struct proc *rwait_pick(struct proc *leader, endpoint_t src_e);
 static int try_one(endpoint_t receive_e, struct proc *src_ptr,
 	struct proc *dst_ptr, struct proc *into_ptr);
 static struct proc * pick_proc(void);
@@ -741,7 +744,10 @@ static int do_sync_ipc(struct proc * caller_ptr, /* who made the call */
 	 */
 	if (call_nr != RECEIVE && call_nr != POOLRECV)
 	{
-		if (!may_send_to(caller_ptr, src_dst_p)) {
+		/* A thread of a LEADER_IPC service sends as its leader, with
+		 * the send mask of the leader.
+		 */
+		if (!may_send_to(ipc_proc(caller_ptr), src_dst_p)) {
 #if DEBUG_ENABLE_IPC_WARNINGS
 			printf(
 			"sys_call: ipc mask denied %s from %d to %d\n",
@@ -786,6 +792,9 @@ static int do_sync_ipc(struct proc * caller_ptr, /* who made the call */
 	result = mini_send(caller_ptr, src_dst_e, m_ptr, 0);
 	if (call_nr == SEND || result != OK)
 		break;				/* done, or SEND failed */
+	/* The reply of a LEADER_IPC thread comes to its leader. */
+	if (ipc_proc(caller_ptr) != caller_ptr)
+		rwait_add(caller_ptr);
 	/* fall through for SENDREC */
   case RECEIVE:			
 	if (call_nr == RECEIVE) {
@@ -825,6 +834,17 @@ static int do_sync_ipc(struct proc * caller_ptr, /* who made the call */
 	caller_ptr->p_misc_flags &= ~MF_REPLY_PEND;
 	IPC_STATUS_CLEAR(caller_ptr);
 	result = mini_pool_receive(caller_ptr, m_ptr);
+	break;
+  case POOLREPLYREC:
+	/* The reply of a pool thread and the receive of its next request,
+	 * in one kernel call. If the send fails, the call does not receive.
+	 * The receive returns no error that the send can return (EINTR).
+	 */
+	caller_ptr->p_misc_flags &= ~MF_REPLY_PEND;
+	IPC_STATUS_CLEAR(caller_ptr);
+	result = mini_send(caller_ptr, src_dst_e, m_ptr, NON_BLOCKING);
+	if (result == OK)
+		result = mini_pool_receive(caller_ptr, m_ptr);
 	break;
   case POOLSENDNB:
 	if (priv_leader(caller_ptr) == caller_ptr)
@@ -896,6 +916,7 @@ int do_ipc(reg_t r1, reg_t r2, reg_t r3)
    *   - RECEIVE: receiver blocks until an acceptable message has arrived
    *   - NOTIFY:  asynchronous call; deliver notification or mark pending
    *   - REPLYREC: SENDNB to a process, then RECEIVE from ANY
+   *   - POOLRECV, POOLSENDNB, POOLREPLYREC: the receive pool of a service
    *   - SENDA:   list of asynchronous send requests
    */
   switch(call_nr) {
@@ -907,6 +928,7 @@ int do_ipc(reg_t r1, reg_t r2, reg_t r3)
   	case REPLYREC:
   	case POOLRECV:
   	case POOLSENDNB:
+  	case POOLREPLYREC:
   	{
   	    /* Process accounting for scheduling */
 	    caller_ptr->p_accounting.ipc_sync++;
@@ -1136,7 +1158,7 @@ int mini_send(
  */
   register struct proc *dst_ptr;
   register struct proc **xpp;
-  struct proc *pool_ptr;
+  struct proc *pool_ptr, *src_ptr;
   endpoint_t src_e;
   int dst_p;
   dst_p = _ENDPOINT_P(dst_e);
@@ -1147,17 +1169,33 @@ int mini_send(
 	return EDEADSRCDST;
   }
 
-  /* A thread of a receive pool can send as its leader (POOLSENDNB). */
-  src_e = (flags & FROM_POOL) ? priv_leader(caller_ptr)->p_endpoint :
-	caller_ptr->p_endpoint;
-
-  /* The message answers the requests of the destination. */
-  end_requests(caller_ptr, dst_ptr);
-
-  /* A thread of the receive pool of the destination that waits takes the
-   * message, if the destination does not wait for exactly this sender.
+  /* A thread of a receive pool can send as its leader (POOLSENDNB); a
+   * thread of a LEADER_IPC service always does. A message that the kernel
+   * sends for a thread (a page fault, the end of a quantum) is about that
+   * thread, thus it comes from the thread.
    */
-  if ((pool_ptr = pool_pick(dst_ptr, caller_ptr, caller_ptr->p_cpu)) != NULL)
+  if (flags & FROM_KERNEL)
+	src_ptr = caller_ptr;
+  else if (flags & FROM_POOL)
+	src_ptr = priv_leader(caller_ptr);
+  else
+	src_ptr = ipc_proc(caller_ptr);
+  src_e = src_ptr->p_endpoint;
+
+  /* The message answers the requests of the destination. A thread of a
+   * receive pool got the donations of the requests that it received.
+   */
+  end_requests(src_ptr, dst_ptr);
+  if (caller_ptr != src_ptr)
+	end_requests(caller_ptr, dst_ptr);
+
+  /* A thread of the destination that waits for a reply from the sender
+   * takes the message. Else a thread of the receive pool of the destination
+   * that waits takes it, if the destination does not wait for exactly this
+   * sender.
+   */
+  if ((pool_ptr = rwait_pick(dst_ptr, src_e)) != NULL ||
+      (pool_ptr = pool_pick(dst_ptr, caller_ptr, caller_ptr->p_cpu)) != NULL)
 	dst_ptr = pool_ptr;
 
   /* Check if 'dst' is blocked waiting for this message. The destination's 
@@ -1350,7 +1388,7 @@ static int mini_receive(struct proc * caller_ptr,
     xpp = &caller_ptr->p_caller_q;
     while (*xpp) {
 	struct proc * sender = *xpp;
-	endpoint_t sender_e = sender->p_endpoint;
+	endpoint_t sender_e = queued_src(sender);
 
         if (CANRECEIVE(src_e, sender_e, caller_ptr, 0, &sender->p_sendmsg)) {
             int call;
@@ -1360,7 +1398,7 @@ static int mini_receive(struct proc * caller_ptr,
 	    /* Found acceptable message. Copy it and update status. */
   	    assert(!(caller_ptr->p_misc_flags & MF_DELIVERMSG));
 	    caller_ptr->p_delivermsg = sender->p_sendmsg;
-	    caller_ptr->p_delivermsg.m_source = sender->p_endpoint;
+	    caller_ptr->p_delivermsg.m_source = sender_e;
 	    caller_ptr->p_misc_flags |= MF_DELIVERMSG;
 	    RTS_UNSET(sender, RTS_SENDING);
 
@@ -1451,6 +1489,78 @@ static void pool_add(struct proc *t)
 }
 
 /*
+ * The process that a message of 'p' comes from: the leader for a thread of
+ * a service with LEADER_IPC (VFS), else 'p'. The receivers of the messages
+ * of such a service check its endpoint. The alarm of such a thread is also
+ * the alarm of the leader (do_setalarm()), because only the leader receives
+ * notifications.
+ */
+struct proc *ipc_proc(struct proc *p)
+{
+  struct proc *leader;
+
+  if (priv(p) != NULL && (priv(p)->s_flags & LEADER_IPC) &&
+      (leader = priv_leader(p)) != p)
+	return leader;
+  return p;
+}
+
+/*
+ * The source of the message that 'sender' waits to send: the kernel sends a
+ * message for the thread itself (mini_send() with FROM_KERNEL), else the
+ * message comes from ipc_proc().
+ */
+static endpoint_t queued_src(struct proc *sender)
+{
+  if (sender->p_misc_flags & MF_SENDING_FROM_KERNEL)
+	return sender->p_endpoint;
+  return ipc_proc(sender)->p_endpoint;
+}
+
+/*
+ * A LEADER_IPC thread that does a SENDREC waits in the list of its leader:
+ * the reply comes to the endpoint of the leader.
+ */
+static void rwait_add(struct proc *t)
+{
+  struct proc *leader = priv_leader(t);
+
+  if (t->p_misc_flags & MF_RWAIT_LISTED)
+	return;
+  t->p_rwait_next = leader->p_reply_waiting;
+  leader->p_reply_waiting = t;
+  t->p_misc_flags |= MF_RWAIT_LISTED;
+}
+
+/*
+ * Find and remove the thread of 'leader' that waits for a reply from
+ * 'src_e'. Remove the threads that do not wait any more.
+ */
+static struct proc *rwait_pick(struct proc *leader, endpoint_t src_e)
+{
+  struct proc **pp, *t;
+
+  pp = &leader->p_reply_waiting;
+  while ((t = *pp) != NULL) {
+	if (RTS_ISSET(t, RTS_RECEIVING) && !RTS_ISSET(t, RTS_SENDING) &&
+	    (t->p_misc_flags & MF_REPLY_PEND) && t->p_getfrom_e == src_e) {
+		*pp = t->p_rwait_next;
+		t->p_rwait_next = NULL;
+		t->p_misc_flags &= ~MF_RWAIT_LISTED;
+		return t;
+	}
+	if (!RTS_ISSET(t, RTS_RECEIVING) || !(t->p_misc_flags & MF_REPLY_PEND)) {
+		*pp = t->p_rwait_next;
+		t->p_rwait_next = NULL;
+		t->p_misc_flags &= ~MF_RWAIT_LISTED;
+		continue;
+	}
+	pp = &t->p_rwait_next;
+  }
+  return NULL;
+}
+
+/*
  * The CPU for the thread of a receive pool that takes an asynchronous
  * message: the home CPU of the process of AMF_FOR(), else the CPU of the
  * sender.
@@ -1528,6 +1638,10 @@ static int mini_pool_receive(struct proc *caller_ptr, message *m_buff_usr)
   if (leader == caller_ptr)
 	return EPERM;			/* not a thread of a service */
 
+  /* An unpark came before the call (park.c). */
+  if (park_take_unpark(caller_ptr))
+	return EINTR;
+
   /* First the messages for the thread itself. */
   r = mini_receive(caller_ptr, ANY, m_buff_usr, NON_BLOCKING);
   if (r != ENOTREADY)
@@ -1545,10 +1659,10 @@ static int mini_pool_receive(struct proc *caller_ptr, message *m_buff_usr)
   xpp = &leader->p_caller_q;
   while ((sender = *xpp) != NULL) {
 	if (priv_leader(sender) != leader &&
-	    CANRECEIVE(ANY, sender->p_endpoint, leader, 0,
+	    CANRECEIVE(ANY, queued_src(sender), leader, 0,
 	    &sender->p_sendmsg)) {
 		caller_ptr->p_delivermsg = sender->p_sendmsg;
-		caller_ptr->p_delivermsg.m_source = sender->p_endpoint;
+		caller_ptr->p_delivermsg.m_source = queued_src(sender);
 		caller_ptr->p_misc_flags |= MF_DELIVERMSG;
 		RTS_UNSET(sender, RTS_SENDING);
 
@@ -1589,6 +1703,21 @@ static int mini_pool_receive(struct proc *caller_ptr, message *m_buff_usr)
 }
 
 /*
+ * An unpark of thread 'rp' (park.c): if it waits in POOLRECV, end the wait
+ * with EINTR and return TRUE.
+ */
+int pool_unpark(struct proc *rp)
+{
+  if (!(rp->p_misc_flags & MF_POOL_RECV) || !RTS_ISSET(rp, RTS_RECEIVING) ||
+      (rp->p_misc_flags & MF_DELIVERMSG))
+	return FALSE;
+  pool_clear(rp);
+  rp->p_reg.retreg = EINTR;
+  RTS_UNSET(rp, RTS_RECEIVING);
+  return TRUE;
+}
+
+/*
  * The slot 'rp' ends: remove it from the receive pool of its leader. For a
  * leader, empty its list of pool threads.
  */
@@ -1613,6 +1742,24 @@ void pool_clear(struct proc *rp)
   }
   rp->p_pool_next = NULL;
   rp->p_misc_flags &= ~(MF_POOL_RECV | MF_POOL_LISTED);
+
+  if (rp->p_misc_flags & MF_RWAIT_LISTED) {
+	leader = priv_leader(rp);
+	for (pp = &leader->p_reply_waiting; *pp != NULL;
+	    pp = &(*pp)->p_rwait_next) {
+		if (*pp == rp) {
+			*pp = rp->p_rwait_next;
+			break;
+		}
+	}
+  }
+  while ((t = rp->p_reply_waiting) != NULL) {
+	rp->p_reply_waiting = t->p_rwait_next;
+	t->p_rwait_next = NULL;
+	t->p_misc_flags &= ~MF_RWAIT_LISTED;
+  }
+  rp->p_rwait_next = NULL;
+  rp->p_misc_flags &= ~MF_RWAIT_LISTED;
 }
 
 /*===========================================================================*
@@ -1626,6 +1773,9 @@ int mini_notify(
   register struct proc *dst_ptr;
   int src_id;				/* source id for late delivery */
   int dst_p;
+
+  /* A thread of a LEADER_IPC service notifies as its leader. */
+  caller_ptr = ipc_proc((struct proc *) caller_ptr);
 
   if (!isokendpt(dst_e, &dst_p)) {
 	util_stacktrace();
@@ -1775,9 +1925,14 @@ int try_deliver_senda(struct proc *caller_ptr,
 		r = EDEADSRCDST;
 	}
 
-	/* A thread of the receive pool of 'dst' that waits takes it. */
-	if (r == OK && (pool_ptr = pool_pick(dst_ptr, caller_ptr,
-	    senda_cpu(caller_ptr, flags))) != NULL)
+	/* A thread of 'dst' that waits for a reply from the caller takes a
+	 * reply; else a thread of the receive pool of 'dst' that waits takes
+	 * the message.
+	 */
+	if (r == OK && ((!(flags & AMF_NOREPLY) &&
+	    (pool_ptr = rwait_pick(dst_ptr, caller_ptr->p_endpoint)) != NULL) ||
+	    (pool_ptr = pool_pick(dst_ptr, caller_ptr,
+	    senda_cpu(caller_ptr, flags))) != NULL))
 		dst_ptr = pool_ptr;
 
 	/* Check if 'dst' is blocked waiting for this message.
@@ -1851,6 +2006,10 @@ static int mini_senda(struct proc *caller_ptr, asynmsg_t *table, size_t size)
 {
   struct priv *privp;
 
+  /* A thread of a LEADER_IPC service sends as its leader: the table of the
+   * process belongs to the leader.
+   */
+  caller_ptr = ipc_proc(caller_ptr);
   privp = priv(caller_ptr);
   if (!(privp->s_flags & SYS_PROC)) {
 	printf( "mini_senda: warning caller has no privilege structure\n");
@@ -2145,14 +2304,81 @@ static void set_priority(struct proc *rp, int priority)
 static void update_priority(struct proc *rp)
 {
 /* Give the process the highest of its base priority and of the priorities
- * of its callers. A lower number is a higher priority.
+ * of its callers. A lower number is a higher priority. The threads of a
+ * LEADER_IPC service share the donations (group_donations()).
  */
+  struct proc *counter = ipc_proc(rp);
   int q;
 
   for (q = 0; q < rp->p_base_priority; q++)
-	if (rp->p_donors[q] != 0)
+	if (counter->p_donors[q] != 0)
 		break;
   set_priority(rp, q);
+}
+
+/* Tell if 'rp' is a LEADER_IPC service or one of its threads. */
+static int is_group(const struct proc *rp)
+{
+  return priv(rp) != NULL && (priv(rp)->s_flags & LEADER_IPC);
+}
+
+/*===========================================================================*
+ *				group_donation				     *
+ *===========================================================================*/
+static struct donation *group_donation(struct proc *rp)
+{
+/* Find a donation that gives thread 'rp' of a LEADER_IPC service its
+ * priority: a donation to another thread of the service
+ * (group_donations()). The donor pays for the time of 'rp'.
+ */
+  struct proc *leader = ipc_proc(rp), *tp;
+  struct donation *d;
+  struct priv *pp;
+
+  for (pp = BEG_PRIV_ADDR; pp < END_PRIV_ADDR; pp++) {
+	if (pp->s_proc_nr == NONE)
+		continue;
+	tp = proc_addr(pp->s_proc_nr);
+	if (tp == rp || (tp != leader && priv_leader(tp) != leader))
+		continue;
+	for (d = tp->p_donations; d != NULL; d = d->d_next)
+		if (d->d_prio == rp->p_priority)
+			return d;
+  }
+  return NULL;
+}
+
+/*===========================================================================*
+ *				group_donations				     *
+ *===========================================================================*/
+static void group_donations(struct proc *leader, int prio)
+{
+/* The number of donations with priority 'prio' to the threads of LEADER_IPC
+ * service 'leader' changed. For the callers, the leader and its threads are
+ * one server: a thread that gets a request can wait for a lock that another
+ * thread holds (VFS), and that thread must run with the priority of the
+ * caller. Thus each thread gets the highest priority of all donations to
+ * the service. The leader counts these donations (p_donors). The threads
+ * have the base priority of the leader (do_schedctl()), thus a donation
+ * with a lower priority changes nothing.
+ */
+  struct priv *pp;
+  struct proc *rp;
+
+  if (prio >= leader->p_base_priority)
+	return;
+  for (pp = BEG_PRIV_ADDR; pp < END_PRIV_ADDR; pp++) {
+	if (pp->s_proc_nr == NONE)
+		continue;
+	rp = proc_addr(pp->s_proc_nr);
+	if (rp != leader && priv_leader(rp) != leader)
+		continue;
+	if (leader->p_donors[prio] != 0) {
+		if (prio < rp->p_priority)
+			set_priority(rp, prio);
+	} else if (prio == rp->p_priority)
+		update_priority(rp);
+  }
 }
 
 /*===========================================================================*
@@ -2172,14 +2398,19 @@ static void add_donation(struct donation *d, struct proc *from,
 	struct proc *to, int request)
 {
 /* The process 'from' gives its priority to the process 'to'. */
+  struct proc *counter = ipc_proc(to);
+
   d->d_from = from;
   d->d_to = to;
   d->d_prio = from->p_priority;
   d->d_request = request;
   d->d_next = to->p_donations;
   to->p_donations = d;
-  to->p_donors[(int) d->d_prio]++;
-  if (d->d_prio < to->p_priority)
+  if (counter->p_donors[(int) d->d_prio]++ != 0)
+	return;
+  if (is_group(to))
+	group_donations(counter, d->d_prio);
+  else if (d->d_prio < to->p_priority)
 	set_priority(to, d->d_prio);
 }
 
@@ -2189,15 +2420,18 @@ static void add_donation(struct donation *d, struct proc *from,
 static void remove_donation(struct donation *d)
 {
 /* End the donation: the receiver loses the priority of the donation. */
-  struct proc *to = d->d_to;
+  struct proc *to = d->d_to, *counter = ipc_proc(to);
   struct donation **dp;
 
   for (dp = &to->p_donations; *dp != d; dp = &(*dp)->d_next)
 	assert(*dp != NULL);
   *dp = d->d_next;
   d->d_to = NULL;
-  to->p_donors[(int) d->d_prio]--;
-  if (d->d_prio == to->p_priority && to->p_donors[(int) d->d_prio] == 0)
+  if (--counter->p_donors[(int) d->d_prio] != 0)
+	return;
+  if (is_group(to))
+	group_donations(counter, d->d_prio);
+  else if (d->d_prio == to->p_priority)
 	update_priority(to);
 }
 
@@ -2348,6 +2582,8 @@ struct proc *charged_proc(struct proc *rp)
 	for (d = rp->p_donations; d != NULL; d = d->d_next)
 		if (d->d_prio == rp->p_priority)
 			break;
+	if (d == NULL && is_group(rp))
+		d = group_donation(rp);
 	if (d == NULL)
 		break;
 	rp = d->d_from;

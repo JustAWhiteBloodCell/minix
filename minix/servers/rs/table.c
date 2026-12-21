@@ -18,7 +18,7 @@ struct boot_image_priv boot_image_priv_table[] = {
 {VM_PROC_NR,   "vm",     VM_F   },
 {PM_PROC_NR,   "pm",     SRV_F  },
 {SCHED_PROC_NR,"sched",  SRV_F  },
-{VFS_PROC_NR,  "vfs",    SRV_F  },
+{VFS_PROC_NR,  "vfs",    SRV_F | LEADER_IPC },
 {DS_PROC_NR,   "ds",     SRV_F  },
 {TTY_PROC_NR,  "tty",    SRV_F  },
 {MEM_PROC_NR,  "memory", SRV_F  },

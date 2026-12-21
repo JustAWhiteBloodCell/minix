@@ -129,6 +129,7 @@ int usermapped_park_softint(endpoint_t unpark, struct minix_park *mp);
 int usermapped_unpark_softint(endpoint_t lwp_or_count, const endpoint_t *lwps);
 int usermapped_pool_receive_softint(endpoint_t src, message *m_ptr, int *status_ptr);
 int usermapped_pool_sendnb_softint(endpoint_t dest, message *m_ptr);
+int usermapped_pool_replyrec_softint(endpoint_t dest, message *m_ptr, int *status_ptr);
 
 int usermapped_send_syscall(endpoint_t dest, message *m_ptr);
 int usermapped_receive_syscall(endpoint_t src, message *m_ptr, int *status_ptr);
@@ -142,6 +143,7 @@ int usermapped_park_syscall(endpoint_t unpark, struct minix_park *mp);
 int usermapped_unpark_syscall(endpoint_t lwp_or_count, const endpoint_t *lwps);
 int usermapped_pool_receive_syscall(endpoint_t src, message *m_ptr, int *status_ptr);
 int usermapped_pool_sendnb_syscall(endpoint_t dest, message *m_ptr);
+int usermapped_pool_replyrec_syscall(endpoint_t dest, message *m_ptr, int *status_ptr);
 
 void switch_k_stack(void * esp, void (* continuation)(void));
 

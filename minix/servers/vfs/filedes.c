@@ -33,7 +33,7 @@ void check_filp_locks_by_me(void)
 	r = mutex_trylock(&f->filp_lock);
 	if (r == -EDEADLK)
 		panic("Thread %d still holds filp lock on filp %p call_nr=%d\n",
-		      mthread_self(), f, job_call_nr);
+		      thread_id(), f, job_call_nr);
 	else if (r == 0) {
 		/* We just obtained the lock, release it */
 		mutex_unlock(&f->filp_lock);

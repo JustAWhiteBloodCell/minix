@@ -2747,6 +2747,12 @@ int _ipc_send_intr(endpoint_t dest, message *m_ptr);
 int _ipc_receive_intr(endpoint_t src, message *m_ptr, int *status_ptr);
 int _ipc_sendrec_intr(endpoint_t src_dest, message *m_ptr);
 int _ipc_sendnb_intr(endpoint_t dest, message *m_ptr);
+struct minix_park;
+int _ipc_park_intr(endpoint_t unpark, struct minix_park *mp);
+int _ipc_unpark_intr(endpoint_t lwp_or_count, const endpoint_t *lwps);
+int _ipc_pool_receive_intr(endpoint_t src, message *m_ptr, int *st);
+int _ipc_pool_sendnb_intr(endpoint_t dest, message *m_ptr);
+int _ipc_pool_replyrec_intr(endpoint_t dest, message *m_ptr, int *st);
 int _ipc_replyrec_intr(endpoint_t dest, message *m_ptr, int *st);
 int _ipc_notify_intr(endpoint_t dest);
 int _ipc_senda_intr(asynmsg_t *table, size_t count);
@@ -2793,6 +2799,7 @@ struct minix_ipcvecs {
 	/* The receive pool of a service. NULL if the kernel does not have it. */
 	int (*pool_receive)(endpoint_t src, message *m_ptr, int *st);
 	int (*pool_sendnb)(endpoint_t dest, message *m_ptr);
+	int (*pool_replyrec)(endpoint_t dest, message *m_ptr, int *st);
 };
 
 /* kernel-set IPC vectors retrieved by a constructor in
@@ -2883,6 +2890,16 @@ static inline int _ipc_pool_receive(endpoint_t src, message *m_ptr, int *st)
 static inline int _ipc_pool_sendnb(endpoint_t dest, message *m_ptr)
 {
 	return _minix_ipcvecs.pool_sendnb(dest, m_ptr);
+}
+
+/*
+ * Send a reply without blocking as _ipc_sendnb(), then receive as
+ * _ipc_pool_receive(), in one kernel call. If the send fails, the call
+ * returns its error and does not receive. EINTR comes from the receive.
+ */
+static inline int _ipc_pool_replyrec(endpoint_t dest, message *m_ptr, int *st)
+{
+	return _minix_ipcvecs.pool_replyrec(dest, m_ptr, st);
 }
 
 #endif /* _IPC_H */

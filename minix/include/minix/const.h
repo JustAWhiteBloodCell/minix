@@ -155,6 +155,7 @@
 #define VM_SYS_PROC     0x200   /* this is a vm system process instance */
 #define LU_SYS_PROC     0x400   /* this is a live updated sys proc instance */
 #define RST_SYS_PROC    0x800   /* this is a restarted sys proc instance */
+#define LEADER_IPC      0x1000  /* the threads send IPC as the process */
 
 /* Values for the "verbose" boot monitor variable */
 #define VERBOSEBOOT_QUIET 0

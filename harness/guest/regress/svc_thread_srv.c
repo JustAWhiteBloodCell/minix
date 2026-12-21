@@ -116,7 +116,10 @@ static void *thread_main(void *arg)
 	if (write(out_fd, "", 0) != 0)
 		fail("write(2) gives errno %d", t->index, errno);
 
-	/* Tell the leader the endpoint, and wait for its notification. */
+	/* Tell the leader the endpoint, and wait for its notification. The
+	 * leader reads the grant when it sees the endpoint.
+	 */
+	__sync_synchronize();
 	t->ep = ep;
 	if ((r = ipc_receive(leader_ep, &m, &status)) != OK)
 		fail("the receive of the notification gives %d", t->index, r);
@@ -163,6 +166,22 @@ int main(int argc, char **argv)
 		}
 		while (targs[i].ep == NONE)
 			sched_yield();
+		/* The thread waits for the notification: its endpoint is
+		 * valid until it exits.
+		 */
+		if (targs[i].gid_ok) {
+			memset(buf, 0, sizeof(buf));
+			snprintf(expect, sizeof(expect), "data of thread %d",
+			    i);
+			if ((r = sys_safecopyfrom(targs[i].ep, targs[i].gid, 0,
+			    (vir_bytes)buf, sizeof(buf))) != OK)
+				fail("the leader copy with the grant of the "
+				    "thread gives %d", i, r);
+			else if (strcmp(buf, expect) != 0)
+				fail("the leader copy with the grant of the "
+				    "thread gives other data (%d)", i, buf[0]);
+			cpf_revoke(targs[i].gid);
+		}
 		if ((r = ipc_notify(targs[i].ep)) != OK)
 			fail("the notification to the thread gives %d", i, r);
 		if ((r = pthread_join(tid, NULL)) != 0) {
@@ -172,18 +191,6 @@ int main(int argc, char **argv)
 		if (targs[i].ep == leader_ep)
 			fail("the thread has the endpoint of the leader (%d)",
 			    i, targs[i].ep);
-		if (!targs[i].gid_ok)
-			continue;
-		memset(buf, 0, sizeof(buf));
-		snprintf(expect, sizeof(expect), "data of thread %d", i);
-		if ((r = sys_safecopyfrom(targs[i].ep, targs[i].gid, 0,
-		    (vir_bytes)buf, sizeof(buf))) != OK)
-			fail("the leader copy with the grant of the thread "
-			    "gives %d", i, r);
-		else if (strcmp(buf, expect) != 0)
-			fail("the leader copy with the grant of the thread "
-			    "gives other data (%d)", i, buf[0]);
-		cpf_revoke(targs[i].gid);
 	}
 
 	if (result[0] == '\0')

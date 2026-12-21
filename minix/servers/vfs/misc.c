@@ -702,8 +702,12 @@ void pm_fork(endpoint_t pproc, endpoint_t cproc, pid_t cpid)
   assert(pp->fp_blocked_on == FP_BLOCKED_ON_NONE);
 #endif /* !defined(NDEBUG) */
 
-  /* A child is not a process leader, not being revived, etc. */
+  /* A child is not a process leader, not being revived, etc. It has no
+   * call: a worker can still end the call of the parent after the reply.
+   */
   cp->fp_flags = FP_NOFLAGS;
+  cp->fp_func = NULL;
+  cp->fp_worker = NULL;
   cp->fp_sigcount = 0;		/* PM starts at 0 for the slot too */
 
   /* Record the fact that both root and working dir have another user. */
@@ -1083,7 +1087,7 @@ int do_svrctl(void)
 
 			r = ESRCH;
 			if (!strcmp(search_key, "print_traces")) {
-				mthread_stacktraces();
+				worker_dump();
 				sysgetenv.val = 0;
 				sysgetenv.vallen = 0;
 				r = OK;
@@ -1213,8 +1217,8 @@ ds_event(void)
 /* A function to be called on panic(). */
 void panic_hook(void)
 {
-  printf("VFS mthread stacktraces:\n");
-  mthread_stacktraces();
+  printf("VFS worker threads:\n");
+  worker_dump();
 }
 
 /*===========================================================================*

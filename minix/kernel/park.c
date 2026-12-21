@@ -8,6 +8,11 @@
  * that does not park sets PARK_UNPARKED: the next park of that thread
  * returns EALREADY at once. A stop of a parked thread ends the park with
  * EINTR, so that PM can deliver a signal and do _lwp_wakeup(2).
+ *
+ * An unpark also ends the wait of a thread of a service in POOLRECV, with
+ * EINTR (pool_unpark()): a service such as VFS can wake a thread that waits
+ * for requests. An unpark before the POOLRECV makes it return EINTR at once
+ * (park_take_unpark()).
  */
 
 #include "kernel/kernel.h"
@@ -76,8 +81,20 @@ static void unpark_proc(struct proc *rp, int follow)
 		park_follow(rp);
 #endif
 	park_end(rp, OK);
-  } else
+  } else if (!pool_unpark(rp))
 	rp->p_park_flags |= PARK_UNPARKED;
+}
+
+/*
+ * Return TRUE if an unpark of 'rp' came while it did not park, and clear
+ * it. POOLRECV then returns EINTR at once.
+ */
+int park_take_unpark(struct proc *rp)
+{
+  if (!(rp->p_park_flags & PARK_UNPARKED))
+	return FALSE;
+  rp->p_park_flags &= ~PARK_UNPARKED;
+  return TRUE;
 }
 
 static int unpark_one(struct proc *caller, endpoint_t e)
