@@ -54,7 +54,7 @@ it are complete, if it does not need them.
 | Device model and FreeBSD driver shim (`device-model.md`) | In work: registry events and PCI tree done; `libfbsdkpi` with kobj, newbus, mutexes, sleep, kernel threads, taskqueues, callouts, a PCI bus with memory BARs and interrupt threads, and `bus_dma`; `liblinuxkpi` with the core of LinuxKPI, a Linux PCI driver for `edu`, and character devices (L2 to L4); pages, VM objects and `mmap` of devices (L5); the DRM core with PRIME and `firmware(9)` (L6.1); the i915 service (L6.2), which on an Intel NUC (Skylake) sets a mode with page flips (`drmshow`) and runs batch buffers on the render and blitter engines (`gemexec`); HDA audio (NetBSD `hdaudio`); next: the tests of i915 on the T480 | i915 and HDA on the ThinkPad T480 |
 | NVM Express driver (`minix/drivers/storage/nvme`) | Done: one I/O queue, 8 commands at the same time, PRP lists, pin interrupt; a node can boot from it (`mxh up --root-bus nvme`) | The SSD of the T480 and of new computers |
 | USB image with the root file system in RAM (`mxh build usb`) | Done: GRUB for BIOS, no disk driver (`disks=no`); boots to the login prompt and to X on an Intel NUC (NUC6i7KYK); its I219-LM Ethernet (e1000) gets a DHCP lease | First tests on the T480 |
-| A writable disk image (`mxh build qcow2`): a qcow2 image with GRUB, the root file system on the disk (changes stay), to start in QEMU, libvirt or other hypervisors | Not started; next after `lsblk` | Tests by hand on a persistent system |
+| A writable disk image (`mxh build qcow2`): a qcow2 image with GRUB, the root file system on the disk (changes stay), to start in QEMU, libvirt or other hypervisors | Done: GRUB for BIOS on an ext2 boot partition, root, `/usr` and `/home` in 13 GB; boots from IDE and virtio (`qcow2-boot` suite) | Tests by hand on a persistent system |
 | UEFI boot: GRUB for UEFI in the USB, netboot and disk images | Not started | Computers without legacy (CSM) boot |
 | USB keyboards and pointers (`minix/drivers/usb/xhci`) | Done: xHCI host controller, devices on the root hub ports, HID boot keyboards, pointers from the report descriptor (relative and absolute, `INPUT_ABS_MAX`), key repeat, hot-plug | Input on computers without PS/2, the JetKVM; next: external hubs, USB storage on x86 |
 | Sound: NetBSD HD Audio and `audio(4)` (`audio.md`) | In work: play, record, mixing and select work in QEMU (steps 1-3); the T480 (step 4) next | Sound on the T480 and in QEMU |
@@ -174,7 +174,12 @@ These parts are not complete:
    root file system waits for `vnd`, and `vnd` waits for the root file
    system to read the image. Put the images of `vnd` disks on another file
    system until this is fixed.
-2. devfs adds the nodes of new partitions only at a lookup of their names
+2. The system does not start from a SATA disk (AHCI). With the boot option
+   `ahci=yes` the boot RAM disk starts `ahci`, but the root file system
+   does not mount: "/dev/c0d0p0: Device not configured". Without the
+   option, the boot RAM disk does not start `ahci` for an AHCI controller.
+   The installer and real computers need this.
+3. devfs adds the nodes of new partitions only at a lookup of their names
    (`ls /dev/vnd0s1`). A read of the directory `/dev` does not find them,
    thus `lsblk` does not show them until a lookup.
 
