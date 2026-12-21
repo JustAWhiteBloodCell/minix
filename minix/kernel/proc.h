@@ -18,6 +18,7 @@
 #include <minix/portio.h>
 #include "const.h"
 #include "priv.h"
+#include "spinlock.h"
 
 /* A priority donation: the process d_from gives its priority to the process
  * d_to (docs/amd64.md, D14).
@@ -163,6 +164,12 @@ struct proc {
 
   int p_park_flags;		/* PARK_UNPARKED: see park.c */
   minix_timer_t p_park_timer;	/* the time-out of the PARK call */
+
+  /* The IPC fast path takes this lock before it reads or changes the IPC
+   * state of the process; the slow path does not need it, because it holds
+   * the big kernel lock in exclusive mode (docs/ipc-without-bkl.md).
+   */
+  spinlock_t p_lock;
 
 #if DEBUG_TRACE
   int p_schedules;

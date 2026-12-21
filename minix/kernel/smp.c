@@ -44,10 +44,94 @@ static void send_pending_ipis(void);
 /* The number of the CPU that holds the big kernel lock plus one, or 0. */
 static volatile unsigned bkl_holder;
 
+/*
+ * The big kernel lock is a big-reader lock (docs/ipc-without-bkl.md). A CPU
+ * holds it in exclusive mode (bkl_lock()) or in shared mode
+ * (bkl_lock_shared()). In exclusive mode no other CPU holds the lock. Many
+ * CPUs can hold it in shared mode at the same time.
+ *
+ * A CPU in shared mode sets its reader flag, which is in a cache line of its
+ * own: thus the CPUs in shared mode do not write a common cache line. A CPU
+ * that wants exclusive mode first counts itself in bkl_writers, then takes
+ * the spin lock big_kernel_lock, then waits until no reader flag is set. A
+ * CPU does not enter shared mode while bkl_writers is not 0: the writers
+ * have priority, thus the readers cannot stop interrupts and kernel calls.
+ */
+#define BKL_LINE_SIZE	64	/* the size of a cache line */
+
+static struct bkl_reader {
+	volatile int r_active;		/* the CPU holds the lock in shared mode */
+	int r_shared;			/* the same, for the CPU itself */
+	char r_pad[BKL_LINE_SIZE - 2 * sizeof(int)];
+} bkl_readers[CONFIG_MAX_CPUS] __aligned(BKL_LINE_SIZE);
+static volatile unsigned bkl_writers;
+
 void bkl_lock(void)
 {
+	unsigned cpu;
+
+	__sync_fetch_and_add(&bkl_writers, 1);
 	spinlock_lock(&big_kernel_lock);
+	for (cpu = 0; cpu < CONFIG_MAX_CPUS; cpu++)
+		while (bkl_readers[cpu].r_active)
+			arch_pause();
+	__sync_fetch_and_sub(&bkl_writers, 1);
 	bkl_holder = cpuid + 1;
+}
+
+/* Take the big kernel lock in shared mode. */
+void bkl_lock_shared(void)
+{
+	struct bkl_reader *r = &bkl_readers[cpuid];
+
+	for (;;) {
+		r->r_active = TRUE;
+		__sync_synchronize();
+		if (bkl_writers == 0 && big_kernel_lock.val == 0) {
+			r->r_shared = TRUE;
+			return;
+		}
+		r->r_active = FALSE;
+		__sync_synchronize();
+		while (bkl_writers != 0 || big_kernel_lock.val != 0)
+			arch_pause();
+	}
+}
+
+/* Release the big kernel lock in shared mode. */
+void bkl_unlock_shared(void)
+{
+	struct bkl_reader *r = &bkl_readers[cpuid];
+
+	r->r_shared = FALSE;
+	__sync_synchronize();
+	r->r_active = FALSE;
+	send_pending_ipis();
+}
+
+/* Tell if this CPU holds the big kernel lock in shared mode. */
+int bkl_is_shared(void)
+{
+	return bkl_readers[cpuid].r_shared;
+}
+
+/*
+ * Change from shared mode to exclusive mode. The caller has changed no state
+ * that the shared mode does not allow: another CPU can take the lock in
+ * exclusive mode between the two modes. Then do the requests of other CPUs
+ * to this CPU, as context_stop() does after it takes the lock.
+ */
+void bkl_upgrade(void)
+{
+	bkl_unlock_shared();
+	BKL_LOCK();
+	smp_sched_handler();
+}
+
+/* Tell if another CPU waits for this CPU to do a request (smp_schedule_sync()). */
+int smp_sched_pending(void)
+{
+	return sched_ipi_data[cpuid].flags != 0;
 }
 
 /*
@@ -196,8 +280,6 @@ static void send_pending_ipis(void)
 		arch_send_smp_schedule_ipi(cpu);
 	}
 }
-
-void smp_sched_handler(void);
 
 /*
  * tell another cpu about a task to do and return only after the cpu acks that

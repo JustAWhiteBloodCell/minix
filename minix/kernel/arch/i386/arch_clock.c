@@ -453,7 +453,45 @@ void cycles_accounting_init(void)
 	get_cpu_var(cpu, cpu_last_idle) = 0;
 }
 
+/*
+ * Subtract the cycles from the quantum of the process that pays for them. In
+ * shared mode of the big kernel lock, other CPUs can change the quantum of
+ * the same process at the same time: then subtract with an atomic operation.
+ */
+static void charge_quantum(struct proc *payer, u64_t cycles, int shared)
+{
+	u64_t left, now;
+
+	if (!shared) {
+		payer->p_cpu_time_left = cycles < payer->p_cpu_time_left ?
+		    payer->p_cpu_time_left - cycles : 0;
+		return;
+	}
+	do {
+		left = payer->p_cpu_time_left;
+		now = cycles < left ? left - cycles : 0;
+	} while (!__sync_bool_compare_and_swap(&payer->p_cpu_time_left, left,
+	    now));
+}
+
+static void context_stop_mode(struct proc * p, int shared);
+
 void context_stop(struct proc * p)
+{
+	context_stop_mode(p, FALSE);
+}
+
+/*
+ * The entry of an IPC trap: take the big kernel lock in shared mode, unless
+ * another CPU waits for this CPU to do a request. do_ipc() changes to
+ * exclusive mode for the calls that need it (docs/ipc-without-bkl.md).
+ */
+void context_stop_ipc(struct proc * p)
+{
+	context_stop_mode(p, TRUE);
+}
+
+static void context_stop_mode(struct proc * p, int shared)
 {
 	u64_t tsc, tsc_delta;
 	u64_t * __tsc_ctr_switch = get_cpulocal_var_ptr(tsc_ctr_switch);
@@ -486,9 +524,14 @@ void context_stop(struct proc * p)
 		read_tsc_64(&bkl_tsc);
 		/* this only gives a good estimate */
 		succ = big_kernel_lock.val;
-		
-		BKL_LOCK();
-		
+
+		if (shared && !smp_sched_pending())
+			bkl_lock_shared();
+		else {
+			shared = FALSE;
+			BKL_LOCK();
+		}
+
 		read_tsc_64(&tsc);
 
 		bkl_ticks[cpu] = bkl_ticks[cpu] + tsc - bkl_tsc;
@@ -512,9 +555,10 @@ void context_stop(struct proc * p)
 		 *
 		 * Therefore we always check if there is one pending and if so,
 		 * we handle it straight away so the other cpu can continue and
-		 * we do not deadlock.
+		 * we do not deadlock. In shared mode no request waits.
 		 */
-		smp_sched_handler();
+		if (!shared)
+			smp_sched_handler();
 #endif
 	}
 #else
@@ -525,14 +569,14 @@ void context_stop(struct proc * p)
 
 	tsc_delta = tsc - *__tsc_ctr_switch;
 
-	if (kbill_ipc) {
-		kbill_ipc->p_kipc_cycles += tsc_delta;
-		kbill_ipc = NULL;
+	if (kbill_ipc[cpu]) {
+		kbill_ipc[cpu]->p_kipc_cycles += tsc_delta;
+		kbill_ipc[cpu] = NULL;
 	}
 
-	if (kbill_kcall) {
-		kbill_kcall->p_kcall_cycles += tsc_delta;
-		kbill_kcall = NULL;
+	if (kbill_kcall[cpu]) {
+		kbill_kcall[cpu]->p_kcall_cycles += tsc_delta;
+		kbill_kcall[cpu] = NULL;
 	}
 
 	/*
@@ -582,11 +626,7 @@ void context_stop(struct proc * p)
 		 */
 		struct proc *payer = charged_proc(p);
 
-		if (tsc_delta < payer->p_cpu_time_left) {
-			payer->p_cpu_time_left -= tsc_delta;
-		} else {
-			payer->p_cpu_time_left = 0;
-		}
+		charge_quantum(payer, tsc_delta, bkl_is_shared());
 #endif
 	} else {
 		/* On MINIX3, the "interrupts" counter covers the kernel. */
@@ -611,7 +651,10 @@ void context_stop(struct proc * p)
 			    (int) (m[BKL_MARK_CALL] - m[BKL_MARK_LOCK]),
 			    (int) (m[BKL_MARK_SWITCH] - m[BKL_MARK_CALL]),
 			    (int) (m[BKL_MARK_FINISH] - m[BKL_MARK_SWITCH]));
-		BKL_UNLOCK();
+		if (bkl_is_shared())
+			bkl_unlock_shared();
+		else
+			BKL_UNLOCK();
 	}
 #endif
 }

@@ -187,10 +187,10 @@ ENTRY(ipc_entry_common)
 	movq	%rbx, %r14			/* message */
 	movq	%rcx, %r15			/* call */
 
-	/* stop user process cycles */
+	/* stop user process cycles; the big kernel lock in shared mode */
 	movq	%rbp, %rdi
 	xorl	%ebp, %ebp			/* for stack trace */
-	call	_C_LABEL(context_stop)
+	call	_C_LABEL(context_stop_ipc)
 
 	/* do_ipc(call, endpoint, message) */
 	movq	%r15, %rdi

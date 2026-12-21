@@ -77,6 +77,7 @@ void arch_smp_halt_cpu(void);
 
 /* deal with x-cpu scheduling event */
 void smp_sched_handler(void);
+int smp_sched_pending(void);
 
 #endif /* __ASSEMBLY__ */
 

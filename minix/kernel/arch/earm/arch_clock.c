@@ -84,14 +84,14 @@ void context_stop(struct proc * p)
 
 	tsc_delta = tsc - *__tsc_ctr_switch;
 
-	if (kbill_ipc) {
-		kbill_ipc->p_kipc_cycles += tsc_delta;
-		kbill_ipc = NULL;
+	if (kbill_ipc[cpu]) {
+		kbill_ipc[cpu]->p_kipc_cycles += tsc_delta;
+		kbill_ipc[cpu] = NULL;
 	}
 
-	if (kbill_kcall) {
-		kbill_kcall->p_kcall_cycles += tsc_delta;
-		kbill_kcall = NULL;
+	if (kbill_kcall[cpu]) {
+		kbill_kcall[cpu]->p_kcall_cycles += tsc_delta;
+		kbill_kcall[cpu] = NULL;
 	}
 
 	/*

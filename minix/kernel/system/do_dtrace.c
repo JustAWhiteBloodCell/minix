@@ -155,6 +155,13 @@ dtk_fire(int id, const struct proc *p, u32_t flags, u64_t a0, u64_t a1,
 /*===========================================================================*
  *				dtk_notify				     *
  *===========================================================================*/
+/* Tell if a ring is half full: then dtk_notify() must wake up the consumer. */
+int
+dtk_pending(void)
+{
+	return dtk_wakeup;
+}
+
 void
 dtk_notify(void)
 {

@@ -55,6 +55,7 @@ void cycles_accounting_init(void);
  * dependent
  */
 void context_stop(struct proc * p);
+void context_stop_ipc(struct proc * p);
 /* this is a wrapper to make calling it from assembly easier */
 void context_stop_idle(void);
 void get_cpu_ticks(unsigned int cpu, uint64_t ticks[MINIX_CPUSTATES]);

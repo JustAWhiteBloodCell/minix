@@ -43,8 +43,11 @@ EXTERN vir_bytes minix_kerninfo_user;
 EXTERN struct proc *vmrequest;  /* first process on vmrequest queue */
 EXTERN unsigned lost_ticks;	/* clock ticks counted outside clock task */
 EXTERN char *ipc_call_names[IPCNO_HIGHEST+1]; /* human-readable call names */
-EXTERN struct proc *kbill_kcall; /* process that made kernel call */
-EXTERN struct proc *kbill_ipc; /* process that invoked ipc */
+/* For each CPU, the process that made the kernel call or the IPC call of the
+ * kernel entry: it pays for the kernel time.
+ */
+EXTERN struct proc *kbill_kcall[CONFIG_MAX_CPUS];
+EXTERN struct proc *kbill_ipc[CONFIG_MAX_CPUS];
 
 /* Interrupt related variables. */
 EXTERN irq_hook_t irq_hooks[NR_IRQ_HOOKS];	/* hooks for general use */

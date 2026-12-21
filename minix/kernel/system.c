@@ -163,7 +163,7 @@ void kernel_call(message *m_user, struct proc * caller)
 
 
   /* remember who invoked the kcall so we can bill it its time */
-  kbill_kcall = caller;
+  kbill_kcall[cpuid] = caller;
 
   kernel_call_finish(caller, &msg, result);
 }
