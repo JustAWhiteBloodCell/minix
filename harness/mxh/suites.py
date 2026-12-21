@@ -910,6 +910,9 @@ REGRESS_CHECKS = [
      "worker that held the VFS lock)",
      "cc -static -D_MINIX_SYSTEM=1 -o svc_vfsprio svc_vfsprio.c -lsys "
      "-lpthread", "sh svc_vfsprio.sh"),
+    ("root can log in on the console: the name that ttyname(3) gives for "
+     "the console has a secure entry in /etc/ttys (devfs names it ttyv0)",
+     "cc -o console_secure console_secure.c", "./console_secure"),
     ("socket(2) does not fail while a different process that exits closes "
      "a socket of the same driver (the filp of the socket in close looked "
      "open, and the driver gave its ID again)",

@@ -4,6 +4,10 @@
 # name		getty		type	status		comments
 #
 console		"/usr/libexec/getty default"	minix	on secure
+# devfs also gives the console the name ttyv0, and ttyname(3) gives that
+# name. login(1) needs a secure entry for it. init(8) starts no getty on
+# it: the console entry has the getty.
+ttyv0		""		minix	off secure
 ttyv1		"/usr/libexec/getty default"	minix	on secure
 ttyv2		"/usr/libexec/getty default"	minix	on secure
 ttyv3		"/usr/libexec/getty default"	minix	on secure
