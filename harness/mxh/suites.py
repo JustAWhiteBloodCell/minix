@@ -910,6 +910,9 @@ REGRESS_CHECKS = [
      "worker that held the VFS lock)",
      "cc -static -D_MINIX_SYSTEM=1 -o svc_vfsprio svc_vfsprio.c -lsys "
      "-lpthread", "sh svc_vfsprio.sh"),
+    ("the last close of one end of a pipe releases the waiters on the "
+     "other end (EPIPE for writers, end of file for readers)",
+     "cc -o pipe_end_close pipe_end_close.c", "./pipe_end_close"),
     ("/dev lists the partitions of a disk that a running driver gets, "
      "without a lookup (devfs probed a driver only when it started)",
      "cc -o devfs_newdisk devfs_newdisk.c", "./devfs_newdisk"),
