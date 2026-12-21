@@ -1024,6 +1024,8 @@ DTRACE_CHECKS = [
      "sh dtrace.sh cpus"),
     ("the framework accepts a buffer of 80 % of its limit", "true",
      "sh dtrace.sh bufsize"),
+    ("VM makes one kernel call for a page fault that only adds a mapping",
+     "cc -o dtfault dtfault.c", "sh dtrace.sh vmfaults"),
     ("stack() and ustack() have the stacks of the time of the probe",
      "cc -O1 -fno-omit-frame-pointer -o dtustack dtustack.c",
      "sh dtrace.sh stacks"),

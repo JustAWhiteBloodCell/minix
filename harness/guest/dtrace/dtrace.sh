@@ -3,6 +3,8 @@
 # Each check writes what it sees and exits with 0 if it passes.
 
 PM_GETPID=4		# PM_BASE (0) + 4, see <minix/callnr.h>
+VM_PAGEFAULT=3327	# VM_RQ_BASE (0xC00) + 0xff, see <minix/com.h>
+SYS_VMCTL=43		# the number of the kernel call, see <minix/com.h>
 
 # Start dtrace in the background with the script $1. Wait until the probes
 # are on (the BEGIN probe writes "ready" to $out).
@@ -59,6 +61,20 @@ send)
 	sends=$(sed -n 's/^sends=//p' $out)
 	echo "expected $n, got ${sends:-none}"
 	[ "$sends" = $n ]
+	;;
+vmfaults)
+	# VM needs one sys_vmctl(2) call (VMCTL_CLEAR_PAGEFAULT) for a page
+	# fault that only adds a page table entry: see dtfault.c.
+	n=4000
+	start "ipc:::receive /execname == \"vm\" && arg2 == $VM_PAGEFAULT/ { @f = count(); }
+	    ipc:::kcall /execname == \"vm\" && arg1 == $SYS_VMCTL/ { @c = count(); }
+	    END { printa(\"faults=%@d\\n\", @f); printa(\"vmctl=%@d\\n\", @c); }" || exit 1
+	./dtfault $n
+	stop
+	faults=$(sed -n 's/^faults=//p' $out)
+	vmctl=$(sed -n 's/^vmctl=//p' $out)
+	echo "$n pages: ${faults:-no} page faults, ${vmctl:-no} sys_vmctl calls of VM"
+	[ "${faults:-0}" -ge $n ] && [ "${vmctl:-0}" -le $((faults * 3 / 2)) ]
 	;;
 receive)
 	# PM receives each message of dtloop: arg0 is the source endpoint.

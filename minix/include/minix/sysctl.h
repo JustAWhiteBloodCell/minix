@@ -82,6 +82,7 @@ struct minix_proc_data {
 	uint64_t mpd_kcall_cycles;	/* cycles spent on kernel calls */
 	uint32_t mpd_nice;		/* nice value */
 	char mpd_name[16];		/* short process name */
+	uint32_t mpd_cpu;		/* CPU of the process */
 };
 #define MPDF_SYSTEM	0x01		/* process is a system service */
 #define MPDF_ZOMBIE	0x02		/* process is a zombie */

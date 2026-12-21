@@ -230,8 +230,38 @@ calls (`lseek(2)` touches only VFS; `fstat(2)` goes to MFS too):
 A call that only VFS does now runs on the CPU of the client. A call that
 goes to a file system crosses to the CPU of the file system, which has one
 thread: with two clients this costs more than one VFS process on the CPU
-of MFS. A parallel compile (4 jobs of `cc`) does not run faster: VM does
-approximately half of the work, on one CPU (stage 5).
+of MFS.
+
+A parallel compile does not run faster: 8 compiles of a small program take
+0.27 s with 1 job, and 32 compiles take 1.12 s with 4 jobs. The kernel
+event trace (`mxh inspect --timeline`) shows the cause:
+
+* The system services (VM, MFS, PM, PFS) have one thread each, on the
+  boot CPU. A compile makes approximately 2000 page faults and 450
+  `brk(2)` calls to VM, and many file system calls to MFS. With 4 jobs,
+  the boot CPU is busy all the time, and CPUs 1 to 3 are approximately
+  80 % idle: their processes wait for the boot CPU.
+* IPC affinity (`follow_server()` in `proc.c`) moves a user process that
+  calls a server to the CPU of the server, if no other user process is
+  there. Thus one compiler at a time runs on the boot CPU, next to the
+  services.
+* Without IPC affinity (boot option `no_ipc_affinity=1`), the processes
+  stay on CPUs 1 to 3, but each call to a service on the boot CPU costs
+  two IPIs and the wake-up of a halted CPU: `fstat(2)` takes 20 us
+  instead of 4 us. 1 job then takes 0.73 s, and 4 jobs still take 1.15 s.
+
+The work for this:
+
+1. Less work for each page fault in VM (done). For a fault that only adds
+   a mapping, VM makes one kernel call: `pt_writemap()` stops the
+   processes of the address space only when it changes an entry that is
+   present (the check "VM makes one kernel call for a page fault that only
+   adds a mapping" of the `dtrace` suite). A fault on new memory takes
+   2.2 us.
+2. Calls to a CPU without the IPI and the wake-up: a CPU that has no work
+   first polls for a short time before it halts, and a CPU that sends to
+   a polling CPU does not send an IPI.
+3. VM, MFS and PM on more than one CPU (stage 5 of this document).
 
 The order: 1 to 4 first (no change in behavior while the workers stay
 cooperative), then 5 and 6 with a global lock that a worker releases only

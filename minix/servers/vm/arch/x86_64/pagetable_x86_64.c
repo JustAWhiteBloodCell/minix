@@ -265,17 +265,60 @@ int pt_ptalloc_in_range(pt_t *pt, vir_bytes start, vir_bytes end,
 static int pt_writemap_entries(pt_t *pt, vir_bytes v, phys_bytes physaddr,
 	size_t bytes, u32_t flags, u32_t writemapflags);
 
+#ifdef CONFIG_SMP
+/* Return 1 if the mapping changes an entry that is present. Only such an
+ * entry can be in a TLB: x86 does not keep entries that are not present.
+ * The CPU writes an entry in one 64-bit write, thus a process that runs on
+ * a different CPU sees the old entry (and then VM finds its page fault
+ * resolved) or the new entry.
+ */
+static int pt_changes_present(pt_t *pt, vir_bytes v, phys_bytes physaddr,
+	size_t bytes, u32_t flags, u32_t writemapflags)
+{
+	const uint64_t mask = ~(uint64_t)(I386_VM_ACC | I386_VM_DIRTY);
+	vir_bytes end = v + bytes, skip;
+	uint64_t *e, entry;
+
+	while (v < end) {
+		if (!(e = pt_entry(pt, v, 0, &skip, NULL))) {
+			/* No page table: no entry of the range in it is
+			 * present.
+			 */
+			skip = next_boundary(v, skip) - v;
+			if (physaddr != MAP_NONE)
+				physaddr += skip;
+			v += skip;
+			continue;
+		}
+		if (*e & I386_VM_PRESENT) {
+			if (writemapflags & (WMF_WRITEFLAGSONLY | WMF_FREE))
+				return 1;
+			entry = (physaddr & ARCH_VM_ADDR_MASK) | flags;
+			if ((*e & mask) != entry)
+				return 1;
+		}
+		if (physaddr != MAP_NONE)
+			physaddr += VM_PAGE_SIZE;
+		v += VM_PAGE_SIZE;
+	}
+	return 0;
+}
+#endif
+
 int pt_writemap(struct vmproc * vmp, pt_t *pt, vir_bytes v,
 	phys_bytes physaddr, size_t bytes, u32_t flags, u32_t writemapflags)
 {
 /* Write a mapping into the page table of vmp. */
 #ifdef CONFIG_SMP
-	/* Stop the processes of the address space until VM waits for the
-	 * next message (see pt_inhibit() in utility.c).
+	/* Before a change of an entry that a TLB can have, stop the
+	 * processes of the address space until VM waits for the next
+	 * message (see pt_inhibit() in utility.c).
 	 */
 	if (vmp && vmp->vm_endpoint != NONE &&
 	    vmp->vm_endpoint != VM_PROC_NR &&
-	    !(vmp->vm_flags & VMF_EXITING) && !(writemapflags & WMF_VERIFY))
+	    !(vmp->vm_flags & (VMF_EXITING | VMF_INHIBITED)) &&
+	    !(writemapflags & WMF_VERIFY) &&
+	    pt_changes_present(pt, v, physaddr, bytes, flags, writemapflags))
 		pt_inhibit(vmp);
 #endif
 	return pt_writemap_entries(pt, v, physaddr, bytes, flags, writemapflags);
@@ -413,12 +456,9 @@ int pt_ptmap(struct vmproc *src_vmp, struct vmproc *dst_vmp)
 
 void pt_clearmapcache(void)
 {
-	/* Make sure kernel will invalidate tlb when using current
-	 * pagetable (i.e. vm's) to make new mappings before new cr3
-	 * is loaded.
+	/* The kernel of x86_64 has no temporary mappings: it reaches memory
+	 * through its direct map. There is no cache to clear.
 	 */
-	if(sys_vmctl(SELF, VMCTL_CLEARMAPCACHE, 0) != OK)
-		panic("VMCTL_CLEARMAPCACHE failed");
 }
 
 int pt_new(pt_t *pt)
