@@ -475,13 +475,17 @@ KTRACE_SCRIPT = r"""
 import gdb, json
 inf = gdb.selected_inferior()
 ring = gdb.parse_and_eval("ktr_ring")
-try:
-    ncpus = int(gdb.parse_and_eval("ncpus"))
-except gdb.error:  # a kernel without SMP
-    ncpus = 1
+# Read the counts of all rings of the array, not only of ncpus: a panic takes
+# the other CPUs down and makes ncpus 1, but their events tell what happened.
+# The index of a ring is its CPU, thus drop only the CPUs after the last ring
+# with events.
+counts = [int(gdb.parse_and_eval("ktr_next[%d]" % c))
+          for c in range(ring.type.range()[1] + 1)]
+while len(counts) > 1 and counts[-1] == 0:
+    counts.pop()
+ncpus = len(counts)
 size = ring[0].type.sizeof
 rings = [bytes(inf.read_memory(int(ring[c].address), size)).hex() for c in range(ncpus)]
-counts = [int(gdb.parse_and_eval("ktr_next[%d]" % c)) for c in range(ncpus)]
 print("MXHJSON" + json.dumps({"rings": rings, "counts": counts,
                               "tsc_per_ms": int(gdb.parse_and_eval("tsc_per_ms[0]"))}))
 """
