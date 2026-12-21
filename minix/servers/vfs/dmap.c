@@ -56,6 +56,21 @@ void unlock_dmap(struct dmap *dp)
 }
 
 /*===========================================================================*
+ *				publish_dmap		 		     *
+ *===========================================================================*/
+static void publish_dmap(void)
+{
+/* Tell the subscribers of the DS key "vfs.dmap" (devfs) that the device map
+ * changed. The value counts the changes.
+ */
+  static u32_t generation;
+  int r;
+
+  if ((r = ds_publish_u32("vfs.dmap", ++generation, DSF_OVERWRITE)) != OK)
+	printf("VFS: cannot publish the device map: %d\n", r);
+}
+
+/*===========================================================================*
  *				map_driver		 		     *
  *===========================================================================*/
 static int map_driver(const char label[LABEL_MAX], devmajor_t major,
@@ -82,6 +97,7 @@ static int map_driver(const char label[LABEL_MAX], devmajor_t major,
 	 */
 	invalidate_filp_by_char_major(major);
 	dp->dmap_driver = NONE;
+	publish_dmap();
 	return(OK);
   }
 
@@ -96,6 +112,7 @@ static int map_driver(const char label[LABEL_MAX], devmajor_t major,
 
   /* Store driver I/O routines based on type of device */
   dp->dmap_driver = proc_nr_e;
+  publish_dmap();
 
   return(OK);
 }

@@ -7,7 +7,7 @@ SUBDIR+=	pfs
 SUBDIR+=	ext2
 SUBDIR+=	isofs
 SUBDIR+=	procfs
-SUBDIR+=	ptyfs
+SUBDIR+=	devfs ptyfs
 SUBDIR+=	shmfs
 
 .  if ${MACHINE_ARCH} == "i386" || ${MACHINE_ARCH} == "x86_64"

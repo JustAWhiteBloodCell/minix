@@ -718,6 +718,10 @@ HIMEM_CHECKS = [
 # The checks of harness/guest/regress. Each check shows the root cause of an
 # issue that was found and fixed. The commands run as root.
 REGRESS_CHECKS = [
+    ("devfs shows a node only for a device that a driver serves, with its "
+     "FreeBSD name: a node comes when the driver starts and goes when it "
+     "stops (/dev had the ~550 nodes of MAKEDEV)",
+     "true", "sh devfs.sh"),
     ("a core file has all memory regions of the process, also more than "
      "100, and its stack (VFS put at most 100 regions into a core file)",
      "cc -o core_regions core_regions.c", "./core_regions"),

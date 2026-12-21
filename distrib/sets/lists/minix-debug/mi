@@ -236,6 +236,7 @@
 ./usr/libdata/debug/service/pm.debug                    minix-debug     debug
 ./usr/libdata/debug/service/procfs.debug                minix-debug     debug
 ./usr/libdata/debug/service/pty.debug                   minix-debug     debug
+./usr/libdata/debug/service/devfs.debug                 minix-debug     debug
 ./usr/libdata/debug/service/ptyfs.debug                 minix-debug     debug
 ./usr/libdata/debug/service/random.debug                minix-debug     debug
 ./usr/libdata/debug/service/readclock.drv.debug         minix-debug     debug

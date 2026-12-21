@@ -417,6 +417,7 @@
 ./service/pm                                            minix-base
 ./service/procfs                                        minix-base
 ./service/pty                                           minix-base
+./service/devfs                                         minix-base
 ./service/ptyfs                                         minix-base
 ./service/readclock.drv                                 minix-base
 ./service/rs                                            minix-base
