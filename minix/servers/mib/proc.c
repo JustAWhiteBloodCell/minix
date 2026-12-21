@@ -1315,6 +1315,7 @@ mib_minix_proc_data(struct mib_call * call, struct mib_node * node __unused,
 	mpd.mpd_kcall_cycles = kp->p_kcall_cycles;
 #ifdef CONFIG_SMP
 	mpd.mpd_cpu = kp->p_cpu;
+	mpd.mpd_home_cpu = kp->p_home_cpu;
 #endif
 	if (kslot >= NR_TASKS) {
 		mpd.mpd_nice = mproc_tab[mslot].mp_nice;

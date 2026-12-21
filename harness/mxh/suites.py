@@ -789,6 +789,8 @@ REGRESS_CHECKS = [
     ("calls to VFS of processes on all CPUs take at most 4 times as long as "
      "in one process (a thread of VFS parks for its turn)",
      "cc -O2 -o vfs_turn vfs_turn.c", "./vfs_turn"),
+    ("IPC affinity moves at most one user process to the CPU of a server",
+     "cc -o ipc_guest ipc_guest.c", "./ipc_guest"),
     ("Ctrl+C stops the command of an interactive sh",
      "cc -o tty_intr_shell tty_intr_shell.c -lutil", "./tty_intr_shell /bin/sh"),
     ("Ctrl+C stops the command of an interactive ksh",

@@ -83,6 +83,7 @@ struct minix_proc_data {
 	uint32_t mpd_nice;		/* nice value */
 	char mpd_name[16];		/* short process name */
 	uint32_t mpd_cpu;		/* CPU of the process */
+	uint32_t mpd_home_cpu;		/* CPU that the scheduler gave it */
 };
 #define MPDF_SYSTEM	0x01		/* process is a system service */
 #define MPDF_ZOMBIE	0x02		/* process is a zombie */

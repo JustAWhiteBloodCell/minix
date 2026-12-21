@@ -589,7 +589,12 @@ check_misc_flags:
  *
  * Thus a user process that waits for the reply of a server on an other CPU
  * goes to the CPU of the server, if no other user process uses that CPU.
- * Then the reply and the next calls stay on one CPU. When the process
+ * Then the reply and the next calls stay on one CPU. Each CPU takes at most
+ * one such process (its guest): a guest that waits for a server does not
+ * run, but it uses the CPU of the server for most of its time. A guest that
+ * made no call to a server for GUEST_IDLE_TICKS (for example a shell that
+ * waits for its command) does not use the CPU, and an other process can
+ * become the guest. When the process
  * becomes ready on a CPU that is not its home CPU (the CPU that the
  * scheduler gave it), and an other user process uses that CPU, the process
  * goes back to its home CPU. Thus user processes stay in parallel.
@@ -600,6 +605,41 @@ check_misc_flags:
 static int is_user_proc(struct proc *p)
 {
 	return !(priv(p)->s_flags & SYS_PROC);
+}
+
+/* The user process that IPC affinity moved to each CPU, or NONE, and the
+ * time of its last call to a server on that CPU.
+ */
+#define GUEST_IDLE_TICKS	2
+static endpoint_t cpu_guest[CONFIG_MAX_CPUS];
+static clock_t cpu_guest_call[CONFIG_MAX_CPUS];
+
+/*
+ * Tell if a user process other than p is the guest of cpu, and is still on
+ * cpu.
+ */
+static int cpu_has_other_guest(unsigned cpu, struct proc *p)
+{
+	endpoint_t e = cpu_guest[cpu];
+	struct proc *g;
+
+	if (e == NONE || e == p->p_endpoint || !isokprocn(_ENDPOINT_P(e)))
+		return FALSE;
+	g = proc_addr(_ENDPOINT_P(e));
+	return g->p_endpoint == e && !isemptyp(g) && is_user_proc(g) &&
+	    g->p_cpu == cpu && g->p_home_cpu != cpu &&
+	    get_monotonic() - cpu_guest_call[cpu] <= GUEST_IDLE_TICKS;
+}
+
+/* Move the user process p, which does not run, to cpu. */
+static void move_guest(struct proc *p, unsigned cpu)
+{
+	leave_cpu_fpu(p);
+	p->p_cpu = cpu;
+	if (cpu != p->p_home_cpu) {
+		cpu_guest[cpu] = p->p_endpoint;
+		cpu_guest_call[cpu] = get_monotonic();
+	}
 }
 
 /*
@@ -652,14 +692,16 @@ static void follow_server(struct proc *caller, struct proc *server)
 {
 	unsigned cpu = server->p_cpu;
 
+	if (cpu_guest[caller->p_cpu] == caller->p_endpoint)
+		cpu_guest_call[caller->p_cpu] = get_monotonic();
 	if (config_no_ipc_affinity || cpu == caller->p_cpu ||
 	    proc_is_runnable(caller) || !is_user_proc(caller) ||
 	    iskernelp(server) || is_user_proc(server) ||
-	    cpu_has_other_user(cpu, caller))
+	    cpu_has_other_user(cpu, caller) ||
+	    cpu_has_other_guest(cpu, caller))
 		return;
 	assert(caller->p_cpu == cpuid);
-	leave_cpu_fpu(caller);
-	caller->p_cpu = cpu;
+	move_guest(caller, cpu);
 }
 
 /*
@@ -673,10 +715,10 @@ void park_follow(struct proc *p)
 	assert(RTS_ISSET(p, RTS_PARKED));
 
 	if (config_no_ipc_affinity || p->p_cpu == cpuid ||
-	    !is_user_proc(p) || cpu_has_other_user(cpuid, p))
+	    !is_user_proc(p) || cpu_has_other_user(cpuid, p) ||
+	    cpu_has_other_guest(cpuid, p))
 		return;
-	leave_cpu_fpu(p);
-	p->p_cpu = cpuid;
+	move_guest(p, cpuid);
 }
 
 /* p becomes ready on a CPU that is not its home CPU. */

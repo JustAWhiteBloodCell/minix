@@ -260,7 +260,10 @@ event trace (`mxh inspect --timeline`) shows the cause:
 * IPC affinity (`follow_server()` in `proc.c`) moves a user process that
   calls a server to the CPU of the server, if no other user process is
   there. Thus one compiler at a time runs on the boot CPU, next to the
-  services.
+  services. Each CPU takes at most one such process (its guest), also
+  when the guest waits for a reply. A guest that made no call for 2 ticks
+  (for example a shell that waits for its command) gives its place to the
+  next caller. The regress check `ipc_guest` shows both rules.
 * Without IPC affinity (boot option `no_ipc_affinity=1`), the processes
   stay on CPUs 1 to 3, but each call to a service on the boot CPU costs
   two IPIs and the wake-up of a halted CPU: `fstat(2)` takes 20 us
