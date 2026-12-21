@@ -146,6 +146,105 @@ void sef_startup()
 }
 
 /*===========================================================================*
+ *				sef_handle_message			     *
+ *===========================================================================*/
+int sef_handle_message(message *m_ptr, int status)
+{
+/* Handle the message in 'm_ptr' if it is a SEF request (a ping, a signal, a
+ * live update, and others), and return TRUE. Return FALSE for a message
+ * that the service must handle. sef_receive_status() calls this function
+ * for each message. A thread that receives with POOLRECV calls it too.
+ */
+  int m_type;
+
+  m_type = m_ptr->m_type;
+  if (is_ipc_notify(status)) {
+      switch (m_ptr->m_source) {
+          case SYSTEM:
+              m_type = SEF_SIGNAL_REQUEST_TYPE;
+          break;
+          case RS_PROC_NR:
+              m_type = SEF_PING_REQUEST_TYPE;
+          break;
+      }
+  }
+  switch(m_type) {
+
+#if INTERCEPT_SEF_INIT_REQUESTS
+  case SEF_INIT_REQUEST_TYPE:
+      /* Intercept SEF Init requests. */
+      if(IS_SEF_INIT_REQUEST(m_ptr, status)) {
+          /* Ignore spurious init requests. */
+          if (m_ptr->m_rs_init.type != SEF_INIT_FRESH
+              || sef_self_endpoint != VM_PROC_NR)
+          return TRUE;
+      }
+  break;
+#endif
+
+#if INTERCEPT_SEF_PING_REQUESTS
+  case SEF_PING_REQUEST_TYPE:
+      /* Intercept SEF Ping requests. */
+      if(IS_SEF_PING_REQUEST(m_ptr, status)) {
+          if(do_sef_ping_request(m_ptr) == OK) {
+              return TRUE;
+          }
+      }
+  break;
+#endif
+
+#if INTERCEPT_SEF_LU_REQUESTS
+  case SEF_LU_REQUEST_TYPE:
+      /* Intercept SEF Live update requests. */
+      if(IS_SEF_LU_REQUEST(m_ptr, status)) {
+          if(do_sef_lu_request(m_ptr) == OK) {
+              return TRUE;
+          }
+      }
+  break;
+#endif
+
+#if INTERCEPT_SEF_SIGNAL_REQUESTS
+  case SEF_SIGNAL_REQUEST_TYPE:
+      /* Intercept SEF Signal requests. */
+      if(IS_SEF_SIGNAL_REQUEST(m_ptr, status)) {
+          if(do_sef_signal_request(m_ptr) == OK) {
+              return TRUE;
+          }
+      }
+  break;
+#endif
+
+#if INTERCEPT_SEF_GCOV_REQUESTS && USE_COVERAGE
+  case SEF_GCOV_REQUEST_TYPE:
+      /* Intercept GCOV data requests (sent by VFS in vfs/gcov.c). */
+      if(IS_SEF_GCOV_REQUEST(m_ptr, status)) {
+          if(do_sef_gcov_request(m_ptr) == OK) {
+              return TRUE;
+          }
+      }
+  break;
+#endif
+
+#if INTERCEPT_SEF_FI_REQUESTS
+  case SEF_FI_REQUEST_TYPE:
+      /* Intercept SEF Fault Injection requests. */
+      if(IS_SEF_FI_REQUEST(m_ptr, status)) {
+          if(do_sef_fi_request(m_ptr) == OK) {
+              return TRUE;
+          }
+      }
+  break;
+#endif
+
+  default:
+  break;
+  }
+
+  return FALSE;
+}
+
+/*===========================================================================*
  *				sef_receive_status			     *
  *===========================================================================*/
 int sef_receive_status(endpoint_t src, message *m_ptr, int *status_ptr)
@@ -168,7 +267,7 @@ int sef_reply_receive_status(endpoint_t dest, message *reply,
  * the first message. A live update or a state transfer can replace the
  * process before the receive, thus the function then sends the reply first.
  */
-  int r, status, m_type;
+  int r, status;
 
   if (dest != NONE && (src != ANY
 #if INTERCEPT_SEF_LU_REQUESTS
@@ -214,89 +313,9 @@ int sef_reply_receive_status(endpoint_t dest, message *reply,
           return r;
       }
 
-      m_type = m_ptr->m_type;
-      if (is_ipc_notify(status)) {
-          switch (m_ptr->m_source) {
-              case SYSTEM:
-                  m_type = SEF_SIGNAL_REQUEST_TYPE;
-              break;
-              case RS_PROC_NR:
-                  m_type = SEF_PING_REQUEST_TYPE;
-              break;
-          }
-      }
-      switch(m_type) {
-
-#if INTERCEPT_SEF_INIT_REQUESTS
-      case SEF_INIT_REQUEST_TYPE:
-          /* Intercept SEF Init requests. */
-          if(IS_SEF_INIT_REQUEST(m_ptr, status)) {
-              /* Ignore spurious init requests. */
-              if (m_ptr->m_rs_init.type != SEF_INIT_FRESH
-                  || sef_self_endpoint != VM_PROC_NR)
-              continue;
-          }
-      break;
-#endif
-
-#if INTERCEPT_SEF_PING_REQUESTS
-      case SEF_PING_REQUEST_TYPE:
-          /* Intercept SEF Ping requests. */
-          if(IS_SEF_PING_REQUEST(m_ptr, status)) {
-              if(do_sef_ping_request(m_ptr) == OK) {
-                  continue;
-              }
-          }
-      break;
-#endif
-
-#if INTERCEPT_SEF_LU_REQUESTS
-      case SEF_LU_REQUEST_TYPE:
-          /* Intercept SEF Live update requests. */
-          if(IS_SEF_LU_REQUEST(m_ptr, status)) {
-              if(do_sef_lu_request(m_ptr) == OK) {
-                  continue;
-              }
-          }
-      break;
-#endif
-
-#if INTERCEPT_SEF_SIGNAL_REQUESTS
-      case SEF_SIGNAL_REQUEST_TYPE:
-          /* Intercept SEF Signal requests. */
-          if(IS_SEF_SIGNAL_REQUEST(m_ptr, status)) {
-              if(do_sef_signal_request(m_ptr) == OK) {
-                  continue;
-              }
-          }
-      break;
-#endif
-
-#if INTERCEPT_SEF_GCOV_REQUESTS && USE_COVERAGE
-      case SEF_GCOV_REQUEST_TYPE:
-          /* Intercept GCOV data requests (sent by VFS in vfs/gcov.c). */
-          if(IS_SEF_GCOV_REQUEST(m_ptr, status)) {
-              if(do_sef_gcov_request(m_ptr) == OK) {
-                  continue;
-              }
-          }
-      break;
-#endif
-
-#if INTERCEPT_SEF_FI_REQUESTS
-      case SEF_FI_REQUEST_TYPE:
-          /* Intercept SEF Fault Injection requests. */
-          if(IS_SEF_FI_REQUEST(m_ptr, status)) {
-              if(do_sef_fi_request(m_ptr) == OK) {
-                  continue;
-              }
-          }
-      break;
-#endif
-
-      default:
-      break;
-      }
+      /* SEF handles its own requests. */
+      if (sef_handle_message(m_ptr, status))
+          continue;
 
       /* If we get this far, this is not a valid SEF request, return and
        * let the caller deal with that.

@@ -72,3 +72,40 @@ ENTRY(_ipc_senda_intr)
 	int	$IPCVEC_INTR	/* trap to the kernel */
 	popq	%rbx
 	ret
+
+ENTRY(_ipc_park_intr)
+	pushq	%rbx
+	movq	%rdi, %rax	/* rax = thread to unpark */
+	movq	%rsi, %rbx	/* rbx = struct minix_park pointer */
+	movl	$PARK, %ecx	/* _ipc_park(unpark, mp) */
+	int	$IPCVEC_INTR	/* trap to the kernel */
+	popq	%rbx
+	ret
+
+ENTRY(_ipc_unpark_intr)
+	pushq	%rbx
+	movq	%rdi, %rax	/* rax = thread or count */
+	movq	%rsi, %rbx	/* rbx = array of threads */
+	movl	$UNPARK, %ecx	/* _ipc_unpark(lwp_or_count, lwps) */
+	int	$IPCVEC_INTR	/* trap to the kernel */
+	popq	%rbx
+	ret
+
+ENTRY(_ipc_pool_receive_intr)
+	pushq	%rbx
+	movq	%rdi, %rax	/* rax = source */
+	movq	%rsi, %rbx	/* rbx = message pointer */
+	movl	$POOLRECV, %ecx	/* _ipc_pool_receive(src, ptr, status) */
+	int	$IPCVEC_INTR	/* trap to the kernel */
+	movl	%ebx, (%rdx)	/* *status = rbx */
+	popq	%rbx
+	ret
+
+ENTRY(_ipc_pool_sendnb_intr)
+	pushq	%rbx
+	movq	%rdi, %rax	/* rax = destination */
+	movq	%rsi, %rbx	/* rbx = message pointer */
+	movl	$POOLSENDNB, %ecx /* _ipc_pool_sendnb(dest, ptr) */
+	int	$IPCVEC_INTR	/* trap to the kernel */
+	popq	%rbx
+	ret

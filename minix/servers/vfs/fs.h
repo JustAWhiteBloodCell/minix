@@ -21,6 +21,7 @@
 #include <minix/callnr.h>
 
 #include <limits.h>
+#include <stdlib.h>
 #include <errno.h>
 #include <unistd.h>
 #include <string.h>

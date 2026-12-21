@@ -157,6 +157,8 @@ struct proc {
 
   struct proc *p_pool_waiting;	/* leader: threads in POOLRECV, in order */
   struct proc *p_pool_next;	/* thread: next in p_pool_waiting */
+  struct proc *p_reply_waiting;	/* LEADER_IPC threads that wait for a reply */
+  struct proc *p_rwait_next;	/* next in p_reply_waiting of the leader */
 
   int p_park_flags;		/* PARK_UNPARKED: see park.c */
   minix_timer_t p_park_timer;	/* the time-out of the PARK call */
@@ -297,6 +299,7 @@ struct proc {
 #define MF_NICED	0x100000 /* user has lowered max process priority */
 #define MF_POOL_RECV	0x200000 /* receives in POOLRECV, also for its leader */
 #define MF_POOL_LISTED	0x400000 /* is in p_pool_waiting of its leader */
+#define MF_RWAIT_LISTED	0x800000 /* is in p_reply_waiting of its leader */
 
 /* Magic process table addresses. */
 #define BEG_PROC_ADDR (&proc[0])

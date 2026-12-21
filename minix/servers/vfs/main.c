@@ -40,17 +40,15 @@ static void do_init_root(void);
 static void handle_work(void (*func)(void));
 
 static int get_work(void);
-static void reply_failed(int r);
+static int accept_message(void);
+static void dispatch(void);
+static void reply_failed(struct reply_slot *rs, int r);
 static void service_pm(void);
 static int unblock(struct fproc *rfp);
 
 /* SEF functions and variables. */
 static void sef_local_startup(void);
 
-/* The reply that the next receive sends (reply_dest NONE: no reply). */
-static message reply_msg;
-static endpoint_t reply_dest = NONE;
-static int reply_r;
 static int sef_cb_init_fresh(int type, sef_init_info_t *info);
 static int sef_cb_init_lu(int type, sef_init_info_t *info);
 
@@ -63,13 +61,17 @@ int main(void)
  * three major activities: getting new work, processing the work, and sending
  * the reply.  This loop never terminates as long as the file system runs.
  */
-  int transid;
-  struct worker_thread *wp;
-
   /* SEF local startup. */
   sef_local_startup();
 
   printf("Started VFS: %d worker thread(s)\n", NR_WTHREADS);
+
+#ifdef VFS_KERNEL_THREADS
+  /* Idle workers receive requests: the work runs with the priority of the
+   * caller, on the CPU of the caller.
+   */
+  worker_pool();
+#endif
 
   /* This is the main loop that gets work, processes it, and sends replies. */
   while (TRUE) {
@@ -83,67 +85,124 @@ int main(void)
 	if (!get_work())
 		continue;
 
-	transid = TRNS_GET_ID(m_in.m_type);
-	if (IS_VFS_FS_TRANSID(transid)) {
-		wp = worker_get((thread_t) transid - VFS_TRANSID);
-		if (wp == NULL || wp->w_fp == NULL) {
-			printf("VFS: spurious message %d from endpoint %d\n",
-				m_in.m_type, m_in.m_source);
-			continue;
-		}
-		m_in.m_type = TRNS_DEL_ID(m_in.m_type);
-		do_reply(wp);
-		continue;
-	} else if (who_e == PM_PROC_NR) { /* Calls from PM */
-		/* Special control messages from PM */
-		service_pm();
-		continue;
-	} else if (is_notify(call_nr)) {
-		/* A task ipc_notify()ed us */
-		switch (who_e) {
-		case DS_PROC_NR:
-			/* Start a thread to handle DS events, if no thread
-			 * is pending or active for it already. DS is not
-			 * supposed to issue calls to VFS or be the subject of
-			 * postponed PM requests, so this should be no problem.
-			 */
-			if (worker_can_start(fp))
-				handle_work(ds_event);
-			break;
-		case KERNEL:
-			mthread_stacktraces();
-			break;
-		case CLOCK:
-			/* Timer expired. Used only for select(). Check it. */
-			expire_timers(m_in.m_notify.timestamp);
-			break;
-		default:
-			printf("VFS: ignoring notification from %d\n", who_e);
-		}
-		continue;
-	} else if (who_p < 0) { /* i.e., message comes from a task */
-		/* We're going to ignore this message. Tasks should
-		 * send ipc_notify()s only.
-		 */
-		 printf("VFS: ignoring message from %d (%d)\n", who_e, call_nr);
-		 continue;
-	}
-
-	if (IS_BDEV_RS(call_nr)) {
-		/* We've got results for a block device request. */
-		bdev_reply();
-	} else if (IS_CDEV_RS(call_nr)) {
-		/* We've got results for a character device request. */
-		cdev_reply();
-	} else if (IS_SDEV_RS(call_nr)) {
-		/* We've got results for a socket driver request. */
-		sdev_reply();
-	} else {
-		/* Normal syscall. This spawns a new thread. */
-		handle_work(do_work);
-	}
+	dispatch();
   }
   return(OK);				/* shouldn't come here */
+}
+
+/*===========================================================================*
+ *				dispatch				     *
+ *===========================================================================*/
+static void dispatch(void)
+{
+/* Handle the message in m_in, from the process of 'fp'. The main thread
+ * calls this function, and so does a worker that received the message in
+ * its wait for work (worker_dispatch()).
+ */
+  int transid;
+  struct worker_thread *wp;
+
+  transid = TRNS_GET_ID(m_in.m_type);
+  if (IS_VFS_FS_TRANSID(transid)) {
+	wp = worker_get((thread_t) transid - VFS_TRANSID);
+	if (wp == NULL || wp->w_fp == NULL) {
+		printf("VFS: spurious message %d from endpoint %d\n",
+			m_in.m_type, m_in.m_source);
+		return;
+	}
+	m_in.m_type = TRNS_DEL_ID(m_in.m_type);
+	do_reply(wp);
+	return;
+  } else if (who_e == PM_PROC_NR) { /* Calls from PM */
+	/* Special control messages from PM */
+	service_pm();
+	return;
+  } else if (is_notify(call_nr)) {
+	/* A task ipc_notify()ed us */
+	switch (who_e) {
+	case DS_PROC_NR:
+		/* Start a thread to handle DS events, if no thread
+		 * is pending or active for it already. DS is not
+		 * supposed to issue calls to VFS or be the subject of
+		 * postponed PM requests, so this should be no problem.
+		 */
+		if (worker_can_start(fp))
+			handle_work(ds_event);
+		break;
+	case KERNEL:
+		worker_dump();
+		break;
+	case CLOCK:
+		/* Timer expired. Used only for select(). Check it. */
+		expire_timers(m_in.m_notify.timestamp);
+		break;
+	default:
+		printf("VFS: ignoring notification from %d\n", who_e);
+	}
+	return;
+  } else if (who_p < 0) { /* i.e., message comes from a task */
+	/* We're going to ignore this message. Tasks should
+	 * send ipc_notify()s only.
+	 */
+	 printf("VFS: ignoring message from %d (%d)\n", who_e, call_nr);
+	 return;
+  }
+
+  if (IS_BDEV_RS(call_nr)) {
+	/* We've got results for a block device request. */
+	bdev_reply();
+  } else if (IS_CDEV_RS(call_nr)) {
+	/* We've got results for a character device request. */
+	cdev_reply();
+  } else if (IS_SDEV_RS(call_nr)) {
+	/* We've got results for a socket driver request. */
+	sdev_reply();
+  } else {
+	/* Normal syscall. This spawns a new thread. */
+	handle_work(do_work);
+  }
+}
+
+/*===========================================================================*
+ *				worker_dispatch				     *
+ *===========================================================================*/
+void worker_dispatch(message *m_ptr, int status)
+{
+/* An idle worker received the message in 'm_ptr' (cond_wait_pool()). Handle
+ * it as the main thread does. The caller sets 'self' to NULL.
+ */
+  assert(self == NULL);
+  if (sef_handle_message(m_ptr, status))
+	return;
+  m_in = *m_ptr;
+  if (accept_message())
+	dispatch();
+}
+
+/*===========================================================================*
+ *				worker_main_work			     *
+ *===========================================================================*/
+void worker_main_work(void)
+{
+/* Do the work that the main thread does before it receives: send the
+ * requests that wait for a file system, and revive a suspended process. A
+ * worker calls this function before it waits for work, because the main
+ * thread can wait in its receive for a long time. The caller sets 'self' to
+ * NULL; the work for a revived process can come to the caller.
+ */
+  struct fproc *rp;
+
+  send_work();
+  if (reviving == 0)
+	return;
+  for (rp = &fproc[0]; rp < &fproc[NR_PROCS]; rp++) {
+	if (rp->fp_pid != PID_FREE && (rp->fp_flags & FP_REVIVED)) {
+		if (unblock(rp))
+			dispatch();
+		return;
+	}
+  }
+  panic("VFS: worker_main_work couldn't revive anyone");
 }
 
 /*===========================================================================*
@@ -456,10 +515,12 @@ static int sef_cb_init_fresh(int UNUSED(type), sef_init_info_t *info)
   if (s != OK) panic("VFS: can't subscribe to driver events (%d)", s);
 
   /* Initialize worker threads */
+  /* The main thread holds the VFS lock (threads.c). */
+  thread_init_main();
   worker_init();
 
   /* Initialize global locks */
-  if (mthread_mutex_init(&bsf_lock, NULL) != 0)
+  if (mutex_init(&bsf_lock, NULL) != 0)
 	panic("VFS: couldn't initialize block special file lock");
 
   init_dmap();			/* Initialize device table. */
@@ -633,7 +694,10 @@ static int get_work(void)
    * process (usually newly received, but possibly a resumed request), or FALSE
    * if a thread for other activities has been spawned instead.
    */
-  int r, proc_p;
+  message in, out;
+  struct reply_slot *rs;
+  endpoint_t dest;
+  int r, out_r;
   register struct fproc *rp;
 
   if (reviving != 0) {
@@ -647,17 +711,41 @@ static int get_work(void)
 
   for(;;) {
 	/* Normal case.  No one to revive. Get a useful request. The kernel
-	 * call also sends the reply that waits.
+	 * call also sends the reply that waits. The workers can run while the
+	 * main thread receives, thus it uses its own copies of the messages.
 	 */
-	if ((r = sef_reply_receive_status(reply_dest, &reply_msg, &reply_r,
-	    ANY, &m_in, NULL)) != OK) {
+	rs = thread_reply_slot();
+	dest = rs->rs_dest;
+	out = rs->rs_msg;
+	rs->rs_dest = NONE;
+	thread_release();
+	r = sef_reply_receive_status(dest, &out, &out_r, ANY, &in, NULL);
+	thread_acquire();
+	if (r != OK)
 		panic("VFS: sef_receive error: %d", r);
+	if (dest != NONE && out_r != OK) {
+		printf("VFS: couldn't send reply %d to %d: %d\n", out.m_type,
+			dest, out_r);
+		util_stacktrace();
 	}
-	if (reply_dest != NONE) {
-		reply_dest = NONE;
-		reply_failed(reply_r);
-	}
+	m_in = in;
+	if (accept_message())
+		return TRUE;
+  }
+  /* NOTREACHED */
+}
 
+/*===========================================================================*
+ *				accept_message				     *
+ *===========================================================================*/
+static int accept_message(void)
+{
+/* Set 'fp' for the message in m_in. Return FALSE if VFS must ignore the
+ * message.
+ */
+  int proc_p;
+
+  {
 	proc_p = _ENDPOINT_P(m_in.m_source);
 	if (proc_p < 0 || proc_p >= NR_PROCS) fp = NULL;
 	else fp = &fproc[proc_p];
@@ -668,7 +756,7 @@ static int get_work(void)
 	if (fp && fp->fp_endpoint == NONE) {
 		printf("VFS: ignoring request from %d: NONE endpoint %d (%d)\n",
 			m_in.m_source, who_p, m_in.m_type);
-		continue;
+		return FALSE;
 	}
 
 	/* Internal consistency check; our mental image of process numbers and
@@ -685,18 +773,17 @@ static int get_work(void)
 
 	return TRUE;
   }
-  /* NOTREACHED */
 }
 
 /*===========================================================================*
  *				reply_failed				     *
  *===========================================================================*/
-static void reply_failed(int r)
+static void reply_failed(struct reply_slot *rs, int r)
 {
-/* Report the error of the send of the reply in reply_msg. */
+/* Report the error of the send of the reply in 'rs'. */
   if (r != OK) {
-	printf("VFS: %d couldn't send reply %d to %d: %d\n", mthread_self(),
-		reply_msg.m_type, reply_dest, r);
+	printf("VFS: %d couldn't send reply %d to %d: %d\n", thread_id(),
+		rs->rs_msg.m_type, rs->rs_dest, r);
 	util_stacktrace();
   }
 }
@@ -706,10 +793,12 @@ static void reply_failed(int r)
  *===========================================================================*/
 void flush_reply(void)
 {
-/* Send the reply that waits for the next receive, if there is one. */
-  if (reply_dest != NONE) {
-	reply_failed(ipc_sendnb(reply_dest, &reply_msg));
-	reply_dest = NONE;
+/* Send the reply that waits for the current thread, if there is one. */
+  struct reply_slot *rs = thread_reply_slot();
+
+  if (rs->rs_dest != NONE) {
+	reply_failed(rs, ipc_sendnb(rs->rs_dest, &rs->rs_msg));
+	rs->rs_dest = NONE;
   }
 }
 
@@ -720,14 +809,16 @@ void reply(message *m_out, endpoint_t whom, int result)
 {
 /* Send a reply to a user process.  If the send fails, just ignore it.
  *
- * The reply waits until the main thread receives the next message: one
- * kernel call (REPLYREC) then sends the reply and receives. Only one reply
- * can wait. All waits of the threads end in that receive.
+ * The reply waits until the thread waits: the main thread sends it with
+ * its next receive in one kernel call (REPLYREC), a worker before it waits
+ * (threads.c). Each thread has one reply that waits.
  */
+  struct reply_slot *rs = thread_reply_slot();
+
   flush_reply();
   m_out->m_type = result;
-  reply_msg = *m_out;
-  reply_dest = whom;
+  rs->rs_msg = *m_out;
+  rs->rs_dest = whom;
 }
 
 /*===========================================================================*

@@ -88,7 +88,11 @@ int do_fork(struct proc * caller, message * m_ptr)
   if(proc_used_fpu(rpp))
 	memcpy(rpc->p_seg.fpu_state, rpp->p_seg.fpu_state, FPU_XFP_SIZE);
 #endif
-  /* The child does not take part in the calls of the parent. */
+  /* The child does not take part in the calls of the parent, and no process
+   * waits to send to it: the queue of the parent stays with the parent.
+   */
+  rpc->p_caller_q = NULL;
+  rpc->p_q_link = NULL;
   rpc->p_call.d_to = NULL;
   rpc->p_donations = NULL;
   rpc->p_requests = 0;
@@ -97,7 +101,9 @@ int do_fork(struct proc * caller, message * m_ptr)
   park_init(rpc);
   rpc->p_pool_waiting = NULL;
   rpc->p_pool_next = NULL;
-  rpc->p_misc_flags &= ~(MF_POOL_RECV | MF_POOL_LISTED);
+  rpc->p_reply_waiting = NULL;
+  rpc->p_rwait_next = NULL;
+  rpc->p_misc_flags &= ~(MF_POOL_RECV | MF_POOL_LISTED | MF_RWAIT_LISTED);
 
   if(++gen >= _ENDPOINT_MAX_GENERATION)	/* increase generation */
 	gen = 1;			/* generation number wraparound */

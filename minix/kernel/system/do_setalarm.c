@@ -32,6 +32,9 @@ int do_setalarm(struct proc * caller, message * m_ptr)
   use_abs_time = m_ptr->m_lsys_krn_sys_setalarm.abs_time;
   if (! (priv(caller)->s_flags & SYS_PROC)) return(EPERM);
 
+  /* A thread of a LEADER_IPC service sets the alarm of its leader. */
+  caller = ipc_proc(caller);
+
   /* Get the timer structure and set the parameters for this alarm. */
   tp = &(priv(caller)->s_alarm_timer);
 

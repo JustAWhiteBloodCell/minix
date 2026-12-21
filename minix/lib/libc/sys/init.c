@@ -16,6 +16,16 @@ struct minix_ipcvecs _minix_ipcvecs = {
 	.replyrec	= _ipc_replyrec_intr,
 	.receive	= _ipc_receive_intr,
 	.do_kernel_call	= _do_kernel_call_intr,
+#ifdef __x86_64__
+	/* Before the kernel maps its information page (for example in a
+	 * system service that starts with the system), these calls use the
+	 * interrupt gate too.
+	 */
+	.park		= _ipc_park_intr,
+	.unpark		= _ipc_unpark_intr,
+	.pool_receive	= _ipc_pool_receive_intr,
+	.pool_sendnb	= _ipc_pool_sendnb_intr,
+#endif
 };
 
 void __minix_init(void)

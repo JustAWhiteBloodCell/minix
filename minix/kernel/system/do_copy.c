@@ -79,7 +79,7 @@ int do_copy(struct proc * caller, message * m_ptr)
   /* Now try to make the actual virtual copy. */
   if(m_ptr->m_lsys_krn_sys_copy.flags & CP_FLAG_TRY) {
 	int r;
-	assert(caller->p_endpoint == VFS_PROC_NR);
+	assert(priv_leader(caller)->p_endpoint == VFS_PROC_NR);
 	r = virtual_copy(&vir_addr[_SRC_], &vir_addr[_DST_], bytes);
 	if(r == EFAULT_SRC || r == EFAULT_DST) return r = EFAULT;
 	return r;

@@ -20,7 +20,7 @@ same time.
 | Service | Model | Who receives | Workers | Parallel |
 |---|---|---|---|---|
 | i915 (`libfbsdkpi`, `liblinuxkpi`, `libdrmkpi`) | Kernel threads (libpthread) | Pool workers (`CDEV_POOL_WORKERS`, 4) receive read, write and ioctl, run them and reply; the leader receives the other requests and gives them to a worker (condition variable) | Pool workers, `CDEV_WORKERS` (4), task queues (`mp_ncpus`, at least 4), callouts, interrupt threads | Yes |
-| VFS | libmthread (cooperative) | The main thread; it gives each request to a worker (`worker_start()`) | `NR_WTHREADS` (9) | No: one thread runs at a time |
+| VFS | amd64: kernel threads (`threads.c`, made by PM, they wait with park and unpark); other architectures: libmthread | The main thread; it gives each request to a worker (`worker_start()`) | `NR_WTHREADS` (9) | No: a thread runs VFS code only with the VFS lock |
 | ahci, nvme, virtio_blk (`libblockdriver`, `driver_mt.c`) | libmthread | The master thread; it puts requests in a queue for the workers | One for each device and queue (`MAX_WORKERS` 32; nvme 8; virtio_blk 4) | No |
 | hdaudio (`libnbkpi`) | libmthread | The main thread; it gives each request to a worker | One for each request in progress | No |
 | usbd, usb_hub, usb_storage (DDEkit) | DDEkit threads (contexts) | The DDEkit main loop | Not fixed | No |
@@ -178,6 +178,23 @@ at the same time.
    VFS has its own endpoint. The kernel must send the messages of a VFS
    thread with the endpoint of VFS, and give a reply to the thread that
    waits for it.
+
+The state on amd64: items 1, 3, 4, 8 and 9 are done.
+
+* The workers are kernel threads (`threads.c`). VFS does not use
+  libpthread, because the start of libpthread calls PM, and PM waits for
+  VFS while the system starts. PM starts a thread of VFS at once.
+* One lock (the VFS lock) keeps the cooperative behavior: a thread runs
+  VFS code only while it has the lock, and releases it only when it waits.
+  The globals of item 1 are saved and restored when the lock changes
+  hands. Items 2, 5, 6 and 7 thus stay correct.
+* VFS has the privilege flag `LEADER_IPC`. The kernel sends each message
+  of a VFS thread with the endpoint of VFS, with the send mask of VFS, and
+  gives a reply to the thread that waits for it (`ipc_proc()`,
+  `rwait_add()`, `rwait_pick()` in `proc.c`). The alarm of a VFS thread
+  is the alarm of VFS, because only the main thread receives
+  notifications. A message that the kernel sends for a thread (a page
+  fault, the end of a quantum) comes from the thread itself.
 
 The order: 1 to 4 first (no change in behavior while the workers stay
 cooperative), then 5 and 6 with a global lock that a worker releases only

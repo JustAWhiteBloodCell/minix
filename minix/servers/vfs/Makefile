@@ -7,7 +7,7 @@ SRCS=	at.c main.c open.c read.c write.c pipe.c dmap.c \
 	filedes.c stadir.c protect.c time.c \
 	lock.c misc.c utility.c select.c table.c \
 	vnode.c vmnt.c request.c \
-	tll.c comm.c worker.c coredump.c \
+	tll.c comm.c worker.c threads.c coredump.c \
 	bdev.c cdev.c sdev.c smap.c socket.c event.c
 
 .if ${MKCOVERAGE} != "no"
@@ -22,6 +22,12 @@ CWARNFLAGS.gcc+=	-Wno-maybe-uninitialized
 
 CFLAGS+= -Wall -Wextra -Wno-sign-compare -Werror
 DPADD+=	${LIBSYS} ${LIBTIMERS} ${LIBEXEC}
-LDADD+=	-lsys -ltimers -lexec -lmthread
+LDADD+=	-lsys -ltimers -lexec
+
+# On amd64 the workers are kernel threads (threads.c); else libmthread.
+.if ${MACHINE_ARCH} != "x86_64"
+DPADD+=	${LIBMTHREAD}
+LDADD+=	-lmthread
+.endif
 
 .include <minix.service.mk>

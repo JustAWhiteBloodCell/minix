@@ -56,7 +56,9 @@ do_thread_create(void)
  * with stack pointer 'stack' and TLS base 'tls'. The reply
  * comes when VFS knows the thread; the reply value is the endpoint of the
  * thread, which is also the thread ID. If 'lid' is not 0, PM writes the ID
- * there before the thread runs, as the NetBSD kernel does.
+ * there before the thread runs, as the NetBSD kernel does. A thread of VFS
+ * starts at once: VFS waits for this reply, thus it cannot receive the
+ * request of PM, and it records its own threads.
  */
 	struct mproc *leader, *rmc;
 	endpoint_t ep;
@@ -133,6 +135,12 @@ do_thread_create(void)
 		panic("do_thread_create: sys_exec failed: %d", r);
 	if ((r = sys_settls(ep, m_in.m_lc_pm_thread.tls)) != OK)
 		panic("do_thread_create: sys_settls failed: %d", r);
+
+	if (leader->mp_endpoint == VFS_PROC_NR) {
+		assert(rmc->mp_flags & PRIV_PROC);
+		sched_start_thread(rmc);
+		return ep;
+	}
 
 	memset(&m, 0, sizeof(m));
 	m.m_type = VFS_PM_THREAD;

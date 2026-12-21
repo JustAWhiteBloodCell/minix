@@ -1,0 +1,515 @@
+/*
+ * The threads of VFS and their mutexes and condition variables (threads.h).
+ *
+ * On amd64, the workers are kernel threads that PM makes (PM_THREAD_CREATE).
+ * VFS does not use libpthread: the start of libpthread calls PM, and PM waits
+ * for VFS while the system starts. A thread waits with the park call of the
+ * kernel and another thread ends the wait with the unpark call; an unpark
+ * before the park ends the next park at once, thus a wake-up cannot get
+ * lost.
+ *
+ * All threads use one lock, the VFS lock. A thread holds it while it runs
+ * VFS code. A thread that releases the lock gives it to the thread that
+ * waited the longest for it. Before the main thread receives, it waits until
+ * all workers wait (thread_yield()), and it does not hold the lock while it
+ * receives (thread_release(), thread_acquire()).
+ *
+ * An idle worker waits for work in cond_wait_pool(): it receives with
+ * POOLRECV, thus the kernel gives it a request for VFS when it waits, with
+ * the priority of the caller. A wake-up of the worker (cond_signal()) ends
+ * the POOLRECV with an unpark.
+ */
+#include "fs.h"
+#include <assert.h>
+
+/* The stack of a worker. */
+#define TH_STACKSIZE	(64 * 1024)
+
+#ifdef VFS_KERNEL_THREADS
+
+static volatile int lock_spin;		/* protects the next two fields */
+static struct vthread *volatile lock_owner;	/* has the VFS lock */
+static struct vthread *lock_wait;	/* wait for the VFS lock, in order */
+
+static struct vthread *cur;		/* the thread with the VFS lock */
+static struct vthread main_vt;
+static struct vwait idle_wait;		/* the main thread in thread_yield() */
+static int running;			/* workers that do not wait */
+
+static char stacks[NR_WTHREADS][TH_STACKSIZE] __aligned(16);
+static int nr_stacks;
+
+/*===========================================================================*
+ *				lock_take, lock_give			     *
+ *===========================================================================*/
+static void spin_lock(void)
+{
+  while (__sync_lock_test_and_set(&lock_spin, 1))
+	while (lock_spin)
+		__asm volatile("pause");
+}
+
+static void spin_unlock(void)
+{
+  __sync_lock_release(&lock_spin);
+}
+
+static void park(void)
+{
+  int r;
+
+  if ((r = _ipc_park(NONE, NULL)) != OK && r != EALREADY && r != EINTR)
+	panic("VFS: park failed: %d", r);
+}
+
+static void lock_take(struct vthread *t)
+{
+/* Take the VFS lock for thread 't', and restore its globals. */
+  struct vthread **tp;
+
+  spin_lock();
+  if (lock_owner == NULL) {
+	lock_owner = t;
+	spin_unlock();
+  } else {
+	for (tp = &lock_wait; *tp != NULL; tp = &(*tp)->vt_lock_next)
+		;
+	t->vt_lock_next = NULL;
+	*tp = t;
+	spin_unlock();
+	/* lock_give() sets the owner, then unparks the thread. */
+	while (lock_owner != t)
+		park();
+  }
+  __sync_synchronize();
+  cur = t;
+  self = t->vt_self;
+  fp = t->vt_fp;
+  err_code = t->vt_err_code;
+  m_in = t->vt_m_in;
+  taker = t->vt_taker;
+}
+
+static void lock_give(void)
+{
+/* Save the globals of the current thread, and give the VFS lock to the
+ * thread that waited the longest for it.
+ */
+  struct vthread *t;
+
+  cur->vt_self = self;
+  cur->vt_fp = fp;
+  cur->vt_err_code = err_code;
+  cur->vt_m_in = m_in;
+  cur->vt_taker = taker;
+  __sync_synchronize();
+  spin_lock();
+  if ((t = lock_wait) != NULL)
+	lock_wait = t->vt_lock_next;
+  lock_owner = t;
+  spin_unlock();
+  if (t != NULL)
+	(void) _ipc_unpark(t->vt_lid, NULL);
+}
+
+/*===========================================================================*
+ *				wait_add, wait_take			     *
+ *===========================================================================*/
+static void wait_add(struct vwait *w, struct vthread *t)
+{
+  struct vthread **tp;
+
+  for (tp = &w->vw_head; *tp != NULL; tp = &(*tp)->vt_next)
+	;
+  t->vt_next = NULL;
+  *tp = t;
+}
+
+static struct vthread *wait_take(struct vwait *w)
+{
+  struct vthread *t;
+
+  if ((t = w->vw_head) != NULL) {
+	w->vw_head = t->vt_next;
+	t->vt_next = NULL;
+  }
+  return t;
+}
+
+/*===========================================================================*
+ *				block, wake				     *
+ *===========================================================================*/
+static void wake(struct vthread *t)
+{
+/* End the wait of thread 't'. It runs when it gets the VFS lock. */
+  assert(t->vt_blocked);
+  if (t->vt_worker)
+	running++;
+  t->vt_blocked = FALSE;
+  __sync_synchronize();
+  (void) _ipc_unpark(t->vt_lid, NULL);
+}
+
+static void block(struct vwait *w)
+{
+/* Wait in 'w' until another thread calls wake() for the current thread. A
+ * reply of the thread goes first: the thread sends its own reply only after
+ * the work for that call is done, thus the next call of the process can
+ * come at once.
+ */
+  struct vthread *t = cur, *m;
+
+  flush_reply();
+  wait_add(w, t);
+  t->vt_blocked = TRUE;
+  if (t->vt_worker && --running == 0 && (m = wait_take(&idle_wait)) != NULL)
+	wake(m);
+  lock_give();
+  while (t->vt_blocked)
+	park();
+  lock_take(t);
+}
+
+/*===========================================================================*
+ *				mutex_*					     *
+ *===========================================================================*/
+int mutex_init(mutex_t *m, void *UNUSED(attr))
+{
+  m->m_owner = NULL;
+  m->m_wait.vw_head = NULL;
+  return 0;
+}
+
+int mutex_destroy(mutex_t *m)
+{
+  if (m->m_owner != NULL)
+	return -EBUSY;
+  return 0;
+}
+
+int mutex_lock(mutex_t *m)
+{
+  if (m->m_owner == NULL) {
+	m->m_owner = cur;
+	return 0;
+  }
+  if (m->m_owner == cur)
+	return -EDEADLK;
+  block(&m->m_wait);
+  /* mutex_unlock() gave the mutex to this thread. */
+  assert(m->m_owner == cur);
+  return 0;
+}
+
+int mutex_trylock(mutex_t *m)
+{
+  if (m->m_owner == cur)
+	return -EDEADLK;
+  if (m->m_owner != NULL)
+	return -EBUSY;
+  m->m_owner = cur;
+  return 0;
+}
+
+int mutex_unlock(mutex_t *m)
+{
+  struct vthread *t;
+
+  if (m->m_owner != cur)
+	return -EPERM;
+  /* Give the mutex to the thread that waited the longest. */
+  if ((t = wait_take(&m->m_wait)) != NULL) {
+	m->m_owner = t;
+	wake(t);
+  } else
+	m->m_owner = NULL;
+  return 0;
+}
+
+static void wait_remove(struct vwait *w, struct vthread *t)
+{
+  struct vthread **tp;
+
+  for (tp = &w->vw_head; *tp != NULL; tp = &(*tp)->vt_next) {
+	if (*tp == t) {
+		*tp = t->vt_next;
+		t->vt_next = NULL;
+		return;
+	}
+  }
+}
+
+/*===========================================================================*
+ *				cond_*					     *
+ *===========================================================================*/
+int cond_init(cond_t *c, void *UNUSED(attr))
+{
+  c->c_wait.vw_head = NULL;
+  return 0;
+}
+
+int cond_destroy(cond_t *c)
+{
+  if (c->c_wait.vw_head != NULL)
+	return -EBUSY;
+  return 0;
+}
+
+int cond_wait(cond_t *c, mutex_t *m)
+{
+  int r;
+
+  if ((r = mutex_unlock(m)) != 0)
+	return r;
+  block(&c->c_wait);
+  return mutex_lock(m);
+}
+
+int cond_wait_pool(cond_t *c, mutex_t *m, message *msg, int *status)
+{
+/* Wait as cond_wait(), and receive a request for VFS in the meantime.
+ * Return 1 if a message came in 'msg', 0 if it did not. A message and a
+ * signal of 'c' can both come.
+ */
+  struct vthread *t = cur, *w;
+  int r, got = 0;
+
+  assert(t->vt_worker);
+  if ((r = mutex_unlock(m)) != 0)
+	return r;
+
+  /* The work of the worker is done: send its reply. */
+  flush_reply();
+
+  wait_add(&c->c_wait, t);
+  t->vt_blocked = TRUE;
+  if (--running == 0 && (w = wait_take(&idle_wait)) != NULL)
+	wake(w);
+  lock_give();
+  for (;;) {
+	msg->m_source = NONE;
+	r = _ipc_pool_receive(ANY, msg, status);
+	if (r == OK) {
+		if (msg->m_source == NONE)
+			panic("VFS: POOLRECV gave OK without a message");
+		got = 1;
+		break;
+	}
+	if (r != EINTR)
+		panic("VFS: POOLRECV failed: %d", r);
+	if (!t->vt_blocked)
+		break;		/* cond_signal() */
+  }
+  lock_take(t);
+  if (got && t->vt_blocked) {
+	/* The message came first: the thread does not wait now. */
+	wait_remove(&c->c_wait, t);
+	t->vt_blocked = FALSE;
+	running++;
+  }
+  if ((r = mutex_lock(m)) != 0)
+	return r;
+  return got;
+}
+
+int cond_signal(cond_t *c)
+{
+  struct vthread *t;
+
+  if ((t = wait_take(&c->c_wait)) != NULL)
+	wake(t);
+  return 0;
+}
+
+/*===========================================================================*
+ *				thread_init_main			     *
+ *===========================================================================*/
+void thread_init_main(void)
+{
+/* Make the calling thread the main thread of VFS, with the VFS lock. */
+  if (_minix_ipcvecs.park == NULL || _minix_ipcvecs.unpark == NULL)
+	panic("VFS: the kernel has no park and unpark calls");
+  main_vt.vt_lid = sef_self();
+  main_vt.vt_worker = FALSE;
+  main_vt.vt_reply.rs_dest = NONE;
+  lock_take(&main_vt);
+}
+
+/*===========================================================================*
+ *				thread_start				     *
+ *===========================================================================*/
+static struct vthread *start_vt;
+static void *(*start_func)(void *);
+static void *start_arg;
+
+static void thread_entry(void)
+{
+/* The first function of a new thread. thread_start() waits until the
+ * thread has its arguments.
+ */
+  struct vthread *vt = start_vt;
+  void *(*func)(void *) = start_func;
+  void *arg = start_arg;
+
+  __sync_synchronize();
+  start_vt = NULL;
+  lock_take(vt);
+  (void) func(arg);
+  panic("VFS: a worker thread returned");
+}
+
+int thread_start(struct vthread *vt, void *(*func)(void *), void *arg)
+{
+/* Start a worker thread. It runs when the caller waits. */
+  message m;
+  uintptr_t sp;
+  int r;
+
+  if (nr_stacks >= NR_WTHREADS)
+	return -ENOMEM;
+  vt->vt_worker = TRUE;
+  vt->vt_blocked = FALSE;
+  vt->vt_next = vt->vt_lock_next = NULL;
+  vt->vt_self = NULL;
+  vt->vt_fp = NULL;
+  vt->vt_err_code = OK;
+  vt->vt_lid = NONE;
+  vt->vt_reply.rs_dest = NONE;
+
+  /* The thread starts with a return address of 0 on its stack, at the
+   * alignment of a function call.
+   */
+  sp = ((uintptr_t) &stacks[nr_stacks][TH_STACKSIZE]) & ~(uintptr_t) 15;
+  sp -= sizeof(uintptr_t);
+  *(uintptr_t *) sp = 0;
+
+  start_vt = vt;
+  start_func = func;
+  start_arg = arg;
+  __sync_synchronize();
+
+  memset(&m, 0, sizeof(m));
+  m.m_lc_pm_thread.entry = (vir_bytes) thread_entry;
+  m.m_lc_pm_thread.stack = (vir_bytes) sp;
+  m.m_lc_pm_thread.lid = (vir_bytes) &vt->vt_lid;
+  if ((r = _taskcall(PM_PROC_NR, PM_THREAD_CREATE, &m)) < 0)
+	return r;
+  vt->vt_lid = r;
+  nr_stacks++;
+  running++;
+
+  /* The new thread takes its arguments before it waits for the lock. */
+  while (start_vt != NULL)
+	__asm volatile("pause");
+  return 0;
+}
+
+/*===========================================================================*
+ *				thread_end				     *
+ *===========================================================================*/
+void thread_end(void)
+{
+/* The calling worker stops: VFS does not end its threads. */
+  struct vwait never = { NULL };
+
+  block(&never);
+  panic("VFS: a stopped worker thread runs");
+}
+
+/*===========================================================================*
+ *				thread_yield				     *
+ *===========================================================================*/
+void thread_yield(void)
+{
+/* The main thread waits until all workers wait. */
+  assert(cur == &main_vt);
+  while (running > 0)
+	block(&idle_wait);
+}
+
+/*===========================================================================*
+ *				thread_release, thread_acquire		     *
+ *===========================================================================*/
+void thread_release(void)
+{
+/* The main thread releases the VFS lock before it receives: the workers can
+ * run in the meantime.
+ */
+  assert(cur == &main_vt);
+  lock_give();
+}
+
+void thread_acquire(void)
+{
+/* The main thread takes the VFS lock again after it receives. */
+  lock_take(&main_vt);
+}
+
+/*===========================================================================*
+ *				thread_reply_slot			     *
+ *===========================================================================*/
+struct reply_slot *thread_reply_slot(void)
+{
+/* The reply that waits for the current thread. */
+  return &cur->vt_reply;
+}
+
+#else /* !VFS_KERNEL_THREADS */
+
+static mthread_attr_t tattr;
+static struct reply_slot reply_slot = { NONE };
+
+struct reply_slot *thread_reply_slot(void)
+{
+/* One reply waits for all threads: the main thread sends it when it
+ * receives.
+ */
+  return &reply_slot;
+}
+
+void thread_init_main(void)
+{
+  if (mthread_attr_init(&tattr) != 0)
+	panic("failed to initialize attribute");
+  if (mthread_attr_setstacksize(&tattr, TH_STACKSIZE) != 0)
+	panic("couldn't set default thread stack size");
+}
+
+int thread_start(struct vthread *vt, void *(*func)(void *), void *arg)
+{
+  return mthread_create(&vt->vt_tid, &tattr, func, arg);
+}
+
+void thread_end(void)
+{
+}
+
+void thread_yield(void)
+{
+  mthread_yield_all();
+}
+
+void thread_release(void)
+{
+}
+
+void thread_acquire(void)
+{
+}
+
+int cond_wait_pool(cond_t *c, mutex_t *m, message *UNUSED(msg),
+	int *UNUSED(status))
+{
+  return cond_wait(c, m) == 0 ? 0 : -1;
+}
+
+#endif /* VFS_KERNEL_THREADS */
+
+/*===========================================================================*
+ *				thread_id				     *
+ *===========================================================================*/
+thread_t thread_id(void)
+{
+/* The number of the current worker, or -1 for the main thread. */
+  return (self != NULL ? self->w_tid : -1);
+}

@@ -121,6 +121,8 @@ void lock_fdtable(struct fproc *rfp);
 void unlock_fdtable(struct fproc *rfp);
 void reply(message *m_out, endpoint_t whom, int result);
 void flush_reply(void);
+void worker_dispatch(message *m_ptr, int status);
+void worker_main_work(void);
 void replycode(endpoint_t whom, int result);
 void service_pm_postponed(void);
 void thread_cleanup(void);
@@ -450,11 +452,13 @@ int select_kq_ready(int s, int fd);
 
 /* worker.c */
 void worker_init(void);
+void worker_pool(void);
 void worker_cleanup(void);
 int worker_idle(void);
 int worker_available(void);
 void worker_allow(int allow);
 struct worker_thread *worker_get(thread_t worker_tid);
+void worker_dump(void);
 void worker_signal(struct worker_thread *worker);
 int worker_can_start(struct fproc *rfp);
 void worker_start(struct fproc *rfp, void (*func)(void), message *m_ptr,

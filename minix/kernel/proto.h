@@ -20,6 +20,8 @@ int do_park(struct proc *caller, endpoint_t unpark, vir_bytes mp_addr);
 int do_unpark(struct proc *caller, endpoint_t lwp_or_count,
 	vir_bytes lwps_addr);
 void park_stop(struct proc *rp);
+int park_take_unpark(struct proc *rp);
+int pool_unpark(struct proc *rp);
 void park_clear(struct proc *rp);
 void park_init(struct proc *rp);
 
@@ -121,6 +123,7 @@ char *env_get(const char *key);
 int get_priv(register struct proc *rc, int proc_type);
 int get_thread_priv(struct proc *rc, struct proc *rp);
 struct proc *priv_leader(struct proc *rp);
+struct proc *ipc_proc(struct proc *p);
 void set_sendto_bit(const struct proc *rc, int id);
 void unset_sendto_bit(const struct proc *rc, int id);
 void fill_sendto_mask(const struct proc *rc, sys_map_t *map);
