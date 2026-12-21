@@ -915,10 +915,7 @@ int copy_abs2region(phys_bytes absaddr, struct vir_region *destregion,
 			return EFAULT;
 		}
 
-		if(sys_abscopy(absaddr, ph->ph->phys + suboffset, sublen) != OK) {
-			printf("VM: copy_abs2region: abscopy failed.\n");
-			return EFAULT;
-		}
+		phys_copy_vm(absaddr, ph->ph->phys + suboffset, sublen);
 		absaddr += sublen;
 		offset += sublen;
 		len -= sublen;

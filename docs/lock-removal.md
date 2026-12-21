@@ -223,7 +223,12 @@ The replacement is a grace period:
   has changed, or the CPU is idle. Then no copy that started before the
   free can still run.
 
-The test: `harness/guest/regress/freed_page_copy.c` (see section 5).
+The test: `harness/guest/regress/freed_page_copy.c` (see section 5). With
+the BKL, VM enters the kernel between most frees and the next use of a
+page (the receive of the next request, or the stop of a space), thus the
+race is too rare to show. Write the test with the steps that let kernel
+copies run without the BKL (steps 11 to 13): then the grace period is the
+only protection.
 
 ### 1.7 Fewer stops of a space
 
@@ -536,7 +541,7 @@ commit, its test, and the `smoke` suite and the suites that apply.
 | Step | Work | Owner | Risk | Expected gain |
 |---|---|---|---|---|
 | 0 | Count the lock holds for each lock (kernel event trace `lock`, `bklwait`, counters in VFS and VM) for a cycle and for `stat(2)`. Record the baseline. | Any | None | The counts of section 5, measured |
-| 1 | VM clears and copies pages through its direct map, with the grace period of freed pages (section 1.6). | Main session (VM) | Low | 33 fewer kernel calls of VM in each cycle |
+| 1 | VM clears and copies pages through its direct map, with the grace period of freed pages (section 1.6). Done: the limbo list in `alloc.c` ends the grace period at the next entry of VM into the kernel; the dtrace check `vmclear` counts the calls. | Main session (VM) | Low | 38 fewer kernel calls of VM in each fork, exec and exit (measured); `mmap 4` of `service-threads.md` 16 % faster |
 | 2 | The reply to a page fault and the next receive in one trap. | Main session (VM), kernel | Low | 23 fewer kernel entries in each cycle |
 | 3 | The slot list and the CPU mask of a space; no stop for a space that cannot run; page-table generation. | Kernel, VM | Low to medium | Up to 24 fewer kernel calls and ~6300 fewer slot tests under the BKL in each cycle |
 | 4 | Put the services with one thread on different CPUs (VM, MFS, PM), with the `cpu` configuration of SCHED and RS. Measure the compile benchmark of `service-threads.md` with and without. | Any | Low | CPU 0 is not the only busy CPU. Each crossing costs ~2 us, thus keep the result only if the benchmark is faster. |

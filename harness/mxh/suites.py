@@ -1043,6 +1043,8 @@ DTRACE_CHECKS = [
      "sh dtrace.sh bufsize"),
     ("VM makes one kernel call for a page fault that only adds a mapping",
      "cc -o dtfault dtfault.c", "sh dtrace.sh vmfaults"),
+    ("VM clears and copies pages through its direct map, without kernel "
+     "calls (amd64)", "true", "sh dtrace.sh vmclear"),
     ("stack() and ustack() have the stacks of the time of the probe",
      "cc -O1 -fno-omit-frame-pointer -o dtustack dtustack.c",
      "sh dtrace.sh stacks"),

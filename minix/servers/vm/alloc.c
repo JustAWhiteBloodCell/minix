@@ -28,6 +28,7 @@
 #include "glo.h"
 #include "sanitycheck.h"
 #include "memlist.h"
+#include "pt.h"
 
 /* The most physical pages that VM can manage. The bitmap has a bit for each
  * page, and page_limit is the number of pages up to the end of memory.
@@ -52,7 +53,29 @@ static phys_bytes mem_low, mem_high;
  * no page. NO_MEM must keep its value through each assignment.
  */
 static void free_pages(phys_clicks pageno, int pages);
+static void free_pages_now(phys_clicks pageno, int pages);
+static int limbo_wait(void);
 static phys_clicks alloc_pages(int pages, int flags, phys_clicks limit);
+
+/* The grace period of freed pages. The kernel copies to a process through
+ * the page table of the process in memory, on any CPU (see
+ * lin_lin_copy()). A copy that found page P before VM removed P from the
+ * page table can still write into P after VM frees P. VM clears and copies
+ * pages through its direct map, without a kernel call, so it must not give
+ * P to a new user before such a copy ends. Each copy runs in the kernel
+ * with the big kernel lock (BKL), and each entry into the kernel takes the
+ * BKL. Thus all copies that can write into P have ended when VM enters the
+ * kernel after the free. A freed page waits in the limbo list until VM
+ * enters the kernel: alloc_limbo_release() after each receive of VM, or
+ * limbo_wait() when VM needs the pages at once.
+ */
+#define LIMBO_MAX	1024
+static struct {
+	phys_clicks base;
+	int pages;
+} limbo[LIMBO_MAX];
+static int limbo_count;		/* entries in limbo[] */
+static int limbo_pages;		/* pages in limbo[] */
 
 /* Memory reserve. User processes cannot allocate the last free pages, so
  * that system processes (servers and drivers) get the memory for their page
@@ -306,7 +329,8 @@ phys_clicks alloc_mem_below(phys_clicks clicks, u32_t memflags,
 		mem = NO_MEM;	/* only system processes use the reserve */
 	else
 		mem = alloc_pages(clicks, memflags, limit);
-  } while(mem == NO_MEM && cache_freepages(clicks) > 0);
+  } while(mem == NO_MEM &&
+      (limbo_wait() > 0 || cache_freepages(clicks) > 0));
 
   if(mem == NO_MEM)
   	return mem;
@@ -516,12 +540,8 @@ static phys_clicks alloc_pages(int pages, int memflags, phys_clicks limit)
 	}
 	free_page_count -= pages;
 
-	if(memflags & PAF_CLEAR) {
-		int s;
-		if ((s= sys_memset(NONE, 0, (phys_bytes) CLICK_SIZE*mem,
-			VM_PAGE_SIZE*pages)) != OK) 
-			panic("alloc_mem: sys_memset failed: %d", s);
-	}
+	if(memflags & PAF_CLEAR)
+		phys_clear((phys_bytes) CLICK_SIZE*mem, VM_PAGE_SIZE*pages);
 
 	return mem;
 }
@@ -530,6 +550,84 @@ static phys_clicks alloc_pages(int pages, int memflags, phys_clicks limit)
  *				free_pages				     *
  *===========================================================================*/
 static void free_pages(phys_clicks pageno, int npages)
+{
+/* Put the pages in the limbo list (see the grace period above). */
+	if (limbo_count == LIMBO_MAX)
+		limbo_wait();
+	limbo[limbo_count].base = pageno;
+	limbo[limbo_count].pages = npages;
+	limbo_count++;
+	limbo_pages += npages;
+}
+
+/*===========================================================================*
+ *				alloc_limbo_release			     *
+ *===========================================================================*/
+void alloc_limbo_release(void)
+{
+/* Make the pages of the limbo list free. Call this only after an entry of
+ * VM into the kernel that came after the frees.
+ */
+	while (limbo_count > 0) {
+		limbo_count--;
+		free_pages_now(limbo[limbo_count].base,
+		    limbo[limbo_count].pages);
+	}
+	limbo_pages = 0;
+}
+
+/*===========================================================================*
+ *				limbo_wait				     *
+ *===========================================================================*/
+static int limbo_wait(void)
+{
+/* Enter the kernel to end the grace period of the pages of the limbo list,
+ * and make them free. Return the number of pages.
+ */
+	int pages = limbo_pages;
+
+	if (pages == 0)
+		return 0;
+	if (sys_times(SELF, NULL, NULL, NULL, NULL) != OK)
+		panic("limbo_wait: sys_times failed");
+	alloc_limbo_release();
+	return pages;
+}
+
+/*===========================================================================*
+ *				phys_clear				     *
+ *===========================================================================*/
+void phys_clear(phys_bytes addr, phys_bytes len)
+{
+/* Clear physical memory that VM owns. */
+#if defined(__x86_64__)
+	memset(DMAP(addr), 0, len);
+#else
+	int s;
+
+	if ((s = sys_memset(NONE, 0, addr, len)) != OK)
+		panic("phys_clear: sys_memset failed: %d", s);
+#endif
+}
+
+/*===========================================================================*
+ *				phys_copy_vm				     *
+ *===========================================================================*/
+void phys_copy_vm(phys_bytes src, phys_bytes dst, phys_bytes len)
+{
+/* Copy physical memory to physical memory that VM owns. */
+#if defined(__x86_64__)
+	memcpy(DMAP(dst), DMAP(src), len);
+#else
+	if (sys_abscopy(src, dst, len) != OK)
+		panic("phys_copy_vm: sys_abscopy failed");
+#endif
+}
+
+/*===========================================================================*
+ *				free_pages_now				     *
+ *===========================================================================*/
+static void free_pages_now(phys_clicks pageno, int npages)
 {
 	int i, lim = pageno + npages - 1;
 

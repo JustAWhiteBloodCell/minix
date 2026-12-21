@@ -150,10 +150,7 @@ int mem_cow(struct vir_region *region,
 
 	assert(ph->ph->phys != MAP_NONE);
 
-        if(sys_abscopy(ph->ph->phys, new_page, VM_PAGE_SIZE) != OK) {
-                panic("VM: abscopy failed\n");
-                return EFAULT;
-        }
+        phys_copy_vm(ph->ph->phys, new_page, VM_PAGE_SIZE);
 
         if(!(pb = pb_new(new_page))) {
                 free_mem(new_page_cl, 1);

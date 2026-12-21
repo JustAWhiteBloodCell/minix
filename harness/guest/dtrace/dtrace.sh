@@ -5,6 +5,8 @@
 PM_GETPID=4		# PM_BASE (0) + 4, see <minix/callnr.h>
 VM_PAGEFAULT=3327	# VM_RQ_BASE (0xC00) + 0xff, see <minix/com.h>
 SYS_VMCTL=43		# the number of the kernel call, see <minix/com.h>
+SYS_MEMSET=13		# the same
+SYS_PHYSCOPY=16		# the same
 
 # Start dtrace in the background with the script $1. Wait until the probes
 # are on (the BEGIN probe writes "ready" to $out).
@@ -75,6 +77,24 @@ vmfaults)
 	vmctl=$(sed -n 's/^vmctl=//p' $out)
 	echo "$n pages: ${faults:-no} page faults, ${vmctl:-no} sys_vmctl calls of VM"
 	[ "${faults:-0}" -ge $n ] && [ "${vmctl:-0}" -le $((faults * 3 / 2)) ]
+	;;
+vmclear)
+	# On amd64, VM clears and copies pages through its direct map of
+	# physical memory, without SYS_MEMSET and SYS_PHYSCOPY. A fork, exec
+	# and exit needs approximately 24 clears and 9 copies of pages.
+	if [ "$(uname -m)" != amd64 ]; then
+		echo "VM clears pages with SYS_MEMSET on $(uname -m)"
+		exit 0
+	fi
+	n=200
+	start "ipc:::kcall /execname == \"vm\" && (arg1 == $SYS_MEMSET || arg1 == $SYS_PHYSCOPY)/ { @c = count(); }
+	    END { printa(\"calls=%@d\\n\", @c); }" || exit 1
+	i=0
+	while [ $i -lt $n ]; do /bin/echo >/dev/null; i=$((i + 1)); done
+	stop
+	calls=$(sed -n 's/^calls=//p' $out)
+	echo "$n fork and exec cycles: ${calls:-0} SYS_MEMSET and SYS_PHYSCOPY calls of VM"
+	[ "${calls:-0}" -le $((n / 10)) ]
 	;;
 receive)
 	# PM receives each message of dtloop: arg0 is the source endpoint.

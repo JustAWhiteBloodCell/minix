@@ -40,6 +40,9 @@ void usedpages_reset(void);
 int usedpages_add_f(phys_bytes phys, phys_bytes len, const char *file, int
 	line);
 void free_mem(phys_clicks base, phys_clicks clicks);
+void alloc_limbo_release(void);
+void phys_clear(phys_bytes addr, phys_bytes len);
+void phys_copy_vm(phys_bytes src, phys_bytes dst, phys_bytes len);
 void mem_add_total_pages(int pages);
 #define usedpages_add(a, l) usedpages_add_f(a, l, __FILE__, __LINE__)
 
