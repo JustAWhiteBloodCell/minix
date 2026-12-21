@@ -381,6 +381,7 @@
 ./usr/libdata/debug/usr/bin/look.debug                  minix-debug     debug
 ./usr/libdata/debug/usr/bin/lp.debug                    minix-debug     debug
 ./usr/libdata/debug/usr/bin/lpd.debug                   minix-debug     debug
+./usr/libdata/debug/usr/bin/lsblk.debug                 minix-debug     debug
 ./usr/libdata/debug/usr/bin/lua.debug                   minix-debug     debug
 ./usr/libdata/debug/usr/bin/luac.debug                  minix-debug     debug
 ./usr/libdata/debug/usr/bin/lzmainfo.debug              minix-debug     debug

@@ -1,0 +1,168 @@
+.Dd December 21, 2026
+.Dt LSBLK 8
+.Os
+.Sh NAME
+.Nm lsblk
+.Nd list the block devices
+.Sh SYNOPSIS
+.Nm
+.Op Fl abdfilnpP
+.Op Fl o Ar list
+.Op Ar device ...
+.Sh DESCRIPTION
+The
+.Nm
+utility lists the block devices in
+.Pa /dev :
+the disks, their slices (MBR partitions), the sub-partitions in the
+slices, the RAM disk and the
+.Xr vnd 4
+disks.
+It shows each partition below its disk, in a tree.
+For each device,
+.Nm
+shows the size, the type, and the directory where the device is mounted.
+The options and the columns are those of the
+.Nm
+utility of Linux.
+.Pp
+If you give a
+.Ar device ,
+.Nm
+lists only that device and its partitions.
+You can give the FreeBSD name
+.Pq Pa /dev/vtbd0s1
+or the MINIX name
+.Pq Pa /dev/minix/c0d0p0 .
+.Pp
+The options are as follows:
+.Bl -tag -width Ds
+.It Fl a
+List also the devices that have no size.
+.It Fl b
+Show the sizes in bytes.
+The default is a size with a unit (K, M, G, T) of powers of 1024.
+.It Fl d
+Do not list the partitions of the disks.
+.It Fl f
+Show the file systems: the columns NAME, FSTYPE, LABEL, FSAVAIL, FSUSE% and
+MOUNTPOINT.
+.It Fl i
+Use ASCII characters for the tree.
+.Nm
+also uses ASCII characters when the locale does not use UTF-8.
+.It Fl l
+Show a list, not a tree.
+.It Fl n
+Do not show the headings.
+.It Fl o Ar list
+Show the columns of
+.Ar list ,
+a list of column names that commas separate.
+If
+.Ar list
+starts with
+.Ql + ,
+.Nm
+adds the columns to the default columns.
+.It Fl p
+Show the full path of each device in the NAME column.
+.It Fl P
+Show each device on one line as KEY="value" pairs.
+Scripts can use this form.
+.El
+.Sh COLUMNS
+.Bl -tag -width "MOUNTPOINT"
+.It NAME
+The name of the device, in the tree.
+.It KNAME
+The name of the device in
+.Pa /dev .
+.It PATH
+The path of the device node.
+.It MINIX
+The MINIX name of the device: the name of its link in
+.Pa /dev/minix .
+.It MAJ:MIN
+The major and minor device numbers.
+.It SIZE
+The size of the device.
+.It RO
+1 if the device is read-only, else 0.
+.It TYPE
+.Ql disk ,
+.Ql part ,
+.Ql ram
+or
+.Ql vnd .
+.It FSTYPE
+The type of the file system on the device:
+.Ql mfs ,
+.Ql ext2 ,
+.Ql iso9660 ,
+.Ql ufs
+or
+.Ql vfat .
+For a device that is mounted and has no known magic number,
+the type of the mounted file system.
+.It LABEL
+The label of the file system.
+.It FSSIZE , FSAVAIL , FSUSED , FSUSE%
+The size, the free space for users, the used space and the use in percent
+of the mounted file system.
+.It PTTYPE
+The type of the partition table on the device
+.Pq Ql dos .
+.It PARTTYPE
+The type of the partition in the partition table of its parent
+.Pq 0x81 for MINIX .
+.It START
+The first sector of the partition on the disk.
+.It MOUNTPOINT
+The directory where the device is mounted.
+.It PKNAME
+The name of the parent device.
+.El
+.Pp
+The default columns are NAME, MAJ:MIN, SIZE, RO, TYPE and MOUNTPOINT.
+.Sh FILES
+.Bl -tag -width "/dev/minix" -compact
+.It Pa /dev
+The device nodes that
+.Xr devfs 5
+gives.
+.It Pa /dev/minix
+The links with the MINIX names of the disks.
+.El
+.Sh EXAMPLES
+.Bd -literal
+# lsblk
+NAME      MAJ:MIN  SIZE RO TYPE MOUNTPOINT
+vtbd0     3:0       20G  0 disk
+|-vtbd0s1 3:1      128M  0 part /
+|-vtbd0s2 3:2      7.8G  0 part /usr
+`-vtbd0s3 3:3     11.9G  0 part /home
+.Ed
+.Sh NOTES
+.Nm
+opens each device to get its size and its file system.
+A user who cannot read a device sees no size and no file system for it.
+.Sh BUGS
+.Nm
+reads the first blocks of each device.
+If the image of a
+.Xr vnd 4
+disk is on the root file system, this read stops the system, as all
+block I/O on a device that is not mounted does.
+.Pp
+.Xr devfs 5
+adds the nodes of new partitions only when a program looks up their
+names.
+Until then,
+.Nm
+does not show them.
+.Sh SEE ALSO
+.Xr df 1 ,
+.Xr devsize 8 ,
+.Xr mount 8 ,
+.Xr partition 8

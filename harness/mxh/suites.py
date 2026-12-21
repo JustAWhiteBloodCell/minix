@@ -725,6 +725,11 @@ REGRESS_CHECKS = [
      "FreeBSD name: a node comes when the driver starts and goes when it "
      "stops (/dev had the ~550 nodes of MAKEDEV)",
      "true", "sh devfs.sh"),
+    ("lsblk lists the disks and partitions of devfs in a tree, with the "
+     "sizes, the MBR types, the file systems and the mount points (the "
+     "root file system has the boot name /dev/c0d0p0, which is not in "
+     "devfs: the mount point comes from st_dev)",
+     "true", "sh lsblk.sh"),
     ("the time-outs of select() and kevent() end in time, also in "
      "several processes at a time (a VFS worker thread set an alarm of "
      "its own, which went to the worker)",

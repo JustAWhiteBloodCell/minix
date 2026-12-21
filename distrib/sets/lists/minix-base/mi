@@ -597,6 +597,7 @@
 ./usr/bin/lorder                                        minix-base
 ./usr/bin/lp                                            minix-base
 ./usr/bin/lpd                                           minix-base
+./usr/bin/lsblk                                         minix-base
 ./usr/bin/lspci                                         minix-base
 ./usr/bin/lua                                           minix-base
 ./usr/bin/luac                                          minix-base
