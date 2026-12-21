@@ -124,11 +124,12 @@ int fl;
   fl |= AMF_VALID;	/* Mark in use */
   msgtable[next_slot].dst = dst;
   msgtable[next_slot].msg = *mp;
-  __insn_barrier();
-  msgtable[next_slot].flags = fl;		/* Has to be last. The kernel 
-					 	 * scans this table while we
-						 * are sleeping.
-					 	 */
+  /* The flags have to be last: the kernel can read the table at any time,
+   * on a different CPU. The copy of the message can be a string operation,
+   * which does not store in order: thus a full barrier.
+   */
+  __sync_synchronize();
+  msgtable[next_slot].flags = fl;
   next_slot++;
 
   /* Reload. */

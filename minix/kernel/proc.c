@@ -1822,28 +1822,45 @@ int mini_notify(
 	"(%d/%zu, tab 0x%lx)\n",__FILE__,__LINE__,	\
 field, caller->p_name, entry, priv(caller)->s_asynsize, priv(caller)->s_asyntab)
 
+/* Read an entry of the table of the sender: first its flags, and then the
+ * full entry. The sender can run on a different CPU: it writes the message
+ * of an entry and then its flags. phys_copy() does not read in order ("rep
+ * movsq"), thus one copy of the full entry could get the new flags with the
+ * old message. The flags of the first read are the flags of the entry.
+ */
 #define A_RETR(entry) do {			\
-  if (data_copy(				\
-  		caller_ptr->p_endpoint, table_v + (entry)*sizeof(asynmsg_t),\
-  		KERNEL, (vir_bytes) &tabent,	\
-  		sizeof(tabent)) != OK) {	\
-  			ASCOMPLAIN(caller_ptr, entry, "message entry");	\
-  			r = EFAULT;		\
-	                goto asyn_error; \
-  }						\
-  else if(tabent.dst == SELF) { \
-      tabent.dst = caller_ptr->p_endpoint; \
-  } \
-  			 } while(0)
+  unsigned a_flags;							\
+  if (data_copy(caller_ptr->p_endpoint, table_v + (entry)*sizeof(asynmsg_t) + \
+		offsetof(asynmsg_t, flags), KERNEL, (vir_bytes) &a_flags,	\
+		sizeof(a_flags)) != OK ||					\
+      (__sync_synchronize(), data_copy(caller_ptr->p_endpoint,		\
+		table_v + (entry)*sizeof(asynmsg_t), KERNEL,		\
+		(vir_bytes) &tabent, sizeof(tabent))) != OK) {		\
+	ASCOMPLAIN(caller_ptr, entry, "message entry");			\
+	r = EFAULT;							\
+	goto asyn_error;						\
+  }									\
+  tabent.flags = a_flags;						\
+  if (tabent.dst == SELF)						\
+	tabent.dst = caller_ptr->p_endpoint;				\
+} while(0)
 
+/* Write the result of an entry, and then its flags, to the table of the
+ * sender. The kernel does not write the other fields: the sender can run on
+ * a different CPU, and it can put a new message in the entry when it sees
+ * AMF_DONE in the flags.
+ */
 #define A_INSRT(entry) do {			\
-  if (data_copy(KERNEL, (vir_bytes) &tabent,	\
-  		caller_ptr->p_endpoint, table_v + (entry)*sizeof(asynmsg_t),\
-  		sizeof(tabent)) != OK) {	\
-  			ASCOMPLAIN(caller_ptr, entry, "message entry");	\
-			/* Do NOT set r or goto asyn_error here! */ \
-  }						\
-  			  } while(0)	
+  if (data_copy(KERNEL, (vir_bytes) &tabent.result,			\
+		caller_ptr->p_endpoint, table_v + (entry)*sizeof(asynmsg_t) + \
+		offsetof(asynmsg_t, result), sizeof(tabent.result)) != OK || \
+      (__sync_synchronize(), data_copy(KERNEL, (vir_bytes) &tabent.flags, \
+		caller_ptr->p_endpoint, table_v + (entry)*sizeof(asynmsg_t) + \
+		offsetof(asynmsg_t, flags), sizeof(tabent.flags))) != OK) {	\
+	ASCOMPLAIN(caller_ptr, entry, "message entry");			\
+	/* Do NOT set r or goto asyn_error here! */			\
+  }									\
+} while(0)
 
 /*===========================================================================*
  *				try_deliver_senda			     *
