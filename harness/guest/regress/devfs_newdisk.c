@@ -7,8 +7,8 @@
  * medium that came later (a hot-plugged SATA disk on AHCI, a file that
  * vnconfig(8) attaches to vnd) did not show in a listing of /dev. Root
  * cause: no event told devfs that the drives of a running driver changed.
- * A disk driver now calls blockdriver_changed(), which publishes the DS key
- * "disk.LABEL", and devfs probes the drives of the driver again.
+ * The fix: a disk driver calls blockdriver_changed(), which publishes the
+ * DS key "disk.LABEL", and devfs probes the drives of the driver again.
  *
  * The check makes a file with an MBR of two partitions, attaches it to
  * vnd0 with vnconfig(8), and reads /dev with readdir(3) only, until it
