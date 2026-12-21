@@ -361,9 +361,10 @@ QCOW2_SERIAL_ENTRY = 3
 
 
 def qcow2_image(cfg: Config, arch: str = "i386", smp: bool = False,
-                x11: bool = False, sets: str | None = None) -> Path:
-    """Make a writable disk image (qcow2) from the last build, with GRUB for
-    BIOS, and return its path.
+                x11: bool = False, sets: str | None = None,
+                image_only: bool = False) -> Path:
+    """Build MINIX incrementally and make a writable disk image (qcow2) with
+    GRUB for BIOS, and return its path. With image_only, use the last build.
 
     releasetools/x86_hdimage.sh makes the MFS file systems root, /usr and
     /home of QCOW2_SIZES_MB after a gap of QCOW2_GAP_SECTORS. This function
@@ -372,6 +373,8 @@ def qcow2_image(cfg: Config, arch: str = "i386", smp: bool = False,
     """
     pc_dir = grub_pc_dir(cfg)
     obj = obj_dir(cfg, arch, smp)
+    if image_only and not (obj / "releasedir").is_dir():
+        raise HarnessError(f"no build in {obj}: run 'mxh build qcow2' without --image-only")
     raw = obj / f"minix_{arch}_qcow2.img"
     sizes = {k: v << 20 for k, v in QCOW2_SIZES_MB.items()}
     # A work directory of its own, without the rc.local of the harness agent.
@@ -379,7 +382,8 @@ def qcow2_image(cfg: Config, arch: str = "i386", smp: bool = False,
     shutil.rmtree(work, ignore_errors=True)
     env = {"OBJ": str(obj), "JOBS": str(cfg.jobs), "IMG": str(raw), **tool_env(obj),
            "WORK_DIR": str(work), "RC": "/nonexistent",
-           "CREATE_IMAGE_ONLY": "1", "BOOTXX_SECS": str(QCOW2_GAP_SECTORS),
+           "CREATE_IMAGE_ONLY": "1" if image_only else "0",
+           "BOOTXX_SECS": str(QCOW2_GAP_SECTORS),
            "ROOT_SIZE": str(sizes["root"] - QCOW2_GAP_SECTORS * 512),
            "USR_SIZE": str(sizes["usr"]), "HOME_SIZE": str(sizes["home"])}
     if arch == "amd64":
@@ -390,9 +394,15 @@ def qcow2_image(cfg: Config, arch: str = "i386", smp: bool = False,
         env["SETS"] = sets
     log = cfg.state / f"qcow2{flavor(arch, smp)}.log"
     log.unlink(missing_ok=True)
-    print(f"mxh: making the file systems of the disk image (log: {log})")
-    run_in_container(cfg, ["bash", "releasetools/x86_hdimage.sh", *(["-x"] if x11 else [])],
-                     env, log)
+    options = []
+    if x11:
+        options = ["-x"]
+        if not image_only:
+            fetch_xsrc(cfg)
+            options += ["-X", str(cfg.xsrc)]
+    print(f"mxh: {'making' if image_only else 'building MINIX and'} the file systems "
+          f"of the disk image (log: {log})")
+    run_in_container(cfg, ["bash", "releasetools/x86_hdimage.sh", *options], env, log)
 
     # The boot partition: the kernel, the boot modules and GRUB.
     moddir = obj / f"destdir.{arch}" / "boot" / "minix" / ".temp"
