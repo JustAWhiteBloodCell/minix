@@ -22,14 +22,36 @@
 #include "fs.h"
 #include <assert.h>
 
+/* The rounds that a thread waits for the VFS lock on its CPU before it
+ * parks. A park and an unpark cost more.
+ */
+#define LOCK_SPINS	2000
+
+/* The slots of the threads that wait for the VFS lock: more than the
+ * threads of VFS.
+ */
+#define LOCK_SLOTS	16
+
 /* The stack of a worker. */
 #define TH_STACKSIZE	(64 * 1024)
 
 #ifdef VFS_KERNEL_THREADS
 
-static volatile int lock_spin;		/* protects the next two fields */
-static struct vthread *volatile lock_owner;	/* has the VFS lock */
-static struct vthread *lock_wait;	/* wait for the VFS lock, in order */
+/* The VFS lock is a ticket lock: a thread takes the next ticket, and has
+ * the lock when 'lock_serving' is its ticket. A thread that waits parks in
+ * the slot of its ticket. No thread holds an inner lock, thus a thread that
+ * the kernel does not run cannot stop the others (the kernel does not
+ * preempt a thread of VFS for another thread of VFS with the same
+ * priority).
+ */
+struct lock_slot {
+  volatile unsigned ls_ticket;		/* the ticket of the thread */
+  struct vthread *volatile ls_thread;	/* the thread that parks */
+};
+static volatile unsigned lock_next;	/* the next ticket */
+static volatile unsigned lock_serving;	/* the ticket that has the lock */
+static struct lock_slot lock_slots[LOCK_SLOTS];
+__CTASSERT(LOCK_SLOTS > NR_WTHREADS + 1);	/* the workers and the main thread */
 
 static struct vthread *cur;		/* the thread with the VFS lock */
 static struct vthread main_vt;
@@ -42,18 +64,6 @@ static int nr_stacks;
 /*===========================================================================*
  *				lock_take, lock_give			     *
  *===========================================================================*/
-static void spin_lock(void)
-{
-  while (__sync_lock_test_and_set(&lock_spin, 1))
-	while (lock_spin)
-		__asm volatile("pause");
-}
-
-static void spin_unlock(void)
-{
-  __sync_lock_release(&lock_spin);
-}
-
 static void park(void)
 {
   int r;
@@ -65,20 +75,24 @@ static void park(void)
 static void lock_take(struct vthread *t)
 {
 /* Take the VFS lock for thread 't', and restore its globals. */
-  struct vthread **tp;
+  unsigned ticket;
+  struct lock_slot *ls;
+  int i;
 
-  spin_lock();
-  if (lock_owner == NULL) {
-	lock_owner = t;
-	spin_unlock();
-  } else {
-	for (tp = &lock_wait; *tp != NULL; tp = &(*tp)->vt_lock_next)
-		;
-	t->vt_lock_next = NULL;
-	*tp = t;
-	spin_unlock();
-	/* lock_give() sets the owner, then unparks the thread. */
-	while (lock_owner != t)
+  ticket = __sync_fetch_and_add(&lock_next, 1);
+  for (i = 0; i < LOCK_SPINS && lock_serving != ticket; i++)
+	__asm volatile("pause");
+  if (lock_serving != ticket) {
+	/* Park in the slot. lock_give() changes 'lock_serving' and then
+	 * reads the slot; this thread writes the slot and then reads
+	 * 'lock_serving': one of the two sees the change of the other.
+	 */
+	ls = &lock_slots[ticket % LOCK_SLOTS];
+	ls->ls_thread = t;
+	__sync_synchronize();
+	ls->ls_ticket = ticket;
+	__sync_synchronize();
+	while (lock_serving != ticket)
 		park();
   }
   __sync_synchronize();
@@ -93,23 +107,24 @@ static void lock_take(struct vthread *t)
 static void lock_give(void)
 {
 /* Save the globals of the current thread, and give the VFS lock to the
- * thread that waited the longest for it.
+ * thread with the next ticket. An unpark can come to a thread that does
+ * not park: each wait tests its condition again.
  */
-  struct vthread *t;
+  struct lock_slot *ls;
+  unsigned next;
 
   cur->vt_self = self;
   cur->vt_fp = fp;
   cur->vt_err_code = err_code;
   cur->vt_m_in = m_in;
   cur->vt_taker = taker;
+  next = lock_serving + 1;
   __sync_synchronize();
-  spin_lock();
-  if ((t = lock_wait) != NULL)
-	lock_wait = t->vt_lock_next;
-  lock_owner = t;
-  spin_unlock();
-  if (t != NULL)
-	(void) _ipc_unpark(t->vt_lid, NULL);
+  lock_serving = next;
+  __sync_synchronize();
+  ls = &lock_slots[next % LOCK_SLOTS];
+  if (ls->ls_ticket == next)
+	(void) _ipc_unpark(ls->ls_thread->vt_lid, NULL);
 }
 
 /*===========================================================================*
@@ -291,6 +306,12 @@ int cond_wait_pool(cond_t *c, mutex_t *m, message *msg, int *status)
 	wake(w);
   lock_give();
   for (;;) {
+	if (!t->vt_blocked && !got) {
+		/* cond_signal() came; an earlier park took its unpark. */
+		if (rs.rs_dest != NONE && send_r == OK)
+			send_r = ipc_sendnb(rs.rs_dest, &rs.rs_msg);
+		break;
+	}
 	if (rs.rs_dest != NONE && send_r == OK) {
 		*msg = rs.rs_msg;
 		msg->m_source = NONE;
@@ -388,7 +409,7 @@ int thread_start(struct vthread *vt, void *(*func)(void *), void *arg)
 	return -ENOMEM;
   vt->vt_worker = TRUE;
   vt->vt_blocked = FALSE;
-  vt->vt_next = vt->vt_lock_next = NULL;
+  vt->vt_next = NULL;
   vt->vt_self = NULL;
   vt->vt_fp = NULL;
   vt->vt_err_code = OK;

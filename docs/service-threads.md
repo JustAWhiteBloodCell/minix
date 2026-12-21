@@ -206,12 +206,32 @@ The state on amd64: items 1, 3, 4, 8 and 9 are done.
   call (`POOLREPLYREC`: `SENDNB`, then `POOLRECV`). Thus a call to VFS
   takes two kernel entries, as with one VFS process.
 
-`mxh bench`, 4 CPUs, the VFS kernel threads compared with one VFS process
-with libmthread: `fork_exec_500` 9 % faster, `files_create_delete_1000`
-11 % slower, `compile_hello` 9 % slower, the other benchmarks within 4 %.
-The VFS lock lets only one worker run at a time, thus the hand-off of the
-lock costs time and gives no parallel work yet. Smaller locks (items 2, 5,
-6 and 7) give the gain.
+* The kernel gives each new thread of a system service the next CPU in
+  turn (`thread_cpu()` in `do_fork.c`). Thus the workers of VFS wait on
+  all CPUs, and the kernel gives a request to the worker on the CPU of
+  the client.
+* The VFS lock is a ticket lock (`lock_take()`, `lock_give()`). A thread
+  that waits for it first spins on its CPU (`LOCK_SPINS`), then parks.
+  There is no inner spin lock: the kernel does not preempt a thread of VFS
+  for another thread of VFS with the same priority, thus a thread that
+  spins for an inner lock can keep the CPU of the thread that holds it.
+
+Measurements of stage 4, QEMU with KVM, 4 CPUs. N processes each do 50000
+calls (`lseek(2)` touches only VFS; `fstat(2)` goes to MFS too):
+
+| Calls | One VFS process | VFS kernel threads |
+|---|---|---|
+| `lseek`, 1 process | 0.065 s | 0.065 s |
+| `lseek`, 4 processes | 0.717 s | 0.199 s |
+| `fstat`, 1 process | 0.188 s | 0.210 s |
+| `fstat`, 2 processes | 0.433 s | 0.800 s |
+| `fstat`, 4 processes | 1.031 s | 1.090 s |
+
+A call that only VFS does now runs on the CPU of the client. A call that
+goes to a file system crosses to the CPU of the file system, which has one
+thread: with two clients this costs more than one VFS process on the CPU
+of MFS. A parallel compile (4 jobs of `cc`) does not run faster: VM does
+approximately half of the work, on one CPU (stage 5).
 
 The order: 1 to 4 first (no change in behavior while the workers stay
 cooperative), then 5 and 6 with a global lock that a worker releases only

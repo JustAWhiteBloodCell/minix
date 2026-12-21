@@ -20,6 +20,8 @@ EXTERN struct vnode {
   dev_t v_sdev;                 /* device number for special files */
   struct vmnt *v_vmnt;          /* vmnt object of the partition */
   tll_t v_lock;			/* three-level-lock */
+  int v_revive;			/* the count is 0, but threads that found the
+				 * vnode before put_vnode() use it again */
 } vnode[NR_VNODES];
 
 /* vnode lock types mapping */

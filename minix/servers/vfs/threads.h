@@ -57,7 +57,6 @@ struct vthread {
   volatile int vt_blocked;		/* the thread waits in a struct vwait */
   int vt_worker;			/* a worker (not the main thread) */
   struct vthread *vt_next;		/* next in a struct vwait */
-  struct vthread *vt_lock_next;		/* next that waits for the VFS lock */
   struct worker_thread *vt_self;	/* the saved globals of the thread */
   struct fproc *vt_fp;
   int vt_err_code;

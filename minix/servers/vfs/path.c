@@ -101,6 +101,7 @@ advance(struct vnode *dirp, struct lookup *resolve, struct fproc *rfp)
 		 * an open maps the vnode again. */
 		assert(vp->v_mapfs_e == NONE);
 		vp->v_fs_count = 1;
+		vp->v_revive = FALSE;
 	} else {
 		vp->v_fs_count++;	/* We got a reference from the FS */
 	}

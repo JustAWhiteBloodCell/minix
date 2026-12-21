@@ -95,6 +95,7 @@ get_free_vnode(void)
 		vp->v_mapfs_e = NONE;
 		vp->v_mapfs_count = 0;
 		vp->v_mapinode_nr = 0;
+		vp->v_revive = FALSE;
 		return(vp);
 	}
   }
@@ -110,11 +111,16 @@ get_free_vnode(void)
 struct vnode *find_vnode(int fs_e, ino_t ino)
 {
 /* Find a specified (FS endpoint and inode number) vnode in the
- * vnode table */
+ * vnode table. A vnode that put_vnode() released is still the vnode of the
+ * file while threads that found it before wait for its lock (v_revive):
+ * they use it again (advance()). Then there is one vnode for the file, and
+ * all ends of a named pipe use the same vnode.
+ */
   struct vnode *vp;
 
   for (vp = &vnode[0]; vp < &vnode[NR_VNODES]; ++vp)
-	if (vp->v_ref_count > 0 && vp->v_inode_nr == ino && vp->v_fs_e == fs_e)
+	if ((vp->v_ref_count > 0 || vp->v_revive) &&
+	    vp->v_inode_nr == ino && vp->v_fs_e == fs_e)
 		return(vp);
 
   return(NULL);
@@ -146,6 +152,7 @@ void init_vnodes(void)
 	vp->v_ref_count = 0;
 	vp->v_fs_count = 0;
 	vp->v_mapfs_count = 0;
+	vp->v_revive = FALSE;
 	tll_init(&vp->v_lock);
   }
 }
@@ -299,6 +306,9 @@ void put_vnode(struct vnode *vp)
   vp->v_fs_count = 0;
   vp->v_ref_count = 0;
   vp->v_mapfs_count = 0;
+
+  /* Threads that found the vnode before the put wait for its lock. */
+  vp->v_revive = tll_haspendinglock(&vp->v_lock);
 
   unlock_vnode(vp);
 }

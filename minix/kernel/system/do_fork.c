@@ -35,6 +35,31 @@ static int free_dyn_priv(void)
   return FALSE;
 }
 
+#ifdef CONFIG_SMP
+/*===========================================================================*
+ *				thread_cpu				     *
+ *===========================================================================*/
+static void thread_cpu(struct proc *rc)
+{
+/* Give new thread 'rc' of a system service the next CPU, in turn. A thread
+ * of a receive pool then waits on a CPU of its own, and takes the requests
+ * of the clients on that CPU (docs/service-threads.md). If SCHED schedules
+ * the service, SCHED can give the thread another CPU.
+ */
+  static unsigned next;
+  unsigned i, cpu;
+
+  for (i = 0; i < ncpus; i++) {
+	cpu = next++ % ncpus;
+	if (cpu_is_ready(cpu)) {
+		rc->p_cpu = cpu;
+		rc->p_home_cpu = cpu;
+		return;
+	}
+  }
+}
+#endif
+
 /*===========================================================================*
  *				do_fork					     *
  *===========================================================================*/
@@ -156,6 +181,9 @@ int do_fork(struct proc * caller, message * m_ptr)
       if (m_ptr->m_lsys_krn_sys_fork.flags & PFF_THREAD) {
 	  if (get_thread_priv(rpc, rpp) != OK)
 		panic("do_fork: no privilege structure for a thread");
+#ifdef CONFIG_SMP
+	  thread_cpu(rpc);
+#endif
       } else {
 	  rpc->p_priv = priv_addr(USER_PRIV_ID);
 	  rpc->p_rts_flags |= RTS_NO_PRIV;
