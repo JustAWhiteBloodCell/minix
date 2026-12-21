@@ -61,6 +61,8 @@ void smp_ipi_halt_handler(void);
 void smp_ipi_sched_handler(void);
 
 void smp_schedule(unsigned cpu);
+int smp_idle_poll(void);
+void smp_idle_run(void);
 /* stop a processes on a different cpu */
 void smp_schedule_stop_proc(struct proc * p);
 /* stop a process on a different cpu because its address space is being changed */

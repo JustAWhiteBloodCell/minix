@@ -454,6 +454,12 @@ keeps each user process on its home CPU. The `apic` suite checks the VM
 exits of a system call, the CPUs of two workers, and the FPU state of
 workers that move between CPUs (`harness/guest/tools/ipcaffinity.c`).
 
+A CPU that has no work polls for work for 50 us before it halts (boot
+option `idle_poll_us`; 0 halts at once). A CPU that gives work to a
+polling CPU does not send an IPI. During the poll, the interrupts of the
+CPU wait. The `apic` suite counts the halts of a call to a server on a
+different CPU, with and without idle polling.
+
 The boot CPU keeps the time. It counts the ticks with the TSC, so the
 uptime stays correct when a timer interrupt comes late. When no CPU runs a
 process, the boot CPU sets its timer to the first kernel timer (at most one

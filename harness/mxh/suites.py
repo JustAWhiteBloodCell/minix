@@ -1564,6 +1564,7 @@ def _apic(cfg: Config, node: Node, log) -> int:
         log(f"{'PASS' if ok else 'FAIL'}  PCI IRQ {irq} is level triggered "
             f"({'level' if entry['level'] else 'edge'})\n")
     failures += _watchdog_nmis(node, log)
+    failures += _idle_poll(cfg, node, log)
     failures += _tick_wrap(cfg, node, log)
     failures += _prio_donate_one_cpu(cfg, node, log)
     return failures
@@ -1609,6 +1610,59 @@ def _watchdog_nmis(node: Node, log) -> int:
     log(f"{'PASS' if ok else 'FAIL'}  the NMI watchdog runs ({nmis} NMIs in "
         f"{WATCHDOG_BUSY_SECONDS} s of busy CPUs, at least {MIN_WATCHDOG_NMIS}; "
         f"the node {'runs' if alive else 'does not answer'})\n")
+    return not ok
+
+
+# The check of idle polling: the getpid calls of each worker, and the most
+# halts (HLT exits) of a call with idle polling, as a part of the halts
+# without idle polling.
+IDLE_POLL_CALLS = 100000
+MAX_IDLE_POLL_HALT_RATIO = 0.5
+
+
+def _idle_poll(cfg: Config, node: Node, log) -> int:
+    """Check that a call to a server on a different CPU does not halt the CPUs.
+
+    Start the node again with the boot option no_ipc_affinity=1: the callers
+    then stay on their CPUs, and each call to PM goes to the boot CPU. One
+    worker for each CPU calls getpid(2). Without idle polling
+    (idle_poll_us=0), the CPU of the server halts after each reply and the
+    CPU of the caller halts until the reply comes: each message wakes a
+    halted CPU with an IPI. With idle polling, an idle CPU polls for work
+    before it halts, and a CPU that gives work to a polling CPU sends no
+    IPI. Count the halts of all vCPUs (HLT exits, KVM statistics) for each
+    call. Then start the node again with its boot options. Return the
+    number of failures.
+    """
+    if not kvm_available():
+        log("SKIP  idle polling: no KVM\n")
+        return 0
+    opts = node.boot_opts()
+    per_call = {}
+    try:
+        for name, extra in (("off", ["idle_poll_us=0"]), ("on", [])):
+            node.machine.stop()
+            node.set_boot_opts(opts + ["no_ipc_affinity=1"] + extra)
+            node.start()
+            tool = _guest_tool(cfg, node, "syscalls")
+            cpus = int(node.run_checked("sysctl -n hw.ncpu").output.split()[-1])
+            loop = (f"i=0; while [ $i -lt {cpus} ]; do {tool} {IDLE_POLL_CALLS} & "
+                    "i=$((i+1)); done; wait")
+            node.run_checked("sleep 1")
+            before = _vm_stats(node, ["halt_exits"])["halt_exits"]
+            node.run_checked(loop, timeout=300)
+            after = _vm_stats(node, ["halt_exits"])["halt_exits"]
+            per_call[name] = (after - before) / (cpus * IDLE_POLL_CALLS)
+    finally:
+        node.machine.stop()
+        node.set_boot_opts(opts)
+        node.start()
+    ratio = per_call["on"] / per_call["off"] if per_call["off"] else float("inf")
+    ok = ratio <= MAX_IDLE_POLL_HALT_RATIO
+    log(f"{'PASS' if ok else 'FAIL'}  an idle CPU polls for work before it halts "
+        f"({per_call['on']:.3f} halts for each getpid to a different CPU, "
+        f"{per_call['off']:.3f} without idle polling; ratio {ratio:.2f}, at most "
+        f"{MAX_IDLE_POLL_HALT_RATIO})\n")
     return not ok
 
 

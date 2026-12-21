@@ -464,6 +464,8 @@ void cstart(void)
 #ifdef CONFIG_SMP
   value = env_get("no_ipc_affinity");
   config_no_ipc_affinity = value ? atoi(value) : 0;
+  value = env_get("idle_poll_us");
+  config_idle_poll_us = value ? atoi(value) : IDLE_POLL_US;
 #endif
   value = env_get("apic_timer_x");
   if(value)

@@ -128,15 +128,73 @@ void smp_schedule(unsigned cpu)
 	get_cpulocal_var(ipi_pending) |= 1U << cpu;
 }
 
+/*
+ * Idle polling. A CPU that has no work polls for config_idle_poll_us
+ * microseconds (boot option idle_poll_us) before it halts. A CPU that gives
+ * work to a polling CPU changes its state to IDLE_KICK, and does not send an
+ * IPI: an IPI costs a VM exit in a virtual machine, and the wake-up of a
+ * halted CPU is slow. The polling CPU has its interrupts disabled: an
+ * interrupt waits until the end of the poll.
+ */
+#define IDLE_RUN	0	/* the CPU does not poll */
+#define IDLE_POLL	1	/* the CPU polls */
+#define IDLE_KICK	2	/* a CPU gave work to the polling CPU */
+#define IDLE_HALT	3	/* the poll ended: the CPU needs an IPI */
+
+static struct {
+	volatile int	state;
+	char		pad[64 - sizeof(int)];
+} idle_state[CONFIG_MAX_CPUS] __aligned(64);
+
+/*
+ * Poll for work. Return TRUE if a CPU gave work to this CPU, or FALSE if the
+ * time ended: then the CPU must halt. The caller does not hold the big
+ * kernel lock, and has its interrupts disabled.
+ */
+int smp_idle_poll(void)
+{
+	volatile int *st = &idle_state[cpuid].state;
+	u64_t start, now, limit;
+
+	limit = ms_2_cpu_time(1) * (unsigned)config_idle_poll_us / 1000;
+	if (limit == 0) {
+		*st = IDLE_HALT;
+		return FALSE;
+	}
+	*st = IDLE_POLL;
+	__sync_synchronize();
+	read_tsc_64(&start);
+	while (*st == IDLE_POLL) {
+		read_tsc_64(&now);
+		if (now - start >= limit &&
+		    __sync_bool_compare_and_swap(st, IDLE_POLL, IDLE_HALT))
+			return FALSE;
+		arch_pause();
+	}
+	*st = IDLE_RUN;
+	return TRUE;
+}
+
+/* This CPU leaves the idle state (an interrupt woke it). */
+void smp_idle_run(void)
+{
+	idle_state[cpuid].state = IDLE_RUN;
+}
+
 static void send_pending_ipis(void)
 {
 	unsigned pending = get_cpulocal_var(ipi_pending);
 	unsigned cpu;
 
 	get_cpulocal_var(ipi_pending) = 0;
-	for (cpu = 0; pending != 0; cpu++, pending >>= 1)
-		if (pending & 1)
-			arch_send_smp_schedule_ipi(cpu);
+	for (cpu = 0; pending != 0; cpu++, pending >>= 1) {
+		if (!(pending & 1))
+			continue;
+		if (__sync_bool_compare_and_swap(&idle_state[cpu].state,
+		    IDLE_POLL, IDLE_KICK))
+			continue;
+		arch_send_smp_schedule_ipi(cpu);
+	}
 }
 
 void smp_sched_handler(void);

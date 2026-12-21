@@ -612,6 +612,9 @@ void context_stop_idle(void)
 
 	is_idle = get_cpu_var(cpu, cpu_is_idle);
 	get_cpu_var(cpu, cpu_is_idle) = 0;
+#ifdef CONFIG_SMP
+	smp_idle_run();
+#endif
 
 	/*
 	 * Start the timer for the next tick before this CPU takes the big

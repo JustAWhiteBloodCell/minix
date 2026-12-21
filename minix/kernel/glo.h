@@ -65,6 +65,7 @@ EXTERN int config_no_apic; /* optionally turn off apic */
 EXTERN int config_no_x2apic; /* use the xAPIC mode, not the x2APIC mode */
 #ifdef CONFIG_SMP
 EXTERN int config_no_ipc_affinity; /* a client does not go to the CPU of its server */
+EXTERN int config_idle_poll_us;	/* an idle CPU polls this time before it halts */
 #endif
 EXTERN int config_apic_timer_x; /* apic timer slowdown factor */
 #endif

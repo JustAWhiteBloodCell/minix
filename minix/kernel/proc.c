@@ -244,6 +244,13 @@ void lwpctl_clear(struct proc *p)
 static void idle_halt(void)
 {
 #ifdef CONFIG_SMP
+	if (smp_idle_poll()) {
+		/* A CPU gave work to this CPU: continue as after an
+		 * interrupt, with the big kernel lock.
+		 */
+		context_stop_idle();
+		return;
+	}
 	do {
 		halt_cpu();
 	} while (get_cpulocal_var(cpu_is_idle));

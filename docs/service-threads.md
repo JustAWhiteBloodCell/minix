@@ -258,9 +258,14 @@ The work for this:
    present (the check "VM makes one kernel call for a page fault that only
    adds a mapping" of the `dtrace` suite). A fault on new memory takes
    2.2 us.
-2. Calls to a CPU without the IPI and the wake-up: a CPU that has no work
-   first polls for a short time before it halts, and a CPU that sends to
-   a polling CPU does not send an IPI.
+2. Calls to a CPU without the IPI and the wake-up (done). A CPU that has
+   no work polls for 50 us (boot option `idle_poll_us`) before it halts,
+   and a CPU that gives work to a polling CPU does not send an IPI (the
+   check "an idle CPU polls for work before it halts" of the `apic`
+   suite). Without IPC affinity, a call to PM on a different CPU then
+   causes 0.01 halts instead of 0.8, and 32 compiles with 4 jobs take
+   1.04 s instead of 1.17 s. With IPC affinity they take 1.05 s instead of
+   1.12 s: the services on the boot CPU are the limit.
 3. VM, MFS and PM on more than one CPU (stage 5 of this document).
 
 The order: 1 to 4 first (no change in behavior while the workers stay

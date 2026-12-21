@@ -69,5 +69,10 @@
 
 #define K_PARAM_SIZE     512
 
+/* The time in microseconds that an idle CPU polls for work before it halts
+ * (boot option idle_poll_us). 0 halts at once.
+ */
+#define IDLE_POLL_US	50
+
 #endif /* CONFIG_H */
 
