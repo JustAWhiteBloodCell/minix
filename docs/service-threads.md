@@ -224,6 +224,9 @@ The state on amd64: items 1, 3, 4, 8 and 9 are done.
   the leader or a thread of a `LEADER_IPC` service receives
   (`IPC_STATUS_SEQ()` in the IPC status), and a thread that received a
   message takes its ticket in the order of these numbers (`msg_turn()`).
+  A thread that waits for its turn spins only a short time, then parks:
+  the thread with the earlier message can be on the same CPU, and it runs
+  only when the CPU is free.
   SEF tells VFS about the messages that it handles itself
   (`sef_setcb_handled()`). The regress check `pty_poll_ready` shows the
   issue: without the order, approximately half of the polls of a

@@ -786,6 +786,9 @@ REGRESS_CHECKS = [
      "handles the select replies of the driver in order)",
      "cc -o pty_poll_ready pty_poll_ready.c -lutil",
      "./pty_poll_ready 5 echo"),
+    ("calls to VFS of processes on all CPUs take at most 4 times as long as "
+     "in one process (a thread of VFS parks for its turn)",
+     "cc -O2 -o vfs_turn vfs_turn.c", "./vfs_turn"),
     ("Ctrl+C stops the command of an interactive sh",
      "cc -o tty_intr_shell tty_intr_shell.c -lutil", "./tty_intr_shell /bin/sh"),
     ("Ctrl+C stops the command of an interactive ksh",

@@ -21,6 +21,7 @@
  */
 #include "fs.h"
 #include <assert.h>
+#include <time.h>
 
 /* The rounds that a thread waits for the VFS lock on its CPU before it
  * parks. A park and an unpark cost more.
@@ -32,11 +33,22 @@
  */
 #define LOCK_SLOTS	16
 
-/* The rounds that a thread waits for its turn to take a ticket for a
- * message (msg_turn()). A message that VFS does not see (a gap) ends the
- * wait.
+/* The rounds that a thread waits on its CPU for its turn to take a ticket
+ * for a message (msg_turn()) before it parks. The thread with the earlier
+ * message can be on the same CPU: then only a park lets it run.
  */
-#define MSG_TURN_SPINS	100000
+#define MSG_TURN_SPINS	2000
+
+/* The time that a parked thread waits for its turn. A message that VFS does
+ * not see (a gap in the delivery numbers) ends the wait.
+ */
+#define MSG_TURN_WAIT_NS	2000000
+
+/* The slots of the threads that wait for their turn: more than the threads
+ * of VFS.
+ */
+#define MSG_SLOTS	16
+#define MSG_SLOT_FREE	(IPC_STATUS_SEQ_MASK + 1)	/* no delivery number */
 
 /* The stack of a worker. */
 #define TH_STACKSIZE	(64 * 1024)
@@ -67,6 +79,11 @@ __CTASSERT(LOCK_SLOTS > NR_WTHREADS + 1);	/* the workers and the main thread */
  */
 static volatile unsigned msg_seq;
 static volatile int msg_seq_valid;	/* VFS has seen a delivery number */
+static struct msg_slot {
+  volatile unsigned ms_seq;		/* the delivery number of the thread */
+  struct vthread *volatile ms_thread;	/* the thread that parks */
+} msg_slots[MSG_SLOTS];
+__CTASSERT(MSG_SLOTS > NR_WTHREADS + 1);
 
 static struct vthread *cur;		/* the thread with the VFS lock */
 static struct vthread main_vt;
@@ -87,27 +104,69 @@ static void park(void)
 	panic("VFS: park failed: %d", r);
 }
 
-static void msg_turn(int status)
+static int msg_waits(unsigned seq)
+{
+/* Return TRUE if the message with delivery number 'seq' must wait for an
+ * earlier message.
+ */
+  unsigned d = (seq - msg_seq) & IPC_STATUS_SEQ_MASK;
+
+  return msg_seq_valid && d != 0 && d <= IPC_STATUS_SEQ_MASK / 2;
+}
+
+static void msg_turn(struct vthread *t, int status)
 {
 /* Wait until the messages that the kernel gave before the message with IPC
- * status 'status' have their tickets.
+ * status 'status' have their tickets. Thread 't' received the message.
  */
-  unsigned seq = IPC_STATUS_SEQ(status), d;
-  int i;
+  unsigned seq = IPC_STATUS_SEQ(status);
+  struct msg_slot *ms;
+  struct minix_park mp;
+  int i, r = OK;
 
-  for (i = 0; msg_seq_valid && i < MSG_TURN_SPINS; i++) {
-	d = (seq - msg_seq) & IPC_STATUS_SEQ_MASK;
-	if (d == 0 || d > IPC_STATUS_SEQ_MASK / 2)
-		break;		/* its turn, or a number after a gap */
+  for (i = 0; i < MSG_TURN_SPINS && msg_waits(seq); i++)
 	__asm volatile("pause");
+  if (!msg_waits(seq))
+	return;
+
+  /* Park in the slot. msg_done() changes 'msg_seq' and then reads the
+   * slot; this thread writes the slot and then reads 'msg_seq': one of the
+   * two sees the change of the other.
+   */
+  ms = &msg_slots[seq % MSG_SLOTS];
+  ms->ms_thread = t;
+  __sync_synchronize();
+  ms->ms_seq = seq;
+  __sync_synchronize();
+  mp.mp_clock = CLOCK_MONOTONIC;
+  mp.mp_flags = 0;
+  mp.mp_sec = 0;
+  mp.mp_nsec = MSG_TURN_WAIT_NS;
+  while (msg_waits(seq)) {
+	r = _ipc_park(NONE, &mp);
+	if (r == ETIMEDOUT)
+		break;		/* a gap */
+	if (r != OK && r != EALREADY && r != EINTR)
+		panic("VFS: park failed: %d", r);
   }
+  ms->ms_seq = MSG_SLOT_FREE;
 }
 
 static void msg_done(int status)
 {
-/* The message with IPC status 'status' has its ticket. */
-  msg_seq = (IPC_STATUS_SEQ(status) + 1) & IPC_STATUS_SEQ_MASK;
+/* The message with IPC status 'status' has its ticket. Unpark the thread
+ * with the next message, if it parks. An unpark can come to a thread that
+ * does not park: each wait tests its condition again.
+ */
+  struct msg_slot *ms;
+  unsigned next = (IPC_STATUS_SEQ(status) + 1) & IPC_STATUS_SEQ_MASK;
+
+  msg_seq = next;
   msg_seq_valid = TRUE;
+  __sync_synchronize();
+  ms = &msg_slots[next % MSG_SLOTS];
+  if (ms->ms_seq == next && ms->ms_thread != NULL)
+	(void) _ipc_unpark(ms->ms_thread->vt_lid, NULL);
 }
 
 static void lock_wait(struct vthread *t, unsigned ticket)
@@ -153,7 +212,7 @@ static void lock_take_msg(struct vthread *t, int status)
  */
   unsigned ticket;
 
-  msg_turn(status);
+  msg_turn(t, status);
   ticket = __sync_fetch_and_add(&lock_next, 1);
   msg_done(status);
   lock_wait(t, ticket);
@@ -423,6 +482,10 @@ int cond_signal(cond_t *c)
 void thread_init_main(void)
 {
 /* Make the calling thread the main thread of VFS, with the VFS lock. */
+  int i;
+
+  for (i = 0; i < MSG_SLOTS; i++)
+	msg_slots[i].ms_seq = MSG_SLOT_FREE;
   if (_minix_ipcvecs.park == NULL || _minix_ipcvecs.unpark == NULL ||
       _minix_ipcvecs.pool_receive == NULL ||
       _minix_ipcvecs.pool_replyrec == NULL)
@@ -550,7 +613,7 @@ void thread_msg_handled(int status)
 /* SEF handled the message with IPC status 'status' in the receive of the
  * main thread: the next messages need not wait for it.
  */
-  msg_turn(status);
+  msg_turn(&main_vt, status);
   msg_done(status);
 }
 
