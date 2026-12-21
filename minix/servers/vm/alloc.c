@@ -63,16 +63,22 @@ static phys_clicks alloc_pages(int pages, int flags, phys_clicks limit);
  * page table can still write into P after VM frees P. VM clears and copies
  * pages through its direct map, without a kernel call, so it must not give
  * P to a new user before such a copy ends. Each copy runs in the kernel
- * with the big kernel lock (BKL), and each entry into the kernel takes the
- * BKL. Thus all copies that can write into P have ended when VM enters the
- * kernel after the free. A freed page waits in the limbo list until VM
- * enters the kernel: alloc_limbo_release() after each receive of VM, or
- * limbo_wait() when VM needs the pages at once.
+ * with the big kernel lock (BKL). A kernel call takes the BKL in exclusive
+ * mode, which waits until all other holders of the BKL have left the
+ * kernel. Thus all copies that can write into P have ended when a kernel
+ * call of VM that started after the free returns. An IPC (for example the
+ * receive of VM) does not give this: the kernel can do IPC in shared mode.
+ *
+ * A freed page waits in the limbo list with the kernel call count of VM
+ * at the free (kernel_call_count, libsys). alloc_limbo_release() makes
+ * free the entries that a later kernel call ended. limbo_wait() makes a
+ * kernel call to make free all entries when VM needs the pages at once.
  */
 #define LIMBO_MAX	1024
 static struct {
 	phys_clicks base;
 	int pages;
+	unsigned int calls;	/* kernel_call_count at the free */
 } limbo[LIMBO_MAX];
 static int limbo_count;		/* entries in limbo[] */
 static int limbo_pages;		/* pages in limbo[] */
@@ -556,6 +562,7 @@ static void free_pages(phys_clicks pageno, int npages)
 		limbo_wait();
 	limbo[limbo_count].base = pageno;
 	limbo[limbo_count].pages = npages;
+	limbo[limbo_count].calls = kernel_call_count;
 	limbo_count++;
 	limbo_pages += npages;
 }
@@ -565,15 +572,22 @@ static void free_pages(phys_clicks pageno, int npages)
  *===========================================================================*/
 void alloc_limbo_release(void)
 {
-/* Make the pages of the limbo list free. Call this only after an entry of
- * VM into the kernel that came after the frees.
+/* Make free the pages of the limbo list that a kernel call of VM after the
+ * free has ended. The entries are in the order of their frees, thus those
+ * entries come first.
  */
-	while (limbo_count > 0) {
-		limbo_count--;
-		free_pages_now(limbo[limbo_count].base,
-		    limbo[limbo_count].pages);
+	int i, n;
+
+	for (n = 0; n < limbo_count && limbo[n].calls != kernel_call_count; n++)
+		;
+	if (n == 0)
+		return;
+	for (i = 0; i < n; i++) {
+		free_pages_now(limbo[i].base, limbo[i].pages);
+		limbo_pages -= limbo[i].pages;
 	}
-	limbo_pages = 0;
+	memmove(&limbo[0], &limbo[n], (limbo_count - n) * sizeof(limbo[0]));
+	limbo_count -= n;
 }
 
 /*===========================================================================*

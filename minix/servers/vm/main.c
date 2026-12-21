@@ -126,8 +126,8 @@ int main(void)
 
   	if ((r=sef_receive_status(ANY, &msg, &rcv_sts)) != OK)
 		panic("sef_receive_status() error: %d", r);
-	/* The receive entered the kernel: the grace period of the pages
-	 * that VM freed before it has ended.
+	/* Make free the freed pages whose grace period a kernel call
+	 * has ended.
 	 */
 	alloc_limbo_release();
 
