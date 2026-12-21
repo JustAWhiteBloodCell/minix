@@ -107,6 +107,7 @@ EXTERN struct mproc {
   int mp_leader;		/* THREAD: slot of the leader */
   int mp_threads;		/* leader: number of THREAD slots */
   int mp_creator;		/* slot that waits for the fork or thread reply */
+  mess_lc_pm_thread mp_thread_start; /* THREAD: registers until it runs */
 
   int mp_magic;			/* sanity check, MP_MAGIC */
 } mproc[NR_PROCS];

@@ -126,18 +126,15 @@ do_thread_create(void)
 		(void) sys_datacopy(SELF, (vir_bytes) &ep, who_e, lid,
 		    sizeof(ep));
 
-	/* Set the registers and the TLS base of the thread. sys_exec() also
-	 * makes the thread runnable when its scheduling starts. Its ps_str
-	 * value goes into the argument register of the architecture.
+	/* The thread waits in the receive of the call of its creator (a copy
+	 * of the state of the creator) until thread_exec() sets its
+	 * registers.
 	 */
-	if ((r = sys_exec(ep, m_in.m_lc_pm_thread.stack, (vir_bytes) rmc->mp_name,
-	    m_in.m_lc_pm_thread.entry, m_in.m_lc_pm_thread.arg)) != OK)
-		panic("do_thread_create: sys_exec failed: %d", r);
-	if ((r = sys_settls(ep, m_in.m_lc_pm_thread.tls)) != OK)
-		panic("do_thread_create: sys_settls failed: %d", r);
+	rmc->mp_thread_start = m_in.m_lc_pm_thread;
 
 	if (leader->mp_endpoint == VFS_PROC_NR) {
 		assert(rmc->mp_flags & PRIV_PROC);
+		thread_exec(rmc);
 		sched_start_thread(rmc);
 		return ep;
 	}
@@ -153,6 +150,30 @@ do_thread_create(void)
 	tell_vfs(rmc, &m);
 
 	return SUSPEND;
+}
+
+/*===========================================================================*
+ *				thread_exec				     *
+ *===========================================================================*/
+void
+thread_exec(struct mproc *rmp)
+{
+/* Set the registers and the TLS base of the new thread 'rmp', and let it
+ * run. A thread that calls VFS runs only after VFS knows it (the reply to
+ * VFS_PM_THREAD): VFS ignores a request from an endpoint that it does not
+ * know, and the thread would then wait for the reply for ever. A thread of
+ * a service that the kernel schedules has a quantum from sys_fork(), thus
+ * sys_exec() is what holds it back. The ps_str value of sys_exec() goes
+ * into the argument register of the architecture.
+ */
+	mess_lc_pm_thread *ts = &rmp->mp_thread_start;
+	int r;
+
+	if ((r = sys_exec(rmp->mp_endpoint, ts->stack,
+	    (vir_bytes) rmp->mp_name, ts->entry, ts->arg)) != OK)
+		panic("thread_exec: sys_exec failed: %d", r);
+	if ((r = sys_settls(rmp->mp_endpoint, ts->tls)) != OK)
+		panic("thread_exec: sys_settls failed: %d", r);
 }
 
 /*===========================================================================*

@@ -901,6 +901,10 @@ REGRESS_CHECKS = [
      "worker that held the VFS lock)",
      "cc -static -D_MINIX_SYSTEM=1 -o svc_vfsprio svc_vfsprio.c -lsys "
      "-lpthread", "sh svc_vfsprio.sh"),
+    ("the first call of a new thread of a system service to VFS gets a "
+     "reply (PM let the thread run before VFS knew it)",
+     "cc -static -D_MINIX_SYSTEM=1 -o svc_vfsfirst svc_vfsfirst.c -lsys "
+     "-lpthread", "sh svc_vfsfirst.sh"),
     ("the kernel reads and writes the table of asynchronous messages of a "
      "sender on a different CPU in the order of the protocol",
      "cc -static -D_MINIX_SYSTEM=1 -o svc_asyn svc_asyn.c -lsys",

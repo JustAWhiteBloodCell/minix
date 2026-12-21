@@ -461,7 +461,8 @@ handle_vfs_reply(void)
 	break;
 
   case VFS_PM_THREAD_REPLY:
-	/* Start scheduling the thread. sys_exec() has set its registers. */
+	/* VFS knows the thread: let it run, and start its scheduling. */
+	thread_exec(rmp);
 	r = OK;
 	if (rmp->mp_flags & PRIV_PROC)
 		sched_start_thread(rmp);
