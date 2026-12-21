@@ -215,6 +215,19 @@ The state on amd64: items 1, 3, 4, 8 and 9 are done.
   There is no inner spin lock: the kernel does not preempt a thread of VFS
   for another thread of VFS with the same priority, thus a thread that
   spins for an inner lock can keep the CPU of the thread that holds it.
+* VFS handles the messages in the order in which the kernel gave them.
+  The workers receive on different CPUs: without an order, a worker with a
+  later message can take the lock first. A driver can send two messages
+  in a short time (for example the select reply for an earlier poll, and
+  then the reply to a new select request), and their order is important.
+  Thus the kernel gives a delivery number to each message from ANY that
+  the leader or a thread of a `LEADER_IPC` service receives
+  (`IPC_STATUS_SEQ()` in the IPC status), and a thread that received a
+  message takes its ticket in the order of these numbers (`msg_turn()`).
+  SEF tells VFS about the messages that it handles itself
+  (`sef_setcb_handled()`). The regress check `pty_poll_ready` shows the
+  issue: without the order, approximately half of the polls of a
+  pseudo-terminal with POLLIN had no data on 2 CPUs.
 
 Measurements of stage 4, QEMU with KVM, 4 CPUs. N processes each do 50000
 calls (`lseek(2)` touches only VFS; `fstat(2)` goes to MFS too):

@@ -782,6 +782,10 @@ REGRESS_CHECKS = [
      "./thread_end_timer"),
     ("stop signals stop a process, and SIGCONT continues it",
      "cc -o job_stop job_stop.c", "./job_stop"),
+    ("poll(2) of a pseudo-terminal reports POLLIN only with data (VFS "
+     "handles the select replies of the driver in order)",
+     "cc -o pty_poll_ready pty_poll_ready.c -lutil",
+     "./pty_poll_ready 5 echo"),
     ("Ctrl+C stops the command of an interactive sh",
      "cc -o tty_intr_shell tty_intr_shell.c -lutil", "./tty_intr_shell /bin/sh"),
     ("Ctrl+C stops the command of an interactive ksh",

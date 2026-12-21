@@ -9,6 +9,12 @@
 void sef_startup(void);
 int sef_receive_status(endpoint_t src, message *m_ptr, int *status_ptr);
 int sef_handle_message(message *m_ptr, int status);
+
+/* A message that the receive functions of SEF handle themselves: the
+ * callback gets its IPC status.
+ */
+typedef void(*sef_cb_handled_t)(int status);
+void sef_setcb_handled(sef_cb_handled_t cb);
 int sef_reply_receive_status(endpoint_t dest, message *reply,
 	int *reply_r, endpoint_t src, message *m_ptr, int *status_ptr);
 endpoint_t sef_self(void);

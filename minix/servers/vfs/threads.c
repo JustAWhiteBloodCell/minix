@@ -32,6 +32,12 @@
  */
 #define LOCK_SLOTS	16
 
+/* The rounds that a thread waits for its turn to take a ticket for a
+ * message (msg_turn()). A message that VFS does not see (a gap) ends the
+ * wait.
+ */
+#define MSG_TURN_SPINS	100000
+
 /* The stack of a worker. */
 #define TH_STACKSIZE	(64 * 1024)
 
@@ -53,6 +59,15 @@ static volatile unsigned lock_serving;	/* the ticket that has the lock */
 static struct lock_slot lock_slots[LOCK_SLOTS];
 __CTASSERT(LOCK_SLOTS > NR_WTHREADS + 1);	/* the workers and the main thread */
 
+/* The threads of VFS receive on different CPUs. A thread that received a
+ * message takes its ticket in the order of the delivery numbers of the
+ * kernel (IPC_STATUS_SEQ()): thus VFS handles the messages of a driver in
+ * the order in which the driver sent them. 'msg_seq' is the delivery number
+ * of the next message.
+ */
+static volatile unsigned msg_seq;
+static volatile int msg_seq_valid;	/* VFS has seen a delivery number */
+
 static struct vthread *cur;		/* the thread with the VFS lock */
 static struct vthread main_vt;
 static struct vwait idle_wait;		/* the main thread in thread_yield() */
@@ -72,14 +87,35 @@ static void park(void)
 	panic("VFS: park failed: %d", r);
 }
 
-static void lock_take(struct vthread *t)
+static void msg_turn(int status)
 {
-/* Take the VFS lock for thread 't', and restore its globals. */
-  unsigned ticket;
+/* Wait until the messages that the kernel gave before the message with IPC
+ * status 'status' have their tickets.
+ */
+  unsigned seq = IPC_STATUS_SEQ(status), d;
+  int i;
+
+  for (i = 0; msg_seq_valid && i < MSG_TURN_SPINS; i++) {
+	d = (seq - msg_seq) & IPC_STATUS_SEQ_MASK;
+	if (d == 0 || d > IPC_STATUS_SEQ_MASK / 2)
+		break;		/* its turn, or a number after a gap */
+	__asm volatile("pause");
+  }
+}
+
+static void msg_done(int status)
+{
+/* The message with IPC status 'status' has its ticket. */
+  msg_seq = (IPC_STATUS_SEQ(status) + 1) & IPC_STATUS_SEQ_MASK;
+  msg_seq_valid = TRUE;
+}
+
+static void lock_wait(struct vthread *t, unsigned ticket)
+{
+/* Wait until 'ticket' has the VFS lock, and restore the globals of 't'. */
   struct lock_slot *ls;
   int i;
 
-  ticket = __sync_fetch_and_add(&lock_next, 1);
   for (i = 0; i < LOCK_SPINS && lock_serving != ticket; i++)
 	__asm volatile("pause");
   if (lock_serving != ticket) {
@@ -102,6 +138,25 @@ static void lock_take(struct vthread *t)
   err_code = t->vt_err_code;
   m_in = t->vt_m_in;
   taker = t->vt_taker;
+}
+
+static void lock_take(struct vthread *t)
+{
+/* Take the VFS lock for thread 't'. */
+  lock_wait(t, __sync_fetch_and_add(&lock_next, 1));
+}
+
+static void lock_take_msg(struct vthread *t, int status)
+{
+/* Take the VFS lock for thread 't', which received a message with IPC status
+ * 'status'.
+ */
+  unsigned ticket;
+
+  msg_turn(status);
+  ticket = __sync_fetch_and_add(&lock_next, 1);
+  msg_done(status);
+  lock_wait(t, ticket);
 }
 
 static void lock_give(void)
@@ -336,7 +391,10 @@ int cond_wait_pool(cond_t *c, mutex_t *m, message *msg, int *status)
 	if (!t->vt_blocked)
 		break;		/* cond_signal() */
   }
-  lock_take(t);
+  if (got)
+	lock_take_msg(t, *status);
+  else
+	lock_take(t);
   if (send_r != OK)
 	reply_failed(&rs, send_r);
   if (got && t->vt_blocked) {
@@ -479,10 +537,21 @@ void thread_release(void)
   lock_give();
 }
 
-void thread_acquire(void)
+void thread_acquire(int status)
 {
-/* The main thread takes the VFS lock again after it receives. */
-  lock_take(&main_vt);
+/* The main thread takes the VFS lock again after it received a message with
+ * IPC status 'status'.
+ */
+  lock_take_msg(&main_vt, status);
+}
+
+void thread_msg_handled(int status)
+{
+/* SEF handled the message with IPC status 'status' in the receive of the
+ * main thread: the next messages need not wait for it.
+ */
+  msg_turn(status);
+  msg_done(status);
 }
 
 /*===========================================================================*
@@ -533,7 +602,11 @@ void thread_release(void)
 {
 }
 
-void thread_acquire(void)
+void thread_acquire(int UNUSED(status))
+{
+}
+
+void thread_msg_handled(int UNUSED(status))
 {
 }
 

@@ -446,6 +446,7 @@ static void sef_local_startup(void)
 {
   /* Register init callbacks. */
   sef_setcb_init_fresh(sef_cb_init_fresh);
+  sef_setcb_handled(thread_msg_handled);
   sef_setcb_init_restart(SEF_CB_INIT_RESTART_STATEFUL);
 
   /* Register live update callbacks. */
@@ -696,7 +697,7 @@ static int get_work(void)
   message in, out;
   struct reply_slot *rs;
   endpoint_t dest;
-  int r, out_r;
+  int r, out_r, status = 0;
   register struct fproc *rp;
 
   if (reviving != 0) {
@@ -718,8 +719,8 @@ static int get_work(void)
 	out = rs->rs_msg;
 	rs->rs_dest = NONE;
 	thread_release();
-	r = sef_reply_receive_status(dest, &out, &out_r, ANY, &in, NULL);
-	thread_acquire();
+	r = sef_reply_receive_status(dest, &out, &out_r, ANY, &in, &status);
+	thread_acquire(status);
 	if (r != OK)
 		panic("VFS: sef_receive error: %d", r);
 	if (dest != NONE && out_r != OK) {

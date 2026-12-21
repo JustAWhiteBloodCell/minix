@@ -18,6 +18,7 @@ endpoint_t sef_self_proc_nr;
 int sef_self_priv_flags;
 int sef_self_init_flags;
 int sef_self_receiving;
+static sef_cb_handled_t sef_cb_handled;
 int sef_controlled_crash;
 
 /* Extern variables. */
@@ -254,6 +255,14 @@ int sef_receive_status(endpoint_t src, message *m_ptr, int *status_ptr)
 }
 
 /*===========================================================================*
+ *				sef_setcb_handled			     *
+ *===========================================================================*/
+void sef_setcb_handled(sef_cb_handled_t cb)
+{
+  sef_cb_handled = cb;
+}
+
+/*===========================================================================*
  *				sef_reply_receive_status		     *
  *===========================================================================*/
 int sef_reply_receive_status(endpoint_t dest, message *reply,
@@ -314,8 +323,11 @@ int sef_reply_receive_status(endpoint_t dest, message *reply,
       }
 
       /* SEF handles its own requests. */
-      if (sef_handle_message(m_ptr, status))
+      if (sef_handle_message(m_ptr, status)) {
+          if (sef_cb_handled != NULL)
+              sef_cb_handled(status);
           continue;
+      }
 
       /* If we get this far, this is not a valid SEF request, return and
        * let the caller deal with that.

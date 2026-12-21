@@ -159,6 +159,7 @@ struct proc {
   struct proc *p_pool_next;	/* thread: next in p_pool_waiting */
   struct proc *p_reply_waiting;	/* LEADER_IPC threads that wait for a reply */
   struct proc *p_rwait_next;	/* next in p_reply_waiting of the leader */
+  unsigned p_ipc_seq;		/* LEADER_IPC leader: the last delivery number */
 
   int p_park_flags;		/* PARK_UNPARKED: see park.c */
   minix_timer_t p_park_timer;	/* the time-out of the PARK call */
