@@ -118,6 +118,9 @@ def describe(e: Event, who, us) -> str:
             return f"schedule IPI, current {who(e.a)}"
         case "LOCK":
             return f"kernel lock after {us(u(e.a)):.1f} us, for {who(e.b)}"
+        case "HOLD":
+            return (f"kernel lock held {us(u(e.a)):.2f} us: entry {us(u(e.b)):.2f}, "
+                    f"do_ipc {us(u(e.c)):.2f}, pick and prepare {us(u(e.d)):.2f}")
         case "RTS_SET":
             return f"{who(e.a)} +{_flags(e.b, RTS_FLAGS)} = {_flags(e.c, RTS_FLAGS)}"
         case "RTS_UNSET":
