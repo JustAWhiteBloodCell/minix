@@ -1552,6 +1552,41 @@ def _service_cpu(node: Node, log) -> int:
     return not ok
 
 
+def _service_cpu_option(node: Node, log) -> int:
+    """Check that the boot option svc_cpu puts system services on its CPUs.
+
+    PM, MFS and PFS have one thread each, and most processes call them. On
+    the boot CPU they keep it busy, and the processes on the other CPUs wait
+    for them. RS takes the CPU of a service from the boot option svc_cpu
+    ("pm=1,mfs=2"); on 4 or more CPUs it uses "pm=1,mfs=2,pfs=3" without
+    the option. Start the node again with svc_cpu=pm=1,mfs=1,pfs=1: PM, PFS
+    and each MFS must run on CPU 1. Then start the node again with its boot
+    options. Return the number of failures.
+    """
+    cpus = int(node.run_checked("sysctl -n hw.ncpu").output.split()[-1])
+    if cpus < 2:
+        log("SKIP  the boot option svc_cpu puts services on its CPUs: 1 CPU\n")
+        return 0
+    opts = node.boot_opts()
+    node.machine.stop()
+    node.set_boot_opts(opts + ["svc_cpu=pm=1,mfs=1,pfs=1"])
+    try:
+        node.start()
+        out = node.run_checked(
+            "ps -axo cpuid,comm | awk '{ n = $2; gsub(/^\\(|\\)$|^.*\\//, \"\", n) }"
+            " n ~ /^(pm|mfs|pfs)$/ { print n \"=\" $1 }'").output
+    finally:
+        node.machine.stop()
+        node.set_boot_opts(opts)
+        node.start()
+    found = out.split()
+    names = {f.split("=")[0] for f in found}
+    ok = names == {"pm", "mfs", "pfs"} and all(f.endswith("=1") for f in found)
+    log(f"{'PASS' if ok else 'FAIL'}  the boot option svc_cpu puts services on "
+        f"its CPUs (svc_cpu=pm=1,mfs=1,pfs=1: {' '.join(found) or 'none'})\n")
+    return not ok
+
+
 def _apic(cfg: Config, node: Node, log) -> int:
     """Check the I/O APIC entries of the PCI interrupts.
 
@@ -1579,6 +1614,7 @@ def _apic(cfg: Config, node: Node, log) -> int:
         failures += _vm_fork_kcalls(node, log)
     failures += _cpu_affinity(cfg, node, log)
     failures += _service_cpu(node, log)
+    failures += _service_cpu_option(node, log)
     failures += _bkl_wait(cfg, node, log)
     failures += _time_page(cfg, node, log)
     used = [pin for pin, entry in pins.items() if entry["vector"] or not entry["masked"]]
