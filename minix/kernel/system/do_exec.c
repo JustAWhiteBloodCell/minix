@@ -46,6 +46,7 @@ int do_exec(struct proc * caller, message * m_ptr)
 	m_ptr->m_lsys_krn_sys_exec.ip,
 	m_ptr->m_lsys_krn_sys_exec.stack,
 	m_ptr->m_lsys_krn_sys_exec.ps_str, name);
+  rp->p_seg.p_tls_base = m_ptr->m_lsys_krn_sys_exec.tls;
 
   /* No reply to EXEC call */
   RTS_UNSET(rp, RTS_RECEIVING);

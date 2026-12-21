@@ -413,7 +413,7 @@ static void exec_bootproc(struct vmproc *vmp, struct boot_image *ip)
 
 	if(sys_exec(vmp->vm_endpoint, (vir_bytes)vsp,
 		   (vir_bytes)execi->progname, execi->pc,
-		   vsp + ((char *)psp - frame)) != OK)
+		   vsp + ((char *)psp - frame), 0) != OK)
 		panic("vm: boot process exec of process %s (ep=%d) failed\n",
 			execi->progname,vmp->vm_endpoint);
 

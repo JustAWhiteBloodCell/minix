@@ -164,16 +164,16 @@ thread_exec(struct mproc *rmp)
  * know, and the thread would then wait for the reply for ever. A thread of
  * a service that the kernel schedules has a quantum from sys_fork(), thus
  * sys_exec() is what holds it back. The ps_str value of sys_exec() goes
- * into the argument register of the architecture.
+ * into the argument register of the architecture. sys_exec() also sets the
+ * TLS base: an idle CPU can run the thread as soon as sys_exec() makes it
+ * runnable, before a further kernel call from PM.
  */
 	mess_lc_pm_thread *ts = &rmp->mp_thread_start;
 	int r;
 
 	if ((r = sys_exec(rmp->mp_endpoint, ts->stack,
-	    (vir_bytes) rmp->mp_name, ts->entry, ts->arg)) != OK)
+	    (vir_bytes) rmp->mp_name, ts->entry, ts->arg, ts->tls)) != OK)
 		panic("thread_exec: sys_exec failed: %d", r);
-	if ((r = sys_settls(rmp->mp_endpoint, ts->tls)) != OK)
-		panic("thread_exec: sys_settls failed: %d", r);
 }
 
 /*===========================================================================*

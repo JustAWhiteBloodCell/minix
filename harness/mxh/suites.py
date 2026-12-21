@@ -910,6 +910,10 @@ REGRESS_CHECKS = [
      "worker that held the VFS lock)",
      "cc -static -D_MINIX_SYSTEM=1 -o svc_vfsprio svc_vfsprio.c -lsys "
      "-lpthread", "sh svc_vfsprio.sh"),
+    ("a new thread of a system service has its TLS base at its first "
+     "instruction (PM set the TLS base after sys_exec() let the thread run)",
+     "cc -static -D_MINIX_SYSTEM=1 -o svc_threadtls svc_threadtls.c -lsys "
+     "-lpthread", "sh svc_threadtls.sh"),
     ("the first call of a new thread of a system service to VFS gets a "
      "reply (PM let the thread run before VFS knew it)",
      "cc -static -D_MINIX_SYSTEM=1 -o svc_vfsfirst svc_vfsfirst.c -lsys "
