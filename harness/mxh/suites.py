@@ -910,6 +910,10 @@ REGRESS_CHECKS = [
      "worker that held the VFS lock)",
      "cc -static -D_MINIX_SYSTEM=1 -o svc_vfsprio svc_vfsprio.c -lsys "
      "-lpthread", "sh svc_vfsprio.sh"),
+    ("socket(2) does not fail while a different process that exits closes "
+     "a socket of the same driver (the filp of the socket in close looked "
+     "open, and the driver gave its ID again)",
+     "cc -o sock_close_reuse sock_close_reuse.c", "./sock_close_reuse"),
     ("a new thread of a system service has its TLS base at its first "
      "instruction (PM set the TLS base after sys_exec() let the thread run)",
      "cc -static -D_MINIX_SYSTEM=1 -o svc_threadtls svc_threadtls.c -lsys "
