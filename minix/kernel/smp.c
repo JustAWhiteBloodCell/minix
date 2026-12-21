@@ -300,19 +300,6 @@ void smp_schedule_stop_proc_save_ctx(struct proc * p)
 	assert(RTS_ISSET(p, RTS_PROC_STOP));
 }
 
-void smp_schedule_migrate_proc(struct proc * p, unsigned dest_cpu)
-{
-	/*
-	 * stop the processes and force the complete context of the process to
-	 * be saved (i.e. including FPU state and such)
-	 */
-	smp_schedule_sync(p, SCHED_IPI_STOP_PROC | SCHED_IPI_SAVE_CTX);
-	assert(RTS_ISSET(p, RTS_PROC_STOP));
-	
-	/* assign the new cpu and let the process run again */
-	p->p_cpu = dest_cpu;
-	RTS_UNSET(p, RTS_PROC_STOP);
-}
 
 void smp_sched_handler(void)
 {

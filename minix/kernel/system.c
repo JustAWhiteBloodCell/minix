@@ -742,6 +742,10 @@ void kernel_call_resume(struct proc *caller)
  *===========================================================================*/
 int sched_proc(struct proc *p, int priority, int quantum, int cpu, int niced)
 {
+#ifdef CONFIG_SMP
+	int stopped, moving;
+#endif
+
 	/* Make sure the values given are within the allowed range.*/
 	if ((priority < TASK_Q && priority != -1) || priority > NR_SCHED_QUEUES)
 		return(EINVAL);
@@ -762,25 +766,30 @@ int sched_proc(struct proc *p, int priority, int quantum, int cpu, int niced)
 	if (p->p_call.d_to == p->p_scheduler)
 		end_donation(p);
 
-	/* In some cases, we might be rescheduling a runnable process. In such
-	 * a case (i.e. if we are updating the priority) we set the NO_QUANTUM
-	 * flag before the generic unset to dequeue/enqueue the process
-	 */
-
-	/* FIXME this preempts the process, do we really want to do that ?*/
-
-	/* FIXME this is a problem for SMP if the processes currently runs on a
-	 * different CPU */
-	if (proc_is_runnable(p)) {
 #ifdef CONFIG_SMP
-		if (p->p_cpu != cpuid && cpu != -1 && cpu != p->p_cpu) {
-			smp_schedule_migrate_proc(p, cpu);
+	/* A process that moves to another CPU must not run on its old CPU, and
+	 * its old CPU must not keep its context. Stop it first, and save its
+	 * context. On another CPU, this releases the big kernel lock while the
+	 * other CPU does the request: in that time, the old CPU can make the
+	 * process runnable again (for example, when a preempted process stops
+	 * to be the current process). Thus no decision below comes before this
+	 * point.
+	 */
+	stopped = RTS_ISSET(p, RTS_PROC_STOP);
+	moving = cpu != -1 && (unsigned) cpu != p->p_cpu;
+	if (moving) {
+		if (p->p_cpu != cpuid)
+			smp_schedule_stop_proc_save_ctx(p);
+		else {
+			RTS_SET(p, RTS_PROC_STOP);
+			leave_cpu_fpu(p);
 		}
+	}
 #endif
 
-		RTS_SET(p, RTS_NO_QUANTUM);
-	}
-
+	/* A runnable process leaves the run queue while its priority, quantum
+	 * and CPU change: RTS_UNSET() below puts it on the new run queue.
+	 */
 	if (proc_is_runnable(p))
 		RTS_SET(p, RTS_NO_QUANTUM);
 
@@ -792,9 +801,6 @@ int sched_proc(struct proc *p, int priority, int quantum, int cpu, int niced)
 	}
 #ifdef CONFIG_SMP
 	if (cpu != -1) {
-		/* A process that does not run can have its FPU state on its CPU. */
-		if (!proc_is_runnable(p) && (unsigned) cpu != p->p_cpu)
-			leave_cpu_fpu(p);
 		p->p_cpu = cpu;
 		p->p_home_cpu = cpu;
 	}
@@ -807,6 +813,10 @@ int sched_proc(struct proc *p, int priority, int quantum, int cpu, int niced)
 
 	/* Clear the scheduling bit and enqueue the process */
 	RTS_UNSET(p, RTS_NO_QUANTUM);
+#ifdef CONFIG_SMP
+	if (moving && !stopped)
+		RTS_UNSET(p, RTS_PROC_STOP);
+#endif
 
 	return OK;
 }

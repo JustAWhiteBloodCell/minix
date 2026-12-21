@@ -881,6 +881,10 @@ REGRESS_CHECKS = [
      "cc -o aio aio.c", "./aio"),
     ("POSIX asynchronous I/O, static program",
      "cc -static -o aio-static aio.c", "./aio-static"),
+    ("the scheduler moves busy processes between CPUs while other "
+     "processes preempt them (sched_proc() changed the CPU of a process "
+     "that the old CPU had put on its run queue again)",
+     "cc -o sched_move sched_move.c", "./sched_move"),
     ("kqueue and kevent",
      "cc -o kqueue kqueue.c", "./kqueue"),
     ("kqueue file, process and signal events",
