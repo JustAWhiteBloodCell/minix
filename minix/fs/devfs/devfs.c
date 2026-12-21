@@ -3,7 +3,10 @@
  * that a driver serves. VFS publishes the DS key "vfs.dmap" each time its
  * device map changes; devfs then reads the map and adds or removes the
  * nodes of each major whose driver started or stopped. A driver can also
- * publish the list of its devices (the DS key "devfs.LABEL", list.c).
+ * publish the list of its devices (the DS key "devfs.LABEL", list.c). A disk
+ * driver publishes the DS key "disk.LABEL" when its drives or partition
+ * tables change (blockdriver_changed()); devfs then probes its drives again
+ * (disk.c).
  */
 #include "devfs.h"
 #include <minix/sysinfo.h>
@@ -15,7 +18,8 @@
 #define NR_INODES	2048
 #define BUF_SIZE	4096
 #define DMAP_KEY	"vfs.dmap"
-#define DS_KEYS		"(vfs\\.dmap|devfs\\..+)"
+#define DS_KEYS		"(vfs\\.dmap|devfs\\..+|disk\\..+)"
+#define DISK_KEY	"disk."
 
 /* The driver of each major, as devfs saw it at the last scan. */
 static struct {
@@ -114,21 +118,47 @@ init_hook(void)
 }
 
 /*
- * A notification of DS: the device map of VFS or a device list changed.
+ * The drives of the disk driver with the label changed: probe them again.
+ */
+static void
+disk_changed(const char *label)
+{
+	int major;
+
+	for (major = 0; major < NR_DEVICES; major++) {
+		if (majors[major].m_driver == NONE ||
+		    strcmp(majors[major].m_label, label))
+			continue;
+		node_del_owner(major);
+		add_rules(major, FALSE);
+		disk_probe(major, label);
+	}
+}
+
+/*
+ * A notification of DS: the device map of VFS, a device list, or the drives
+ * of a disk driver changed.
  */
 static void
 message_hook(message *m, int __unused ipc_status)
 {
 	char key[DS_MAX_KEYLEN];
+	static char changed[NR_DEVICES][LABEL_MAX];
 	endpoint_t owner;
-	int type;
+	int i, n, type;
 
 	if (m->m_source != DS_PROC_NR)
 		return;
 
-	while (ds_check(key, &type, &owner) == OK)
-		;
+	n = 0;
+	while (ds_check(key, &type, &owner) == OK) {
+		if (strncmp(key, DISK_KEY, strlen(DISK_KEY)) || n == NR_DEVICES)
+			continue;
+		strlcpy(changed[n++], key + strlen(DISK_KEY), LABEL_MAX);
+	}
 	scan();
+	for (i = 0; i < n; i++)
+		disk_changed(changed[i]);
 }
 
 int

@@ -126,6 +126,29 @@ void blockdriver_announce(int type)
 }
 
 /*===========================================================================*
+ *				blockdriver_changed			     *
+ *===========================================================================*/
+void blockdriver_changed(void)
+{
+/* Tell the subscribers of the DS key "disk.LABEL" (devfs) that the drives or
+ * the partition tables of this driver changed: a drive came or went, or the
+ * driver attached a new medium. The value of the key is a counter.
+ */
+  static u32_t count;
+  char key[DS_MAX_KEYLEN];
+  char label[DS_MAX_KEYLEN];
+  int r;
+
+  if ((r = ds_retrieve_label_name(label, sef_self())) != OK) {
+	printf("blockdriver_changed: unable to get own label: %d\n", r);
+	return;
+  }
+  snprintf(key, DS_MAX_KEYLEN, "disk.%s", label);
+  if ((r = ds_publish_u32(key, ++count, DSF_OVERWRITE)) != OK)
+	printf("blockdriver_changed: unable to publish %s: %d\n", key, r);
+}
+
+/*===========================================================================*
  *				send_reply				     *
  *===========================================================================*/
 static void send_reply(endpoint_t endpt, message *m_ptr, int ipc_status)

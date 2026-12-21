@@ -910,6 +910,9 @@ REGRESS_CHECKS = [
      "worker that held the VFS lock)",
      "cc -static -D_MINIX_SYSTEM=1 -o svc_vfsprio svc_vfsprio.c -lsys "
      "-lpthread", "sh svc_vfsprio.sh"),
+    ("/dev lists the partitions of a disk that a running driver gets, "
+     "without a lookup (devfs probed a driver only when it started)",
+     "cc -o devfs_newdisk devfs_newdisk.c", "./devfs_newdisk"),
     ("root can log in on the console: the name that ttyname(3) gives for "
      "the console has a secure entry in /etc/ttys (devfs names it ttyv0)",
      "cc -o console_secure console_secure.c", "./console_secure"),
