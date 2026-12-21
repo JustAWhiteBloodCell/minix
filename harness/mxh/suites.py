@@ -1050,7 +1050,8 @@ DTRACE_CHECKS = [
      "sh dtrace.sh cpus"),
     ("the framework accepts a buffer of 80 % of its limit", "true",
      "sh dtrace.sh bufsize"),
-    ("VM makes one kernel call for a page fault that only adds a mapping",
+    ("VM makes no kernel call (amd64) or one kernel call for a page fault "
+     "that only adds a mapping",
      "cc -o dtfault dtfault.c", "sh dtrace.sh vmfaults"),
     ("VM clears and copies pages through its direct map, without kernel "
      "calls (amd64)", "true", "sh dtrace.sh vmclear"),

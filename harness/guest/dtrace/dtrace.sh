@@ -66,9 +66,16 @@ send)
 	[ "$sends" = $n ]
 	;;
 vmfaults)
-	# VM needs one sys_vmctl(2) call (VMCTL_CLEAR_PAGEFAULT) for a page
-	# fault that only adds a page table entry: see dtfault.c.
+	# For a page fault that only adds a page table entry (dtfault.c),
+	# VM makes no kernel call on amd64: the trap of its next receive ends
+	# the page fault (FAULTREC). On other architectures VM makes one
+	# sys_vmctl(2) call (VMCTL_CLEAR_PAGEFAULT).
 	n=4000
+	if [ "$(uname -m)" = amd64 ]; then
+		limit=$((n / 5))
+	else
+		limit=$((n * 3 / 2))
+	fi
 	start "ipc:::receive /execname == \"vm\" && arg2 == $VM_PAGEFAULT/ { @f = count(); }
 	    ipc:::kcall /execname == \"vm\" && arg1 == $SYS_VMCTL/ { @c = count(); }
 	    END { printa(\"faults=%@d\\n\", @f); printa(\"vmctl=%@d\\n\", @c); }" || exit 1
@@ -77,7 +84,7 @@ vmfaults)
 	faults=$(sed -n 's/^faults=//p' $out)
 	vmctl=$(sed -n 's/^vmctl=//p' $out)
 	echo "$n pages: ${faults:-no} page faults, ${vmctl:-no} sys_vmctl calls of VM"
-	[ "${faults:-0}" -ge $n ] && [ "${vmctl:-0}" -le $((faults * 3 / 2)) ]
+	[ "${faults:-0}" -ge $n ] && [ "${vmctl:-0}" -le $limit ]
 	;;
 vmclear)
 	# On amd64, VM clears and copies pages through its direct map of

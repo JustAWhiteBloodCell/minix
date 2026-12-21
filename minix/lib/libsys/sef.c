@@ -262,29 +262,40 @@ void sef_setcb_handled(sef_cb_handled_t cb)
   sef_cb_handled = cb;
 }
 
+/* The work that the first kernel call of receive_after() does before the
+ * receive.
+ */
+#define AFTER_NOTHING	0
+#define AFTER_REPLY	1	/* send a reply without blocking (REPLYREC) */
+#define AFTER_FAULT	2	/* VM: end a page fault (FAULTREC) */
+
 /*===========================================================================*
- *				sef_reply_receive_status		     *
+ *				receive_after				     *
  *===========================================================================*/
-int sef_reply_receive_status(endpoint_t dest, message *reply,
+static int receive_after(int after, endpoint_t dest, message *reply,
 	int *reply_r, endpoint_t src, message *m_ptr, int *status_ptr)
 {
-/* Send the reply in 'reply' to 'dest' without blocking, then receive the next
- * message from 'src', as sef_receive_status(). *reply_r gets the result of the
- * send. With 'dest' NONE, the function only receives.
+/* Do the work 'after' for 'dest', then receive the next message from 'src',
+ * as sef_receive_status(). *reply_r gets the result of the work.
  *
- * If 'src' is ANY, one kernel call (REPLYREC) sends the reply and receives
- * the first message. A live update or a state transfer can replace the
- * process before the receive, thus the function then sends the reply first.
+ * If 'src' is ANY, one kernel call does the work and receives the first
+ * message. A live update or a state transfer can replace the process
+ * before the receive, thus the function then does the work first.
  */
   int r, status;
 
-  if (dest != NONE && (src != ANY
+  if (after != AFTER_NOTHING && (src != ANY ||
+      (after == AFTER_FAULT && _minix_ipcvecs.faultrec == NULL)
 #if INTERCEPT_SEF_LU_REQUESTS
       || sef_lu_state != SEF_LU_STATE_NULL || __sef_st_before_receive_enabled
 #endif
       )) {
-      *reply_r = ipc_sendnb(dest, reply);
-      dest = NONE;
+      /* No FAULTREC in the kernel, or the receive can come later. */
+      if (after == AFTER_REPLY)
+          *reply_r = ipc_sendnb(dest, reply);
+      else
+          *reply_r = sys_vmctl(dest, VMCTL_CLEAR_PAGEFAULT, 0);
+      after = AFTER_NOTHING;
   }
 
   sef_self_receiving = TRUE;
@@ -308,15 +319,19 @@ int sef_reply_receive_status(endpoint_t dest, message *reply,
       }
 #endif
 
-      /* Receive and return in case of error. */
-      if (dest != NONE) {
-          /* REPLYREC returns an error only if the send fails. */
+      /* Receive and return in case of error. REPLYREC and FAULTREC return
+       * an error only if their first work fails.
+       */
+      if (after == AFTER_REPLY) {
           *m_ptr = *reply;
           *reply_r = ipc_replyrec(dest, m_ptr, &status);
           r = *reply_r == OK ? OK : ipc_receive(src, m_ptr, &status);
-          dest = NONE;
+      } else if (after == AFTER_FAULT) {
+          *reply_r = _ipc_faultrec(dest, m_ptr, &status);
+          r = *reply_r == OK ? OK : ipc_receive(src, m_ptr, &status);
       } else
           r = ipc_receive(src, m_ptr, &status);
+      after = AFTER_NOTHING;
       if(status_ptr) *status_ptr = status;
       if(r != OK) {
           return r;
@@ -336,6 +351,34 @@ int sef_reply_receive_status(endpoint_t dest, message *reply,
   }
 
   return r;
+}
+
+/*===========================================================================*
+ *				sef_reply_receive_status		     *
+ *===========================================================================*/
+int sef_reply_receive_status(endpoint_t dest, message *reply,
+	int *reply_r, endpoint_t src, message *m_ptr, int *status_ptr)
+{
+/* Send the reply in 'reply' to 'dest' without blocking, then receive the next
+ * message from 'src', as sef_receive_status(). *reply_r gets the result of the
+ * send. With 'dest' NONE, the function only receives.
+ */
+  return receive_after(dest != NONE ? AFTER_REPLY : AFTER_NOTHING, dest,
+      reply, reply_r, src, m_ptr, status_ptr);
+}
+
+/*===========================================================================*
+ *				sef_fault_receive_status		     *
+ *===========================================================================*/
+int sef_fault_receive_status(endpoint_t proc, int *fault_r, endpoint_t src,
+	message *m_ptr, int *status_ptr)
+{
+/* VM only: end the page fault of 'proc' (as VMCTL_CLEAR_PAGEFAULT), then
+ * receive the next message from 'src', as sef_receive_status(). *fault_r
+ * gets the result of the end of the page fault.
+ */
+  return receive_after(AFTER_FAULT, proc, NULL, fault_r, src, m_ptr,
+      status_ptr);
 }
 
 /*===========================================================================*

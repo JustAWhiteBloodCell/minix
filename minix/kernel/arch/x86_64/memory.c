@@ -629,6 +629,7 @@ int arch_phys_map_reply(const int index, const vir_bytes addr)
 		FIXPTR(minix_kerninfo.minix_ipcvecs->pool_receive);
 		FIXPTR(minix_kerninfo.minix_ipcvecs->pool_sendnb);
 		FIXPTR(minix_kerninfo.minix_ipcvecs->pool_replyrec);
+		FIXPTR(minix_kerninfo.minix_ipcvecs->faultrec);
 		FIXPTR(minix_kerninfo.minix_ipcvecs);
 
 		minix_kerninfo.kerninfo_magic = KERNINFO_MAGIC;
