@@ -7,6 +7,7 @@ VM_PAGEFAULT=3327	# VM_RQ_BASE (0xC00) + 0xff, see <minix/com.h>
 SYS_VMCTL=43		# the number of the kernel call, see <minix/com.h>
 SYS_MEMSET=13		# the same
 SYS_PHYSCOPY=16		# the same
+VMCTL_VMINHIBIT_CLEAR=31	# the request of SYS_VMCTL, see <minix/com.h>
 
 # Start dtrace in the background with the script $1. Wait until the probes
 # are on (the BEGIN probe writes "ready" to $out).
@@ -95,6 +96,27 @@ vmclear)
 	calls=$(sed -n 's/^calls=//p' $out)
 	echo "$n fork and exec cycles: ${calls:-0} SYS_MEMSET and SYS_PHYSCOPY calls of VM"
 	[ "${calls:-0}" -le $((n / 10)) ]
+	;;
+vminhibit)
+	# VM stops a space before it changes a present entry of its page
+	# table, and lets it run again after the request. A space with one
+	# process that waits for VM (a page fault, a request to VM) needs no
+	# stop: the kernel only makes the CPUs flush their TLBs. A fork, exec
+	# and exit needs approximately 3 stops then, and 23 if VM stops each
+	# space.
+	if ! sysctl -n hw.ncpu | grep -qv '^1$'; then
+		echo "VM stops no space on 1 CPU"
+		exit 0
+	fi
+	n=200
+	start "ipc:::kcall /execname == \"vm\" && arg1 == $SYS_VMCTL && arg3 == $VMCTL_VMINHIBIT_CLEAR/ { @c = count(); }
+	    END { printa(\"stops=%@d\\n\", @c); }" || exit 1
+	i=0
+	while [ $i -lt $n ]; do /bin/echo >/dev/null; i=$((i + 1)); done
+	stop
+	stops=$(sed -n 's/^stops=//p' $out)
+	echo "$n fork and exec cycles: ${stops:-0} stops of a space by VM"
+	[ "${stops:-0}" -le $((n * 8)) ]
 	;;
 receive)
 	# PM receives each message of dtloop: arg0 is the source endpoint.

@@ -514,17 +514,34 @@ void adjust_proc_refs()
  * root). VM sends only with asynchronous IPC, so it never waits for a
  * process that it stopped. The kernel copies data to a stopped process
  * through the page table in memory, not through the TLB.
+ *
+ * Most spaces that VM changes cannot run: the process waits for VM (a page
+ * fault, or a request to VM). For a space with one process, VM asks the
+ * kernel with VMCTL_VMINHIBIT_TRY: if the process waits for VM, the kernel
+ * does not stop it, and only makes the CPUs with its page table flush
+ * their TLBs (EALREADY). VM marks the process VMF_NOSTOP: the next changes
+ * in the request need no kernel call, and pt_inhibit_clear() makes no
+ * VMCTL_VMINHIBIT_CLEAR for it. The process waits for VM until VM replies
+ * or clears its page fault at the end of the request.
  */
 static struct vmproc *inhibited[NR_PROCS];
 static int ninhibited;
 
 void pt_inhibit(struct vmproc *vmp)
 {
+	int r;
+
 	if (vmp->vm_flags & VMF_INHIBITED)
 		return;
 	assert(ninhibited < NR_PROCS);
-	if (sys_vmctl(vmp->vm_endpoint, VMCTL_VMINHIBIT_SET, 0) != OK)
-		panic("VMCTL_VMINHIBIT_SET failed");
+	if (!(vmp->vm_flags & VMF_THREAD) && vmp->vm_threads == 0)
+		r = sys_vmctl(vmp->vm_endpoint, VMCTL_VMINHIBIT_TRY, 0);
+	else
+		r = sys_vmctl(vmp->vm_endpoint, VMCTL_VMINHIBIT_SET, 0);
+	if (r == EALREADY)
+		vmp->vm_flags |= VMF_NOSTOP;
+	else if (r != OK)
+		panic("VMCTL_VMINHIBIT_SET failed: %d", r);
 	vmp->vm_flags |= VMF_INHIBITED;
 	inhibited[ninhibited++] = vmp;
 }
@@ -540,6 +557,10 @@ void pt_inhibit_clear(void)
 		struct vmproc *vmp = inhibited[--ninhibited];
 
 		assert(vmp->vm_flags & VMF_INHIBITED);
+		if (vmp->vm_flags & VMF_NOSTOP) {
+			vmp->vm_flags &= ~(VMF_INHIBITED | VMF_NOSTOP);
+			continue;
+		}
 		vmp->vm_flags &= ~VMF_INHIBITED;
 		if (sys_vmctl(vmp->vm_endpoint, VMCTL_VMINHIBIT_CLEAR, 0) != OK)
 			panic("VMCTL_VMINHIBIT_CLEAR failed");

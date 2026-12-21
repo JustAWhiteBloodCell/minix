@@ -1054,6 +1054,8 @@ DTRACE_CHECKS = [
      "cc -o dtfault dtfault.c", "sh dtrace.sh vmfaults"),
     ("VM clears and copies pages through its direct map, without kernel "
      "calls (amd64)", "true", "sh dtrace.sh vmclear"),
+    ("VM does not stop a space that waits for VM before it changes the "
+     "page table (SMP)", "true", "sh dtrace.sh vminhibit"),
     ("stack() and ustack() have the stacks of the time of the probe",
      "cc -O1 -fno-omit-frame-pointer -o dtustack dtustack.c",
      "sh dtrace.sh stacks"),

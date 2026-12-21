@@ -397,6 +397,8 @@
 #define VMCTL_VMINHIBIT_CLEAR	31
 #define VMCTL_CLEARMAPCACHE	32
 #define VMCTL_BOOTINHIBIT_CLEAR	33
+#define VMCTL_VMINHIBIT_TRY	34	/* VMINHIBIT_SET unless the space waits
+					 * for VM: then EALREADY, no stop */
 
 /* Codes and field names for SYS_DIAGCTL. */
 #define DIAGCTL_CODE_DIAG	1	/* Print diagnostics. */
