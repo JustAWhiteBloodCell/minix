@@ -22,8 +22,13 @@
  * wake up. It gives all other messages to the leader (the mailbox). If VFS
  * does not wait for the reply, the reply goes on the done queue, and the
  * leader sends it.
+ *
+ * The leader gives the list of the devices (make_dev(9)) and aliases to
+ * devfs: it publishes the list as the DS memory key "devfs.LABEL" each
+ * time the list changes (docs/devfs.md).
  */
 #include <minix/drivers.h>
+#include <minix/ds.h>
 #include <minix/chardriver.h>
 #include <minix/vm.h>
 #include <sys/ioccom.h>
@@ -64,6 +69,11 @@ static size_t nselwakes, maxselwakes;
 
 static endpoint_t leader_ep = NONE;
 static pthread_t leader;
+
+/* The generation of the device list in DS, and a change since then. */
+static unsigned int nodes_gen;
+static int nodes_published;
+static volatile int nodes_dirty = 1;
 
 /* The selects that wait: a minor, the caller and the operations. */
 struct cdev_sel {
@@ -604,6 +614,56 @@ host_pool_next(void)
 	}
 }
 
+static void
+host_nodes_changed(void)
+{
+
+	nodes_dirty = 1;
+	wake_leader();
+}
+
+/*
+ * Publish the list of the devices and aliases for devfs, if it changed.
+ */
+static void
+publish_nodes(void)
+{
+	char key[DS_MAX_KEYLEN], label[DS_MAX_KEYLEN];
+	unsigned int gen;
+	char *buf;
+	int len, r;
+
+	if (!nodes_dirty)
+		return;
+	nodes_dirty = 0;
+	len = fbsdkpi_cdev_nodes(NULL, 0, &gen);
+	if (nodes_published && gen == nodes_gen)
+		return;
+	if ((r = ds_retrieve_label_name(label, sef_self())) != OK) {
+		printf("fbsdkpi: no label for the device list: %d\n", r);
+		return;
+	}
+	snprintf(key, sizeof(key), "devfs.%s", label);
+	for (;;) {
+		if ((buf = malloc(len + 1)) == NULL) {
+			nodes_dirty = 1;
+			return;
+		}
+		r = fbsdkpi_cdev_nodes(buf, len + 1, &gen);
+		if (r <= len)
+			break;
+		free(buf);
+		len = r;
+	}
+	if ((r = ds_publish_mem(key, buf, r + 1, DSF_OVERWRITE)) != OK)
+		printf("fbsdkpi: cannot publish %s: %d\n", key, r);
+	else {
+		nodes_gen = gen;
+		nodes_published = 1;
+	}
+	free(buf);
+}
+
 static const struct fbsdkpi_cdev_host cdev_host = {
 	.done		= host_cdev_done,
 	.selwake	= host_cdev_selwake,
@@ -615,6 +675,7 @@ static const struct fbsdkpi_cdev_host cdev_host = {
 	.fdminor	= host_fdminor,
 	.closefd	= host_closefd,
 	.pool_next	= host_pool_next,
+	.nodes_changed	= host_nodes_changed,
 };
 
 static const struct chardriver cdev_driver = {
@@ -663,6 +724,7 @@ fbsdkpi_cdev_task(void)
 	for (;;) {
 		cdev_drain();
 		cdev_forwarded();
+		publish_nodes();
 		if ((r = sef_receive_status(ANY, &m, &status)) != OK) {
 			if (r == EINTR)
 				continue;

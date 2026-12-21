@@ -264,6 +264,11 @@ struct fbsdkpi_cdev_host {
 	 * gives other messages to the leader. See fbsdkpi_cdev_pool_start().
 	 */
 	struct fbsdkpi_cdev_req *(*pool_next)(void);
+	/*
+	 * The set of devices or aliases changed (any thread): the host part
+	 * gives the new list (fbsdkpi_cdev_nodes()) to devfs.
+	 */
+	void	(*nodes_changed)(void);
 };
 
 /*
@@ -345,6 +350,14 @@ void	*fbsdkpi_host_anon_chunk(unsigned long npages, int flags);
 
 /* FreeBSD part: start the character driver with the host functions. */
 void	 fbsdkpi_cdev_init(const struct fbsdkpi_cdev_host *host);
+/*
+ * FreeBSD part: write the list of the devices and aliases into 'buf', one
+ * line for each, and give the length of the full list (as snprintf(3)):
+ *   "c MINOR MODE UID GID NAME"	a device (MODE in octal)
+ *   "a NAME DEVICE"			an alias of the device DEVICE
+ * Give the generation of the list in 'gen': it changes at each change.
+ */
+int	 fbsdkpi_cdev_nodes(char *buf, size_t len, unsigned int *gen);
 /* FreeBSD part: queue a request for a worker. */
 void	 fbsdkpi_cdev_start(struct fbsdkpi_cdev_req *req);
 /*

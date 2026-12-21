@@ -100,9 +100,6 @@ const struct rule rules[] = {
 	B(VND_BASE_MAJOR + 6, 0, 0640, ROOT, WHEEL, "vnd6"),
 	B(VND_BASE_MAJOR + 7, 0, 0640, ROOT, WHEEL, "vnd7"),
 
-	/* DRM */
-	C(DRM_MAJOR, 0, 0666, ROOT, WHEEL, "dri/card0"),
-	C(DRM_MAJOR, 128, 0666, ROOT, WHEEL, "dri/renderD128"),
 };
 
 const size_t nr_rules = sizeof(rules) / sizeof(rules[0]);

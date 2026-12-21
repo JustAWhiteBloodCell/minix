@@ -624,7 +624,7 @@ FBSDKPI_CHECKS = [
     ("the i915 driver of drm-kmod (libi915kpi): a service with all of i915 "
      "links and starts with no Intel GPU; the stolen memory quirk "
      "(pci_cfgregread) and the TSC frequency; the installed i915 service: "
-     "an open of /dev/dri/card0 with no GPU fails",
+     "an open of /dev/drm/0 with no GPU fails, and dri/card0 does not exist",
      "cc -static -D_MINIX_SYSTEM=1 -o i915_drv i915_main.c "
      "-Wl,--whole-archive -li915kpi -Wl,--no-whole-archive -ldrmkpi "
      "-llinuxkpi -lfbsdkpi -lchardriver -lsys -lpthread && cc -o i915open "

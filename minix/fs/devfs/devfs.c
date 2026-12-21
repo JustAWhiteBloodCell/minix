@@ -2,7 +2,8 @@
  * devfs: the device file system on /dev. devfs shows a node for each device
  * that a driver serves. VFS publishes the DS key "vfs.dmap" each time its
  * device map changes; devfs then reads the map and adds or removes the
- * nodes of each major whose driver started or stopped.
+ * nodes of each major whose driver started or stopped. A driver can also
+ * publish the list of its devices (the DS key "devfs.LABEL", list.c).
  */
 #include "devfs.h"
 #include <minix/sysinfo.h>
@@ -14,6 +15,7 @@
 #define NR_INODES	2048
 #define BUF_SIZE	4096
 #define DMAP_KEY	"vfs.dmap"
+#define DS_KEYS		"(vfs\\.dmap|devfs\\..+)"
 
 /* The driver of each major, as devfs saw it at the last scan. */
 static struct {
@@ -49,7 +51,7 @@ static void
 scan(void)
 {
 	struct dmap *dp;
-	int major, r;
+	int major, low, r;
 
 	if ((r = getsysinfo(VFS_PROC_NR, SI_DMAP_TAB, dmap_tab,
 	    sizeof(dmap_tab))) != OK) {
@@ -62,7 +64,8 @@ scan(void)
 
 		if (majors[major].m_driver != NONE && (dp->dmap_driver ==
 		    NONE || strcmp(majors[major].m_label, dp->dmap_label))) {
-			node_del_major(major);
+			node_del_owner(major);
+			list_forget(major);
 			disk_forget(major);
 			majors[major].m_driver = NONE;
 		}
@@ -75,6 +78,20 @@ scan(void)
 			disk_probe(major, dp->dmap_label);
 		}
 		majors[major].m_driver = dp->dmap_driver;
+	}
+
+	/* The device lists. A label that serves more than one major gives
+	 * its list to the lowest major.
+	 */
+	for (major = 0; major < NR_DEVICES; major++) {
+		if (majors[major].m_driver == NONE)
+			continue;
+		for (low = 0; low < major; low++)
+			if (majors[low].m_driver != NONE &&
+			    !strcmp(majors[low].m_label, majors[major].m_label))
+				break;
+		if (low == major)
+			list_sync(major, majors[major].m_label);
 	}
 }
 
@@ -90,14 +107,14 @@ init_hook(void)
 	node_add_fixed_dir("shm");
 	add_rules(0, TRUE);
 
-	if ((r = ds_subscribe(DMAP_KEY, DSF_INITIAL | DSF_OVERWRITE)) != OK)
-		panic("devfs: cannot subscribe to %s: %d", DMAP_KEY, r);
+	if ((r = ds_subscribe(DS_KEYS, DSF_INITIAL | DSF_OVERWRITE)) != OK)
+		panic("devfs: cannot subscribe to %s: %d", DS_KEYS, r);
 
 	scan();
 }
 
 /*
- * A notification of DS: the device map of VFS changed.
+ * A notification of DS: the device map of VFS or a device list changed.
  */
 static void
 message_hook(message *m, int __unused ipc_status)

@@ -4,9 +4,14 @@
 # checks of drmtest.c on /dev/dri/card0, and stop the service. The node must
 # have the edu device of QEMU ("-device edu").
 #
-# devfs gives /dev/dri/card0 while a driver serves the DRM major: minor 0 of
-# DRM_MAJOR. The minor of a DRM device of the shim is its DRM minor
-# (fbsdkpi_cdev_fixed_minors()). No other device may use the DRM major.
+# The shim publishes the devices of the driver (make_dev(9)) for devfs: the
+# DRM core makes the devices drm/0 to drm/255, and the aliases dri/card0
+# and dri/renderD128 (make_dev_alias(9)). devfs shows a device as a node of
+# the major of the driver, and an alias as a link, as FreeBSD does. The
+# driver has no render node (no DRIVER_RENDER), thus no dri/renderD128. The
+# minor of a DRM device of the shim is its DRM minor
+# (fbsdkpi_cdev_fixed_minors()). When the driver stops, the nodes go. No
+# other device may use the DRM major.
 out="$PWD/drmtest.out"
 rm -f "$out"
 : > "$out"
@@ -28,9 +33,18 @@ n=0
 while [ ! -c /dev/dri/card0 ] && [ $n -lt 20 ]; do
 	sleep 1; n=$((n+1))
 done
-if ! ls -l /dev/dri/card0 | grep -q "^crw-rw-rw-.* 140,  *0 "; then
-	echo "FAIL: /dev/dri/card0 is not minor 0 of major 140:"
-	ls -l /dev/dri/card0
+if ! ls -l /dev/drm/0 | grep -q "^crw-rw---- .* root  *video  *140,  *0 " ||
+    ! ls -l /dev/drm/128 | grep -q "^crw-rw---- .* root  *video  *140,  *128 "
+then
+	echo "FAIL: /dev/drm/0 and /dev/drm/128 are not minors 0 and 128 of" \
+	    "major 140, mode 0660, group video:"
+	ls -l /dev/drm/0 /dev/drm/128
+	r=1
+fi
+if [ "$(readlink /dev/dri/card0)" != "../drm/0" ] ||
+    [ -e /dev/dri/renderD128 ]; then
+	echo "FAIL: /dev/dri must have only the link card0 to ../drm/0:"
+	ls -l /dev/dri
 	minix-service down drmtest_drv
 	exit 1
 fi
@@ -53,5 +67,14 @@ else
 	fi
 fi
 minix-service down drmtest_drv
+n=0
+while [ -e /dev/drm ] && [ $n -lt 10 ]; do
+	sleep 1; n=$((n+1))
+done
+if [ -e /dev/drm ] || [ -e /dev/dri ]; then
+	echo "FAIL: the nodes of the driver stay after its stop:"
+	ls -l /dev/drm /dev/dri
+	r=1
+fi
 grep FAIL "$out" && r=1
 exit $r

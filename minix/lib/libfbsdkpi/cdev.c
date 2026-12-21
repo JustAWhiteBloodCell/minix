@@ -111,6 +111,14 @@ struct cdev_store {
 };
 static LIST_HEAD(, cdev_store) cdev_list = LIST_HEAD_INITIALIZER(cdev_list);
 
+/* The generation of the set of devices and aliases, with dev_lock(). */
+static unsigned int cdev_gen;
+
+/* The functions of the host part (fbsdkpi_cdev_init()). */
+static const struct fbsdkpi_cdev_host *cdev_host;
+
+static void	cdev_nodes_changed(void);
+
 /* The device with the name, or NULL. Call with dev_lock(). */
 static struct cdev *
 cdev_by_name(const char *name)
@@ -394,7 +402,9 @@ make_dev_sv(struct make_dev_args *args, struct cdev **cdevp,
 	cdev_minor[minor] = dev;
 	LIST_INSERT_HEAD(&cdev_list, cs, link);
 	LIST_INSERT_HEAD(&dev->si_devsw->d_devs, dev, si_list);
+	cdev_gen++;
 	dev_unlock();
+	cdev_nodes_changed();
 	*cdevp = dev;
 	return (0);
 }
@@ -498,8 +508,10 @@ destroy_dev(struct cdev *dev)
 				LIST_REMOVE(a, link);
 				free(a, M_CDEV);
 			}
+		cdev_gen++;
 	}
 	dev_unlock();
+	cdev_nodes_changed();
 	dev_rel(dev);
 }
 
@@ -537,7 +549,9 @@ make_dev_aliasv(struct cdev *pdev, const char *fmt, va_list ap)
 	a->minor = minor;
 	cdev_minor[minor] = pdev;
 	LIST_INSERT_HEAD(&cdev_aliases, a, link);
+	cdev_gen++;
 	dev_unlock();
+	cdev_nodes_changed();
 	return (0);
 }
 
@@ -566,6 +580,47 @@ make_dev_alias_p(int flags __unused, struct cdev **cdev, struct cdev *pdev,
 	va_end(ap);
 	*cdev = error == 0 ? pdev : NULL;
 	return (error);
+}
+
+/* Tell the host part that the set of devices changed, after its start. */
+static void
+cdev_nodes_changed(void)
+{
+
+	if (cdev_host != NULL)
+		cdev_host->nodes_changed();
+}
+
+int
+fbsdkpi_cdev_nodes(char *buf, size_t len, unsigned int *gen)
+{
+	struct cdev_alias *a;
+	struct cdev_store *cs;
+	struct cdev *dev;
+	size_t total = 0;
+	int minor, n;
+
+	dev_lock();
+	LIST_FOREACH(cs, &cdev_list, link) {
+		dev = &cs->dev;
+		if ((dev->si_flags & SI_NAMED) == 0 ||
+		    (minor = fbsdkpi_cdev_minor_locked(dev)) < 0)
+			continue;
+		n = snprintf(total < len ? buf + total : NULL,
+		    total < len ? len - total : 0, "c %d %o %u %u %s\n", minor,
+		    dev->si_mode & 07777, dev->si_uid, dev->si_gid,
+		    dev->si_name);
+		total += n;
+	}
+	LIST_FOREACH(a, &cdev_aliases, link) {
+		n = snprintf(total < len ? buf + total : NULL,
+		    total < len ? len - total : 0, "a %s %s\n", a->name,
+		    a->dev->si_name);
+		total += n;
+	}
+	*gen = cdev_gen;
+	dev_unlock();
+	return ((int)total);
 }
 
 /* The minor of the device or the alias with the name, or -1. */
@@ -1009,7 +1064,6 @@ struct cdev_copy {
 static __thread struct cdev_copy *cdev_copyctx;
 
 /* The functions of the host part (fbsdkpi_cdev_init()). */
-static const struct fbsdkpi_cdev_host *cdev_host;
 
 void
 fbsdkpi_cdev_init(const struct fbsdkpi_cdev_host *host)

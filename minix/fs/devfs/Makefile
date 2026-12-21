@@ -2,7 +2,7 @@
 .include <bsd.own.mk>
 
 PROG=	devfs
-SRCS=	devfs.c node.c disk.c rules.c
+SRCS=	devfs.c node.c disk.c list.c rules.c
 
 CPPFLAGS+= -I${NETBSDSRCDIR}/minix/servers
 

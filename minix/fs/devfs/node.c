@@ -17,7 +17,7 @@ is_dir(const struct inode *node)
 }
 
 struct node_info {
-	int	ni_owner;	/* a major, or OWNER_* */
+	int	ni_owner;	/* a major, OWNER_LIST(major) or OWNER_* */
 	char	*ni_link;	/* the target of a link, else NULL */
 };
 
@@ -131,11 +131,11 @@ del(struct inode *node)
 }
 
 /*
- * Delete the nodes of a major below a directory. Delete a directory that
+ * Delete the nodes of an owner below a directory. Delete a directory that
  * devfs made when it has no nodes after this.
  */
 static void
-del_major(struct inode *dir, int major)
+del_owner(struct inode *dir, int owner)
 {
 	struct inode *node, *next;
 	struct node_info *ni;
@@ -145,20 +145,20 @@ del_major(struct inode *dir, int major)
 		ni = (struct node_info *)get_inode_cbdata(node);
 
 		if (is_dir(node)) {
-			del_major(node, major);
+			del_owner(node, owner);
 			if (ni->ni_owner == OWNER_DIR &&
 			    get_first_inode(node) == NULL)
 				del(node);
-		} else if (ni->ni_owner == major)
+		} else if (ni->ni_owner == owner)
 			del(node);
 	}
 }
 
 void
-node_del_major(int major)
+node_del_owner(int owner)
 {
 
-	del_major(get_root_inode(), major);
+	del_owner(get_root_inode(), owner);
 }
 
 /*

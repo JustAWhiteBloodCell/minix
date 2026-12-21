@@ -37,12 +37,14 @@ extern const size_t nr_disk_kinds;
 #define OWNER_USER	(-1)	/* made by mknod(2) or symlink(2) */
 #define OWNER_DIR	(-2)	/* a directory that devfs made for a path */
 #define OWNER_FIXED	(-3)	/* a node that always exists */
+/* The owner of a node from the device list of the driver of a major. */
+#define OWNER_LIST(major)	(NR_DEVICES + (major))
 
 /* node.c */
 void node_add_fixed_dir(const char *name);
 struct inode *node_add(const char *path, mode_t mode, uid_t uid, gid_t gid,
 	dev_t dev, const char *link, int major);
-void node_del_major(int major);
+void node_del_owner(int owner);
 int node_rdlink(struct inode *node, char *ptr, size_t max, cbdata_t cbdata);
 int node_slink(struct inode *parent, char *name, struct inode_stat *stat,
 	char *path, cbdata_t cbdata);
@@ -51,6 +53,10 @@ int node_mknod(struct inode *parent, char *name, struct inode_stat *stat,
 int node_unlink(struct inode *node, cbdata_t cbdata);
 int node_chstat(struct inode *node, struct inode_stat *stat, cbdata_t cbdata);
 int node_lookup(struct inode *parent, char *name, cbdata_t cbdata);
+
+/* list.c */
+void list_sync(int major, const char *label);
+void list_forget(int major);
 
 /* disk.c */
 void disk_probe(int major, const char *label);

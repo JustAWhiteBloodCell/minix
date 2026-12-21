@@ -68,6 +68,20 @@ The nodes of a major come from two sources:
    (`/dev/minix/c0d0p1  /usr`), so that one image starts with a virtio,
    AHCI or NVMe disk.
 
+3. **The device lists** (`minix/fs/devfs/list.c`). A driver that makes its
+   devices at run time publishes the list of its devices as the DS memory
+   key `devfs.LABEL`. The FreeBSD driver shim (libfbsdkpi) does this for
+   the devices of `make_dev(9)` and the aliases of `make_dev_alias(9)`,
+   each time the list changes. A line of the list is
+   `c MINOR MODE UID GID NAME` for a device (MODE in octal), or
+   `a NAME DEVICE` for an alias. devfs adds a device as a node of the
+   major of the driver, and an alias as a link to the device, as FreeBSD
+   does. When the list changes, devfs replaces the nodes of the list.
+   The DRM core makes the devices `drm/0` to `drm/255` with mode 0660 and
+   the group `video` (44), and an alias `dri/card0` (and
+   `dri/renderD128` if the driver has render nodes) for each GPU that
+   attaches.
+
 ### Names
 
 | Device | FreeBSD name | MINIX name |
@@ -80,7 +94,7 @@ The nodes of a major come from two sources:
 | serial port | `ttyu0` to `ttyu3` | `tty00` to `tty03` |
 | keyboard, mouse | `kbd0`, `kbdmux0`, `psm0`, `sysmouse` | `kbd`, `kbdmux`, `mouse`, `mousemux` |
 | sound (NetBSD `audio(4)`) | `sound0`, `audio0`, `mixer0`, `audioctl0` | `sound0`, `audio0`, `mixer0`, `audioctl0` |
-| graphics | `dri/card0`, `dri/renderD128` | `dri/card0`, `dri/renderD128` |
+| graphics | `drm/0` to `drm/255`; the links `dri/card0`, `dri/renderD128` | `dri/card0`, `dri/renderD128` |
 | kernel log | `klog` | `klog` |
 
 The slices of a disk are the four MBR partitions (`s1` to `s4`). The
@@ -112,6 +126,6 @@ until VFS lets go of the directory at the unmount.
 | F1 | devfs server, the rules, the disks, `vfs.dmap` in VFS. Done. | `regress`: `devfs.sh` |
 | F2 | `/etc/rc.minix` mounts devfs on `/dev`. The rc files, `rs.lwip`, `vndconfig` and the harness use majors and the FreeBSD names; `fstab` uses `/dev/minix`. Mount points in vtreefs. Done. | `regress`: `devfs.sh`, `mount_symlink.sh`; all suites |
 | F3 | A new partition table gives new nodes at the next lookup. Done. | `posix`: `testvnd.sh` |
-| F4 | libfbsdkpi gives the `make_dev(9)` nodes (`dri/*`) to devfs, in place of rules. | `fbsdkpi` suite |
+| F4 | libfbsdkpi gives the `make_dev(9)` nodes (`drm/*`, `dri/*`) to devfs, in place of rules. Done. | `fbsdkpi`: `drmtest.sh`, `i915.sh` |
 | F5 | The rules of FreeBSD `devfs.rules` (mode and owner by a pattern). | |
 | F6 | The installer (`setup`, `part`, `autopart`) finds the disks in `/dev/minix`. | |
