@@ -14,7 +14,7 @@ SUBDIR=	at backup \
 	ifdef \
 	intr isoread \
 	loadkeys loadramdisk look lp \
-	lpd lspci mail MAKEDEV \
+	lpd lsblk lspci mail MAKEDEV \
 	minix-service mount mt netconf \
 	prep printroot \
 	profile progressbar \
