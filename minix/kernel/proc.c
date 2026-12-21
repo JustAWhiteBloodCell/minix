@@ -245,13 +245,6 @@ void lwpctl_clear(struct proc *p)
 static void idle_halt(void)
 {
 #ifdef CONFIG_SMP
-	if (smp_idle_poll()) {
-		/* A CPU gave work to this CPU: continue as after an
-		 * interrupt, with the big kernel lock.
-		 */
-		context_stop_idle();
-		return;
-	}
 	do {
 		halt_cpu();
 	} while (get_cpulocal_var(cpu_is_idle));
@@ -279,14 +272,37 @@ static void idle(void)
 
 #ifdef CONFIG_SMP
 	get_cpulocal_var(cpu_is_idle) = 1;
-	if (cpuid == bsp_cpu_id)
+#else
+	idle_ticks = clock_idle_start();
 #endif
-		idle_ticks = clock_idle_start();
 
 	KTR(KTRC_SCHED, KTR_EV_IDLE, 0, 0, 0, 0);
 
 	/* start accounting for the idle time; release the big kernel lock */
 	context_stop(proc_addr(KERNEL));
+
+#ifdef CONFIG_SMP
+	/*
+	 * Poll for work before the timer changes: most idle times are short
+	 * when processes call servers on other CPUs, and each access to the
+	 * timer is a VM exit in a virtual machine. A timer interrupt that
+	 * comes in the poll waits until the poll ends.
+	 */
+	if (smp_idle_poll()) {
+		/* A CPU gave work to this CPU: continue as after an
+		 * interrupt, with the big kernel lock.
+		 */
+		context_stop_idle();
+		return;
+	}
+	if (cpuid == bsp_cpu_id) {
+		/* The kernel timers can change while the CPU polls. */
+		BKL_LOCK();
+		idle_ticks = clock_idle_start();
+		BKL_UNLOCK();
+	}
+#endif
+	get_cpulocal_var(idle_timer_set) = 1;
 
 	/*
 	 * The timer is a register of this CPU: set it without the big kernel

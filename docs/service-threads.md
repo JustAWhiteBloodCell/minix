@@ -285,7 +285,14 @@ The work for this:
    causes 0.01 halts instead of 0.8, and 32 compiles with 4 jobs take
    1.04 s instead of 1.17 s. With IPC affinity they take 1.05 s instead of
    1.12 s: the services on the boot CPU are the limit.
-3. VM, MFS and PM on more than one CPU (stage 5 of this document).
+3. Fewer VM exits for each call to a CPU (done). A CPU that finds work in
+   its idle poll does not change its timer: it changes the timer only
+   before it halts. A call to PM on a different CPU then causes 0.42 VM
+   exits instead of 4.1, `getpid(2)` from CPU 1 takes 1.9 us instead of
+   7.1 us, and `stat(2)` 21 us instead of 93 us.
+4. VM, MFS and PM on more than one CPU (stage 5 of this document). The
+   next limit is `exec(2)`: 4 processes that each do exec take 6 times as
+   long as one process.
 
 The order: 1 to 4 first (no change in behavior while the workers stay
 cooperative), then 5 and 6 with a global lock that a worker releases only

@@ -1631,6 +1631,9 @@ def _watchdog_nmis(node: Node, log) -> int:
 # without idle polling.
 IDLE_POLL_CALLS = 100000
 MAX_IDLE_POLL_HALT_RATIO = 0.5
+# The most VM exits of all vCPUs for each such call with idle polling. A
+# CPU that finds work in its poll does not change its timer.
+MAX_IDLE_POLL_EXITS_PER_CALL = 2.0
 
 
 def _idle_poll(cfg: Config, node: Node, log) -> int:
@@ -1644,14 +1647,17 @@ def _idle_poll(cfg: Config, node: Node, log) -> int:
     halted CPU with an IPI. With idle polling, an idle CPU polls for work
     before it halts, and a CPU that gives work to a polling CPU sends no
     IPI. Count the halts of all vCPUs (HLT exits, KVM statistics) for each
-    call. Then start the node again with its boot options. Return the
-    number of failures.
+    call. With idle polling, also count all VM exits for each call: a CPU
+    that finds work in its poll must not change its timer (each access to
+    the timer is a VM exit). Then start the node again with its boot
+    options. Return the number of failures.
     """
     if not kvm_available():
         log("SKIP  idle polling: no KVM\n")
         return 0
     opts = node.boot_opts()
     per_call = {}
+    exits_per_call = 0.0
     try:
         for name, extra in (("off", ["idle_poll_us=0"]), ("on", [])):
             node.machine.stop()
@@ -1662,10 +1668,13 @@ def _idle_poll(cfg: Config, node: Node, log) -> int:
             loop = (f"i=0; while [ $i -lt {cpus} ]; do {tool} {IDLE_POLL_CALLS} & "
                     "i=$((i+1)); done; wait")
             node.run_checked("sleep 1")
-            before = _vm_stats(node, ["halt_exits"])["halt_exits"]
+            before = _vm_stats(node, ["halt_exits", "exits"])
             node.run_checked(loop, timeout=300)
-            after = _vm_stats(node, ["halt_exits"])["halt_exits"]
-            per_call[name] = (after - before) / (cpus * IDLE_POLL_CALLS)
+            after = _vm_stats(node, ["halt_exits", "exits"])
+            calls = cpus * IDLE_POLL_CALLS
+            per_call[name] = (after["halt_exits"] - before["halt_exits"]) / calls
+            if name == "on":
+                exits_per_call = (after["exits"] - before["exits"]) / calls
     finally:
         node.machine.stop()
         node.set_boot_opts(opts)
@@ -1676,7 +1685,12 @@ def _idle_poll(cfg: Config, node: Node, log) -> int:
         f"({per_call['on']:.3f} halts for each getpid to a different CPU, "
         f"{per_call['off']:.3f} without idle polling; ratio {ratio:.2f}, at most "
         f"{MAX_IDLE_POLL_HALT_RATIO})\n")
-    return not ok
+    exits_ok = exits_per_call <= MAX_IDLE_POLL_EXITS_PER_CALL
+    log(f"{'PASS' if exits_ok else 'FAIL'}  a CPU that finds work in its idle "
+        f"poll does not change its timer ({exits_per_call:.2f} VM exits for "
+        f"each getpid to a different CPU, at most "
+        f"{MAX_IDLE_POLL_EXITS_PER_CALL})\n")
+    return (not ok) + (not exits_ok)
 
 
 # The seconds from the boot to the wrap of the 32-bit tick counter in the

@@ -67,6 +67,7 @@ extern struct __cpu_local_vars {
 	struct proc * run_q_head[NR_SCHED_QUEUES]; /* ptrs to ready list headers */
 	struct proc * run_q_tail[NR_SCHED_QUEUES]; /* ptrs to ready list tails */
 	int cpu_is_idle; /* let the others know that you are idle */
+	int idle_timer_set; /* idle() changed the timer before the halt */
 
 /* SMP: the CPUs that get a schedule IPI when this CPU releases the BKL */
 	unsigned ipi_pending;

@@ -620,13 +620,15 @@ void context_stop_idle(void)
 	 * Start the timer for the next tick before this CPU takes the big
 	 * kernel lock: the timer is a register of this CPU, and the access can
 	 * be slow (a VM exit in a virtual machine). Only the boot CPU changes
-	 * its tickless state.
+	 * its tickless state. After a poll that found work, idle() did not
+	 * change the timer.
 	 */
 	if (cpu_is_bsp(cpu) && clock_tickless()) {
 		arch_timer_cancel();
 		restart_local_timer();
-	} else if (is_idle)
+	} else if (is_idle && get_cpu_var(cpu, idle_timer_set))
 		restart_local_timer();
+	get_cpu_var(cpu, idle_timer_set) = 0;
 
 	context_stop(get_cpulocal_var_ptr(idle_proc));
 	KTR(KTRC_SCHED, KTR_EV_WAKE, is_idle, 0, 0, 0);
