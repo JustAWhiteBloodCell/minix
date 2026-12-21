@@ -12,6 +12,18 @@ MINIX-CS is the name of this MINIX 3 spin.
    MINIX-CS programs, for example as a network interface or as a display.
 3. ZFS: the file system of MINIX-CS disks, ported from FreeBSD (OpenZFS).
 
+## Design principles
+
+1. Servers are not tied to CPUs. A system call of a user process must be
+   able to run the code of the server on the CPU of the process, with
+   little other work (no wait for a server thread on another CPU, no
+   global lock). The servers must run in parallel on all CPUs. This rule
+   sets the design of IPC without the big kernel lock
+   (`ipc-without-bkl.md`), the locks of VFS and the locks of the other
+   servers.
+2. Keep all CPUs busy: a CPU must not wait for a lock or for a server
+   while other work can run.
+
 ## Near goal
 
 The LXQt desktop runs on MINIX-CS. See `lxqt-port-gaps.md` for the work
