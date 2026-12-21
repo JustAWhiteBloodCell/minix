@@ -34,6 +34,7 @@ struct blockdriver {
  * singlethreaded and multithreaded drivers.
  */
 void blockdriver_announce(int type);
+void blockdriver_changed(void);
 
 #ifndef _BLOCKDRIVER_MT_API
 /* Additional functions for the singlethreaded version. These allow the driver

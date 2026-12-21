@@ -26,6 +26,7 @@ struct sockcred;
  *==========================================================================*/ 
 int _taskcall(endpoint_t who, int syscallnr, message *msgptr);
 int _kernel_call(int syscallnr, message *msgptr);
+extern unsigned int kernel_call_count;
 
 int sys_abort(int how);
 int sys_enable_iop(endpoint_t proc_ep);

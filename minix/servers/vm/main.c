@@ -114,7 +114,8 @@ int main(void)
 
   /* This is VM's main loop. */
   while (TRUE) {
-	int r, c;
+	int r, c, fault_r;
+	endpoint_t ep;
 	int type;
 	int transid = 0;	/* VFS transid if any */
 
@@ -124,10 +125,19 @@ int main(void)
 	}
 	pt_inhibit_clear();
 
-  	if ((r=sef_receive_status(ANY, &msg, &rcv_sts)) != OK)
+	/* The receive also ends the page fault that VM handled last. */
+	if ((ep = pagefault_end_take()) != NONE) {
+		r = sef_fault_receive_status(ep, &fault_r, ANY, &msg,
+		    &rcv_sts);
+		if (fault_r != OK)
+			panic("VM: end of page fault of %d failed: %d", ep,
+			    fault_r);
+	} else
+		r = sef_receive_status(ANY, &msg, &rcv_sts);
+	if (r != OK)
 		panic("sef_receive_status() error: %d", r);
-	/* The receive entered the kernel: the grace period of the pages
-	 * that VM freed before it has ended.
+	/* Make free the freed pages whose grace period a kernel call
+	 * has ended.
 	 */
 	alloc_limbo_release();
 

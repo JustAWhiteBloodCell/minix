@@ -435,9 +435,17 @@ vnd_ioctl(devminor_t UNUSED(minor), unsigned long request, endpoint_t endpt,
 			munmap(state.buf, VND_BUF_SIZE);
 			close(state.fd);
 			state.fd = -1;
+			return r;
 		}
 
-		return r;
+		/* The caller has the device open, thus the next open does
+		 * not read the partition table. Read it now, and tell devfs
+		 * to show the partitions.
+		 */
+		vnd_partition();
+		blockdriver_changed();
+
+		return OK;
 
 	case VNDIOCCLR:
 		/* The VND can only be cleared if it has been configured. */

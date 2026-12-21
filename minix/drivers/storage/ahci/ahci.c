@@ -1421,6 +1421,9 @@ static void port_id_check(struct port_state *ps, int success)
 	/* The device has been identified successfully, and hence usable. */
 	ps->state = STATE_GOOD_DEV;
 
+	/* Tell devfs to add the nodes of the drive (a hot-plugged drive). */
+	blockdriver_changed();
+
 	/* Print some information about the device. */
 	if (ahci_verbose >= V_INFO) {
 		printf("%s: ATA%s, ", ahci_portname(ps),
@@ -1527,6 +1530,9 @@ static void port_disconnect(struct port_state *ps)
 
 	/* Inform the blockdriver library to reduce the number of threads. */
 	blockdriver_mt_set_workers(ps->device, 1);
+
+	/* Tell devfs to remove the nodes of the drive. */
+	blockdriver_changed();
 }
 
 /*===========================================================================*

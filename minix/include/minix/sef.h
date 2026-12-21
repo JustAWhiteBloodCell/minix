@@ -17,6 +17,8 @@ typedef void(*sef_cb_handled_t)(int status);
 void sef_setcb_handled(sef_cb_handled_t cb);
 int sef_reply_receive_status(endpoint_t dest, message *reply,
 	int *reply_r, endpoint_t src, message *m_ptr, int *status_ptr);
+int sef_fault_receive_status(endpoint_t proc, int *fault_r, endpoint_t src,
+	message *m_ptr, int *status_ptr);
 endpoint_t sef_self(void);
 void sef_cancel(void);
 void __dead sef_exit(int status);

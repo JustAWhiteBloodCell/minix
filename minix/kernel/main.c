@@ -295,6 +295,7 @@ void kmain(kinfo_t *local_cbi)
   IPCNAME(UNPARK);
   IPCNAME(POOLRECV);
   IPCNAME(POOLREPLYREC);
+  IPCNAME(FAULTREC);
   IPCNAME(POOLSENDNB);
 
   /* System and processes initialization */

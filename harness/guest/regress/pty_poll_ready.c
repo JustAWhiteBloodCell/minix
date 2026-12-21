@@ -13,6 +13,12 @@
  * VFS must handle the messages in the order in which the kernel gave them
  * (IPC_STATUS_SEQ()).
  *
+ * A second cause gives the same symptom: a thread of VFS with a later
+ * message waited for its turn only 2 ms. A thread with an earlier message
+ * that its CPU did not run for longer (a virtual CPU on a busy host) then
+ * took its ticket after the later message. On 4 CPUs with a host load
+ * average of 15, 6 of 8 runs failed. The wait has no short limit.
+ *
  * The parent polls the master with a short time-out, and reads without
  * blocking when the poll reports POLLIN. The program writes a FAIL line if
  * a read after POLLIN gets no data (EAGAIN). The data comes from a child,

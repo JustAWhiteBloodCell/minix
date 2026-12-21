@@ -72,6 +72,43 @@ static void vminhibit_space_set(struct proc *p)
 	}
 }
 
+/*
+ * Return TRUE if process p cannot run before VM lets it: it waits for VM to
+ * handle its page fault or its memory request, or for the reply of VM to
+ * its SENDREC. No other process can make it runnable (a SENDREC does not
+ * end for a signal).
+ */
+static int waits_for_vm(struct proc *p, struct proc *vm)
+{
+	if (RTS_ISSET(p, RTS_PAGEFAULT) || RTS_ISSET(p, RTS_VMREQUEST))
+		return TRUE;
+	return RTS_ISSET(p, RTS_RECEIVING) && !RTS_ISSET(p, RTS_SENDING) &&
+	    (p->p_misc_flags & MF_REPLY_PEND) &&
+	    p->p_getfrom_e == vm->p_endpoint;
+}
+
+/*
+ * VM changes the page table of p, and p is the only process with that page
+ * table. If p waits for VM, it need not stop: only the TLBs of the CPUs
+ * that have the page table loaded must flush before p runs again. Return
+ * TRUE then, and FALSE if p can run (the caller must stop it).
+ */
+static int vminhibit_try_flush(struct proc *p, struct proc *vm)
+{
+	unsigned cpu;
+
+	if (p->p_seg.p_cr3 == 0 || !waits_for_vm(p, vm))
+		return FALSE;
+	for (cpu = 0; cpu < ncpus; cpu++) {
+		struct proc *pt = get_cpu_var(cpu, ptproc);
+
+		if (pt != NULL && pt->p_seg.p_cr3 == p->p_seg.p_cr3)
+			get_cpu_var(cpu, tlb_flush_pending) = 1;
+	}
+	bits_fill(p->p_stale_tlb, CONFIG_MAX_CPUS);
+	return TRUE;
+}
+
 static void vminhibit_space_clear(struct proc *p)
 {
 	struct proc *q;
@@ -199,6 +236,16 @@ int do_vmctl(struct proc * caller, message * m_ptr)
 	}
 	case VMCTL_VMINHIBIT_SET:
 #ifdef CONFIG_SMP
+		vminhibit_space_set(p);
+#else
+		RTS_SET(p, RTS_VMINHIBIT);
+#endif
+		return OK;
+	case VMCTL_VMINHIBIT_TRY:
+		/* VM tells that p is the only process with its page table. */
+#ifdef CONFIG_SMP
+		if (vminhibit_try_flush(p, caller))
+			return EALREADY;
 		vminhibit_space_set(p);
 #else
 		RTS_SET(p, RTS_VMINHIBIT);

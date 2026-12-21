@@ -39,10 +39,16 @@
  */
 #define MSG_TURN_SPINS	2000
 
-/* The time that a parked thread waits for its turn. A message that VFS does
- * not see (a gap in the delivery numbers) ends the wait.
+/* The time that a parked thread waits for its turn. Each delivery number
+ * comes to a thread of VFS, thus the wait ends when the thread with the
+ * earlier message takes its ticket. That thread can stop for a long time
+ * when the CPU does not run it (for example a virtual CPU that the host
+ * does not run): a short limit lets the later message go first, and VFS
+ * then handles the messages of a driver in the wrong order. The limit is
+ * a safety limit only: if a delivery number does not come, VFS writes a
+ * message and continues.
  */
-#define MSG_TURN_WAIT_NS	2000000
+#define MSG_TURN_WAIT_S	1
 
 /* The slots of the threads that wait for their turn: more than the threads
  * of VFS.
@@ -140,12 +146,16 @@ static void msg_turn(struct vthread *t, int status)
   __sync_synchronize();
   mp.mp_clock = CLOCK_MONOTONIC;
   mp.mp_flags = 0;
-  mp.mp_sec = 0;
-  mp.mp_nsec = MSG_TURN_WAIT_NS;
+  mp.mp_sec = MSG_TURN_WAIT_S;
+  mp.mp_nsec = 0;
   while (msg_waits(seq)) {
 	r = _ipc_park(NONE, &mp);
-	if (r == ETIMEDOUT)
-		break;		/* a gap */
+	if (r == ETIMEDOUT && msg_waits(seq)) {
+		printf("VFS: no message with delivery number %u in %d s; "
+		    "message %u goes first\n", msg_seq, MSG_TURN_WAIT_S,
+		    seq);
+		break;
+	}
 	if (r != OK && r != EALREADY && r != EINTR)
 		panic("VFS: park failed: %d", r);
   }

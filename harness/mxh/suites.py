@@ -915,6 +915,12 @@ REGRESS_CHECKS = [
      "worker that held the VFS lock)",
      "cc -static -D_MINIX_SYSTEM=1 -o svc_vfsprio svc_vfsprio.c -lsys "
      "-lpthread", "sh svc_vfsprio.sh"),
+    ("the last close of one end of a pipe releases the waiters on the "
+     "other end (EPIPE for writers, end of file for readers)",
+     "cc -o pipe_end_close pipe_end_close.c", "./pipe_end_close"),
+    ("/dev lists the partitions of a disk that a running driver gets, "
+     "without a lookup (devfs probed a driver only when it started)",
+     "cc -o devfs_newdisk devfs_newdisk.c", "./devfs_newdisk"),
     ("root can log in on the console: the name that ttyname(3) gives for "
      "the console has a secure entry in /etc/ttys (devfs names it ttyv0)",
      "cc -o console_secure console_secure.c", "./console_secure"),
@@ -1049,10 +1055,13 @@ DTRACE_CHECKS = [
      "sh dtrace.sh cpus"),
     ("the framework accepts a buffer of 80 % of its limit", "true",
      "sh dtrace.sh bufsize"),
-    ("VM makes one kernel call for a page fault that only adds a mapping",
+    ("VM makes no kernel call (amd64) or one kernel call for a page fault "
+     "that only adds a mapping",
      "cc -o dtfault dtfault.c", "sh dtrace.sh vmfaults"),
     ("VM clears and copies pages through its direct map, without kernel "
      "calls (amd64)", "true", "sh dtrace.sh vmclear"),
+    ("VM does not stop a space that waits for VM before it changes the "
+     "page table (SMP)", "true", "sh dtrace.sh vminhibit"),
     ("stack() and ustack() have the stacks of the time of the probe",
      "cc -O1 -fno-omit-frame-pointer -o dtustack dtustack.c",
      "sh dtrace.sh stacks"),
