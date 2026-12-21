@@ -890,6 +890,11 @@ REGRESS_CHECKS = [
     ("a thread of a system service has the privileges of the service",
      "cc -static -D_MINIX_SYSTEM=1 -o svc_thread_srv svc_thread_srv.c "
      "-lsys -lpthread", "sh svc_thread.sh"),
+    ("a new thread of a system service does not receive the messages that "
+     "wait for the leader (sys_fork copied the queue of senders of the "
+     "parent to the thread)",
+     "cc -static -D_MINIX_SYSTEM=1 -o svc_fqueue svc_fqueue.c -lsys -lpthread",
+     "sh svc_fqueue.sh"),
     ("RS restarts a crashed system service that has threads",
      "cc -static -D_MINIX_SYSTEM=1 -o svc_restart_srv svc_restart_srv.c "
      "-lsys -lpthread", "sh svc_restart.sh"),
