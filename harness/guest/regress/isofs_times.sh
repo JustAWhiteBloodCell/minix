@@ -16,10 +16,10 @@ echo data > $dir/src/D/f2
 echo more >> $dir/src/f
 
 /usr/sbin/makefs -t cd9660 -o rockridge $dir/img $dir/src >/dev/null
-umount /dev/ram >/dev/null 2>&1 || true
-ramdisk $(expr $(wc -c < $dir/img) / 1024 + 1) /dev/ram >/dev/null 2>&1
-cat < $dir/img > /dev/ram
-mount -t isofs /dev/ram /mnt >/dev/null 2>&1
+umount /dev/md0 >/dev/null 2>&1 || true
+ramdisk $(expr $(wc -c < $dir/img) / 1024 + 1) /dev/md0 >/dev/null 2>&1
+cat < $dir/img > /dev/md0
+mount -t isofs /dev/md0 /mnt >/dev/null 2>&1
 
 failures=0
 for f in D f; do
@@ -33,6 +33,6 @@ for f in D f; do
 	fi
 done
 
-umount /dev/ram >/dev/null 2>&1
+umount /dev/md0 >/dev/null 2>&1
 rm -rf $dir
 exit $failures

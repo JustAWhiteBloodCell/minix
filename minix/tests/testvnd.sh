@@ -109,15 +109,15 @@ vndconfig -c vnd0 image0 512/32/64/1 || bomb "unable to configure vnd0"
 # no need for repartition: nobody is holding the device open
 [ "`devsize /dev/vnd0`" = 2048 ] || bomb "geometry not applied to size"
 partition -mf /dev/vnd0 8 81:512 81:512* 81:512 81:1+ >/dev/null
-partition -f /dev/vnd0p1 81:256 81:1 81:8 81:1+ >/dev/null
-dd if=/dev/zero of=/dev/vnd0p1s2 bs=512 count=8 2>/dev/null || bomb "dd failed"
-dd if=/dev/zero of=/dev/vnd0p1s2 bs=512 count=9 2>/dev/null && bomb "dd nofail"
-mkfs.mfs /dev/vnd0p0 || bomb "unable to mkfs vnd0p1s3"
-mkfs.mfs /dev/vnd0p1s3 || bomb "unable to mkfs vnd0p1s3"
-mount /dev/vnd0p0 mnt0 >/dev/null || bomb "unable to mount vnd0p0"
-mount /dev/vnd0p1s3 mnt1 >/dev/null || bomb "unable to mount vnd0p1s3"
-umount /dev/vnd0p0 >/dev/null || bomb "unable to unmount vnd0p0"
-umount mnt1 >/dev/null || bomb "unable to unmount vnd0p1s3"
+partition -f /dev/vnd0s2 81:256 81:1 81:8 81:1+ >/dev/null
+dd if=/dev/zero of=/dev/vnd0s2c bs=512 count=8 2>/dev/null || bomb "dd failed"
+dd if=/dev/zero of=/dev/vnd0s2c bs=512 count=9 2>/dev/null && bomb "dd nofail"
+mkfs.mfs /dev/vnd0s1 || bomb "unable to mkfs vnd0s1"
+mkfs.mfs /dev/vnd0s2d || bomb "unable to mkfs vnd0s2d"
+mount /dev/vnd0s1 mnt0 >/dev/null || bomb "unable to mount vnd0s1"
+mount /dev/vnd0s2d mnt1 >/dev/null || bomb "unable to mount vnd0s2d"
+umount /dev/vnd0s1 >/dev/null || bomb "unable to unmount vnd0s1"
+umount mnt1 >/dev/null || bomb "unable to unmount vnd0s2d"
 vndconfig -u /dev/vnd0
 vndconfig /dev/vnd1 image1 512/1/1/1025 2>/dev/null && bomb "can config vnd1"
 vndconfig /dev/vnd1 image1 512/1/1/1024 2>/dev/null || bomb "can't config vnd1"

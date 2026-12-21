@@ -39,6 +39,7 @@ int minix_mount(char *special, char *name, int mountflags, int srvflags,
   char cmd[512];
   char *p;
   char *rslabel, *rsdev;
+  const char *rsflag;
   int reuse = 0;
   int use_existing = 0;
 
@@ -128,14 +129,20 @@ int minix_mount(char *special, char *name, int mountflags, int srvflags,
 	}
 
 	/*
-	 * The option rsdev=PATH makes the file server also the driver of
-	 * the character device PATH (devman gives /dev/devctl).
+	 * The option rsmajor=N makes the file server also the driver of the
+	 * character devices of major N (devman serves /dev/devctl). The
+	 * option rsdev=PATH gives the major with a device node.
 	 */
-	rsdev = find_option(args, "rsdev");
+	if ((rsdev = find_option(args, "rsmajor")) != NULL)
+		rsflag = " -major '";
+	else if ((rsdev = find_option(args, "rsdev")) != NULL)
+		rsflag = " -dev '";
+	else
+		rsflag = "";
 	r = snprintf(cmd, sizeof(cmd), _PATH_MINIX_SERVICE
 		" %sup %s -label '%s'%s%s%s -args '%s %s %s%s'",
 		reuse ? "-r ": "", path, label,
-		rsdev ? " -dev '" : "", rsdev ? rsdev : "", rsdev ? "'" : "",
+		rsflag, rsdev ? rsdev : "", rsdev ? "'" : "",
 		special, name, args[0] ? "-o " : "", args);
 	free(rsdev);
 	if (r < 0 || (size_t)r >= sizeof(cmd)) {
@@ -199,7 +206,7 @@ int minix_umount(const char *name, int srvflags)
 
 /*
  * Find the value of the option NAME in the mount options ARGS (for example
- * "rw,rslabel=devman,rsdev=/dev/devctl"). Return a copy that the caller must
+ * "rw,rslabel=devman,rsmajor=137"). Return a copy that the caller must
  * free, or NULL if the option is not there.
  */
 static char *find_option(const char *args, const char *name)

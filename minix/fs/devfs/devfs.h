@@ -54,6 +54,7 @@ int node_lookup(struct inode *parent, char *name, cbdata_t cbdata);
 
 /* disk.c */
 void disk_probe(int major, const char *label);
+void disk_lookup(const char *name);
 void disk_forget(int major);
 
 #endif

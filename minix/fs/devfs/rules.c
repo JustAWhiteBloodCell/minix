@@ -90,6 +90,16 @@ const struct rule rules[] = {
 	C(NBAUDIO_MAJOR, 128, 0666, ROOT, WHEEL, "audio0"),
 	C(NBAUDIO_MAJOR, 192, 0666, ROOT, WHEEL, "audioctl0"),
 
+	/* vnd: the driver starts when vndconfig(8) configures a device */
+	B(VND_BASE_MAJOR + 0, 0, 0640, ROOT, WHEEL, "vnd0"),
+	B(VND_BASE_MAJOR + 1, 0, 0640, ROOT, WHEEL, "vnd1"),
+	B(VND_BASE_MAJOR + 2, 0, 0640, ROOT, WHEEL, "vnd2"),
+	B(VND_BASE_MAJOR + 3, 0, 0640, ROOT, WHEEL, "vnd3"),
+	B(VND_BASE_MAJOR + 4, 0, 0640, ROOT, WHEEL, "vnd4"),
+	B(VND_BASE_MAJOR + 5, 0, 0640, ROOT, WHEEL, "vnd5"),
+	B(VND_BASE_MAJOR + 6, 0, 0640, ROOT, WHEEL, "vnd6"),
+	B(VND_BASE_MAJOR + 7, 0, 0640, ROOT, WHEEL, "vnd7"),
+
 	/* DRM */
 	C(DRM_MAJOR, 0, 0666, ROOT, WHEEL, "dri/card0"),
 	C(DRM_MAJOR, 128, 0666, ROOT, WHEEL, "dri/renderD128"),
@@ -107,6 +117,7 @@ const struct disk_kind disk_kinds[] = {
 	{ "at_wini",	"ada",	2 },
 	{ "nvme",	"nda",	1 },
 	{ "mmc",	"mmcsd", 1 },
+	{ "vnd",	"vnd",	1 },
 };
 
 const size_t nr_disk_kinds = sizeof(disk_kinds) / sizeof(disk_kinds[0]);

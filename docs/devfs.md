@@ -1,7 +1,8 @@
 # devfs: the device file system on /dev
 
 This document gives the design of `devfs`, the file system that MINIX-CS
-mounts on `/dev`. `devfs` shows a device node only for a device that a
+mounts on `/dev` at boot time (`/etc/rc.minix`, before the check of the
+file systems). `devfs` shows a device node only for a device that a
 driver serves. The names of the nodes are the FreeBSD names.
 
 ## The problem
@@ -47,11 +48,25 @@ The nodes of a major come from two sources:
    devices. They replace `MAKEDEV`.
 
 2. **The disks.** When a disk driver starts (the label `virtio_blk_N`,
-   `ahci_N`, `at_wini_N`, `nvme_N` or `mmc_N`), devfs opens each drive of
-   the driver with libbdev. The open of a drive reads its partition table.
-   devfs then gets the size of each partition (`DIOCGETP`), and adds a
-   node for each drive and for each partition that has a size that is not
-   zero. A disk gets the lowest free unit of its name.
+   `ahci_N`, `at_wini_N`, `nvme_N`, `mmc_N` or `vndN`), devfs opens each
+   drive of the driver with libbdev. The open of a drive reads its
+   partition table. devfs then gets the size of each partition
+   (`DIOCGETP`), and adds a node for each drive and for each partition
+   that has a size that is not zero. The unit of a disk is the instance of
+   the driver (N) times the drives of the driver, plus the drive: a disk
+   keeps its name when other drivers start or stop.
+
+   A partition table can change while the driver runs (`partition(8)`).
+   A lookup of a name that is not in `/dev`, but starts with the name of
+   a disk (`vnd0s2`), makes devfs probe that disk again. A probe adds
+   nodes; it does not remove the nodes of partitions that went away.
+
+   For each disk and partition on a MINIX controller major (`CTRLR()`),
+   devfs also adds a link with the MINIX name in the directory `minix`:
+   `/dev/minix/c0d0p1` points to `../vtbd0s2`. This name does not depend
+   on the driver. The file system table of the disk images uses it
+   (`/dev/minix/c0d0p1  /usr`), so that one image starts with a virtio,
+   AHCI or NVMe disk.
 
 ### Names
 
@@ -71,26 +86,32 @@ The nodes of a major come from two sources:
 The slices of a disk are the four MBR partitions (`s1` to `s4`). The
 MINIX sub-partitions in a slice are the BSD partitions `a` to `d`.
 
-devfs does not have the MINIX names. Programs and scripts use the FreeBSD
-names.
+devfs does not have the MINIX names, other than the links in
+`/dev/minix`. Programs and scripts use the FreeBSD names. devfs does not
+have the old-style BSD pseudo terminals (`ttyp0`, `ptyp0`) either, as
+FreeBSD: `openpty(3)` uses `/dev/ptmx` and `/dev/pts`. The pty driver
+still serves them; `mknod` makes their nodes (the posix tests do this).
 
 ### Services and majors
 
 `minix-service up ... -dev /dev/NAME` reads the major from the node. A
-node of devfs exists only when its driver runs. Thus `/etc/rc` and
-`/usr/etc/rc` start drivers with `-major N` (the majors of
-`<minix/dmap.h>`).
+node of devfs exists only when its driver runs. Thus the boot scripts,
+`/etc/rs.lwip` (the restart of lwip) and `vndconfig(8)` start drivers with
+`-major N` (the majors of `<minix/dmap.h>`). For a file system that is
+also a driver, the mount option `rsmajor=N` gives the major (devman:
+`rsmajor=137` in `/etc/fstab`).
+
+A file system mounts on a directory of devfs: `ptyfs` on `/dev/pts` and
+`shmfs` on `/dev/shm`. vtreefs keeps a mount point flag on the directory
+until VFS lets go of the directory at the unmount.
 
 ## Stages
 
 | Stage | Work | Test |
 |---|---|---|
 | F1 | devfs server, the rules, the disks, `vfs.dmap` in VFS. Done. | `regress`: `devfs.sh` |
-| F2 | `/etc/rc` mounts devfs on `/dev`. The rc files start drivers with `-major`. `fstab`, the harness and the scripts use the FreeBSD names. | `smoke` and all suites with devfs on `/dev` |
-| F3 | A new partition table gives new nodes: devfs probes the disk again. | `regress` |
+| F2 | `/etc/rc.minix` mounts devfs on `/dev`. The rc files, `rs.lwip`, `vndconfig` and the harness use majors and the FreeBSD names; `fstab` uses `/dev/minix`. Mount points in vtreefs. Done. | `regress`: `devfs.sh`, `mount_symlink.sh`; all suites |
+| F3 | A new partition table gives new nodes at the next lookup. Done. | `posix`: `testvnd.sh` |
 | F4 | libfbsdkpi gives the `make_dev(9)` nodes (`dri/*`) to devfs, in place of rules. | `fbsdkpi` suite |
 | F5 | The rules of FreeBSD `devfs.rules` (mode and owner by a pattern). | |
-
-The state: F1 is done. The system does not mount devfs on `/dev` at boot
-yet. A test mounts it on a different directory (`mount -t devfs none
-DIR`).
+| F6 | The installer (`setup`, `part`, `autopart`) finds the disks in `/dev/minix`. | |

@@ -3,6 +3,29 @@
 #include "inc.h"
 
 /*
+ * Return the number of links to a node. A directory has a link from its
+ * parent, its "." entry, and the ".." entry of each directory in it.
+ */
+static nlink_t
+link_count(const struct inode * node)
+{
+	const struct inode *child;
+	nlink_t count;
+
+	if (is_inode_deleted(node))
+		return 0;
+	if (!S_ISDIR(node->i_stat.mode))
+		return 1;
+
+	count = 2;
+	for (child = get_first_inode(node); child != NULL;
+	    child = get_next_inode(child))
+		if (S_ISDIR(child->i_stat.mode))
+			count++;
+	return count;
+}
+
+/*
  * Retrieve file status.
  */
 int
@@ -18,7 +41,7 @@ fs_stat(ino_t ino_nr, struct stat * buf)
 
 	/* Fill in the basic info. */
 	buf->st_mode = node->i_stat.mode;
-	buf->st_nlink = !is_inode_deleted(node);
+	buf->st_nlink = link_count(node);
 	buf->st_uid = node->i_stat.uid;
 	buf->st_gid = node->i_stat.gid;
 	buf->st_rdev = (dev_t) node->i_stat.dev;

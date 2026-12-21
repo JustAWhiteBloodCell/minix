@@ -207,7 +207,7 @@ start)
     # Start servers and drivers set at the boot monitor.
     echo -n "Starting services:"
     # Wait for the random driver: the seed below must reach it.
-    up random -dev /dev/random -period 3HZ
+    up random -major 16 -period 3HZ
 
     # load random number generator
     if [ -f $RANDOM_FILE ]
@@ -233,10 +233,10 @@ start)
     done
 
     # pty needs to know the "tty" group ID
-    up pty -dev /dev/ptmx -args "gid=`stat -f '%g' /dev/ptmx`"
+    up pty -major 9 -args "gid=`grep '^tty:' /etc/group | cut -d: -f3`"
 
     # Start the LWIP service.
-    up lwip -dev /dev/bpf -script /etc/rs.lwip
+    up lwip -major 7 -script /etc/rs.lwip
 
     # Load stable seed for TCP Initial Sequence Number generation (RFC 6528).
     # The idea here is that (especially) after a system crash, the seed stays
@@ -267,23 +267,23 @@ start)
 
     up -n ipc
 
-    up mqueue -dev /dev/mqueue
+    up mqueue -major 135
 
-    up dtrace -dev /dev/dtrace/dtrace
+    up dtrace -major 136
 
-    up log -dev /dev/klog
+    up log -major 15
 
     # The Intel graphics driver (/dev/dri) for an Intel display controller
     # (PCI class 3/0 or 3/80, vendor 8086), if rc.conf sets i915=YES.
     if [ "$i915" = YES ] &&
 	grep -E '^[^ ]* 3/(0|80)/[^ ]* 8086:' /proc/pci >/dev/null
     then
-	up i915 -dev /dev/dri/card0
+	up i915 -major 140
     fi
 
     if [ $ARCH = i386 ]
     then
-	up -n printer -dev /dev/lp -period 10HZ
+	up -n printer -major 6 -period 10HZ
 	# start VirtualBox time sync driver if the device is there
 	if grep '^[^ ]* [^ ]* 80EE:CAFE[^ ]* ' /proc/pci >/dev/null; then
 		up -n vbox -period 10HZ

@@ -53,7 +53,7 @@ fs_lookup(ino_t dir_nr, char * name, struct fsdriver_node * node_details,
 	node_details->fn_gid = child->i_stat.gid;
 	node_details->fn_dev = child->i_stat.dev;
 
-	*is_mountpt = FALSE;
+	*is_mountpt = ((child->i_flags & I_MOUNTPT) != 0);
 
 	return OK;
 }

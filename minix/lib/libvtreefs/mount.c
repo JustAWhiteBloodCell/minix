@@ -54,3 +54,26 @@ fs_unmount(void)
 	if (vtreefs_hooks->cleanup_hook != NULL)
 		vtreefs_hooks->cleanup_hook();
 }
+
+/*
+ * Check that a file system can be mounted on a directory, and mark the
+ * directory as a mount point.
+ */
+int
+fs_mountpt(ino_t ino_nr)
+{
+	struct inode *node;
+
+	if ((node = find_inode(ino_nr)) == NULL)
+		return EINVAL;
+
+	if (node->i_flags & I_MOUNTPT)
+		return EBUSY;
+
+	if (!S_ISDIR(node->i_stat.mode))
+		return ENOTDIR;
+
+	node->i_flags |= I_MOUNTPT;
+
+	return OK;
+}

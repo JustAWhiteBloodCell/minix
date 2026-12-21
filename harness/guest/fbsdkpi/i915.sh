@@ -7,7 +7,7 @@ out="$PWD/i915.out"
 rm -f "$out"
 : > "$out"
 chmod 666 "$out"
-if ! minix-service up "$PWD/i915_drv" -args "$out" -dev /dev/dri/card0 \
+if ! minix-service up "$PWD/i915_drv" -args "$out" -major 140 \
     -config "$PWD/i915_drv.conf"; then
 	echo "FAIL: minix-service up failed"
 	exit 1
@@ -23,7 +23,7 @@ if grep -q FAIL "$out" || ! grep -q "^started$" "$out"; then
 	exit 1
 fi
 r=0
-if ! minix-service up /usr/service/i915 -dev /dev/dri/card0; then
+if ! minix-service up /usr/service/i915 -major 140; then
 	echo "FAIL: minix-service up /usr/service/i915 failed"
 	exit 1
 fi

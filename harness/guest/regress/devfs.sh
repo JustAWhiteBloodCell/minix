@@ -6,6 +6,8 @@
 #
 # Root cause: without devfs, /dev is a directory of the root file system with
 # the ~550 nodes of MAKEDEV, for devices that the computer does not have.
+# The mount on a devfs directory failed with ENOSYS: vtreefs had no mount
+# points (no fdr_mountpt, and its lookup never set is_mountpt).
 
 fail=0
 FAIL() { echo "FAIL: $*"; fail=1; }
@@ -66,6 +68,15 @@ ln -s null $D/mylink && [ "`readlink $D/mylink`" = "null" ] ||
     FAIL "ln -s"
 rm -f $D/mynode $D/mylink
 [ -e $D/mynode -o -e $D/mylink ] && FAIL "rm"
+
+# A file system mounts on a directory of devfs (as ptyfs on /dev/pts), and
+# the directory is a mount point again after the unmount.
+for n in 1 2; do
+	mount -t procfs none $D/pts >/dev/null 2>&1 ||
+	    { FAIL "mount $n on the pts directory of devfs"; break; }
+	[ -f $D/pts/uptime ] || FAIL "mount $n: no procfs files"
+	umount $D/pts >/dev/null 2>&1 || FAIL "umount $n"
+done
 
 [ $fail = 0 ] && echo "devfs: all checks pass"
 exit $fail

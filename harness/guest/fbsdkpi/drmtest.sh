@@ -4,9 +4,9 @@
 # checks of drmtest.c on /dev/dri/card0, and stop the service. The node must
 # have the edu device of QEMU ("-device edu").
 #
-# /dev/dri/card0 is the node of MAKEDEV: minor 0 of DRM_MAJOR. The minor of
-# a DRM device of the shim is its DRM minor (fbsdkpi_cdev_fixed_minors()).
-# No other device may use the DRM major.
+# devfs gives /dev/dri/card0 while a driver serves the DRM major: minor 0 of
+# DRM_MAJOR. The minor of a DRM device of the shim is its DRM minor
+# (fbsdkpi_cdev_fixed_minors()). No other device may use the DRM major.
 out="$PWD/drmtest.out"
 rm -f "$out"
 : > "$out"
@@ -19,14 +19,19 @@ if [ -n "$others" ]; then
 	echo "$others"
 	r=1
 fi
+if ! minix-service up "$PWD/drmtest_drv" -args "$out" -major 140 \
+    -config "$PWD/drmtest_drv.conf"; then
+	echo "FAIL: minix-service up failed"
+	exit 1
+fi
+n=0
+while [ ! -c /dev/dri/card0 ] && [ $n -lt 20 ]; do
+	sleep 1; n=$((n+1))
+done
 if ! ls -l /dev/dri/card0 | grep -q "^crw-rw-rw-.* 140,  *0 "; then
 	echo "FAIL: /dev/dri/card0 is not minor 0 of major 140:"
 	ls -l /dev/dri/card0
-	exit 1
-fi
-if ! minix-service up "$PWD/drmtest_drv" -args "$out" -dev /dev/dri/card0 \
-    -config "$PWD/drmtest_drv.conf"; then
-	echo "FAIL: minix-service up failed"
+	minix-service down drmtest_drv
 	exit 1
 fi
 n=0

@@ -37,6 +37,7 @@ int fs_mknod(ino_t dir_nr, char *name, mode_t mode, uid_t uid, gid_t gid,
 int fs_unlink(ino_t dir_nr, char *name, int call);
 
 /* mount.c */
+int fs_mountpt(ino_t ino_nr);
 int fs_mount(dev_t dev, unsigned int flags, struct fsdriver_node *root_node,
 	unsigned int *res_flags);
 void fs_unmount(void);

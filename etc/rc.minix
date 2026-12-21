@@ -140,6 +140,9 @@ start)
         bin_img="-i "
     fi
 
+    # The device file system: a node for each device that a driver serves.
+    mount -t devfs none /dev
+
     # fsck + mount using /etc/fstab.
     fsck -x / $fflag $fsckopts
     mount -a
@@ -189,7 +192,7 @@ start)
     echo "Multiuser startup in progress ..."
 
     case "`printroot -r`":$bootcd in
-    /dev/ram:)
+    /dev/md0:)
 	# Remove boot-only things to make space,
 	# unless booting from CD, in which case we need them.
 	rm -rf /boot

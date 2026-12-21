@@ -15,7 +15,7 @@ unset TZ
 testLevel3=0
 testRockRidge=1
 
-ramdev=/dev/ram
+ramdev=/dev/md0
 mp=/mnt
 testdir=isofstest
 fsimage=isofsimage

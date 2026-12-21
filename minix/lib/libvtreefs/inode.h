@@ -35,7 +35,7 @@ struct inode {
 	index_t i_index;		/* index number in parent / NO_INDEX */
 	int i_indexed;			/* number of indexed entries */
 	cixfer_cbdata_t i_cbdata;	/* callback data */
-	unsigned short i_flags;		/* I_DELETED or 0 */
+	unsigned short i_flags;		/* I_DELETED, I_MOUNTPT */
 
 	/* Tree structure */
 	struct inode *i_parent;		/* parent of the node */
@@ -49,5 +49,6 @@ struct inode {
 };
 
 #define I_DELETED 	0x1	/* the inode is scheduled for deletion */
+#define I_MOUNTPT	0x2	/* a file system is mounted on the inode */
 
 #endif /* _VTREEFS_INODE_H */

@@ -125,7 +125,7 @@ void test27a()
   if (stat("/dev/tty", &st1) != 0) e(40);
   if (!S_ISCHR(st1.st_mode)) e(41);
 #if defined(__minix) && defined(_NETBSD_SOURCE)
-  if (stat("/dev/ram", &st1) != 0) e(42);
+  if (stat("/dev/md0", &st1) != 0) e(42);
   if (!S_ISBLK(st1.st_mode)) e(43);
 #endif
 

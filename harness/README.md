@@ -167,7 +167,7 @@ The first X11 build takes approximately 7 minutes more than a usual build
 
 To start X on a node, run `startx` in the guest. There is no
 `xorg.conf`: Xorg finds the VMware SVGA device (section 5) and the
-keyboard and mouse (`/dev/kbdmux`, `/dev/mousemux`) automatically. The
+keyboard and mouse (`/dev/kbdmux0`, `/dev/sysmouse`) automatically. The
 screen size is 800x600. Use `mxh up --gui` or `mxh screenshot` to see the
 screen. While Xorg runs, it is the only reader of the input devices, thus
 the input checks of the smoke suite show SKIP.
@@ -350,10 +350,10 @@ libvirt (see section 12). Each node has these parts:
 
 | Part | Guest device | Function |
 |---|---|---|
-| `disk.qcow2` | `c0d0` (virtio-blk) | System disk. It is a copy-on-write layer on `disk.img` of the build. |
-| `xfer.img` | `c1d0` (virtio-blk) | Transfer disk for `push` and `pull` (512 MiB). |
-| Serial port 1 | `tty00` | System console, with a login prompt. |
-| Serial port 2 | `tty01` | Agent: a root shell for harness commands. |
+| `disk.qcow2` | `vtbd0`, `/dev/minix/c0d0` (virtio-blk) | System disk. It is a copy-on-write layer on `disk.img` of the build. |
+| `xfer.img` | `vtbd1`, `/dev/minix/c1d0` (virtio-blk) | Transfer disk for `push` and `pull` (512 MiB). |
+| Serial port 1 | `ttyu0` | System console, with a login prompt. |
+| Serial port 2 | `ttyu1` | Agent: a root shell for harness commands. |
 | Network card 1 | e1000 (`em0`) | QEMU user network. Host port to guest port 22. At boot time, dhcpcd gets the address 10.0.2.15 from QEMU. |
 | Network card 2 | e1000 (`em1`) | Private network between the nodes (multicast socket). It has no DHCP server: dhcpcd gives it a link-local address (169.254.0.0/16). |
 | Shared directory (optional) | `vhost-user-fs-pci` | Host directory on `/mnt/host`, through virtiofs. See section 7. |
@@ -367,7 +367,7 @@ The disks are modern (virtio 1.0) virtio-blk devices in PCI slots 16 and
 
 To put the system disk on an NVM Express controller, use
 `mxh up --root-bus nvme NODE`. Then the kernel gets the boot option
-`nvme=yes`, the ramdisk starts the `nvme` driver for `c0d0`, and
+`nvme=yes`, the ramdisk starts the `nvme` driver for `c0d0` (`nda0`), and
 `guest/rc.local` starts `virtio_blk` instance 0 for the transfer disk. The
 node keeps this setting until you give `--root-bus virtio`.
 
@@ -425,7 +425,7 @@ The `fb` driver does not start at boot. To start it, run this command in
 the guest:
 
 ```
-minix-service up /service/fb -dev /dev/fb0 -args mode=1280x800
+minix-service up /service/fb -major 19 -args mode=1280x800
 ```
 
 The default mode is 1024x768. The pixel format is 32-bit XRGB, and the
@@ -490,7 +490,7 @@ The harness has three channels to a node:
 1. **Agent** (`exec`, `push`, `pull`, `test`, `bench`). The build puts
    `harness/guest/rc.local` into the disk image as `/usr/etc/rc.local`
    (variable `RC` of `releasetools/image.functions`). This file starts a
-   root shell on `tty01` at each boot, when the boot is complete (when
+   root shell on `ttyu1` at each boot, when the boot is complete (when
    `getty` runs). It also starts the driver of the transfer disk. The harness sends each
    command as a script and reads the output between two marker lines.
    Only one command at a time can use the agent of a node. The guest
@@ -500,7 +500,7 @@ The harness has three channels to a node:
    processes that the command started, when the host sends the next
    command: then the host side of the command stopped (for example after
    Ctrl-C), and nobody reads its output.
-2. **Console** (`console`). This is the system console on `tty00`. Use it
+2. **Console** (`console`). This is the system console on `ttyu0`. Use it
    to log in, and to see the kernel messages.
 3. **SSH** (`ssh`). The harness forwards a host port to guest port 22.
    `mxh status` shows the port. The base system has no SSH server. Install
@@ -508,7 +508,7 @@ The harness has three channels to a node:
 
 `push` and `pull` copy files through the transfer disk. The harness writes
 a tar archive to the disk, and the guest reads the archive from
-`/dev/c1d0` (or the reverse). The maximum size of one transfer is 512 MiB.
+`/dev/minix/c1d0` (or the reverse). The maximum size of one transfer is 512 MiB.
 
 **WARNING:** The agent gives root access to the guest without a password.
 Use the harness only for development nodes.
@@ -582,7 +582,7 @@ Speed on KVM (`mxh bench`, median of 3 runs, 64 MiB with `dd bs=64k`):
 | `amd64-init` | Boot test of the amd64 system servers. It does not use a node. Build first with `mxh build --arch amd64 --checks-only`. The suite boots the real boot modules with the init check as the init module. The init check looks for addresses above 4 GB that a 32-bit field truncates, and runs `fork`, `exec` and `wait`. The suite reads the serial console. See `docs/amd64.md`. | 15 seconds |
 | `amd64-disk` | Boot test of the amd64 system from a disk. It does not use a node. Build first with `mxh build --arch amd64`. The suite boots the latest amd64 snapshot with the disk image on an IDE disk (at_wini), through a copy-on-write overlay. It checks that the root file system is mounted, that at_wini uses DMA, and that the system comes to the login prompt with no panic. | 1 minute |
 | `usb-boot` | Boot test of the USB image (see "USB images"). It does not use a node. The suite makes the image from the last amd64 SMP build, and starts it in QEMU from a USB stick on an xHCI controller, with SeaBIOS and GRUB. It selects the serial console entry of the GRUB menu. It checks that the RAM disk is the root file system, that no disk driver starts although the machine has a disk, and that the system comes to the login prompt with no panic. | 1 minute |
-| `usb` | USB input (`minix/drivers/usb/xhci`). The suite starts the node again with the xHCI controller of QEMU, a USB keyboard, a USB mouse and a USB tablet, and reads `/dev/kbdmux` and `/dev/mousemux` (`harness/guest/usb/inputread.c`). It checks the key events in order, key repeat (with the guest clock), relative motion and buttons, absolute positions of the tablet, the removal and the addition of the keyboard, and a stop and start of the driver (a key while the driver is stopped must not give an interrupt storm). | 2 minutes |
+| `usb` | USB input (`minix/drivers/usb/xhci`). The suite starts the node again with the xHCI controller of QEMU, a USB keyboard, a USB mouse and a USB tablet, and reads `/dev/kbdmux0` and `/dev/sysmouse` (`harness/guest/usb/inputread.c`). It checks the key events in order, key repeat (with the guest clock), relative motion and buttons, absolute positions of the tablet, the removal and the addition of the keyboard, and a stop and start of the driver (a key while the driver is stopped must not give an interrupt storm). | 2 minutes |
 
 ### Parallel checks
 

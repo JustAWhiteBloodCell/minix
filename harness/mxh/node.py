@@ -35,7 +35,7 @@ from .channel import Qmp
 from .config import MAX_NODES, Config, HarnessError
 
 XFER_SIZE = 512 * 2**20
-XFER_DEVICE = "/dev/c1d0"
+XFER_DEVICE = "/dev/minix/c1d0"
 DISK_PCI_SLOT = 0x10  # PCI slot of the system disk; the transfer disk is next
 # user_exceptions=1: the kernel reports each CPU exception of a user process
 # on the console (see "Captures of stuck nodes" in README.md).

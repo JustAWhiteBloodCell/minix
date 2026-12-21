@@ -8,14 +8,14 @@
 prog=$1/mmap_shared
 fail=0
 
-umount /dev/ram >/dev/null 2>&1 || true
-ramdisk 4096 /dev/ram >/dev/null 2>&1
-mkfs.mfs /dev/ram >/dev/null 2>&1 || { echo "FAIL: mkfs.mfs"; exit 1; }
-mount /dev/ram /mnt >/dev/null 2>&1 || { echo "FAIL: mount"; exit 1; }
+umount /dev/md0 >/dev/null 2>&1 || true
+ramdisk 4096 /dev/md0 >/dev/null 2>&1
+mkfs.mfs /dev/md0 >/dev/null 2>&1 || { echo "FAIL: mkfs.mfs"; exit 1; }
+mount /dev/md0 /mnt >/dev/null 2>&1 || { echo "FAIL: mount"; exit 1; }
 $prog /mnt || fail=1
 $prog write /mnt/wb || fail=1
-umount /dev/ram >/dev/null 2>&1 || { echo "FAIL: umount"; fail=1; }
-mount /dev/ram /mnt >/dev/null 2>&1 || { echo "FAIL: mount again"; exit 1; }
+umount /dev/md0 >/dev/null 2>&1 || { echo "FAIL: umount"; fail=1; }
+mount /dev/md0 /mnt >/dev/null 2>&1 || { echo "FAIL: mount again"; exit 1; }
 $prog verify /mnt/wb || fail=1
-umount /dev/ram >/dev/null 2>&1
+umount /dev/md0 >/dev/null 2>&1
 exit $fail

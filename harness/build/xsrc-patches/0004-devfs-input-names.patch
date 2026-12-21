@@ -1,0 +1,43 @@
+--- a/external/mit/xf86-input-keyboard/dist/src/bsd_kbd.c
++++ b/external/mit/xf86-input-keyboard/dist/src/bsd_kbd.c
+@@ -250,8 +250,8 @@
+ #if defined(__minix)
+ 	    case MXCONS:
+ 		if (pInfo->fd == -1) {
+-			xf86Msg(X_INFO, "opening %s\n", "/dev/kbdmux");
+-			pInfo->fd = open("/dev/kbdmux", O_RDONLY | O_NONBLOCK);
++			xf86Msg(X_INFO, "opening %s\n", "/dev/kbdmux0");
++			pInfo->fd = open("/dev/kbdmux0", O_RDONLY | O_NONBLOCK);
+ 		}
+ 		break;
+ #endif /* defined(__minix) */
+@@ -309,7 +309,7 @@
+ #if defined(__minix)
+ 	    case MXCONS:
+ 		if (pInfo->fd != -1) {
+-			xf86Msg(X_INFO, "closing %s\n", "/dev/kbdmux");
++			xf86Msg(X_INFO, "closing %s\n", "/dev/kbdmux0");
+ 			/* need to close the fd while we're gone */
+ 			close(pInfo->fd);
+ 			pInfo->fd = -1;
+@@ -490,7 +490,7 @@
+ 	s = xf86SetStrOption(pInfo->options, "Device", "/dev/wskbd");
+ #if defined(__minix)
+     else if (prot == PROT_MXCONS)
+-	s = xf86SetStrOption(pInfo->options, "Device", "/dev/kbdmux");
++	s = xf86SetStrOption(pInfo->options, "Device", "/dev/kbdmux0");
+ #endif /* defined(__minix) */
+     else
+ 	s = xf86SetStrOption(pInfo->options, "Device", NULL);
+--- a/external/mit/xf86-input-mouse/dist/src/bsd_mouse.c
++++ b/external/mit/xf86-input-mouse/dist/src/bsd_mouse.c
+@@ -87,7 +87,7 @@
+         NULL
+ };
+ #elif defined(__minix)
+-#define DEFAULT_MOUSEMUX_DEV		"/dev/mousemux"
++#define DEFAULT_MOUSEMUX_DEV		"/dev/sysmouse"
+ static const char *mouseDevs[] = {
+ 	DEFAULT_MOUSEMUX_DEV,
+ 	NULL
+Only in a/external/mit/xf86-input-mouse/dist/src: bsd_mouse.c.rej

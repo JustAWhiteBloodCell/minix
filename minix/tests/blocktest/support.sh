@@ -3,8 +3,8 @@
 # usage: devtopair /dev/cXdY..
 # returns a label, minor pair in the form "label=at_wini_N,minor=M"
 devtopair() {
-  label=`awk "/^$(stat -f '%Hr' $1) / "'{print $2}' /proc/dmap`
-  if [ ! -z "$label" ]; then echo "label=$label,minor=`stat -f '%Lr' $1`"; fi
+  label=`awk "/^$(stat -L -f '%Hr' $1) / "'{print $2}' /proc/dmap`
+  if [ ! -z "$label" ]; then echo "label=$label,minor=`stat -L -f '%Lr' $1`"; fi
 }
 
 # usage: block_test /dev/cXdY.. "params,for,blocktest"
@@ -15,5 +15,5 @@ block_test() {
   pair=$(devtopair $1)
   if [ -z "$pair" ]; then echo "driver not found for $1" >&2; exit 1; fi
   minix-service up `pwd`/blocktest -args "$pair,$2" -config system.conf \
-    -script /etc/rs.single -label blocktest_$(stat -f '%r' $1)
+    -script /etc/rs.single -label blocktest_$(stat -L -f '%r' $1)
 }

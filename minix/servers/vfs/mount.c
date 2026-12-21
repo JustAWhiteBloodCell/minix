@@ -36,7 +36,7 @@ static bitchunk_t nonedev[BITMAP_CHUNKS(NR_NONEDEVS)] = { 0 };
 #define alloc_nonedev(dev) SET_BIT(nonedev, minor(dev) - 1)
 #define free_nonedev(dev) UNSET_BIT(nonedev, minor(dev) - 1)
 
-static dev_t name_to_dev(int allow_mountpt, char path[PATH_MAX]);
+static dev_t name_to_dev(int allow_mountpt, const char path[PATH_MAX]);
 static dev_t find_free_nonedev(void);
 static void update_bspec(dev_t dev, endpoint_t fs_e, int send_drv_e);
 
@@ -587,19 +587,23 @@ void unmount_all(int force)
 /*===========================================================================*
  *                              name_to_dev                                  *
  *===========================================================================*/
-static dev_t name_to_dev(int allow_mountpt, char path[PATH_MAX])
+static dev_t name_to_dev(int allow_mountpt, const char path[PATH_MAX])
 {
-/* Convert the block special file in 'user_fullpath' to a device number.
+/* Convert the block special file in 'path' to a device number.
  * If the given path is not a block special file, but 'allow_mountpt' is set
  * and the path is the root node of a mounted file system, return that device
  * number. In all other cases, return NO_DEV and an error code in 'err_code'.
+ * The lookup writes into its buffer, thus it gets a copy of 'path': the
+ * caller keeps the name as the user gave it.
  */
   dev_t dev;
   struct vnode *vp;
   struct vmnt *vmp;
   struct lookup resolve;
+  char lookup_path[PATH_MAX];
 
-  lookup_init(&resolve, path, PATH_NOFLAGS, &vmp, &vp);
+  strlcpy(lookup_path, path, sizeof(lookup_path));
+  lookup_init(&resolve, lookup_path, PATH_NOFLAGS, &vmp, &vp);
   resolve.l_vmnt_lock = VMNT_READ;
   resolve.l_vnode_lock = VNODE_READ;
 

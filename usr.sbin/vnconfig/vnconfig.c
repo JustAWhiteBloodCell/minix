@@ -77,6 +77,7 @@
 #include <sys/bitops.h>
 #else
 #include <minix/paths.h>
+#include <minix/dmap.h>
 #include <sys/wait.h>
 #endif /* !defined(__minix) */
 
@@ -147,9 +148,10 @@ start_service(char *dev)
 	if (verbose)
 		printf("%s: starting driver\n", dev);
 
+	/* The node of the device exists only when its driver runs (devfs). */
 	snprintf(cmd, sizeof(cmd),
-	    "%s up %s/vnd -label vnd%u -args instance=%u -dev %s",
-	    _PATH_MINIX_SERVICE, _PATH_DRIVERS, n, n, dev);
+	    "%s up %s/vnd -label vnd%u -args instance=%u -major %u",
+	    _PATH_MINIX_SERVICE, _PATH_DRIVERS, n, n, VND_BASE_MAJOR + n);
 
 	status = system(cmd);
 
@@ -419,8 +421,9 @@ config(char *dev, char *file, char *geom, int action)
 	 */
 	fd = opendisk(dev, O_RDONLY, rdev, sizeof(rdev), 0);
 
-	if (fd < 0 && errno == ENXIO && action == VND_CONFIG && service) {
-		stop = start_service(rdev);
+	if (fd < 0 && (errno == ENXIO || errno == ENOENT) &&
+	    action == VND_CONFIG && service) {
+		stop = start_service(dev);
 
 		fd = opendisk(dev, O_RDONLY, rdev, sizeof(rdev), 0);
 	}

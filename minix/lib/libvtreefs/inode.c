@@ -490,6 +490,13 @@ put_inode(struct inode * node)
 	node->i_count--;
 
 	/*
+	 * VFS keeps a reference to a mount point while a file system is
+	 * mounted on it. The last reference goes at the unmount.
+	 */
+	if (node->i_count == 0)
+		node->i_flags &= ~I_MOUNTPT;
+
+	/*
 	 * If the inode is scheduled for deletion, and has no more references,
 	 * actually delete it now.
 	 */

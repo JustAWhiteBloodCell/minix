@@ -21,7 +21,7 @@ export PATH=/sbin:/usr/sbin:/bin:/usr/bin
 # fact breaks a proper LWIP restart.
 restarts=$(grep restarts /proc/service/$1 | cut -d: -f2)
 minix-service down "$1"
-minix-service up /service/lwip -dev /dev/bpf -script /etc/rs.lwip \
+minix-service up /service/lwip -major 7 -script /etc/rs.lwip \
     -restarts $(($restarts + 1))
 
 # Reload TCP ISN, or make a new one if there is none.  Do not save anything.

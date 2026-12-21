@@ -30,7 +30,7 @@ mxh_agent()
 			# output clean for the framing of the harness.
 			PATH=/bin:/sbin:/usr/bin:/usr/sbin:/usr/pkg/bin:/usr/pkg/sbin:/usr/X11R7/bin \
 			HOME=/root PS1= PS2= /bin/sh
-		} < /dev/tty01 > /dev/tty01 2>&1
+		} < /dev/ttyu1 > /dev/ttyu1 2>&1
 		sleep 1
 	done
 }
@@ -49,7 +49,7 @@ then
 	fi
 	if [ "$virtio" -gt "$xfer" ]
 	then
-		minix-service -c up /service/virtio_blk -dev /dev/c1d0 \
+		minix-service -c up /service/virtio_blk -major 8 \
 		    -label virtio_blk_1 -args instance=$xfer > /dev/null 2>&1 || :
 	fi
 	mxh_agent > /dev/null 2>&1 &

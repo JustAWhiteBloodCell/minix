@@ -332,7 +332,7 @@ static void test_memory_types_vs_operations(void)
 	fds[f] = open(fn, mode); if(fds[f] < 0) { e(2); } f++; }
 	OPEN("regular", O_RDWR | O_CREAT);
 	OPEN(".", O_RDONLY);
-	OPEN("/dev/ram", O_RDWR);
+	OPEN("/dev/md0", O_RDWR);
 	OPEN("/dev/zero", O_RDWR);
 
 	/* make sure the regular file has plenty of size to play with */

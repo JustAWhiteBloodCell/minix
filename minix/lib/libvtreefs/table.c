@@ -6,6 +6,7 @@
 struct fsdriver vtreefs_table = {
 	.fdr_mount	= fs_mount,
 	.fdr_unmount	= fs_unmount,
+	.fdr_mountpt	= fs_mountpt,
 	.fdr_lookup	= fs_lookup,
 	.fdr_putnode	= fs_putnode,
 	.fdr_read	= fs_read,

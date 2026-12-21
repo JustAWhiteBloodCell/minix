@@ -225,8 +225,10 @@ node_chstat(struct inode *node, struct inode_stat *stat,
 }
 
 /*
- * A lookup of /dev/fd/N adds the node of descriptor N: VFS gives a
- * duplicate of the descriptor at the open of the node.
+ * A lookup of a name that is not in the root directory probes a disk again
+ * if the name starts with the name of a disk (disk.c). A lookup of
+ * /dev/fd/N adds the node of descriptor N: VFS gives a duplicate of the
+ * descriptor at the open of the node.
  */
 int
 node_lookup(struct inode *parent, char *name, cbdata_t __unused cbdata)
@@ -235,7 +237,12 @@ node_lookup(struct inode *parent, char *name, cbdata_t __unused cbdata)
 	unsigned long n;
 	char *end;
 
-	if (parent == get_root_inode() || get_parent_inode(parent) !=
+	if (parent == get_root_inode()) {
+		if (get_inode_by_name(parent, name) == NULL)
+			disk_lookup(name);
+		return OK;
+	}
+	if (get_parent_inode(parent) !=
 	    get_root_inode() || strcmp(get_inode_name(parent), "fd"))
 		return OK;
 
