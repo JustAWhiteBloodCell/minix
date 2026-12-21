@@ -492,6 +492,10 @@ void context_stop(struct proc * p)
 		read_tsc_64(&tsc);
 
 		bkl_ticks[cpu] = bkl_ticks[cpu] + tsc - bkl_tsc;
+		bkl_mark[cpu][BKL_MARK_LOCK] = tsc;
+		bkl_mark[cpu][BKL_MARK_SWITCH] = 0;
+		bkl_mark[cpu][BKL_MARK_FINISH] = 0;
+		bkl_mark[cpu][BKL_MARK_CALL] = 0;
 		KTR(KTRC_LOCK, KTR_EV_LOCK, (int) (tsc - bkl_tsc), p->p_endpoint,
 			0, 0);
 		bkl_tries[cpu]++;
@@ -598,6 +602,15 @@ void context_stop(struct proc * p)
 
 #ifdef CONFIG_SMP
 	if(must_bkl_unlock) {
+		u64_t *m = bkl_mark[cpu];
+
+		if (m[BKL_MARK_SWITCH] != 0 && m[BKL_MARK_FINISH] != 0 &&
+		    m[BKL_MARK_CALL] != 0)
+			KTR(KTRC_LOCK, KTR_EV_HOLD,
+			    (int) (tsc - m[BKL_MARK_LOCK]),
+			    (int) (m[BKL_MARK_CALL] - m[BKL_MARK_LOCK]),
+			    (int) (m[BKL_MARK_SWITCH] - m[BKL_MARK_CALL]),
+			    (int) (m[BKL_MARK_FINISH] - m[BKL_MARK_SWITCH]));
 		BKL_UNLOCK();
 	}
 #endif

@@ -35,6 +35,8 @@
 #define KTR_EV_RTS_UNSET 12	/* endpoint, flags cleared, new RTS flags */
 #define KTR_EV_IPC	13	/* call, caller, other endpoint */
 #define KTR_EV_KCALL	14	/* call number, caller */
+#define KTR_EV_HOLD	15	/* hold cycles, cycles to do_ipc(), cycles of
+				 * do_ipc(), cycles to pick and prepare */
 
 #define KTR_ENTRIES	1024	/* entries of each ring: a power of 2 */
 

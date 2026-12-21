@@ -95,6 +95,15 @@ EXTERN struct cpu_info cpu_info[CONFIG_MAX_CPUS];
 EXTERN u64_t kernel_ticks[CONFIG_MAX_CPUS];
 EXTERN u64_t bkl_ticks[CONFIG_MAX_CPUS];
 EXTERN unsigned bkl_tries[CONFIG_MAX_CPUS];
+/* The time stamps of a hold of the big kernel lock (the KTR_EV_HOLD event):
+ * BKL_MARK_LOCK when the CPU takes the lock, BKL_MARK_SWITCH when
+ * switch_to_user() starts, BKL_MARK_FINISH when it has prepared the process.
+ */
+#define BKL_MARK_LOCK	0
+#define BKL_MARK_SWITCH	1
+#define BKL_MARK_FINISH	2
+#define BKL_MARK_CALL	3
+EXTERN u64_t bkl_mark[CONFIG_MAX_CPUS][4];
 EXTERN unsigned bkl_succ[CONFIG_MAX_CPUS];
 
 /* Feature flags */

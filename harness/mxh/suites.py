@@ -2406,6 +2406,94 @@ def _net(cfg: Config, node: Node, log) -> int:
     return failures
 
 
+# The virtio-net cards of the virtio check: (name, the QEMU option that
+# selects the transport, the network of QEMU user networking, the last
+# byte of the MAC address). QEMU user networking gives the guest the
+# address .15 with DHCP, and the host (127.0.0.1) is the gateway .2.
+NET_VIRTIO_CARDS = [
+    ("modern", ",disable-legacy=on", "10.0.3", 0x30),
+    ("transitional", "", "10.0.4", 0x31),
+]
+NET_VIRTIO_SLOT = 0x18  # the PCI slot of the first card (the disks are at 0x10 and 0x11)
+
+
+def _net_virtio(cfg: Config, node: Node, log) -> int:
+    """Check the virtio_net driver with QEMU user networking.
+
+    Start the node again with two virtio-net cards on QEMU user networks:
+    a modern card (virtio 1.0 only, PCI device 1af4:1041) and a
+    transitional card (1af4:1000). Issue: the driver took only 1af4:1000,
+    and it used the legacy header of 10 bytes in front of each packet. A
+    modern device (VIRTIO_F_VERSION_1) uses a header of 12 bytes (virtio
+    1.0, section 5.1.6), thus each frame was 2 bytes off. The check: each
+    card gets its address with DHCP, answers ping with a data pattern, and
+    receives a file from an HTTP server on the host with no change. Then
+    start the node again without the cards. Return the number of failures.
+    """
+    failures = 0
+    data = secrets.token_bytes(512 * 1024)
+    extra = []
+    for i, (name, transport, net, mac) in enumerate(NET_VIRTIO_CARDS):
+        extra += ["-netdev", f"user,id=vio{i},net={net}.0/24",
+                  "-device", (f"virtio-net-pci,netdev=vio{i},mac=52:54:00:76:69:{mac:02x},"
+                              f"addr={NET_VIRTIO_SLOT + i:#x}{transport}")]
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "www"
+        root.mkdir()
+        (root / "data.bin").write_bytes(data)
+        handler = functools.partial(_QuietHTTPHandler, directory=str(root))
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        node.machine.stop()
+        try:
+            node.start(extra=extra)
+            ifconfig = node.run("ifconfig -a", timeout=60).output
+            for name, _, net, mac in NET_VIRTIO_CARDS:
+                card = f"52:54:00:76:69:{mac:02x}"
+                match = re.search(rf"^(vio\d+):(?:(?!^\S).)*?address: {card}", ifconfig,
+                                  re.M | re.S)
+                ok = match is not None
+                failures += not ok
+                log(f"{'PASS' if ok else 'FAIL'}  the {name} virtio-net card has an "
+                    f"interface\n")
+                if not ok:
+                    log(ifconfig + "\n")
+                    continue
+                vio = match.group(1)
+                addr = node.run(f"i=0; while [ $i -lt 30 ]; do ifconfig {vio} | "
+                                f"grep -q 'inet {net}.15' && exit 0; sleep 1; "
+                                "i=$((i+1)); done; exit 1", timeout=60)
+                ok = addr.ok
+                failures += not ok
+                log(f"{'PASS' if ok else 'FAIL'}  {vio} ({name}) gets {net}.15 with DHCP\n")
+                if not ok:
+                    continue
+                ping = node.run(f"ping -c 3 -s 1400 -p a5 {net}.2", timeout=60)
+                ok = ping.ok and " 0.0% packet loss" in ping.output
+                failures += not ok
+                log(f"{'PASS' if ok else 'FAIL'}  {vio} ({name}) answers ping with "
+                    f"1400 bytes of data\n{ping.output if not ok else ''}")
+                url = f"http://{net}.2:{server.server_address[1]}/data.bin"
+                node.run_checked(f"rm -rf /tmp/vio && mkdir /tmp/vio")
+                get = node.run(f"cd /tmp/vio && curl -sSO --max-time 60 {url}", timeout=120)
+                same = False
+                if get.ok:
+                    pulled = Path(tmp) / f"pulled-{vio}"
+                    node.pull(["/tmp/vio/data.bin"], pulled)
+                    got = pulled / "data.bin"
+                    same = got.exists() and got.read_bytes() == data
+                ok = get.ok and same
+                failures += not ok
+                log(f"{'PASS' if ok else 'FAIL'}  {vio} ({name}) receives {len(data)} "
+                    f"bytes over TCP with no change\n{get.output if not ok else ''}")
+        finally:
+            server.shutdown()
+            node.machine.stop()
+            node.start()
+    return failures
+
+
 def _audio(cfg: Config, node: Node, log) -> int:
     """Check the hdaudio driver on the HD Audio controller of QEMU.
 
@@ -2858,7 +2946,8 @@ SUITES = {
     "curl": "Check curl with an HTTP server on the host and HTTPS in the guest "
             "(certificate verification).",
     "net": "Send bursts of Ethernet frames from the host to the e1000 driver of the "
-           "private network card.",
+           "private network card; start the node again with virtio-net cards on "
+           "QEMU user networking.",
     "audio": "Start the node again with the HD Audio controller of QEMU and check the "
              "hdaudio driver.",
     "nvme": "Start the node again with an NVM Express disk and check the nvme driver "
@@ -3095,7 +3184,7 @@ def run_tests(cfg: Config, node: Node, suite: str, only: str | None,
         elif suite == "curl":
             status = _curl(cfg, node, log)
         elif suite == "net":
-            status = _net(cfg, node, log)
+            status = _net(cfg, node, log) + _net_virtio(cfg, node, log)
         elif suite == "audio":
             status = _audio(cfg, node, log)
         elif suite == "nvme":

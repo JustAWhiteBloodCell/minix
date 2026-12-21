@@ -420,6 +420,11 @@ void switch_to_user(void)
 	 */
 	struct proc * p;
 
+#ifdef CONFIG_SMP
+	if (ktr_mask & KTRC_LOCK)
+		read_tsc_64(&bkl_mark[cpuid][BKL_MARK_SWITCH]);
+#endif
+
 	/* The dtrace driver must read the probe records if a ring is half
 	 * full: this can make the driver runnable. */
 	dtk_notify();
@@ -549,6 +554,10 @@ check_misc_flags:
 	p->p_schedules++;
 #endif
 
+#ifdef CONFIG_SMP
+	if (ktr_mask & KTRC_LOCK)
+		read_tsc_64(&bkl_mark[cpuid][BKL_MARK_FINISH]);
+#endif
 	p = arch_finish_switch_to_user();
 	assert(p->p_cpu_time_left);
 	lwpctl_switch(p);
@@ -930,6 +939,10 @@ int do_ipc(reg_t r1, reg_t r2, reg_t r3)
 {
   struct proc *const caller_ptr = get_cpulocal_var(proc_ptr);	/* get pointer to caller */
   int call_nr = (int) r1;
+#ifdef CONFIG_SMP
+  if (ktr_mask & KTRC_LOCK)
+	read_tsc_64(&bkl_mark[cpuid][BKL_MARK_CALL]);
+#endif
 
   assert(!RTS_ISSET(caller_ptr, RTS_SLOT_FREE));
 

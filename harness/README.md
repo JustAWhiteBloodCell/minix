@@ -716,7 +716,7 @@ the time until that CPU does it.
 |---|---|
 | `sched` | A process goes on or off a run queue, the CPU returns to a process, the CPU halts or wakes. |
 | `ipi` | IPIs, requests to other CPUs (stop, save the FPU, leave a process) and the time until they are done. |
-| `lock` | The time that a CPU waits for the big kernel lock when it enters the kernel. |
+| `lock` | The time that a CPU waits for the big kernel lock when it enters the kernel. For each system call, the time that the CPU holds the lock, in three parts: the entry (time accounting), `do_ipc()`, and the selection and preparation of the next process (`HOLD`). |
 | `rts` | Each change of the RTS flags of a process. |
 | `call` | IPC calls and kernel calls. |
 

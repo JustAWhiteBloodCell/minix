@@ -47,7 +47,7 @@ enum queue {RX_Q, TX_Q, CTRL_Q};
 
 struct packet {
 	int idx;
-	struct virtio_net_hdr *vhdr;
+	struct virtio_net_hdr_mrg_rxbuf *vhdr;
 	phys_bytes phdr;
 	char *vdata;
 	phys_bytes pdata;
@@ -58,8 +58,16 @@ struct packet {
 /* Allocated data chunks */
 static char *data_vir;
 static phys_bytes data_phys;
-static struct virtio_net_hdr *hdrs_vir;
+static struct virtio_net_hdr_mrg_rxbuf *hdrs_vir;
 static phys_bytes hdrs_phys;
+
+/*
+ * The size of the header in front of each packet. A legacy device uses
+ * struct virtio_net_hdr. A modern device (VIRTIO_F_VERSION_1) always adds
+ * the field num_buffers, also without VIRTIO_NET_F_MRG_RXBUF (virtio 1.0,
+ * section 5.1.6).
+ */
+static size_t hdr_size;
 static struct packet *packets;
 static int in_rx;
 
@@ -117,6 +125,10 @@ virtio_net_probe(unsigned int skip)
 				     1 /* threads */, skip);
 	if (net_dev == NULL)
 		return ENXIO;
+
+	hdr_size = virtio_is_modern(net_dev) ?
+	    sizeof(struct virtio_net_hdr_mrg_rxbuf) :
+	    sizeof(struct virtio_net_hdr);
 
 	/* If the host supports the control queue, allocate it as well */
 	if (virtio_host_supports(net_dev, VIRTIO_NET_F_CTRL_VQ))
@@ -226,7 +238,7 @@ virtio_net_refill_rx_queue(void)
 
 		phys[0].vp_addr = p->phdr;
 		assert(!(phys[0].vp_addr & 1));
-		phys[0].vp_size = sizeof(struct virtio_net_hdr);
+		phys[0].vp_size = hdr_size;
 
 		phys[1].vp_addr = p->pdata;
 		assert(!(phys[1].vp_addr & 1));
@@ -326,7 +338,7 @@ virtio_net_send(struct netdriver_data * data, size_t len)
 
 	phys[0].vp_addr = p->phdr;
 	assert(!(phys[0].vp_addr & 1));
-	phys[0].vp_size = sizeof(struct virtio_net_hdr);
+	phys[0].vp_size = hdr_size;
 	phys[1].vp_addr = p->pdata;
 	assert(!(phys[1].vp_addr & 1));
 	phys[1].vp_size = len;
@@ -353,9 +365,9 @@ virtio_net_recv(struct netdriver_data * data, size_t max)
 	STAILQ_REMOVE_HEAD(&recv_list, next);
 
 	/* Copy out the packet contents. */
-	if (p->len < sizeof(struct virtio_net_hdr))
+	if (p->len < hdr_size)
 		panic("received packet does not have virtio header");
-	len = p->len - sizeof(struct virtio_net_hdr);
+	len = p->len - hdr_size;
 	if ((size_t)len > max)
 		len = (ssize_t)max;
 
