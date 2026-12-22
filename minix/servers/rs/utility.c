@@ -364,17 +364,16 @@ int rs_isokendpt(endpoint_t endpoint, int *proc)
  *===========================================================================*/
 /* The CPUs of the services with one thread that most processes call, for 4
  * or more CPUs. On the boot CPU, they keep it busy, and the processes on
- * the other CPUs wait for them: 32 compiles with 4 jobs on 4 CPUs take
- * 0.94 s with this setting and 1.07 s without. On 2 CPUs the setting gives
- * no gain.
+ * the other CPUs wait for them. On 2 CPUs the setting gives no gain. A
+ * service with a thread for each CPU, as VFS and PM, must have no CPU here.
  */
-#define SVC_CPU_DEFAULT		"pm=1,mfs=2,pfs=3"
+#define SVC_CPU_DEFAULT		"mfs=2,pfs=3"
 #define SVC_CPU_DEFAULT_MIN	4	/* CPUs for SVC_CPU_DEFAULT */
 
 static int svc_cpu(const char *name, int cpu)
 {
 /* Return the CPU of the service with the process name 'name': the boot
- * option svc_cpu ("pm=1,mfs=2", or "" for none) can give it, else
+ * option svc_cpu ("mfs=2,pfs=3", or "" for none) can give it, else
  * SVC_CPU_DEFAULT on 4 or more CPUs. Else return 'cpu'.
  */
   char opt[128], *p, *end;

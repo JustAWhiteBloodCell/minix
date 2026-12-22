@@ -1694,11 +1694,11 @@ def _service_cpu(node: Node, log) -> int:
 def _service_cpu_option(node: Node, log) -> int:
     """Check that the boot option svc_cpu puts system services on its CPUs.
 
-    PM, MFS and PFS have one thread each, and most processes call them. On
-    the boot CPU they keep it busy, and the processes on the other CPUs wait
-    for them. RS takes the CPU of a service from the boot option svc_cpu
-    ("pm=1,mfs=2"); on 4 or more CPUs it uses "pm=1,mfs=2,pfs=3" without
-    the option. Start the node again with svc_cpu=pm=1,mfs=1,pfs=1: PM, PFS
+    MFS and PFS have one thread each, and most processes call them. On the
+    boot CPU they keep it busy, and the processes on the other CPUs wait for
+    them. RS takes the CPU of a service from the boot option svc_cpu
+    ("pm=1,mfs=2"); on 4 or more CPUs it uses "mfs=2,pfs=3" without the
+    option. Start the node again with svc_cpu=pm=1,mfs=1,pfs=1: PM, PFS
     and each MFS must run on CPU 1. Then start the node again with its boot
     options. Return the number of failures.
     """
