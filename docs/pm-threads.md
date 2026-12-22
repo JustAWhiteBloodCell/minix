@@ -112,6 +112,20 @@ call of the process then finds a slot that is in its exit or that has a new
 endpoint, and drops the call. An endpoint that is not valid is thus not an
 error of PM.
 
+## Rules for the order of the work
+
+* For each process and each thread, PM sends `VM_WILLEXIT` and gets its
+  reply, then does `SYS_CLEAR`, then sends `VM_EXIT`. VM uses this order: after
+  `VM_WILLEXIT`, it does not end a page fault or a call of the process. No
+  other thread of PM can do one of these steps for the process in between.
+* PM can wait for VM, SCHED and the kernel while it has the lock, because they
+  do not wait for PM. PM does not wait for VFS, for RS or for a driver while it
+  has the lock: they call PM. `reboot(2)` calls the clock driver
+  (`RTCDEV_PWR_OFF`), which must not call PM at that time.
+* PM is in the boot image. Its threads start when VM and the kernel can make
+  threads, and PM does not use libpthread: the start of the full C library
+  calls VFS, and VFS waits for PM.
+
 ## Steps
 
 Each step passes the `smoke`, `threads`, `regress` and `posix` suites with 4
