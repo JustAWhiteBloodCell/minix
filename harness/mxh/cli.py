@@ -45,7 +45,8 @@ def cmd_build(cfg: Config, args) -> int:
                         sets=args.sets, overlay=args.overlay)
         return 0
     if args.action == "qcow2":
-        build.qcow2_image(cfg, arch=args.arch, smp=args.smp, x11=args.x11, sets=args.sets)
+        build.qcow2_image(cfg, arch=args.arch, smp=args.smp, x11=args.x11, sets=args.sets,
+                          image_only=args.image_only)
         return 0
     if args.action == "netboot":
         if not args.url:
@@ -455,8 +456,9 @@ def parser() -> argparse.ArgumentParser:
                    default="run",
                    help="run: build (default); list: show snapshots; shell: open the "
                         "container; usb: make a USB image from the last build "
-                        "(.mxh/usb, root file system in RAM, GRUB); qcow2: make a "
-                        "writable disk image with GRUB from the last build (.mxh/qcow2); "
+                        "(.mxh/usb, root file system in RAM, GRUB); qcow2: build and make a "
+                        "writable disk image with GRUB (.mxh/qcow2; with --image-only "
+                        "from the last build); "
                         "netboot: make the "
                         "files of the network boot from the last build and the iPXE "
                         "loader (.mxh/netboot)")
@@ -466,7 +468,7 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--x11", action="store_true",
                    help="also build X11 (clones the xsrc repository to .mxh/xsrc)")
     p.add_argument("--image-only", action="store_true",
-                   help="make only the disk image from the last build")
+                   help="run, qcow2: make only the disk image from the last build")
     p.add_argument("--sets", metavar="SETS",
                    help="usb, qcow2, netboot: the distribution sets of the root file system, separated "
                         "by spaces (default: minix-base minix-comp, and the X11 sets "

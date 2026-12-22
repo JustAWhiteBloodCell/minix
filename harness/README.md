@@ -240,8 +240,10 @@ stick.
 
 ### Writable disk images
 
-`mxh build qcow2 --arch amd64 --smp` makes a disk image with GRUB from the
-last build: `.mxh/qcow2/minix-cs-amd64-smp.qcow2`. The system is on the
+`mxh build qcow2 --arch amd64 --smp` builds MINIX (as `mxh build`) and
+makes a disk image with GRUB: `.mxh/qcow2/minix-cs-amd64-smp.qcow2`. With
+`--image-only`, it makes the image from the last build. The command does
+not make a build snapshot for the nodes. The system is on the
 disk, and changes stay. Use it in QEMU, libvirt or other hypervisors that
 start from a BIOS:
 
