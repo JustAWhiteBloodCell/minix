@@ -784,8 +784,17 @@ int sched_proc(struct proc *p, int priority, int quantum, int cpu, int niced)
 	 * process runnable again (for example, when a preempted process stops
 	 * to be the current process). Thus no decision below comes before this
 	 * point.
+	 *
+	 * A CPU that does not have the context (for example, the CPU of a
+	 * parent for its new child) needs no request. This CPU holds the big
+	 * kernel lock, thus the old CPU cannot pick the process before the
+	 * process has its new CPU.
 	 */
 	moving = cpu != -1 && (unsigned) cpu != p->p_cpu;
+	if (moving && !smp_cpu_has_context(p)) {
+		release_fpu(p);
+		moving = FALSE;
+	}
 	if (moving) {
 		smp_schedule_cpu_stop(p);
 		if (p->p_cpu == cpuid)

@@ -71,6 +71,7 @@ void smp_schedule_vminhibit(struct proc * p);
 void smp_schedule_leave(struct proc * p);
 /* stop the process for the kernel and save its full context (cpu_stop()) */
 void smp_schedule_cpu_stop(struct proc * p);
+int smp_cpu_has_context(struct proc * p);
 void smp_schedule_cpu_go(struct proc * p);
 
 void arch_send_smp_schedule_ipi(unsigned cpu);

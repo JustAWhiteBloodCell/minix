@@ -390,6 +390,17 @@ void smp_schedule_cpu_stop(struct proc * p)
 	assert(RTS_ISSET(p, RTS_CPU_STOP));
 }
 
+/*
+ * Tell if the CPU of p uses the context of p: p is its current process, or
+ * its FPU has a state of p that is not in memory.
+ */
+int smp_cpu_has_context(struct proc * p)
+{
+	return get_cpu_var(p->p_cpu, proc_ptr) == p ||
+	    (get_cpu_var(p->p_cpu, fpu_owner) == p &&
+	    !get_cpu_var(p->p_cpu, fpu_saved));
+}
+
 void smp_schedule_cpu_go(struct proc * p)
 {
 	assert(p->p_cpu_stops > 0);

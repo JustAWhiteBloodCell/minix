@@ -92,10 +92,12 @@ void save_fpu(struct proc *pr)
 	if (cpuid != pr->p_cpu) {
 		/*
 		 * The FPU state is in memory if the CPU of the process does
-		 * not have it. The other CPU changes its FPU owner only with
-		 * the big kernel lock, which this CPU holds.
+		 * not have it, or saved it before it became idle. The other
+		 * CPU changes its FPU owner and fpu_saved only with the big
+		 * kernel lock, which this CPU holds.
 		 */
-		if (get_cpu_var(pr->p_cpu, fpu_owner) != pr)
+		if (get_cpu_var(pr->p_cpu, fpu_owner) != pr ||
+		    get_cpu_var(pr->p_cpu, fpu_saved))
 			return;
 
 		/* Make the CPU of the process save the FPU state. */

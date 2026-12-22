@@ -84,6 +84,7 @@ extern struct __cpu_local_vars {
 
 	char fpu_presence; /* whether the cpu has FPU or not */
 	struct proc * fpu_owner; /* who owns the FPU of the local cpu */
+	char fpu_saved; /* the memory of fpu_owner has its FPU state (idle()) */
 
 } __cpu_local_vars CPULOCAL_ARRAY;
 

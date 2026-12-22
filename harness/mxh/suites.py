@@ -1054,6 +1054,9 @@ REGRESS_CHECKS = [
      "cc -o sched_starve sched_starve.c", "./sched_starve 10"),
     ("the scheduler moves busy processes to idle CPUs",
      "cc -o sched_spread sched_spread.c", "./sched_spread"),
+    ("the child of a fork has the FPU state of its parent, and the parent "
+     "keeps it, when the CPU of the parent becomes idle or takes other work",
+     "cc -o fork_fpu fork_fpu.c", "./fork_fpu"),
     ("a server runs with the priority of a caller of high priority",
      "cc -o prio_donate prio_donate.c", "./prio_donate"),
     ("a file system runs with the priority of a reader of high priority",
@@ -1730,6 +1733,7 @@ def _apic(cfg: Config, node: Node, log) -> int:
             f"({'level' if entry['level'] else 'edge'})\n")
     failures += _watchdog_nmis(node, log)
     failures += _ipc_fast_path(cfg, node, log)
+    failures += _fork_ipi(cfg, node, log)
     failures += _idle_poll(cfg, node, log)
     failures += _tick_wrap(cfg, node, log)
     failures += _prio_donate_one_cpu(cfg, node, log)
@@ -1826,6 +1830,63 @@ def _ipc_fast_path(cfg: Config, node: Node, log) -> int:
     ok = bool(fast) and ratio >= MIN_FAST_PATH_RATIO
     log(f"{'PASS' if ok else 'FAIL'}  the IPC fast path does the SENDREC calls to VFS "
         f"({sum(fast)} of {len(fast)}, at least {MIN_FAST_PATH_RATIO:.0%})\n")
+    return not ok
+
+
+# The check of the IPIs of a fork: the forks of fork_fpu, the seconds after its
+# start at which the capture reads the event trace, and the most requests to
+# another CPU to save an FPU state, for each fork.
+FORK_IPI_FORKS = 100000
+FORK_IPI_WAIT = 3
+MAX_FORK_IPI_RATIO = 0.2
+
+
+def _fork_ipi(cfg: Config, node: Node, log) -> int:
+    """Check that fork(2) does not stop another CPU to save an FPU state.
+
+    SYS_FORK needs the FPU state of the parent in memory, and SYS_SCHEDULE gives
+    the child its CPU. If the kernel sends an IPI to the CPU of the parent for
+    these and waits for the answer, that CPU must wake up, because the parent
+    waits for PM: approximately 20 us for a fork and 60 us for the scheduler.
+    Thus a CPU saves the state of its FPU before it becomes idle.
+    Start the node again with the event trace, run one process that forks all
+    the time, and count the requests in a capture. Return the number of
+    failures.
+    """
+    from . import capture as capture_mod, inspect, ktrace
+
+    if (node.cpus() or 2) == 1:
+        log("SKIP  the IPIs of a fork: 1 CPU\n")
+        return 0
+    mask, dest = node.ktrace(), None
+    node.machine.stop()
+    node.set_ktrace(ktrace.CLASSES["call"] | ktrace.CLASSES["ipi"])
+    try:
+        node.start()
+        node.run_checked("rm -rf /tmp/forkipi && mkdir /tmp/forkipi")
+        node.push([cfg.guest_dir / "regress" / "fork_fpu.c"], "/tmp/forkipi")
+        node.run_checked(f"cd /tmp/forkipi && cc -o fork_fpu fork_fpu.c && "
+                         f"(./fork_fpu 1 {FORK_IPI_FORKS} >/dev/null 2>&1 &) ; "
+                         f"sleep {FORK_IPI_WAIT}", timeout=120)
+        dest = capture_mod.capture(node, "check of the IPIs of a fork", resume=True)
+        events, _ = inspect.Capture(cfg, dest).ktrace()
+    finally:
+        if dest is not None:
+            shutil.rmtree(dest, ignore_errors=True)
+        node.machine.stop()
+        node.set_ktrace(mask)
+        node.start()
+    # Each ring has the last events of one CPU. Look only at the time that all
+    # rings with a fork or a request have.
+    save = ktrace.IPI_TASKS["SAVE_CTX"]
+    forks = [e.tsc for e in events
+             if e.kind == "KCALL" and ktrace.KERNEL_CALLS.get(e.a) == "FORK"]
+    first = min(forks, default=0)
+    ipis = sum(1 for e in events
+               if e.kind == "IPI_SEND" and e.b & save and e.tsc >= first)
+    ok = bool(forks) and ipis <= MAX_FORK_IPI_RATIO * len(forks)
+    log(f"{'PASS' if ok else 'FAIL'}  fork(2) does not stop another CPU to save an "
+        f"FPU state ({ipis} requests for {len(forks)} forks)\n")
     return not ok
 
 

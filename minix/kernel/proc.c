@@ -255,6 +255,24 @@ static void idle_halt(void)
 #endif
 }
 
+/*
+ * Save the FPU state of the FPU owner before this CPU halts. The owner keeps
+ * the FPU. Another CPU that needs the state (a fork, a signal, a move to
+ * another CPU) then reads the memory, and does not have to wake this CPU up
+ * with an IPI. The state in memory is good until the owner runs again: then
+ * switch_to_user() clears fpu_saved.
+ */
+static void idle_save_fpu(void)
+{
+	struct proc *owner = get_cpulocal_var(fpu_owner);
+
+	if (owner == NULL || get_cpulocal_var(fpu_saved))
+		return;
+	disable_fpu_exception();
+	save_local_fpu(owner, TRUE /*retain*/);
+	get_cpulocal_var(fpu_saved) = 1;
+}
+
 static void idle(void)
 {
 	struct proc * p;
@@ -273,6 +291,7 @@ static void idle(void)
 	switch_address_space_idle();
 
 #ifdef CONFIG_SMP
+	idle_save_fpu();
 	get_cpulocal_var(cpu_is_idle) = 1;
 #else
 	idle_ticks = clock_idle_start();
@@ -611,6 +630,13 @@ check_misc_flags:
 	assert(p->p_cpu_time_left || bkl_is_shared());
 	lwpctl_switch(p);
 
+	/* The owner of the FPU can change its FPU state from here on. Another
+	 * CPU can read fpu_saved as soon as this CPU releases the big kernel
+	 * lock.
+	 */
+	if (get_cpulocal_var(fpu_owner) == p)
+		get_cpulocal_var(fpu_saved) = 0;
+
 	context_stop(proc_addr(KERNEL));
 
 	/* If the process isn't the owner of FPU, enable the FPU exception */
@@ -748,6 +774,8 @@ void leave_cpu_fpu(struct proc *p)
 	if (p->p_cpu == cpuid) {
 		disable_fpu_exception();
 		save_local_fpu(p, FALSE /*retain*/);
+		release_fpu(p);
+	} else if (get_cpu_var(p->p_cpu, fpu_saved)) {
 		release_fpu(p);
 	} else {
 		smp_schedule_cpu_stop(p);
@@ -3643,7 +3671,8 @@ void copr_not_available_handler(void)
 	local_fpu_owner = get_cpulocal_var_ptr(fpu_owner);
 	if (*local_fpu_owner != NULL) {
 		assert(*local_fpu_owner != p);
-		save_local_fpu(*local_fpu_owner, FALSE /*retain*/);
+		if (!get_cpulocal_var(fpu_saved))
+			save_local_fpu(*local_fpu_owner, FALSE /*retain*/);
 	}
 
 	/*
@@ -3660,6 +3689,7 @@ void copr_not_available_handler(void)
 	}
 
 	*local_fpu_owner = p;
+	get_cpulocal_var(fpu_saved) = 0;
 
 	/*
 	 * The entry called context_stop(), which takes the big kernel lock and
