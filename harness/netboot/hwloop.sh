@@ -1,12 +1,13 @@
 #!/bin/bash
 # Build MINIX-CS, start it on a real computer over the network, and test it.
 #
-# Usage: hwloop.sh [--no-build] [--x11] [--boot-opt OPT]...
+# Usage: hwloop.sh [--no-build] [--x11] [--sets SETS] [--no-test]
+#                   [--boot-opt OPT]...
 #
 # The steps:
 #  1. mxh build --arch amd64 --smp (not with --no-build).
 #  2. hwkit.sh: the test programs into the overlay.
-#  3. mxh build netboot with the set minix-base and the overlay.
+#  3. mxh build netboot with the sets of the RAM disk and the overlay.
 #  4. A web server for .mxh/netboot on the port of the URL, if the port
 #     has no server. A python http.server of a different directory on
 #     the port is stopped first.
@@ -31,6 +32,10 @@
 # RAM disk. The set xfont (73 MB) makes the RAM disk too large for some
 # computers: only the fonts of fonts/misc go in, through a copy of the
 # overlay in the state directory. Then use startx on the console.
+# --sets gives the sets of the RAM disk, for example --sets minix-base
+# with --x11: minix-install(8) then gets the X11 sets from the web server.
+# --no-test stops when the computer answers SSH, and does not run
+# hwtest.py.
 set -e -o pipefail
 top=$(cd "$(dirname "$0")/../.." && pwd)
 mxh=$top/harness/bin/mxh
@@ -42,14 +47,19 @@ do
 done
 build=1
 x11=
+sets=
+test=1
 opts=
 while [ $# -gt 0 ]
 do
 	case $1 in
 	--no-build) build=0 ;;
 	--x11) x11=--x11 ;;
+	--sets) sets=$2; shift ;;
+	--no-test) test=0 ;;
 	--boot-opt) opts="$opts $2"; shift ;;
-	*) echo "usage: $0 [--no-build] [--x11] [--boot-opt OPT]..." >&2; exit 2 ;;
+	*) echo "usage: $0 [--no-build] [--x11] [--sets SETS] [--no-test]" \
+	    "[--boot-opt OPT]..." >&2; exit 2 ;;
 	esac
 	shift
 done
@@ -62,15 +72,18 @@ net=${host%.*}
 [ $build = 0 ] || "$mxh" build --arch amd64 --smp $x11
 sh "$top/harness/netboot/hwkit.sh" "$HW_OVERLAY" "$state"
 overlay=$HW_OVERLAY
-sets=minix-base
-if [ -n "$x11" ]
-then	overlay=$state/hw-overlay
+[ -n "$sets" ] || if [ -n "$x11" ]
+then	sets="minix-base xbase xetc xserver"
+else	sets=minix-base
+fi
+case " $sets " in
+*" xserver "*)
+	overlay=$state/hw-overlay
 	rm -rf "$overlay"
 	cp -a "$HW_OVERLAY" "$overlay"
 	xfont=$(find "$state/obj.amd64-smp/releasedir" -name xfont.tgz | sed -n 1p)
-	tar -xzf "$xfont" -C "$overlay" ./usr/X11R7/lib/X11/fonts/misc
-	sets="minix-base xbase xetc xserver"
-fi
+	tar -xzf "$xfont" -C "$overlay" ./usr/X11R7/lib/X11/fonts/misc ;;
+esac
 "$mxh" build netboot --arch amd64 --smp $x11 --sets "$sets" \
     --overlay "$overlay" --url "$HW_URL"
 dir=$state/netboot
@@ -115,6 +128,7 @@ do
 done
 [ -n "$addr" ] || { echo "hwloop: no SSH after ${HW_WAIT:-600} s" >&2; exit 1; }
 echo "hwloop: $addr answers SSH after $(( $(date +%s) - start )) s"
+[ $test = 1 ] || exit 0
 mkdir -p "$state/hwtest"
 log=$state/hwtest/$(date +%Y%m%d-%H%M%S).log
 "$top/harness/netboot/hwtest.py" "$addr" "$HW_KEY" | tee "$log"
