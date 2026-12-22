@@ -942,6 +942,9 @@ REGRESS_CHECKS = [
     ("the temporary file of mail is a new file that only the user can read "
      "(mail opened a name of mktemp in /tmp as root)",
      "true", "sh mail_tmpfile.sh"),
+    ("PM drops the calls of the main thread of a process that ends its "
+     "threads (an assertion of PM failed)",
+     "cc -o pm_exit_call pm_exit_call.c -lpthread", "./pm_exit_call"),
     ("mprotect and the protection of mmap",
      "cc -o mprotect mprotect.c", "./mprotect"),
     ("shm_open, memfd_create and memory objects of VM",

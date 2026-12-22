@@ -123,8 +123,11 @@ main(void)
 	mp = &mproc[who_p];	/* process slot of caller */
 	call_nr = m_in.m_type;	/* system call number */
 
-	/* Drop delayed calls from exiting processes. */
-	if (mp->mp_flags & EXITING)
+	/* Drop delayed calls from exiting processes. The leader of a process
+	 * that ends its threads is stopped, but it is not EXITING before the
+	 * last thread is gone (see group_exit()).
+	 */
+	if (mp->mp_flags & (EXITING | GROUP_EXIT))
 		continue;
 
 	if (IS_VFS_PM_RS(call_nr) && who_e == VFS_PROC_NR) {
