@@ -1,7 +1,7 @@
 #!/bin/bash
 # Build MINIX-CS, start it on a real computer over the network, and test it.
 #
-# Usage: hwloop.sh [--no-build] [--boot-opt OPT]...
+# Usage: hwloop.sh [--no-build] [--x11] [--boot-opt OPT]...
 #
 # The steps:
 #  1. mxh build --arch amd64 --smp (not with --no-build).
@@ -27,6 +27,10 @@
 #  HW_WAIT       seconds to wait for SSH (default 600)
 # --boot-opt adds a boot option to the default entry of the GRUB menu,
 # for example --boot-opt ipc_fast=1.
+# --x11 builds with X11 and adds the sets xbase, xetc and xserver to the
+# RAM disk. The set xfont (73 MB) makes the RAM disk too large for some
+# computers: only the fonts of fonts/misc go in, through a copy of the
+# overlay in the state directory. Then use startx on the console.
 set -e -o pipefail
 top=$(cd "$(dirname "$0")/../.." && pwd)
 mxh=$top/harness/bin/mxh
@@ -37,13 +41,15 @@ do
 	eval "[ -n \"\$$v\" ]" || { echo "hwloop: $v is not set" >&2; exit 2; }
 done
 build=1
+x11=
 opts=
 while [ $# -gt 0 ]
 do
 	case $1 in
 	--no-build) build=0 ;;
+	--x11) x11=--x11 ;;
 	--boot-opt) opts="$opts $2"; shift ;;
-	*) echo "usage: $0 [--no-build] [--boot-opt OPT]..." >&2; exit 2 ;;
+	*) echo "usage: $0 [--no-build] [--x11] [--boot-opt OPT]..." >&2; exit 2 ;;
 	esac
 	shift
 done
@@ -53,10 +59,20 @@ host=${hostport%:*}
 port=${hostport##*:}
 net=${host%.*}
 
-[ $build = 0 ] || "$mxh" build --arch amd64 --smp
+[ $build = 0 ] || "$mxh" build --arch amd64 --smp $x11
 sh "$top/harness/netboot/hwkit.sh" "$HW_OVERLAY" "$state"
-"$mxh" build netboot --arch amd64 --smp --sets minix-base \
-    --overlay "$HW_OVERLAY" --url "$HW_URL"
+overlay=$HW_OVERLAY
+sets=minix-base
+if [ -n "$x11" ]
+then	overlay=$state/hw-overlay
+	rm -rf "$overlay"
+	cp -a "$HW_OVERLAY" "$overlay"
+	xfont=$(find "$state/obj.amd64-smp/releasedir" -name xfont.tgz | head -1)
+	tar -xzf "$xfont" -C "$overlay" ./usr/X11R7/lib/X11/fonts/misc
+	sets="minix-base xbase xetc xserver"
+fi
+"$mxh" build netboot --arch amd64 --smp $x11 --sets "$sets" \
+    --overlay "$overlay" --url "$HW_URL"
 dir=$state/netboot
 if [ -n "$opts" ]
 then	awk -v o="$opts" '!d && /multiboot/ { $0 = $0 o; d = 1 } { print }' \

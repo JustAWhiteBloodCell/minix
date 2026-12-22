@@ -491,7 +491,10 @@ the build, the files, the web server, the power cycle, the wait for SSH
 and the tests. It reads the settings of the network (the URL, the MAC
 address of the computer, the commands of the power switch, the key and
 the overlay) from the environment or from `~/.config/mxh/hw.env`. The
-comment at the top of the script gives the variables.
+comment at the top of the script gives the variables. With `--x11` the
+RAM disk also has X (the sets `xbase`, `xetc` and `xserver`, and the
+fonts of `fonts/misc`); then `startx` on the console of the computer
+starts X.
 
 To try the network boot in QEMU, start QEMU with `ipxe.usb` as a disk,
 an e1000 network card and 3 GB of memory. In the user network of QEMU,
