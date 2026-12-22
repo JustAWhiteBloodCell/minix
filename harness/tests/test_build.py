@@ -1,8 +1,11 @@
 """Tests of the build commands of the harness (no container starts)."""
 
+import hashlib
 import os
 import struct
+import tarfile
 import tempfile
+import types
 import unittest
 from pathlib import Path
 
@@ -93,3 +96,24 @@ class InstallerGrubTest(unittest.TestCase):
         self.assertEqual(len(out), 4 * 512)
         self.assertEqual(struct.unpack_from("<QHH", out, build.DISKBOOT_BLOCKLIST),
                          (2, 3, 0x820))
+
+
+class InstallSetsTest(unittest.TestCase):
+    """minix-install reads the names, sizes and checksums of the sets in INDEX."""
+
+    def test_index_has_the_sets_that_an_image_does_not_have(self):
+        with tempfile.TemporaryDirectory() as d:
+            cfg = types.SimpleNamespace(state=Path(d))
+            source = Path(d) / "obj.amd64-smp" / "releasedir" / "amd64" / "binary" / "sets"
+            source.mkdir(parents=True)
+            data = Path(d) / "file"
+            data.write_bytes(bytes(1500))
+            for name in ("minix-base", "minix-comp", "tests"):
+                with tarfile.open(source / f"{name}.tgz", "w:gz") as tar:
+                    tar.add(data, "file")
+            dest = Path(d) / "sets"
+            build.install_sets(cfg, "amd64", True, dest)
+            digest = hashlib.sha512((source / "minix-comp.tgz").read_bytes()).hexdigest()
+            self.assertEqual((dest / "INDEX").read_text(), f"minix-comp 2 {digest}\n")
+            self.assertEqual(sorted(p.name for p in dest.iterdir()),
+                             ["INDEX", "minix-comp.tgz"])

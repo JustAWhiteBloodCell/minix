@@ -3508,7 +3508,8 @@ def _install(cfg: Config, log) -> int:
     For each disk of INSTALL_DISKS: boot the USB image from a USB stick, run
     minix-install, then boot two times without the stick. The first boot
     writes files to / and /home; the second boot must find them."""
-    image = build.usb_image(cfg, arch="amd64", smp=True)
+    # Without the compiler: minix-install adds it from the USB stick.
+    image = build.usb_image(cfg, arch="amd64", smp=True, sets="minix-base")
     results: dict[str, bool] = {}
     for name in INSTALL_DISKS:
         log(f"\n# install on {name}\n")
@@ -3611,6 +3612,9 @@ def _install_on(name: str, image: Path, tmp: Path, results: dict[str, bool], log
                 ok, _ = command(vm, f"echo {token} >/root/persist && "
                                     f"echo {token} >/home/persist && sync")
                 check("files are written", ok)
+                ok, _ = command(vm, "echo 'int main(void) { return 0; }' >/tmp/t.c && "
+                                    "cc -o /tmp/t /tmp/t.c && /tmp/t", 120)
+                check("the compiler of the set minix-comp works", ok)
             else:
                 ok, _ = command(vm, f"grep {token} /root/persist && "
                                     f"grep {token} /home/persist")

@@ -11,6 +11,8 @@
 .Op Fl h Ar home_mb
 .Op Fl k Ar keymap
 .Op Fl r Ar root_mb
+.Op Fl s Ar sets
+.Op Fl u Ar sets_from
 .Op Fl z Ar timezone
 .Op Ar disk
 .Sh DESCRIPTION
@@ -74,6 +76,24 @@ Show the partitions that
 would make, and stop.
 .It Fl r Ar root_mb
 The size of the root file system in MB.
+.It Fl s Ar sets
+Add these sets, separated by commas, for example
+.Ql minix-comp,minix-man .
+A set is a part of the system that the running system does not have.
+.Ql none
+adds no set.
+The default is
+.Ql minix-comp
+(the compiler), if it is available and the running system does not have it.
+.It Fl u Ar sets_from
+The directory or the
+.Ql http://
+address of the sets.
+The default is the web server of the network boot (the boot option
+.Ql sets ) ,
+or the directory
+.Pa sets
+of a USB stick with the USB image.
 .It Fl y
 Ask no questions.
 You must give the
@@ -105,6 +125,13 @@ The new system has a copy in
 Install the system on the first NVMe disk with no questions:
 .Pp
 .Dl # minix-install -y -H nuc -z America/Los_Angeles nda0
+.Pp
+Add the compiler to a system that is on the disk, from the web server of the
+network boot:
+.Bd -literal -offset indent
+# curl -O http://HOST:8770/sets/minix-comp.tgz
+# cd / && pax -r -z -pe -f $OLDPWD/minix-comp.tgz
+.Ed
 .Sh SEE ALSO
 .Xr lsblk 8 ,
 .Xr newfs 8 ,

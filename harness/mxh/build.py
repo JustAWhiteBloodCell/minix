@@ -15,6 +15,7 @@ import signal
 import struct
 import subprocess
 import sys
+import tarfile
 import tempfile
 import threading
 import urllib.parse
@@ -378,6 +379,29 @@ def usb_files(cfg: Config, arch: str = "i386", smp: bool = False,
     return usb_dir, log
 
 
+# The sets that the image has already, or that are not for an installed system.
+NOT_INSTALL_SETS = {"minix-base", "minix-kernel", "minix-tests", "tests"}
+
+
+def install_sets(cfg: Config, arch: str, smp: bool, dest: Path) -> None:
+    """Put the sets that minix-install(8) can add in dest, with their INDEX:
+    a line with the name, the unpacked size in KB and the SHA512 of each."""
+    source = obj_dir(cfg, arch, smp) / "releasedir" / arch / "binary" / "sets"
+    shutil.rmtree(dest, ignore_errors=True)
+    dest.mkdir(parents=True)
+    index = []
+    for path in sorted(source.glob("*.tgz")):
+        name = path.name.removesuffix(".tgz")
+        if name in NOT_INSTALL_SETS:
+            continue
+        shutil.copy2(path, dest / path.name)
+        with tarfile.open(path) as tar:
+            size = sum(member.size for member in tar)
+        digest = hashlib.sha512(path.read_bytes()).hexdigest()
+        index.append(f"{name} {-(-size // 1024)} {digest}\n")
+    (dest / "INDEX").write_text("".join(index))
+
+
 def usb_image(cfg: Config, arch: str = "i386", smp: bool = False,
               x11: bool = False, sets: str | None = None,
               overlay: Path | None = None) -> Path:
@@ -388,6 +412,7 @@ def usb_image(cfg: Config, arch: str = "i386", smp: bool = False,
     """
     pc_dir = grub_pc_dir(cfg)
     usb_dir, log = usb_files(cfg, arch, smp, x11, sets, overlay)
+    install_sets(cfg, arch, smp, usb_dir / "sets")
     out_dir = cfg.state / "usb"
     out_dir.mkdir(parents=True, exist_ok=True)
     image = out_dir / f"minix-cs{flavor(arch, smp)}.img"
@@ -626,8 +651,8 @@ def netboot(cfg: Config, url: str, arch: str = "i386", smp: bool = False,
     GRUB reads each file directly to its address.
 
     The directory (netboot in the state directory) gets the kernel and the
-    boot modules of usb_files(), grub.cfg, grub.pxe, boot.ipxe and
-    ipxe.usb. A web server on the host gives the directory at url.
+    boot modules of usb_files(), grub.cfg, grub.pxe, boot.ipxe, ipxe.usb
+    and the sets for minix-install(8). A web server on the host gives the directory at url.
     """
     parts = urllib.parse.urlsplit(url)
     if parts.scheme != "http" or not parts.hostname:
@@ -643,7 +668,11 @@ def netboot(cfg: Config, url: str, arch: str = "i386", smp: bool = False,
     for f in sorted((usb_dir / "boot" / "minix").iterdir()):
         shutil.copy2(f, out_dir / f.name)
     menu = (usb_dir / "boot" / "grub" / "grub.cfg").read_text()
-    (out_dir / "grub.cfg").write_text(menu.replace("/boot/minix/", f"{base}/"))
+    menu = menu.replace("/boot/minix/", f"{base}/")
+    # minix-install gets the sets from the web server.
+    menu = menu.replace("bootramdisk=1", f"bootramdisk=1 sets=http://{server}{base}/sets")
+    (out_dir / "grub.cfg").write_text(menu)
+    install_sets(cfg, arch, smp, out_dir / "sets")
     early = out_dir / "grub-early.cfg"
     early.write_text(f"set root=(http,{server})\nconfigfile {base}/grub.cfg\n")
     subprocess.run(["grub-mkimage", "-d", str(pc_dir), "-O", "i386-pc-pxe",

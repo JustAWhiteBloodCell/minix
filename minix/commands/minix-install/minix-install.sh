@@ -30,6 +30,8 @@ KEYMAPS=/usr/lib/keymaps
 ZONEINFO=/usr/share/zoneinfo
 TARGET=/mnt			# where the new file systems are mounted
 LOG=/tmp/minix-install.log
+INDEX=/tmp/minix-install.sets	# the list of the sets
+MEDIA=/tmp/minix-install.media	# where the USB stick is mounted
 
 GAP_SECTORS=2048
 BOOT_MB=256
@@ -47,13 +49,15 @@ home_mb=
 root_mb=
 keymap=
 timezone=
+sets=				# the sets to add, or "none"
+sets_from=			# their directory or http:// address
 mounted=			# the mount points, the last one first
 
 usage()
 {
 	cat >&2 <<EOF
 Usage: $prog [-ny] [-H hostname] [-h home_mb] [-k keymap] [-r root_mb]
-	[-z timezone] [disk]
+	[-s sets] [-u sets_from] [-z timezone] [disk]
 EOF
 	exit 1
 }
@@ -219,6 +223,118 @@ select_disk()
 	    die "$disk is in use: a file system is mounted on" $in_use
 }
 
+# --- The sets ---------------------------------------------------------------
+
+# The RAM of some computers is too small for a system with a compiler. The
+# USB image and the web server of the network boot have the directory "sets"
+# with more parts of the system. Its file INDEX has a line for each set:
+#	NAME KILOBYTES SHA512
+
+# Get the file $1 of the sets as the file $2.
+get_set_file()
+{
+	case $sets_from in
+	http://*|https://*)	curl -f -s -S -o "$2" "$sets_from/$1" ;;
+	*)			cp "$sets_from/$1" "$2" ;;
+	esac
+}
+
+# Find the sets: the option -u, the boot option sets= (network boot), or a
+# USB stick with the USB image. Set sets_from, or leave it empty.
+find_sets()
+{
+	if [ -z "$sets_from" ]
+	then
+		sets_from=$(sysenv sets) || sets_from=
+	fi
+	if [ -z "$sets_from" ]
+	then
+		run mkdir -p $MEDIA
+		for device in $(lsblk -l -n -o NAME,FSTYPE |
+		    awk '$2 == "iso9660" { print $1 }')
+		do
+			mount -r -t isofs /dev/$device $MEDIA \
+			    >>$LOG 2>&1 || continue
+			if [ -f $MEDIA/sets/INDEX ]
+			then
+				mounted="$MEDIA $mounted"
+				sets_from=$MEDIA/sets
+				break
+			fi
+			umount $MEDIA >>$LOG 2>&1
+		done
+	fi
+	[ -n "$sets_from" ] || return 0
+	sets_from=${sets_from%/}
+	get_set_file INDEX $INDEX 2>>$LOG || {
+		echo "$prog: no sets at $sets_from" >&2
+		sets_from=
+	}
+}
+
+# The sets that this system does not have.
+missing_sets()
+{
+	[ -n "$sets_from" ] || return 0
+	while read -r name kb sum
+	do	[ -e /etc/mtree/set.$name ] || echo $name
+	done <$INDEX
+}
+
+# Select the sets to add. The default is the compiler.
+select_sets()
+{
+	missing=$(missing_sets | tr '\n' ' ')
+	default=none
+	case " $missing" in
+	*" minix-comp "*)	default=minix-comp ;;
+	esac
+	if [ -z "$sets" ]
+	then
+		sets=$default
+		if [ -z "$yes$dryrun" ] && [ -n "$missing" ]
+		then
+			echo "More parts of the system: $missing"
+			ask sets "Which ones to add (or none)?" "$default"
+		fi
+	fi
+	sets=$(echo $sets | tr ',' ' ')
+	[ "$sets" != none ] || sets=
+	for name in $sets
+	do
+		case " $missing" in
+		*" $name "*)	;;
+		*)	die "no set $name to add" \
+			    "(sets: ${missing:-none}, from: ${sets_from:-nowhere})" ;;
+		esac
+	done
+}
+
+# The size of the selected sets in MB.
+sets_mb()
+{
+	[ -n "$sets" ] || { echo 0; return; }
+	awk -v sets=" $sets " 'index(sets, " " $1 " ") { kb += $2 }
+	    END { print int(kb / 1024) + 1 }' $INDEX
+}
+
+add_sets()
+{
+	for name in $sets
+	do
+		echo "Adding the set $name ..."
+		file=$TARGET/tmp/$name.tgz
+		run get_set_file $name.tgz $file
+		sum=$(awk -v n=$name '$1 == n { print $3 }' $INDEX)
+		[ "$(cksum -a sha512 -n $file | awk '{ print $1 }')" = "$sum" ] ||
+		    die "the file $name.tgz is damaged"
+		cd $TARGET || die "no directory $TARGET"
+		run pax -r -z -pe -f $file
+		cd /
+		run rm $file
+	done
+}
+
 # --- The plan ---------------------------------------------------------------
 
 # The size of the files of the system in MB: / and, if it is a different
@@ -234,7 +350,7 @@ system_mb()
 plan()
 {
 	avail=$((disk_mb - GAP_SECTORS / 2048 - BOOT_MB - ESP_MB - 1))
-	min_mb=$(($(system_mb) * 5 / 4 + 256))
+	min_mb=$((($(system_mb) + $(sets_mb)) * 5 / 4 + 256))
 	[ $avail -ge $min_mb ] || die "$disk is too small:" \
 	    "it has $disk_mb MB, the system needs $((disk_mb - avail + min_mb)) MB"
 	if [ -z "$root_mb" ]
@@ -270,6 +386,7 @@ show_plan()
 	    ${disk}s2 $root_mb mfs /
 	[ $home_mb -eq 0 ] ||
 	    printf '  %-8s %8d MB  %-5s %s\n' ${disk}s3 $home_mb ufs /home
+	echo "  Sets to add: ${sets:-none}"
 	echo
 }
 
@@ -278,6 +395,7 @@ confirm()
 	echo "ALL DATA ON THE DISK $disk WILL BE LOST."
 	printf 'Type the name of the disk (%s) to continue: ' $disk
 	read -r answer && [ "$answer" = $disk ] || {
+		cleanup
 		echo "Nothing was changed."
 		exit 1
 	}
@@ -450,7 +568,7 @@ install_mbr()
 	run sync
 }
 
-while getopts H:h:k:nr:yz: opt
+while getopts H:h:k:nr:s:u:yz: opt
 do
 	case $opt in
 	H)	hostname=$OPTARG ;;
@@ -458,6 +576,8 @@ do
 	k)	keymap=$OPTARG ;;
 	n)	dryrun=yes ;;
 	r)	root_mb=$OPTARG ;;
+	s)	sets=$OPTARG ;;
+	u)	sets_from=$OPTARG ;;
 	y)	yes=yes ;;
 	z)	timezone=$OPTARG ;;
 	*)	usage ;;
@@ -494,9 +614,11 @@ then
 	set -- "$answer"
 fi
 select_disk "$1"
+find_sets
+select_sets
 plan
 show_plan
-[ -z "$dryrun" ] || exit 0
+[ -z "$dryrun" ] || { cleanup; exit 0; }
 if [ -z "$yes" ]
 then
 	confirm
@@ -522,6 +644,7 @@ make_filesystems
 for tree in $trees
 do	copy_tree $tree
 done
+add_sets
 configure
 install_boot
 if [ -z "$yes" ]
