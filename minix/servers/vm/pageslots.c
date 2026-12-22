@@ -111,6 +111,15 @@ int slots_set(struct page_slots *ps, vir_bytes slot,
 }
 
 /*===========================================================================*
+ *				slots_max				     *
+ *===========================================================================*/
+vir_bytes slots_max(const struct page_slots *ps)
+{
+/* Return a limit for the number of entries of the table. */
+	return (vir_bytes) ps->ps_nodes * SLOTS;
+}
+
+/*===========================================================================*
  *				slots_next				     *
  *===========================================================================*/
 struct phys_region *slots_next(const struct page_slots *ps, vir_bytes *slot,

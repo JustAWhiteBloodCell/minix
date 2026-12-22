@@ -937,6 +937,8 @@ REGRESS_CHECKS = [
      "cc -O -o park_race park_race.c -lpthread", "./park_race 5"),
     ("threads that write to the same new page at the same time lose no word",
      "cc -O -o vm_space_race vm_space_race.c -lpthread", "./vm_space_race 5"),
+    ("threads that change the protection of their pages at the same time",
+     "cc -O -o vm_protect_race vm_protect_race.c -lpthread", "./vm_protect_race 5"),
     ("a mapping of 256 GB with few pages works, and keeps its pages when parts go",
      "cc -o vm_sparse_map vm_sparse_map.c", "./vm_sparse_map"),
     ("mmap of a file on a file system without a device (builtin peek)",
@@ -1995,6 +1997,12 @@ def _vm_threads(cfg: Config, node: Node, log) -> int:
             node, "/usr/tmp/regress",
             "cc -o svc_stale_prio svc_stale_prio.c && sh svc_stale_prio.sh .", 120)
         check("the threads of VM do not keep the priority of a request",
+              result.status == 0, result.output.strip()[-300:])
+        result = _run_guest_check(
+            node, "/usr/tmp/regress",
+            "cc -O -o vm_protect_race vm_protect_race.c -lpthread && "
+            f"./vm_protect_race {VM_THREADS_SECONDS}", 120)
+        check("threads change the protection of their pages at the same time",
               result.status == 0, result.output.strip()[-300:])
         out = node.run_checked("ps -axo time,comm | grep '(vm)'").output.split()[0]
         minutes, seconds = out.split(":")

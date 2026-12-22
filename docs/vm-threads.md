@@ -231,7 +231,7 @@ A region is private if it has anonymous memory, or a file without `MAP_SHARED`
 |---|---|---|---|
 | Page fault on a private region | 5, 6 | Space | `pagefault_shared()`. A file page must be in the region |
 | `VM_FORK`, `VM_WILLEXIT`, `VM_EXIT` | 6 | Space | `shared.c`. Exclusive mode if a region is not private, or if the process has a memory object |
-| `VM_BRK`, `VM_MUNMAP`, private `VM_MMAP` without a file | 6 | Space | `shared.c`. Exclusive mode if a region in the range is not private |
+| `VM_BRK`, `VM_MUNMAP`, `VM_MPROTECT`, private `VM_MMAP` without a file | 6, 7 | Space | `shared.c`. Exclusive mode if a region in the range is not private |
 | Page fault on a file page in the cache, or that needs VFS | 7 | Space, object, cache | The space lock is free while VFS works |
 | `VM_MMAP` of a file, `VM_EXEC_NEWMEM`, regions that are not private | 7 | Space, object | |
 | `VM_GETRUSAGE`, `VM_INFO` | 7 | Space | `VM_INFO` copies out: the target must have its pages before the copy |

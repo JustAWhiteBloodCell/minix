@@ -1,8 +1,8 @@
 /* The requests that a thread of VM handles in shared mode, at the same time as
  * other threads (docs/vm-threads.md): the calls of PM for fork(2) and _exit(2),
  * and the calls of a user process that change its own private memory: brk(2),
- * munmap(2), and mmap(2) without a file. pagefault_shared() (pagefaults.c) does
- * this for page faults.
+ * munmap(2), mprotect(2), and mmap(2) without a file. pagefault_shared()
+ * (pagefaults.c) does this for page faults.
  *
  * A request locks one space. It first examines the space and holds the memory
  * that it can need. If it cannot use shared mode, it changes nothing, and the
@@ -20,6 +20,7 @@
 #include <minix/sysutil.h>
 #include <minix/type.h>
 #include <sys/mman.h>
+#include <sys/param.h>
 
 #include <assert.h>
 #include <errno.h>
@@ -70,21 +71,27 @@ static int space_hold(struct vmproc *vmp, struct hold *h, vir_bytes start,
 	vir_bytes end)
 {
 /* Hold the memory for a copy or a change of the regions in ['start', 'end').
- * Return FALSE if this needs exclusive mode.
+ * Return FALSE if this needs exclusive mode. A region that is only partly in the
+ * range counts in full: a split makes a new phys_region for each of its pages.
  */
 	struct vir_region *vr;
 	region_iter iter;
-	int pages = vmp->vm_total / VM_PAGE_SIZE, regions = 0, nodes = 0;
+	vir_bytes pages = 0;
+	int regions = 0, nodes = 0;
 
 	region_start_iter_least(&vmp->vm_regions_avl, &iter);
-	while ((vr = region_get_iter(&iter)) != NULL) {
-		if (vr->vaddr < end && vr->vaddr + vr->length > start &&
-		    !region_is_private(vr))
+	while ((vr = region_get_iter(&iter)) != NULL && vr->vaddr < end) {
+		region_incr_iter(&iter);
+		if (vr->vaddr + vr->length <= start)
+			continue;
+		if (!region_is_private(vr))
 			return FALSE;
 		regions++;
 		nodes += vr->slots.ps_nodes;
-		region_incr_iter(&iter);
+		pages += MIN(vr->length / VM_PAGE_SIZE,
+		    slots_max(&vr->slots));
 	}
+	pages = MIN(pages, vmp->vm_total / VM_PAGE_SIZE);
 
 	/* An allocated page of slabs has at least 7 nodes, 20 regions, or 60
 	 * phys_regions.
@@ -169,9 +176,9 @@ static int exit_shared(message *m)
  *===========================================================================*/
 static int memory_shared(message *m)
 {
-/* brk(2), munmap(2) or mmap(2) of a user process for itself. If there is no
- * memory, the process does the call again in exclusive mode: a part of the range
- * is then already free, which does no harm.
+/* brk(2), munmap(2), mprotect(2) or mmap(2) of a user process for itself. If
+ * there is no memory, the thread does the call again in exclusive mode: a part of
+ * the range then already has its new state, which does no harm.
  */
 	struct vmproc *vmp;
 	struct hold h;
@@ -188,6 +195,11 @@ static int memory_shared(message *m)
 		call = do_munmap;
 		start = (vir_bytes) m->VMUM_ADDR;
 		end = start + m->VMUM_LEN;
+		break;
+	case VM_MPROTECT:
+		call = do_mprotect;
+		start = (vir_bytes) m->m_mmap.addr;
+		end = start + m->m_mmap.len;
 		break;
 	case VM_MMAP:
 		if ((m->m_mmap.flags & ~MAP_FIXED) !=

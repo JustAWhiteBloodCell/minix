@@ -14,6 +14,7 @@ struct page_slots {
 struct phys_region *slots_get(const struct page_slots *ps, vir_bytes slot);
 int slots_set(struct page_slots *ps, vir_bytes slot,
 	struct phys_region *pr);
+vir_bytes slots_max(const struct page_slots *ps);
 struct phys_region *slots_next(const struct page_slots *ps, vir_bytes *slot,
 	vir_bytes end);
 void slots_free(struct page_slots *ps);
