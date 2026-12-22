@@ -721,6 +721,9 @@ REGRESS_CHECKS = [
     ("a mount through a link to a block device keeps the name of the "
      "link in the mount table (the lookup of VFS wrote into the name)",
      "true", "sh mount_symlink.sh"),
+    ("mount with only a mount point or only a device takes the rest from "
+     "/etc/fstab, also for a file system with the option noauto",
+     "true", "sh mount_fstab.sh"),
     ("devfs shows a node only for a device that a driver serves, with its "
      "FreeBSD name: a node comes when the driver starts and goes when it "
      "stops (/dev had the ~550 nodes of MAKEDEV)",
@@ -3422,6 +3425,18 @@ class _SerialQemu:
                 time.sleep(0.2)
 
     def stop(self) -> None:
+        """Stop QEMU. QEMU writes its caches of the disk images first."""
+        if self.proc.poll() is None:
+            try:
+                with Qmp(self.qmp) as monitor:
+                    monitor.execute("quit")
+                self.proc.wait(10)
+            except (OSError, HarnessError, subprocess.TimeoutExpired):
+                pass  # QEMU does not answer, or it closed the connection
+        self.cut_power()
+
+    def cut_power(self) -> None:
+        """Kill QEMU: what is only in the write cache of a disk is lost."""
         if self.proc.poll() is None:
             self.proc.kill()
         self.proc.wait()
@@ -3429,9 +3444,9 @@ class _SerialQemu:
 
 def _qcow2_boot(cfg: Config, log) -> int:
     """Boot the writable disk image (mxh build qcow2) in QEMU with SeaBIOS and
-    GRUB: first from an IDE disk (at_wini), then from a virtio disk
-    (virtio_blk). In the first boot, write a file; in the second boot, the
-    file must be there."""
+    GRUB: from an IDE disk (at_wini), a virtio disk (virtio_blk) and a SATA
+    disk (ahci; QEMU gives no PCS interrupt for the disk). In the first boot,
+    write a file; in the other boots, the file must be there."""
     image = cfg.state / "qcow2" / f"minix-cs{build.flavor('amd64', True)}.qcow2"
     if not image.is_file():
         raise HarnessError(f"no {image}: run 'mxh build qcow2 --arch amd64 --smp' first")
@@ -3442,10 +3457,12 @@ def _qcow2_boot(cfg: Config, log) -> int:
         qmp = Path(tmp) / "qmp.sock"
         subprocess.run(["qemu-img", "create", "-q", "-f", "qcow2", "-F", "qcow2", "-b",
                         str(image), str(disk)], check=True)
-        for boot, drive in [("ide", [f"file={disk},if=ide,format=qcow2"]),
-                            ("virtio", [f"file={disk},if=none,id=d0,format=qcow2",
-                                        "virtio-blk-pci,drive=d0,disable-legacy=on"])]:
-            cmd = ["qemu-system-x86_64", "-machine", "pc",
+        for boot, machine, drive in [
+                ("ide", "pc", [f"file={disk},if=ide,format=qcow2"]),
+                ("virtio", "pc", [f"file={disk},if=none,id=d0,format=qcow2",
+                                  "virtio-blk-pci,drive=d0,disable-legacy=on"]),
+                ("sata", "q35", [f"file={disk},if=ide,format=qcow2"])]:
+            cmd = ["qemu-system-x86_64", "-machine", machine,
                    "-accel", "kvm" if kvm_available() else "tcg",
                    "-cpu", "host" if kvm_available() else "max", "-m", "2048", "-smp", "2",
                    "-display", "none", "-no-reboot", "-nic", "none", "-serial", "stdio",
@@ -3468,14 +3485,14 @@ def _qcow2_boot(cfg: Config, log) -> int:
                     results["ide: a file is written"] = vm.wait_for("wrote-0", 30)
                 else:
                     vm.type("cat /root/persist")
-                    results["virtio: the file of the first boot is there"] = \
+                    results[f"{boot}: the file of the first boot is there"] = \
                         vm.wait_for(token, 30)
                 vm.type("lsblk -l -n -o NAME,TYPE,FSTYPE,MOUNTPOINT; echo lsblk-$?")
                 results[f"{boot}: lsblk shows the boot partition"] = \
                     vm.wait_for("ext2", 30) and vm.wait_for("lsblk-0", 10)
                 # A sync before the stop: QEMU stops without the shutdown.
                 vm.type("sync; shutdown -h now")
-                vm.wait_for("halt", 30)
+                vm.wait_for("MINIX will now be shut down", 30)
             finally:
                 vm.stop()
             for word in CONSOLE_ERRORS:
@@ -3489,14 +3506,16 @@ def _qcow2_boot(cfg: Config, log) -> int:
 
 
 # The disks of the install suite: the machine type of QEMU, the options that
-# add the disk "target", its name in devfs, and its size in GB.
+# add the disk "target", its name in devfs, and its size in GB. The IDE disk is
+# the first drive of the second channel (drive 2 of at_wini): devfs must probe
+# the drives of both channels.
 INSTALL_DISKS = {
-    "ide": ("pc", ["-device", "ide-hd,drive=target"], "ada0", 40),
+    "ide": ("pc", ["-device", "ide-hd,drive=target,bus=ide.1"], "ada2", 40),
     "ahci": ("q35", ["-device", "ide-hd,drive=target,bus=ide.0"], "ada0", 40),
-    "nvme": ("q35", ["-device", "nvme,drive=target,serial=target"], "nda0", 40),
     # A small disk has no partition for /home.
+    "nvme": ("q35", ["-device", "nvme,drive=target,serial=target"], "nda0", 8),
     "virtio": ("pc", ["-device", "virtio-blk-pci,drive=target,disable-legacy=on"],
-               "vtbd0", 8),
+               "vtbd0", 40),
 }
 # The words that must not be on the console.
 CONSOLE_ERRORS = ["panic", "VM: pagefault", "coredump signal"]
@@ -3532,12 +3551,15 @@ def _install_on(name: str, image: Path, tmp: Path, results: dict[str, bool], log
                     str(image), str(stick)], check=True)
     base = ["qemu-system-x86_64", "-machine", machine,
             "-accel", "kvm" if kvm_available() else "tcg",
-            "-cpu", "host" if kvm_available() else "max", "-m", "3072", "-smp", "2",
+            "-cpu", "host" if kvm_available() else "max", "-smp", "2",
             "-display", "none", "-no-reboot", "-nic", "none", "-serial", "stdio",
             "-qmp", f"unix:{qmp},server=on,wait=off",
             "-drive", f"if=none,id=target,file={target},format=qcow2", *device]
     usb = ["-drive", f"if=none,id=stick,file={stick},format=qcow2", "-device", "qemu-xhci",
-           "-device", "usb-storage,drive=stick,bootindex=1"]
+           "-device", "usb-storage,drive=stick,bootindex=1", "-m", "3072"]
+    # With more than 2 GB, SeaBIOS puts the registers of an NVMe controller
+    # above 4 GB, and then it cannot read the disk.
+    base += ["-m", "2048"]
 
     def check(title: str, ok: bool) -> bool:
         results[f"{name}: {title}"] = ok
@@ -3573,7 +3595,9 @@ def _install_on(name: str, image: Path, tmp: Path, results: dict[str, bool], log
         # -n must not change the disk: it has no partition table.
         ok, text = command(vm, f"lsblk -n -o PTTYPE /dev/{disk}")
         check("minix-install -n writes nothing", ok and "dos" not in text)
-        ok, _ = command(vm, f"echo wrong | minix-install {disk} | grep 'Nothing was changed'")
+        # The first question is the sets (the default), the next one is the disk.
+        ok, _ = command(vm, f"printf '\\nwrong\\n' | minix-install {disk} | "
+                            "grep 'Nothing was changed'")
         check("minix-install stops if the name of the disk is wrong", ok)
         ok, text = command(vm, f"lsblk -n -o PTTYPE /dev/{disk}")
         check("the disk is then not changed", ok and "dos" not in text)
@@ -3581,9 +3605,15 @@ def _install_on(name: str, image: Path, tmp: Path, results: dict[str, bool], log
         if not check("minix-install installs the system", ok):
             command(vm, "tail -n 40 /tmp/minix-install.log")
             return
-        ok, _ = command(vm, f"fsck_mfs -n /dev/{disk}s2", 120)
+        # Without -r, fsck_mfs repairs nothing and its exit status is 0 also
+        # when it finds errors. A clean check prints only these lines.
+        ok, _ = command(vm, f"fsck_mfs /dev/{disk}s2 </dev/null >/tmp/fsck.out 2>&1 && "
+                            "! grep -Ev '^Checking |^ *$|^blocksize|^ *[0-9]+ +[A-Z][a-z]' "
+                            "/tmp/fsck.out", 120)
         check("the new root file system has no errors", ok)
         finish(vm, "installation")
+        # The installation must be on the disk, not in its write cache.
+        vm.cut_power()
     finally:
         vm.stop()
 
@@ -3603,7 +3633,7 @@ def _install_on(name: str, image: Path, tmp: Path, results: dict[str, bool], log
                 check("the host name and the time zone are set",
                       ok and "mxhtest" in text and re.search(r"^E[SD]T$", text, re.M) is not None)
                 check("the root file system is on the disk",
-                      re.search(r"/dev/c0d0p1 (is mounted )?on / ", text) is not None)
+                      re.search(rf"/dev/c0d{disk[-1]}p1 (is mounted )?on / ", text) is not None)
                 check("/home is on UFS", (" on /home type ufs" in text) == has_home)
                 ok, _ = command(vm, "test ! -e /etc/rc.ramdisk && mount /boot && "
                                     "cmp /boot/minix/kernel /usr/mdec/minix/kernel && "
@@ -3620,7 +3650,7 @@ def _install_on(name: str, image: Path, tmp: Path, results: dict[str, bool], log
                                     f"grep {token} /home/persist")
                 check("the files of the first boot are there", ok)
             vm.type("shutdown -h now")
-            vm.wait_for("halt", 60)
+            vm.wait_for("MINIX will now be shut down", 60)
             finish(vm, boot)
         finally:
             vm.stop()

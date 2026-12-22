@@ -457,7 +457,7 @@ copy_tree()	# DIRECTORY
 	echo "Copying $1 ..."
 	cd $1 || die "no directory $1"
 	run mkdir -p $TARGET/$1
-	total=$(list_files | wc -l)
+	total=$(($(list_files | wc -l)))	# without the spaces of wc
 	# pax writes a line for each file, and a line "pax: ..." for an error.
 	{
 		list_files | pax -rw -d -pe -v $TARGET/$1 2>&1
@@ -566,6 +566,8 @@ install_mbr()
 	run dd if=$GRUB/boot.img of=/dev/$disk bs=440 count=1
 	run dd if=$GRUB/core.img of=/dev/$disk bs=512 seek=1
 	run sync
+	# The file systems do not empty the write cache of the disk.
+	run diskctl /dev/$disk flush
 }
 
 while getopts H:h:k:nr:s:u:yz: opt

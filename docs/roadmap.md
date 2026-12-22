@@ -65,7 +65,7 @@ it are complete, if it does not need them.
 | `epoll`, on top of `kqueue` | Not started | Linux programs, Debian |
 | `lsblk`: a list of the disks, partitions and their mount points (from devfs, `/dev/minix` and the mount table) | Done: `lsblk(8)` with the columns and options of Linux lsblk, the file systems MFS, ext2, ISO 9660, UFS and FAT (open items below) | Use of the disks on real computers, the installer (devfs F6) |
 | UFS from FreeBSD: the file system server and the utilities (`newfs`, `fsck_ffs`, `tunefs`, `dumpfs`, `growfs`), so that a user can make and repair UFS disks easily | Done: the FreeBSD 15 programs and the `ufs` service, with UFS1 and UFS2 (`ufs.md`). Open: soft updates and journals, start from UFS | Disks on real computers, the installer; a step to ZFS |
-| An installer (`minix-install(8)`): from the USB image or the network boot, partitions a disk, makes the file systems, copies the running system and installs GRUB for BIOS | In progress: the program and the `install` suite are written, tests on virtual disks are next | MINIX-CS on real computers |
+| An installer (`minix-install(8)`): from the USB image or the network boot, partitions a disk, makes the file systems, copies the running system and installs GRUB for BIOS | Done for IDE, SATA, NVMe and virtio disks (the `install` suite). Open: UEFI (256 MB of the disk are free for its partition), X11 sets | MINIX-CS on real computers |
 | NetBSD binary compatibility: a system call shim that runs NetBSD/amd64 programs without changes (design document first) | Not started | NetBSD packages without a port, a list of the gaps for Firefox |
 | A list of what Firefox needs and MINIX-CS does not have (system calls, libraries, kernel functions) | Not started; after the design of the NetBSD shim | Firefox on MINIX-CS |
 | Service manager: OpenRC 0.64 (`external/bsd/openrc`) | Done: `/etc/rc` starts the MINIX system services through RS, then OpenRC starts the daemons (runlevels `boot` and `default`); the `networking` service starts dhcpcd on each Ethernet interface; the directory-relative calls (`openat`, `fstatat`, `unlinkat` and the other `*at` calls) through the VFS call `VFS_AT` (open items below) | Daemons of LXQt and Debian, networking at boot on real computers |
@@ -176,14 +176,13 @@ These parts are not complete:
    root file system waits for `vnd`, and `vnd` waits for the root file
    system to read the image. Put the images of `vnd` disks on another file
    system until this is fixed.
-2. The system does not start from a SATA disk (AHCI). With the boot option
-   `ahci=yes` the boot RAM disk starts `ahci`, but the root file system
-   does not mount: "/dev/c0d0p0: Device not configured". Without the
-   option, the boot RAM disk does not start `ahci` for an AHCI controller.
-   The installer and real computers need this.
-3. devfs adds the nodes of new partitions only at a lookup of their names
+2. devfs adds the nodes of new partitions only at a lookup of their names
    (`ls /dev/vnd0s1`). A read of the directory `/dev` does not find them,
    thus `lsblk` does not show them until a lookup.
+3. The file systems do not empty the write cache of a disk: `sync(2)`,
+   `fsync(2)` and a shutdown write the data to the disk, but do not send a
+   flush command. If the power goes off, a disk with a write cache can lose
+   the last writes. `diskctl DEVICE flush` empties the cache.
 
 ## Open items of SMP
 
