@@ -74,102 +74,197 @@ do_call(unsigned int call_index)
 }
 
 /*===========================================================================*
+ *				handle_message				     *
+ *===========================================================================*/
+static endpoint_t
+handle_message(message *m_reply)
+{
+/* Handle the message in 'm_in'. If the sender gets a reply now, put it in
+ * 'm_reply' and return the endpoint of the sender, else return NONE. The reply is
+ * a copy: when the thread sends it without the PM lock, another thread can end
+ * the sender and use its slot again.
+ */
+  unsigned int call_index;
+  int result;
+
+  who_e = m_in.m_source;	/* who sent the message */
+  call_nr = m_in.m_type;	/* system call number */
+
+  /* Another thread can end the sender before this thread gets the PM lock. */
+  if (pm_isokendpt(who_e, &who_p) != OK)
+	return NONE;
+  mp = &mproc[who_p];		/* process slot of caller */
+
+  /* Drop delayed calls from exiting processes. The leader of a process
+   * that ends its threads is stopped, but it is not EXITING before the
+   * last thread is gone (see group_exit()).
+   */
+  if (mp->mp_flags & (EXITING | GROUP_EXIT))
+	return NONE;
+
+  if (IS_VFS_PM_RS(call_nr) && who_e == VFS_PROC_NR) {
+	handle_vfs_reply();
+
+	return NONE;
+  } else if (call_nr == VFS_PM_KQSIGNALS && who_e == VFS_PROC_NR) {
+	do_kqsignals();
+
+	return NONE;
+  } else if (call_nr == PROC_EVENT_REPLY) {
+	result = do_proc_event_reply();
+  } else if (IS_PM_CALL(call_nr)) {
+	/* If the system call number is valid, perform the call. */
+	call_index = (unsigned int) (call_nr - PM_BASE);
+
+	if (call_index < NR_PM_CALLS && call_vec[call_index] != NULL) {
+#if ENABLE_SYSCALL_STATS
+		calls_stats[call_index]++;
+#endif
+
+		call_slot = mp;
+		result = do_call(call_index);
+		call_slot = NULL;
+
+		/* The caller gets its reply later. A delay call would end
+		 * only with that reply, but now PM knows the call.
+		 */
+		if (result == SUSPEND && (mproc[who_p].mp_flags &
+		    (IN_USE | EXITING | DELAY_CALL)) == (IN_USE | DELAY_CALL))
+			delay_done(&mproc[who_p]);
+	} else
+		result = ENOSYS;
+  } else
+	result = ENOSYS;
+
+  if (result == SUSPEND)
+	return NONE;
+
+  /* PM stopped the caller for a signal. A different thread can make the signal
+   * frame as soon as this thread releases the PM lock: the process must have
+   * its reply before that.
+   */
+  if (mproc[who_p].mp_flags & PROC_STOPPED) {
+	reply(who_p, result);
+	return NONE;
+  }
+
+  *m_reply = mproc[who_p].mp_reply;
+  m_reply->m_type = result;
+  return who_e;
+}
+
+/*===========================================================================*
+ *				reply_error				     *
+ *===========================================================================*/
+static void
+reply_error(endpoint_t dest, int r)
+{
+/* The kernel could not send a reply. A process that is gone needs none. */
+
+  if (r != EDEADSRCDST)
+	printf("PM can't reply to %d: %d\n", dest, r);
+}
+
+#if PM_THREADS > 0
+/*===========================================================================*
+ *				pool_thread				     *
+ *===========================================================================*/
+static void
+pool_thread(void *UNUSED(arg))
+{
+/* A thread of the receive pool: receive the calls and the replies for PM. The
+ * kernel gives a call to the thread on the CPU of the caller.
+ */
+  endpoint_t dest;
+  message m_reply;
+  int r, ipc_status;
+
+  dest = NONE;
+  while (TRUE) {
+	if (dest != NONE) {
+		/* The kernel call uses one buffer for the two messages. */
+		m_in = m_reply;
+		r = _ipc_pool_replyrec(dest, &m_in, &ipc_status);
+		if (r != OK && r != EINTR)
+			reply_error(dest, r);
+		dest = NONE;
+		if (r != OK)
+			continue;
+	} else if ((r = _ipc_pool_receive(ANY, &m_in, &ipc_status)) != OK) {
+		if (r != EINTR)
+			panic("PM: the pool receive gives %d", r);
+		continue;
+	}
+
+	if (sef_handle_message(&m_in, ipc_status) ||
+	    is_ipc_notify(ipc_status))
+		continue;
+
+	srv_lock_exclusive(&pm_lock);
+	dest = handle_message(&m_reply);
+	srv_unlock(&pm_lock);
+  }
+}
+#endif /* PM_THREADS > 0 */
+
+/*===========================================================================*
  *				main					     *
  *===========================================================================*/
-/* No reply waits for the next receive. */
-#define NO_REPLY	(-1)
-
 int
 main(void)
 {
-/* Main routine of the process manager. */
-  unsigned int call_index;
-  int ipc_status, result, reply_p, reply_r;
-  struct mproc *rmp;
+/* Main routine of the process manager. The leader starts the threads. Then it
+ * handles the notifications, and also the messages that come when no thread of
+ * the pool waits.
+ */
+  endpoint_t dest;
+  message m_reply;
+  int ipc_status, reply_r;
 
   /* SEF local startup. */
   sef_local_startup();
+
+#if PM_THREADS > 0
+  srv_threads_start(PM_THREADS, thread_make_pm, pool_thread);
+#endif
 
   /* This is PM's main loop-  get work and do it, forever and forever. The
    * reply to a call goes in the same kernel call as the receive of the next
    * message.
    */
-  reply_p = NO_REPLY;
+  dest = NONE;
   while (TRUE) {
 	/* Send the reply, and wait for the next message. */
-	rmp = reply_p != NO_REPLY ? &mproc[reply_p] : NULL;
-	if (sef_reply_receive_status(rmp != NULL ? rmp->mp_endpoint : NONE,
-	    rmp != NULL ? &rmp->mp_reply : NULL, &reply_r, ANY, &m_in,
+	if (sef_reply_receive_status(dest, &m_reply, &reply_r, ANY, &m_in,
 	    &ipc_status) != OK)
 		panic("PM sef_receive_status error");
-	if (rmp != NULL && reply_r != OK)
-		printf("PM can't reply to %d (%s): %d\n", rmp->mp_endpoint,
-		    rmp->mp_name, reply_r);
-	reply_p = NO_REPLY;
+	if (dest != NONE && reply_r != OK)
+		reply_error(dest, reply_r);
+	dest = NONE;
 
-	/* Check for system notifications first. Special cases. */
-	if (is_ipc_notify(ipc_status)) {
-		if (_ENDPOINT_P(m_in.m_source) == CLOCK)
-			expire_timers(m_in.m_notify.timestamp);
-
-		/* done, continue */
-		continue;
-	}
-
-	/* Extract useful information from the message. */
-	who_e = m_in.m_source;	/* who sent the message */
-	if (pm_isokendpt(who_e, &who_p) != OK)
-		panic("PM got message from invalid endpoint: %d", who_e);
-	mp = &mproc[who_p];	/* process slot of caller */
-	call_nr = m_in.m_type;	/* system call number */
-
-	/* Drop delayed calls from exiting processes. The leader of a process
-	 * that ends its threads is stopped, but it is not EXITING before the
-	 * last thread is gone (see group_exit()).
-	 */
-	if (mp->mp_flags & (EXITING | GROUP_EXIT))
-		continue;
-
-	if (IS_VFS_PM_RS(call_nr) && who_e == VFS_PROC_NR) {
-		handle_vfs_reply();
-
-		result = SUSPEND;		/* don't reply */
-	} else if (call_nr == VFS_PM_KQSIGNALS && who_e == VFS_PROC_NR) {
-		do_kqsignals();
-
-		result = SUSPEND;		/* don't reply */
-	} else if (call_nr == PROC_EVENT_REPLY) {
-		result = do_proc_event_reply();
-	} else if (IS_PM_CALL(call_nr)) {
-		/* If the system call number is valid, perform the call. */
-		call_index = (unsigned int) (call_nr - PM_BASE);
-
-		if (call_index < NR_PM_CALLS && call_vec[call_index] != NULL) {
-#if ENABLE_SYSCALL_STATS
-			calls_stats[call_index]++;
-#endif
-
-			result = do_call(call_index);
-
-			/* The caller gets its reply later. A delay call would
-			 * end only with that reply, but now PM knows the call.
-			 */
-			if (result == SUSPEND && (mproc[who_p].mp_flags &
-			    (IN_USE | EXITING | DELAY_CALL)) ==
-			    (IN_USE | DELAY_CALL))
-				delay_done(&mproc[who_p]);
-		} else
-			result = ENOSYS;
-	} else
-		result = ENOSYS;
-
-	/* The next receive sends the reply. */
-	if (result != SUSPEND) {
-		mproc[who_p].mp_reply.m_type = result;
-		reply_p = who_p;
-	}
+	srv_lock_exclusive(&pm_lock);
+	if (!is_ipc_notify(ipc_status))
+		dest = handle_message(&m_reply);
+	else if (_ENDPOINT_P(m_in.m_source) == CLOCK)
+		expire_timers(m_in.m_notify.timestamp);
+	srv_unlock(&pm_lock);
   }
   return(OK);
+}
+
+/*===========================================================================*
+ *				sef_cb_signal_manager			     *
+ *===========================================================================*/
+static int
+sef_cb_signal_manager(endpoint_t target, int signo)
+{
+/* The kernel has a signal for a process. */
+  int r;
+
+  srv_lock_exclusive(&pm_lock);
+  r = process_ksig(target, signo);
+  srv_unlock(&pm_lock);
+  return r;
 }
 
 /*===========================================================================*
@@ -183,7 +278,7 @@ sef_local_startup(void)
   sef_setcb_init_restart(SEF_CB_INIT_RESTART_STATEFUL);
 
   /* Register signal callbacks. */
-  sef_setcb_signal_manager(process_ksig);
+  sef_setcb_signal_manager(sef_cb_signal_manager);
 
   /* Let SEF perform startup. */
   sef_startup();

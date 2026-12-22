@@ -60,8 +60,11 @@ PM is the limit for `getpid`, `sigmask` and `signal`. PM is not the limit for
 * PM has the privilege flag `LEADER_IPC`, as VFS has. VM, VFS, SCHED and the
   drivers then get the messages of each thread from the endpoint of PM, and
   the kernel gives a reply to the thread that waits for it.
-* PM cannot call itself to make its threads. It makes them with the internal
-  functions of `thread.c`, before it receives the first call. VFS does not
+* The threads and the lock are in `libsys` (`srvthread.h`, `srvthread.c`), for
+  each service that cannot use libpthread. PM has 8 threads (`PM_THREADS`) on
+  amd64 and none on other architectures.
+* PM cannot call itself to make its threads. It makes them with
+  `thread_make_pm()` of `thread.c`, before it receives the first call. VFS does not
   need to know the threads of PM, because they do not call VFS as processes.
 * One lock protects all state of PM (the PM lock). It has an exclusive mode
   and a shared mode, as the VFS lock has. A thread handles a call in exclusive
@@ -148,7 +151,7 @@ CPUs, and has its own commit.
 |---|---|---|
 | 1 | The state of a call goes into one structure for each thread. PM still has one thread. | The suites; `pmbench` gives the same times |
 | 2 | Kernel: the delay of a stop for a process that waits for a reply | A regress check with a service that receives a call and stops the caller before it replies |
-| 3 | The threads, the receive pool and the lock. All calls use exclusive mode. | A regress check that sends signals to processes that call `sigsuspend(2)`, `sigreturn(2)` and `fork(2)` all the time. It fails without step 2. |
+| 3 | The threads, the receive pool and the lock. All calls use exclusive mode. | A regress check that sends signals to processes that call `sigsuspend(2)`, `sigreturn(2)` and `fork(2)` all the time (`sig_calls`). It fails without step 2. `fork_sigdelay`: the child of a `fork(2)` can catch signals. |
 | 4 | Shared mode for the shared calls | A regress check that measures the calls of 4 processes against the calls of 1 process |
 | 5 | Signals with fewer kernel calls in exclusive mode | `pmbench signal` |
 | 6 | PM releases the lock while it waits for VM in `fork(2)` and in an exit | A regress check that calls `getpid(2)` during forks of a large process |

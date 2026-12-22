@@ -975,6 +975,9 @@ REGRESS_CHECKS = [
     ("the child of a process that gets signals during fork(2) can catch "
      "signals (PM gave the child the delay of a stop of its parent)",
      "cc -static -o fork_sigdelay fork_sigdelay.c", "./fork_sigdelay"),
+    ("signals do not break the calls to PM that they come during, and no "
+     "signal for sigsuspend(2) gets lost",
+     "cc -Wall -o sig_calls sig_calls.c", "./sig_calls"),
     ("RS gives a static service the aux vector for its TLS (AT_PHDR)",
      "true", "sh rs_tls.sh"),
     ("the threads of VFS have the priority of VFS (threads that a "

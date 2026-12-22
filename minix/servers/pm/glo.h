@@ -19,13 +19,17 @@ struct pm_call {
   message pc_m_in;		/* the incoming message itself is kept here. */
   int pc_who_p, pc_who_e;	/* caller's proc number, endpoint */
   int pc_call_nr;		/* system call number */
+  struct mproc *pc_caller;	/* the slot whose PM call is in work, or NULL */
 };
-EXTERN struct pm_call pm_call_state;
+EXTERN struct pm_call pm_calls[SRV_NR_SLOTS];
+
+/* The PM lock protects all state of PM. */
+EXTERN struct srv_lock pm_lock;
 
 static inline struct pm_call *pm_call_cur(void)
 {
 /* The state of the call of the current thread. */
-  return &pm_call_state;
+  return &pm_calls[srv_thread_self()];
 }
 
 #define mp		(pm_call_cur()->pc_mp)
@@ -33,6 +37,7 @@ static inline struct pm_call *pm_call_cur(void)
 #define who_p		(pm_call_cur()->pc_who_p)
 #define who_e		(pm_call_cur()->pc_who_e)
 #define call_nr		(pm_call_cur()->pc_call_nr)
+#define call_slot	(pm_call_cur()->pc_caller)
 
 extern int (* const call_vec[])(void);
 EXTERN sigset_t core_sset;	/* which signals cause core images */

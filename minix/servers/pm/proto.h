@@ -50,6 +50,7 @@ void wait_timeout(int slot);
 int wait_ticks(int64_t sec, long nsec, int abstime, int clock_id,
 	clock_t *ticksp);
 int thread_call(int nr);
+int thread_make_pm(const mess_lc_pm_thread *ts);
 void thread_end(struct mproc *rmp);
 void thread_exec(struct mproc *rmp);
 void thread_done(struct mproc *rmp);

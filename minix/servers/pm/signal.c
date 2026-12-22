@@ -1225,9 +1225,12 @@ unpause(
   /* Not paused in PM. Let VFS, and after that any matching process event
    * subscribers, try to unpause the process. The process needs to be stopped
    * for this. If it is not already stopped, try to stop it now. If that does
-   * not succeed immediately, postpone signal delivery.
+   * not succeed immediately, postpone signal delivery. If this thread does the
+   * call of the process now, the call is not a delay call: the process gets the
+   * reply before the reply of VFS (see handle_message()).
    */
-  if (!(rmp->mp_flags & PROC_STOPPED) && !stop_proc(rmp, TRUE /*may_delay*/))
+  if (!(rmp->mp_flags & PROC_STOPPED) &&
+      !stop_proc(rmp, rmp != call_slot /*may_delay*/))
 	return FALSE;
 
   memset(&m, 0, sizeof(m));
