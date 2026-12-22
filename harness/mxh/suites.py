@@ -1802,12 +1802,18 @@ MIN_FAST_PATH_RATIO = 0.8
 COPY_CALLS = ("VIRCOPY", "SAFECOPYFROM", "SAFECOPYTO")
 
 
-def _capture_vfsbench(cfg: Config, node: Node, tool: str, op: str):
-    """Run calls of vfsbench in one process, and capture the node while they
-    run. Return the events of the trace and the processes."""
+# The most parks of threads for each call of the check of the message order.
+MAX_PARKS_PER_CALL = 0.2
+
+
+def _capture_vfsbench(cfg: Config, node: Node, tool: str, op: str, procs: int = 1,
+                      first: str = "true"):
+    """Run calls of vfsbench in 'procs' processes, and capture the node while
+    they run. Run the shell command 'first' at the start of the calls. Return
+    the events of the trace and the processes."""
     from . import capture as capture_mod, inspect
 
-    node.run_checked(f"({tool} {op} 1 {FAST_PATH_CALLS} >/dev/null 2>&1 &) ; "
+    node.run_checked(f"({tool} {op} {procs} {FAST_PATH_CALLS} >/dev/null 2>&1 &) ; {first}; "
                      f"sleep {FAST_PATH_WAIT}", timeout=120)
     dest = capture_mod.capture(node, "check of the IPC fast path", resume=True)
     try:
@@ -1831,7 +1837,14 @@ def _ipc_fast_path(cfg: Config, node: Node, log) -> int:
        main thread (it is parked) takes no request: then there are CPUs
        without a waiting worker, and the calls on them use the slow path.
     3. The copies between processes run in shared mode.
-    4. Messages and copies on several CPUs go to the correct process
+    4. A thread of VFS that does not run for some time does not stop the calls
+       after it. If each call waits for the message before it, one late thread
+       makes the others park, and then each call waits for the unpark of the
+       call before it, also when the late thread runs again (msg_wait() in
+       threads.c of VFS). One process for each CPU makes calls, and a process
+       of the highest priority first stops the threads of one CPU. Later, the
+       calls must not park.
+    5. Messages and copies on several CPUs go to the correct process
        (ipc_shared.c).
 
     Start the node again with ipc_fast=1 and the trace of the calls for these
@@ -1848,6 +1861,9 @@ def _ipc_fast_path(cfg: Config, node: Node, log) -> int:
         node.start()
         calls, procs = _capture_vfsbench(cfg, node, tool, "lseek")
         copies, _ = _capture_vfsbench(cfg, node, tool, "fstat")
+        cpus = int(node.run_checked("sysctl -n hw.ncpu").output.split()[-1])
+        busy = "nice -n -20 sh -c 'i=0; while [ $i -lt 300000 ]; do i=$((i+1)); done'"
+        many, _ = _capture_vfsbench(cfg, node, tool, "lseek", cpus, busy)
         node.push([cfg.guest_dir / "regress/ipc_shared.c"], "/tmp")
         race = node.run("cd /tmp && cc -O2 -o ipc_shared ipc_shared.c && ./ipc_shared",
                         timeout=300)
@@ -1880,6 +1896,11 @@ def _ipc_fast_path(cfg: Config, node: Node, log) -> int:
     report_ratio([e.c for e in copies if e.kind == "KCALL"
                   and ktrace.KERNEL_CALLS.get(e.a) in COPY_CALLS],
                  "copies between processes run in shared mode")
+    names = [ktrace.IPC_CALLS.get(e.a) for e in many if e.kind == "IPC"]
+    parks, sends = names.count("PARK"), names.count("SENDREC")
+    report(sends > 0 and parks <= MAX_PARKS_PER_CALL * sends,
+           f"a late thread of VFS does not make the later calls park ({parks} parks in "
+           f"{sends} calls of {cpus} processes, at most {MAX_PARKS_PER_CALL:.0%})")
     report(race.ok, "messages and copies in shared mode go to the correct process")
     if not race.ok:
         log(race.output)

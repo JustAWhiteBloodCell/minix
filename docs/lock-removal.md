@@ -8,7 +8,7 @@ the largest risk.
 Other design notes that apply:
 
 * `service-threads.md`: the receive pool, the threads of VFS, the VFS lock
-  and the message order (`IPC_STATUS_SEQ()`, `msg_turn()`).
+  and the message order (`IPC_STATUS_SEQ()`, `msg_wait()`).
 * `vm-threads.md`: the design of VM with threads (step 10).
 * `kernel-threads.md`: the slots of threads, the park in the kernel, the
   stop of an address space (`RTS_VMINHIBIT`).
@@ -70,7 +70,7 @@ a test shows contention.
    build option `LOCK_TEST_BREAK_<NAME>`), and pass with the lock.
 4. Each step records the lock counts before and after (see step 0).
 5. A message order that a protocol needs stays. The order of the messages
-   of one driver to VFS (`IPC_STATUS_SEQ()`, `msg_turn()`) is an example.
+   of one driver to VFS (`IPC_STATUS_SEQ()`, `msg_wait()`) is an example.
 
 ## 1. The kernel
 
@@ -271,7 +271,7 @@ This protocol is also the protocol of PCID (`amd64.md`, D10).
 | The VFS lock, shared mode | `shared_enter()`, `shared_leave()`, `thread_exclusive()` in `threads.c` | The state that only exclusive mode changes. Threads in shared mode run at the same time; each changes only the objects that it has locked. |
 | The grant table (`grant_busy`) | `busy_enter()` in `threads.c`; `req_grant_direct()` in `request.c` | The memory grants, in shared mode |
 | The vnode table (`table_busy`) | `busy_enter()` in `threads.c`; `use_vnode()`, `put_vnode()` in `vnode.c` | The buckets of vnodes, the reference counts and the choice of a free vnode, in shared mode |
-| The message order | `msg_turn()`, `msg_done()` in `threads.c`; `IPC_STATUS_SEQ()` from `ipc_seq_add()` in the kernel | The order in which VFS handles the messages that the kernel gave |
+| The message order | `msg_wait()`, `msg_done()` in `threads.c`; `IPC_STATUS_SEQ()` from `ipc_seq_add()` in the kernel | The order in which VFS handles the messages that the kernel gave |
 | Three-level locks | `tll.c`; `lock_vnode()` in `vnode.c`, `lock_vmnt()` in `vmnt.c` | Vnodes and mount points across a wait |
 | `fproc`, `filp` and `fdtable` mutexes | `lock_filp()` in `filedes.c`; the table lock of `kernel-threads.md` | One process, one open file, one file descriptor table |
 | `bsf_lock` | `glo.h` | Block special files |
@@ -289,9 +289,10 @@ exclusive mode does not make the calls after it exclusive.
 These calls of user processes start in shared mode
 (`worker_call_shared()`): `read`, `write`, `lseek`, `close`, `fstat`,
 `fcntl`, `getdents`, the limit calls, `open` without `O_CREAT`, `stat`,
-`lstat` and `access`. The thread takes the mode and gives
-the call to its worker during its turn (`msg_turn()`), thus the order of the
-messages stays.
+`lstat` and `access`. These calls do not wait for the messages before them
+(`msg_wait()`). The thread takes the mode, gives the call to its worker, and
+then marks the message as done (`msg_done()`). The later messages of drivers and
+services wait for this mark.
 
 A call changes to exclusive mode (`thread_exclusive()`) before it does work
 that shared mode does not permit: work on pipes, devices, sockets and
@@ -387,7 +388,7 @@ delivery numbers. Thus all messages of all senders wait for each other.
 With per-object locks, the order applies only to the dispatch step:
 
 1. The thread waits until the threads with earlier delivery numbers have
-   done their dispatch step (`msg_turn()`).
+   done their dispatch step (`msg_wait()`).
 2. In the dispatch step, the thread finds the object of the message (the
    `fproc` of the caller, the `dmap` of the driver, the worker that waits
    for a reply) and puts the message in the queue of that object, or takes
@@ -615,7 +616,7 @@ The counts are estimates from the code paths. Step 0 measures them.
 | `p_lock`, pool and reply lists | IPC state of a slot | ~300 | ~15 | (new) | High | `ipc_storm.c` (above) and `threads/pool.sh` with 4 clients on 4 CPUs |
 | `ipc_dl_lock` | The deadlock chain | Each blocking send | 0 to 2 | (new) | Low | `ipc_deadlock.c`: two processes on two CPUs send to each other at the same time. FAIL unless one of them gets `ELOCKED`. |
 | `tmr_lock` | Kernel timers | ~5 | 0 | Timers for each CPU | Medium | `park_timeout.c`: 4 threads park with a time-out of 1 ms on 4 CPUs. FAIL if a park takes more than 50 ms or never ends. |
-| VFS lock | All VFS state | ~40 | ~5 | Dispatch order only (`msg_turn()`) plus object locks | High | `vfs_fd_race.c`: 4 threads of one process `open()`, `dup2()` and `close()` at the same time. FAIL if two calls give the same descriptor, or a descriptor points to the wrong file. `pty_poll_ready` and `vfs_turn` must stay green. |
+| VFS lock | All VFS state | ~40 | ~5 | Dispatch order only (`msg_wait()`) plus object locks | High | `vfs_fd_race.c`: 4 threads of one process `open()`, `dup2()` and `close()` at the same time. FAIL if two calls give the same descriptor, or a descriptor points to the wrong file. `pty_poll_ready` and `vfs_turn` must stay green. |
 | VFS name and attribute cache | Names and attributes | ~10 | 2 | One short lock; counters of the changes | Medium | `vfs_cache.c`: one process changes files (`write`, `rename`, `unlink`, `link`, `chmod`); 3 processes `stat()` them. FAIL if a call that starts after a change gives the state before the change. |
 | VFS hand-off to file systems | Replies of file systems | ~30 | 2 | `SENDREC` from the worker | Medium | `fs_crash_wait.c` (with an `svc_*` test service): a worker waits for a file system that stops. FAIL if the call does not end with an error within 5 s. |
 | VM space lock | Regions and page table of a space | ~50 | 0 | (new, main session) | High | `vm_fork_fault.c`: thread A forks again and again while thread B writes to 64 pages on another CPU. FAIL if the child sees a page that differs from the parent at the time of the fork. |

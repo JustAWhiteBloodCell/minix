@@ -82,6 +82,8 @@ struct vthread {
   message vt_m_in;			/* the message that the thread handles */
   struct worker_thread *vt_taker;	/* 'taker' of the thread */
   struct reply_slot vt_reply;		/* the reply of the thread */
+  volatile int vt_msg_waits;		/* the thread parks in msg_wait() */
+  volatile unsigned vt_msg_until;	/* until this message is the first */
 };
 
 /* The stacks of the workers, with a size that is a power of 2. */

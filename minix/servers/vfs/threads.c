@@ -51,7 +51,7 @@
 #define LOCK_SLOTS	32
 
 /* The rounds that a thread waits on its CPU for its turn to take a ticket
- * for a message (msg_turn()) before it parks. The thread with the earlier
+ * for a message (msg_wait()) before it parks. The thread with the earlier
  * message can be on the same CPU: then only a park lets it run.
  */
 #define MSG_TURN_SPINS	2000
@@ -67,11 +67,13 @@
  */
 #define MSG_TURN_WAIT_S	1
 
-/* The slots of the threads that wait for their turn: more than the threads
- * of VFS.
+/* The most messages after the first message that is not done, for which VFS can
+ * write that they are done. A call of a user process waits if there are more:
+ * MSG_WINDOW is less, because each thread can have received one more message.
+ * At 1 million messages in a second, this is approximately 60 ms.
  */
-#define MSG_SLOTS	32
-#define MSG_SLOT_FREE	(IPC_STATUS_SEQ_MASK + 1)	/* no delivery number */
+#define MSG_DONES	(1 << 16)
+#define MSG_WINDOW	(MSG_DONES - 2 * (NR_WTHREADS + 1))
 
 #ifdef VFS_KERNEL_THREADS
 
@@ -91,19 +93,27 @@ static volatile unsigned lock_serving;	/* the ticket that has the lock */
 static struct lock_slot lock_slots[LOCK_SLOTS];
 __CTASSERT(LOCK_SLOTS > NR_WTHREADS + 1);	/* the workers and the main thread */
 
-/* The threads of VFS receive on different CPUs. A thread that received a
- * message takes its ticket in the order of the delivery numbers of the
- * kernel (IPC_STATUS_SEQ()): thus VFS handles the messages of a driver in
- * the order in which the driver sent them. 'msg_seq' is the delivery number
- * of the next message.
+/* The threads of VFS receive on different CPUs. The kernel gives each message a
+ * delivery number (IPC_STATUS_SEQ()). VFS handles the messages of drivers and
+ * services in this order: a thread that received one waits until each earlier
+ * message is done, that is, until its thread has a ticket of the VFS lock or
+ * has given the call to its worker.
+ *
+ * A call of a user process does not wait: its caller waits for the reply, thus
+ * no earlier message can change the call. If all messages waited, one thread
+ * that does not run for some time (for example because the host does not run
+ * its virtual CPU) would stop all others. Each of them would park, and then
+ * each message would wait for the unpark of the message before it.
+ *
+ * VFS uses the delivery numbers with all bits of an unsigned int (msg_number()).
+ * 'msg_first' is the first message that is not done. msg_dones[N % MSG_DONES]
+ * is N + 1 if message N is done.
  */
-static volatile unsigned msg_seq;
-static volatile int msg_seq_valid;	/* VFS has seen a delivery number */
-static struct msg_slot {
-  volatile unsigned ms_seq;		/* the delivery number of the thread */
-  struct vthread *volatile ms_thread;	/* the thread that parks */
-} msg_slots[MSG_SLOTS];
-__CTASSERT(MSG_SLOTS > NR_WTHREADS + 1);
+static volatile unsigned msg_first __aligned(64);
+static volatile int msg_valid;		/* VFS has seen a delivery number */
+static volatile int msg_waiters;	/* the threads that park in msg_wait() */
+static volatile unsigned msg_dones[MSG_DONES] __aligned(64);
+__CTASSERT(MSG_DONES < IPC_STATUS_SEQ_MASK / 2);
 
 static struct vthread *volatile lock_drainer;	/* the thread that has the
 						 * lock and waits for the end
@@ -128,74 +138,110 @@ static void park(void)
 	panic("VFS: park failed: %d", r);
 }
 
-static int msg_waits(unsigned seq)
+static unsigned msg_number(int status)
 {
-/* Return TRUE if the message with delivery number 'seq' must wait for an
- * earlier message.
+/* Return the number of the message with IPC status 'status'. It is before
+ * 'msg_first' only if a wait for this message ended with a time-out. The main
+ * thread receives the first message, before the workers receive.
  */
-  unsigned d = (seq - msg_seq) & IPC_STATUS_SEQ_MASK;
+  unsigned first, ahead, seq = IPC_STATUS_SEQ(status);
 
-  return msg_seq_valid && d != 0 && d <= IPC_STATUS_SEQ_MASK / 2;
+  if (!msg_valid) {
+	msg_first = seq;
+	msg_valid = TRUE;
+  }
+  first = msg_first;
+  ahead = (seq - first) & IPC_STATUS_SEQ_MASK;
+  if (ahead < MSG_DONES)
+	return first + ahead;
+  return first - ((first - seq) & IPC_STATUS_SEQ_MASK);
 }
 
-static void msg_turn(struct vthread *t, int status)
+static int msg_reached(unsigned n)
 {
-/* Wait until the messages that the kernel gave before the message with IPC
- * status 'status' have their tickets. Thread 't' received the message.
- */
-  unsigned seq = IPC_STATUS_SEQ(status);
-  struct msg_slot *ms;
-  struct minix_park mp;
-  int i, r = OK;
+/* Return TRUE if all messages before message 'n' are done. */
+  return (int) (msg_first - n) >= 0;
+}
 
-  for (i = 0; i < MSG_TURN_SPINS && msg_waits(seq); i++)
+static void msg_unpark(struct vthread *t)
+{
+/* Unpark thread 't' if it parks in msg_wait() and its wait ends. An unpark can
+ * come to a thread that does not park: each wait tests its condition again.
+ */
+  if (t != NULL && t->vt_msg_waits && msg_reached(t->vt_msg_until))
+	(void) _ipc_unpark(t->vt_lid, NULL);
+}
+
+static void msg_advance(void)
+{
+/* Move 'msg_first' to the first message that is not done, and end the waits of
+ * the threads that waited for this. Many threads can do this at the same time.
+ *
+ * A thread writes that its message is done and then reads 'msg_first'; this
+ * function changes 'msg_first' and then reads if the next message is done. One
+ * of the two sees the change of the other. The same applies to 'msg_first' and
+ * 'msg_waiters'. Each atomic operation is a full barrier.
+ */
+  unsigned n;
+  int i, moved = FALSE;
+
+  while (n = msg_first, msg_dones[n % MSG_DONES] == n + 1)
+	if (__sync_bool_compare_and_swap(&msg_first, n, n + 1))
+		moved = TRUE;
+  if (!moved || msg_waiters == 0)
+	return;
+  msg_unpark(&thread_main);
+  for (i = 0; i < NR_WTHREADS; i++)
+	msg_unpark(thread_table[i]);
+}
+
+static void msg_wait(struct vthread *t, unsigned n)
+{
+/* Thread 't' waits until all messages before message 'n' are done. */
+  struct minix_park mp;
+  unsigned first;
+  int i, r;
+
+  for (i = 0; i < MSG_TURN_SPINS && !msg_reached(n); i++)
 	cpu_pause();
-  if (!msg_waits(seq))
+  if (msg_reached(n))
 	return;
 
-  /* Park in the slot. msg_done() changes 'msg_seq' and then reads the
-   * slot; this thread writes the slot and then reads 'msg_seq': one of the
-   * two sees the change of the other.
-   */
-  ms = &msg_slots[seq % MSG_SLOTS];
-  ms->ms_thread = t;
-  __sync_synchronize();
-  ms->ms_seq = seq;
-  __sync_synchronize();
+  t->vt_msg_until = n;
+  t->vt_msg_waits = TRUE;
+  __sync_fetch_and_add(&msg_waiters, 1);
   mp.mp_clock = CLOCK_MONOTONIC;
   mp.mp_flags = 0;
   mp.mp_sec = MSG_TURN_WAIT_S;
   mp.mp_nsec = 0;
-  while (msg_waits(seq)) {
+  while (!msg_reached(n)) {
+	first = msg_first;
 	r = _ipc_park(NONE, &mp);
-	if (r == ETIMEDOUT && msg_waits(seq)) {
-		printf("VFS: no message with delivery number %u in %d s; "
-		    "message %u goes first\n", msg_seq, MSG_TURN_WAIT_S,
-		    seq);
-		break;
+	if (r == ETIMEDOUT && !msg_reached(n) && msg_first == first) {
+		printf("VFS: message %u is not done in %d s; the next "
+		    "messages go first\n", first, MSG_TURN_WAIT_S);
+		(void) __sync_bool_compare_and_swap(&msg_first, first,
+		    first + 1);
+		msg_advance();
 	}
-	/* The turn can come just after the time-out. */
+	/* The wait can end just after the time-out. */
 	if (r != OK && r != EALREADY && r != EINTR && r != ETIMEDOUT)
 		panic("VFS: park failed: %d", r);
   }
-  ms->ms_seq = MSG_SLOT_FREE;
+  __sync_fetch_and_sub(&msg_waiters, 1);
+  t->vt_msg_waits = FALSE;
 }
 
-static void msg_done(int status)
+static void msg_done(unsigned n)
 {
-/* The message with IPC status 'status' has its ticket. Unpark the thread
- * with the next message, if it parks. An unpark can come to a thread that
- * does not park: each wait tests its condition again.
+/* Message 'n' is done: it has its ticket, or the worker has the call. If VFS
+ * did not wait for it (a time-out), a later message can use its element.
  */
-  struct msg_slot *ms;
-  unsigned next = (IPC_STATUS_SEQ(status) + 1) & IPC_STATUS_SEQ_MASK;
-
-  msg_seq = next;
-  msg_seq_valid = TRUE;
+  if (msg_reached(n + 1))
+	return;
+  msg_dones[n % MSG_DONES] = n + 1;
   __sync_synchronize();
-  ms = &msg_slots[next % MSG_SLOTS];
-  if (ms->ms_seq == next && ms->ms_thread != NULL)
-	(void) _ipc_unpark(ms->ms_thread->vt_lid, NULL);
+  msg_advance();
 }
 
 /*===========================================================================*
@@ -315,25 +361,38 @@ static void lock_take_msg(struct vthread *t, const message *msg, int status)
 {
 /* Take the VFS lock for thread 't', which received message 'msg' with IPC
  * status 'status'. If the message is a call that can run in shared mode, take
- * the lock in shared mode and give the call to the worker of the thread. The
- * work of the messages starts in the order of the messages: the tickets are in
- * this order, and shared mode without a ticket starts only when the messages
- * with a ticket have started.
+ * the lock in shared mode and give the call to the worker of the thread. These
+ * calls of user processes start in any order. The work of the other messages
+ * starts in the order of the messages: the tickets are in this order, and
+ * shared mode without a ticket starts only when the messages with a ticket
+ * have started.
  */
-  unsigned ticket;
+  unsigned ticket, n = msg_number(status);
   int shared = (msg != NULL && worker_call_shared(msg));
 
-  msg_turn(t, status);
+  if (shared) {
+	msg_wait(t, n - MSG_WINDOW);
+	if (shared_try(t)) {
+		if (worker_take_call(t->vt_self, msg)) {
+			msg_done(n);
+			return;
+		}
+		shared_leave(t);
+	}
+  }
+
+  /* The message needs its place in the order. */
+  msg_wait(t, n);
   if (shared && shared_try(t)) {
 	if (worker_take_call(t->vt_self, msg)) {
-		msg_done(status);
+		msg_done(n);
 		return;
 	}
 	shared_leave(t);
 	shared = FALSE;
   }
   ticket = __sync_fetch_and_add(&lock_next, 1);
-  msg_done(status);
+  msg_done(n);
   lock_wait(t, ticket);
   if (shared) {
 	t->vt_shared = TRUE;
@@ -712,10 +771,6 @@ int cond_signal(cond_t *c)
 void thread_init_main(void)
 {
 /* Make the calling thread the main thread of VFS, with the VFS lock. */
-  int i;
-
-  for (i = 0; i < MSG_SLOTS; i++)
-	msg_slots[i].ms_seq = MSG_SLOT_FREE;
   if (_minix_ipcvecs.park == NULL || _minix_ipcvecs.unpark == NULL ||
       _minix_ipcvecs.pool_receive == NULL ||
       _minix_ipcvecs.pool_replyrec == NULL)
@@ -845,8 +900,10 @@ void thread_msg_handled(int status)
 /* SEF handled the message with IPC status 'status' in the receive of the
  * main thread: the next messages need not wait for it.
  */
-  msg_turn(&thread_main, status);
-  msg_done(status);
+  unsigned n = msg_number(status);
+
+  msg_wait(&thread_main, n);
+  msg_done(n);
 }
 
 /*===========================================================================*

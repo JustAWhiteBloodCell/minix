@@ -227,7 +227,11 @@ The state on amd64: items 1, 3, 4, 8 and 9 are done.
   Thus the kernel gives a delivery number to each message from ANY that
   the leader or a thread of a `LEADER_IPC` service receives
   (`IPC_STATUS_SEQ()` in the IPC status), and a thread that received a
-  message takes its ticket in the order of these numbers (`msg_turn()`).
+  message of a driver or a service takes its ticket in the order of these
+  numbers (`msg_wait()`). A call of a user process in shared mode does not
+  wait for the earlier messages: its caller waits for the reply, thus no
+  earlier message can change the call. The later messages of drivers and
+  services wait for it.
   A thread that waits for its turn spins only a short time, then parks:
   the thread with the earlier message can be on the same CPU, and it runs
   only when the CPU is free.

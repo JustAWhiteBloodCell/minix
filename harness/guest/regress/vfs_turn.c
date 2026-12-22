@@ -4,7 +4,7 @@
  *
  * VFS handles the messages in the order in which the kernel gave them: a
  * thread of VFS that received a message waits until the threads with the
- * earlier messages took their tickets of the VFS lock (msg_turn() in
+ * earlier messages took their tickets of the VFS lock (msg_wait() in
  * threads.c). Root cause of the issue: the thread spun on its CPU for this
  * wait. The thread with the earlier message can be on the same CPU, and
  * the kernel does not preempt a thread of VFS for another thread of VFS

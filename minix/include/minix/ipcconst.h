@@ -42,19 +42,24 @@
 				     behalf of a process, this is a trusted
 				     message, never reply to the sender
 				 */
+#define IPC_STATUS_FLAGS_SHIFT	6
+#define IPC_STATUS_FLAGS_MASK	0xF
+#define IPC_STATUS_FLAGS(flgs)	\
+	(((flgs) & IPC_STATUS_FLAGS_MASK) << IPC_STATUS_FLAGS_SHIFT)
+#define IPC_STATUS_FLAGS_TEST(status, flgs)	\
+	(((status) >> IPC_STATUS_FLAGS_SHIFT) & (flgs) & IPC_STATUS_FLAGS_MASK)
+
 /* The delivery number of a message for a service with LEADER_IPC (VFS): the
  * kernel counts the messages from ANY that it gives to the leader and to the
- * threads of its receive pool. The service handles them in this order.
+ * threads of its receive pool. The service handles them in this order. The
+ * number uses all other bits of the status: a service can continue with many
+ * later messages while the thread with one message does not run.
  */
-#define IPC_STATUS_SEQ_SHIFT	6
-#define IPC_STATUS_SEQ_MASK	0x3FF
+#define IPC_STATUS_SEQ_SHIFT	10
+#define IPC_STATUS_SEQ_MASK	0x3FFFFF
 #define IPC_STATUS_SEQ(status)	\
-	(((status) >> IPC_STATUS_SEQ_SHIFT) & IPC_STATUS_SEQ_MASK)
+	(((unsigned) (status) >> IPC_STATUS_SEQ_SHIFT) & IPC_STATUS_SEQ_MASK)
 #define IPC_STATUS_SEQ_TO(seq)	\
-	(((seq) & IPC_STATUS_SEQ_MASK) << IPC_STATUS_SEQ_SHIFT)
+	(((unsigned) (seq) & IPC_STATUS_SEQ_MASK) << IPC_STATUS_SEQ_SHIFT)
 
-#define IPC_STATUS_FLAGS_SHIFT	16
-#define IPC_STATUS_FLAGS(flgs)	((flgs) << IPC_STATUS_FLAGS_SHIFT)
-#define IPC_STATUS_FLAGS_TEST(status, flgs)	\
-		(((status) >> IPC_STATUS_FLAGS_SHIFT) & (flgs))
 #endif /* IPC_CONST_H */
