@@ -162,8 +162,9 @@ typedef struct {
 	gid_t gid;
 
 	uint16_t symloop;
+	uint16_t nr_steps;
 
-	uint8_t data[10];
+	uint8_t data[8];
 } mess_fs_vfs_lookup;
 _ASSERT_MSG_SIZE(mess_fs_vfs_lookup);
 
@@ -1975,8 +1976,9 @@ typedef struct {
 	cp_grant_id_t grant_ucred;
 	uid_t uid;
 	gid_t gid;
+	cp_grant_id_t grant_steps;
 
-	uint8_t data[8];
+	uint8_t data[4];
 } mess_vfs_fs_lookup;
 _ASSERT_MSG_SIZE(mess_vfs_fs_lookup);
 

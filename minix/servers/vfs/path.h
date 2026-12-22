@@ -9,6 +9,7 @@ struct lookup {
   struct vmnt **l_vmp;		/* vmnt object that was locked */
   struct vnode **l_vnode;	/* vnode object that was locked */
   struct vnode *l_start;	/* Start of a relative path; NULL: working dir */
+  int l_keep_names;		/* Put the names of the path in the name cache */
 };
 
 #endif

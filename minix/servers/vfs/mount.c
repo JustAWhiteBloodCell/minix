@@ -274,6 +274,7 @@ char mount_label[LABEL_MAX] )
   new_vmp->m_flags &= ~VMNT_MOUNTING;
 
   new_vmp->m_fs_flags = fs_flags;
+  cache_flush(fs_e);
 
   /* Fill the statvfs cache with initial values. */
   if (r == OK)
@@ -521,6 +522,7 @@ int unmount(
   if ((r = req_unmount(vmp->m_fs_e)) != OK)              /* Not recoverable. */
 	printf("VFS: ignoring failed umount attempt FS endpoint: %d (%d)\n",
 	       vmp->m_fs_e, r);
+  cache_flush(vmp->m_fs_e);
 
   if (is_nonedev(vmp->m_dev)) free_nonedev(vmp->m_dev);
 

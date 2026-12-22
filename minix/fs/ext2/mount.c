@@ -134,7 +134,7 @@ int fs_mount(dev_t dev, unsigned int flags, struct fsdriver_node *root_node,
   root_node->fn_gid = root_ip->i_gid;
   root_node->fn_dev = NO_DEV;
 
-  *res_flags = RES_NOFLAGS;
+  *res_flags = RES_CACHE;
 
   return(r);
 }

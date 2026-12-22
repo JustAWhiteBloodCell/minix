@@ -53,6 +53,20 @@ static cp_grant_id_t req_grant_direct(endpoint_t who_to, vir_bytes addr,
   return(g);
 }
 
+static int fs_change(endpoint_t fs_e, message *m, ino_t ino, ino_t ino2,
+	int perm)
+{
+/* Send a request that changes the attributes of one or two inodes (0: none).
+ * 'perm' tells that it changes the owner or the permissions.
+ */
+  int r;
+
+  cache_change(fs_e, ino, ino2, perm, TRUE);
+  r = fs_sendrec(fs_e, m);
+  cache_change(fs_e, ino, ino2, perm, FALSE);
+  return(r);
+}
+
 static int req_revoke(cp_grant_id_t grant)
 {
   int r;
@@ -161,7 +175,7 @@ int req_chmod(
   m.m_vfs_fs_chmod.mode = rmode;
 
   /* Send/rec request */
-  r = fs_sendrec(fs_e, &m);
+  r = fs_change(fs_e, &m, inode_nr, 0, TRUE);
 
   /* Copy back actual mode. */
   *new_modep = m.m_fs_vfs_chmod.mode;
@@ -191,7 +205,7 @@ int req_chown(
   m.m_vfs_fs_chown.gid = newgid;
 
   /* Send/rec request */
-  r = fs_sendrec(fs_e, &m);
+  r = fs_change(fs_e, &m, inode_nr, 0, TRUE);
 
   /* Return new mode to caller. */
   *new_modep = m.m_fs_vfs_chown.mode;
@@ -217,6 +231,7 @@ int req_create(
   cp_grant_id_t grant_id;
   size_t len;
   message m;
+  struct cache_time time;
 //  struct vmnt *vmp;
 
 //  vmp = find_vmnt(fs_e);
@@ -236,7 +251,8 @@ int req_create(
   m.m_vfs_fs_create.path_len = len;
 
   /* Send/rec request */
-  r = fs_sendrec(fs_e, &m);
+  cache_name_time(&time);
+  r = fs_change(fs_e, &m, inode_nr, 0, FALSE);
   req_revoke(grant_id);
   if (r != OK) return(r);
 
@@ -248,6 +264,9 @@ int req_create(
   res->uid	= m.m_fs_vfs_create.uid;
   res->gid	= m.m_fs_vfs_create.gid;
   res->dev	= NO_DEV;
+
+  if (cache_usable(fs_e))
+	cache_put_name(fs_e, inode_nr, path, len - 1, res, &time);
 
   return(OK);
 }
@@ -318,7 +337,7 @@ int req_ftrunc(endpoint_t fs_e, ino_t inode_nr, off_t start, off_t end)
   }
 
   /* Send/rec request */
-  return fs_sendrec(fs_e, &m);
+  return fs_change(fs_e, &m, inode_nr, 0, FALSE);
 }
 
 
@@ -365,7 +384,7 @@ static int req_getdents_actual(
 	return EINVAL;
   }
 
-  r = fs_sendrec(fs_e, &m);
+  r = fs_change(fs_e, &m, inode_nr, 0, FALSE);
 
   if (req_revoke(grant_id) == GRANT_FAULTED) return(ERESTART);
 
@@ -451,7 +470,7 @@ int req_link(
   m.m_vfs_fs_link.path_len = len;
 
   /* Send/rec request */
-  r = fs_sendrec(fs_e, &m);
+  r = fs_change(fs_e, &m, link_parent, linked_file, FALSE);
   req_revoke(grant_id);
 
   return(r);
@@ -477,7 +496,11 @@ int req_lookup(
   int r, flags;
   size_t len;
 //  struct vmnt *vmp;
-  cp_grant_id_t grant_id=0, grant_id2=0;
+  cp_grant_id_t grant_id=0, grant_id2=0, grant_steps=GRANT_INVALID;
+  struct lookup_step steps[LOOKUP_STEPS];
+  struct node_details node;
+  struct cache_time time;
+  int i;
 
 //  vmp = find_vmnt(fs_e);
 
@@ -522,12 +545,40 @@ int req_lookup(
 	flags		&= ~PATH_GET_UCRED;
   }
 
+  if (resolve->l_keep_names && cache_usable(fs_e)) {
+	grant_steps = req_grant_direct(fs_e, (vir_bytes) steps, sizeof(steps),
+				       CPF_WRITE);
+	if (grant_steps == GRANT_INVALID)
+		panic("req_lookup: cpf_grant_direct failed");
+	m.m_vfs_fs_lookup.grant_steps = grant_steps;
+	flags |= PATH_GET_STEPS;
+	cache_name_time(&time);
+  }
+
   m.m_vfs_fs_lookup.flags = flags;
 
   /* Send/rec request */
   r = fs_sendrec(fs_e, &m);
   req_revoke(grant_id);
   if(rfp->fp_ngroups > 0) req_revoke(grant_id2);
+
+  if (grant_steps != GRANT_INVALID) {
+	req_revoke(grant_steps);
+	if (r != OK && r != EENTERMOUNT && r != ELEAVEMOUNT)
+		m.m_fs_vfs_lookup.nr_steps = 0;
+	for (i = 0; i < m.m_fs_vfs_lookup.nr_steps && i < LOOKUP_STEPS; i++) {
+		if (steps[i].ls_offset + steps[i].ls_len >= len)
+			break;
+		memset(&node, 0, sizeof(node));
+		node.inode_nr = steps[i].ls_ino;
+		node.fmode = steps[i].ls_mode;
+		node.uid = steps[i].ls_uid;
+		node.gid = steps[i].ls_gid;
+		cache_put_name(fs_e, steps[i].ls_dir,
+			&resolve->l_path[steps[i].ls_offset], steps[i].ls_len,
+			&node, &time);
+	}
+  }
 
   /* Fill in response according to the return value */
   res->fs_e = m.m_source;
@@ -594,7 +645,7 @@ int req_mkdir(
   m.m_vfs_fs_mkdir.path_len = len;
 
   /* Send/rec request */
-  r = fs_sendrec(fs_e, &m);
+  r = fs_change(fs_e, &m, inode_nr, 0, FALSE);
   req_revoke(grant_id);
 
   return(r);
@@ -635,7 +686,7 @@ int req_mknod(
   m.m_vfs_fs_mknod.path_len = len;
 
   /* Send/rec request */
-  r = fs_sendrec(fs_e, &m);
+  r = fs_change(fs_e, &m, inode_nr, 0, FALSE);
   req_revoke(grant_id);
 
   return(r);
@@ -899,7 +950,7 @@ static int req_readwrite_actual(endpoint_t fs_e, ino_t inode_nr, off_t pos,
   m.m_vfs_fs_readwrite.nbytes = num_of_bytes;
 
   /* Send/rec request */
-  r = fs_sendrec(fs_e, &m);
+  r = fs_change(fs_e, &m, inode_nr, 0, FALSE);
 
   if (req_revoke(grant_id) == GRANT_FAULTED) return(ERESTART);
 
@@ -977,7 +1028,7 @@ int req_poke(endpoint_t fs_e, ino_t inode_nr, off_t pos, unsigned int bytes)
   m.m_vfs_fs_readwrite.nbytes = bytes;
 
   /* Send/rec request */
-  return fs_sendrec(fs_e, &m);
+  return fs_change(fs_e, &m, inode_nr, 0, FALSE);
 }
 
 /*===========================================================================*
@@ -1012,7 +1063,11 @@ req_rename(endpoint_t fs_e, ino_t old_dir, char *old_name, ino_t new_dir, char *
   m.m_vfs_fs_rename.len_new = len_new;
 
   /* Send/rec request */
+  cache_unname(fs_e, old_dir, old_name, TRUE);
+  cache_unname(fs_e, new_dir, new_name, TRUE);
   r = fs_sendrec(fs_e, &m);
+  cache_unname(fs_e, new_dir, new_name, FALSE);
+  cache_unname(fs_e, old_dir, old_name, FALSE);
   req_revoke(gid_old);
   req_revoke(gid_new);
 
@@ -1043,7 +1098,9 @@ req_rmdir(endpoint_t fs_e, ino_t inode_nr, char *lastc)
   m.m_vfs_fs_unlink.path_len = len;
 
   /* Send/rec request */
+  cache_unname(fs_e, inode_nr, lastc, TRUE);
   r = fs_sendrec(fs_e, &m);
+  cache_unname(fs_e, inode_nr, lastc, FALSE);
   req_revoke(grant_id);
 
   return(r);
@@ -1094,7 +1151,7 @@ static int req_slink_actual(
   m.m_vfs_fs_slink.mem_size = path_length;
 
   /* Send/rec request */
-  r = fs_sendrec(fs_e, &m);
+  r = fs_change(fs_e, &m, inode_nr, 0, FALSE);
 
   req_revoke(gid_name);
   if (req_revoke(gid_buf) == GRANT_FAULTED) return(ERESTART);
@@ -1139,10 +1196,19 @@ int req_slink(
  *===========================================================================*/
 int req_getstat(endpoint_t fs_e, ino_t inode_nr, struct stat *buf)
 {
-/* Get the attributes of a file for VFS itself. */
+/* Get the attributes of a file for VFS itself. They come from the attribute
+ * cache if it has them.
+ */
   cp_grant_id_t grant_id;
   int r;
   message m;
+  struct cache_time time;
+  int usable;
+
+  if ((usable = cache_usable(fs_e))) {
+	if (cache_get_attr(fs_e, inode_nr, buf)) return(OK);
+	cache_attr_time(fs_e, inode_nr, &time);
+  }
 
   memset(buf, 0, sizeof(*buf));
   grant_id = req_grant_direct(fs_e, (vir_bytes) buf, sizeof(*buf), CPF_WRITE);
@@ -1155,6 +1221,12 @@ int req_getstat(endpoint_t fs_e, ino_t inode_nr, struct stat *buf)
 
   r = fs_sendrec(fs_e, &m);
   req_revoke(grant_id);
+
+  /* The attributes of a device or a named pipe also change without a request to
+   * this file system. */
+  if (r == OK && usable && (S_ISREG(buf->st_mode) || S_ISDIR(buf->st_mode) ||
+      S_ISLNK(buf->st_mode)))
+	cache_put_attr(fs_e, inode_nr, buf, &time);
 
   return(r);
 }
@@ -1196,7 +1268,15 @@ int req_stat_actual(endpoint_t fs_e, ino_t inode_nr, endpoint_t proc_e,
 int req_stat(endpoint_t fs_e, ino_t inode_nr, endpoint_t proc_e,
 	vir_bytes buf)
 {
+	struct stat st;
 	int r;
+
+	if (cache_usable(fs_e)) {
+		if ((r = req_getstat(fs_e, inode_nr, &st)) != OK)
+			return r;
+		return sys_datacopy_wrapper(VFS_PROC_NR, (vir_bytes) &st,
+			proc_e, buf, sizeof(st));
+	}
 
 	r = req_stat_actual(fs_e, inode_nr, proc_e, buf, CPF_TRY);
 
@@ -1251,7 +1331,9 @@ req_unlink(endpoint_t fs_e, ino_t inode_nr, char *lastc)
   m.m_vfs_fs_unlink.path_len = len;
 
   /* Send/rec request */
+  cache_unname(fs_e, inode_nr, lastc, TRUE);
   r = fs_sendrec(fs_e, &m);
+  cache_unname(fs_e, inode_nr, lastc, FALSE);
   req_revoke(grant_id);
 
   return(r);
@@ -1294,5 +1376,5 @@ int req_utime(endpoint_t fs_e, ino_t inode_nr, struct timespec * actimespec,
   m.m_vfs_fs_utime.modnsec = modtimespec->tv_nsec;
 
   /* Send/rec request */
-  return fs_sendrec(fs_e, &m);
+  return fs_change(fs_e, &m, inode_nr, 0, FALSE);
 }

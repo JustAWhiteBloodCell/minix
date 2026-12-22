@@ -129,8 +129,8 @@ static int get_read_vp(struct vfs_exec_info *execi,
 	else if ((r = forbidden(rfp, execi->vp, X_BIT)) != OK)
 		return r;
 	else
-		r = req_stat(execi->vp->v_fs_e, execi->vp->v_inode_nr,
-			VFS_PROC_NR, (vir_bytes) &(execi->sb));
+		r = req_getstat(execi->vp->v_fs_e, execi->vp->v_inode_nr,
+			&execi->sb);
 
 	if (r != OK) return r;
 

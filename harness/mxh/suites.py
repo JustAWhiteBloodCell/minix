@@ -800,6 +800,9 @@ REGRESS_CHECKS = [
     ("lookups that run at the same time on several CPUs keep the vnodes, the "
      "file sizes and the references of the file system correct",
      "cc -O2 -o vfs_names vfs_names.c", "./vfs_names"),
+    ("stat and fstat never give a name or an attribute that is older than a "
+     "change (VFS keeps them, and a reply can be older than a change)",
+     "cc -O2 -o vfs_cache vfs_cache.c", "./vfs_cache"),
     ("a file system can call VFS while threads of VFS wait for its reply "
      "(the kernel gave the call to a thread that waited for the reply)",
      "cc -O2 -o vfs_callback vfs_callback.c", "./vfs_callback"),

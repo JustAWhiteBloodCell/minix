@@ -36,7 +36,7 @@ static int lookup(struct vnode *dirp, struct lookup *resolve,
 /*===========================================================================*
  *				start_dir				     *
  *===========================================================================*/
-static struct vnode *
+struct vnode *
 start_dir(struct lookup *resolve, struct fproc *rfp)
 {
 /* Give the directory where the lookup of a path starts: the root directory
@@ -549,6 +549,7 @@ lookup_init(struct lookup *resolve, char *path, int flags, struct vmnt **vmp, st
   /* A relative path starts in the first directory of a VFS_AT call, or else
    * in the working directory. */
   resolve->l_start = (self != NULL ? self->w_at_dir[0] : NULL);
+  resolve->l_keep_names = FALSE;
   *vmp = NULL;	/* Initialize lookup result to NULL */
   *vp = NULL;
 }

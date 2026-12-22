@@ -179,6 +179,7 @@ int actual_lseek(struct fproc *rfp, int seekfd, int seekwhence, off_t offset,
 	off_t *newposp);
 
 /* path.c */
+struct vnode *start_dir(struct lookup *resolve, struct fproc *rfp);
 struct vnode *advance(struct vnode *dirp, struct lookup *resolve, struct
 	fproc *rfp);
 struct vnode *eat_path(struct lookup *resolve, struct fproc *rfp);
@@ -393,6 +394,26 @@ void vmnt_unmap_by_endpt(endpoint_t proc_e);
 void fetch_vmnt_paths(void);
 void upgrade_vmnt_lock(struct vmnt *vmp);
 void downgrade_vmnt_lock(struct vmnt *vmp);
+
+/* cache.c */
+struct cache_time {
+  unsigned ct_attr;		/* time of the set of an inode */
+  unsigned ct_name;		/* time of the names */
+};
+void init_cache(void);
+int cache_usable(endpoint_t fs_e);
+int cache_stat(struct vnode *start, const char *path, int ret_symlink,
+	struct fproc *rfp, struct stat *st);
+int cache_get_attr(endpoint_t fs_e, ino_t ino, struct stat *st);
+void cache_attr_time(endpoint_t fs_e, ino_t ino, struct cache_time *t);
+void cache_put_attr(endpoint_t fs_e, ino_t ino, const struct stat *st,
+	const struct cache_time *t);
+void cache_name_time(struct cache_time *t);
+void cache_put_name(endpoint_t fs_e, ino_t dir, const char *name, size_t len,
+	const struct node_details *node, const struct cache_time *t);
+void cache_change(endpoint_t fs_e, ino_t ino, ino_t ino2, int perm, int start);
+void cache_unname(endpoint_t fs_e, ino_t dir, const char *name, int start);
+void cache_flush(endpoint_t fs_e);
 
 /* vnode.c */
 void check_vnode_locks(void);

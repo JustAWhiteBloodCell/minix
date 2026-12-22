@@ -148,6 +148,7 @@ int do_stat(void)
   struct vmnt *vmp;
   char fullpath[PATH_MAX];
   struct lookup resolve;
+  struct stat st;
   vir_bytes vname1, statbuf;
   size_t vname1_length;
 
@@ -158,8 +159,12 @@ int do_stat(void)
   lookup_init(&resolve, fullpath, PATH_NOFLAGS, &vmp, &vp);
   resolve.l_vmnt_lock = VMNT_READ;
   resolve.l_vnode_lock = VNODE_READ;
+  resolve.l_keep_names = TRUE;
 
   if (fetch_name(vname1, vname1_length, fullpath) != OK) return(err_code);
+  if (cache_stat(start_dir(&resolve, fp), fullpath, FALSE, fp, &st))
+	return sys_datacopy_wrapper(VFS_PROC_NR, (vir_bytes) &st, who_e, statbuf,
+		sizeof(st));
   if ((vp = eat_path(&resolve, fp)) == NULL) return(err_code);
   r = req_stat(vp->v_fs_e, vp->v_inode_nr, who_e, statbuf);
 
@@ -287,7 +292,7 @@ static int fill_statvfs(struct vmnt *vmp, endpoint_t endpt, vir_bytes buf_addr,
   strlcpy(buf.f_mntonname, vmp->m_mount_path, sizeof(buf.f_mntonname));
   strlcpy(buf.f_mntfromname, vmp->m_mount_dev, sizeof(buf.f_mntfromname));
 
-  return sys_datacopy_wrapper(SELF, (vir_bytes) &buf,
+  return sys_datacopy_wrapper(VFS_PROC_NR, (vir_bytes) &buf,
 	endpt, buf_addr, sizeof(buf));
 }
 
@@ -426,6 +431,7 @@ int do_lstat(void)
   int r;
   char fullpath[PATH_MAX];
   struct lookup resolve;
+  struct stat st;
   vir_bytes vname1, statbuf;
   size_t vname1_length;
 
@@ -436,8 +442,12 @@ int do_lstat(void)
   lookup_init(&resolve, fullpath, PATH_RET_SYMLINK, &vmp, &vp);
   resolve.l_vmnt_lock = VMNT_READ;
   resolve.l_vnode_lock = VNODE_READ;
+  resolve.l_keep_names = TRUE;
 
   if (fetch_name(vname1, vname1_length, fullpath) != OK) return(err_code);
+  if (cache_stat(start_dir(&resolve, fp), fullpath, TRUE, fp, &st))
+	return sys_datacopy_wrapper(VFS_PROC_NR, (vir_bytes) &st, who_e, statbuf,
+		sizeof(st));
   if ((vp = eat_path(&resolve, fp)) == NULL) return(err_code);
   r = req_stat(vp->v_fs_e, vp->v_inode_nr, who_e, statbuf);
 

@@ -433,25 +433,48 @@ A `stat(2)` of a path makes two requests to the file system: `REQ_LOOKUP`
 (`eat_path()` in `do_stat()`, `stadir.c`) and `REQ_STAT`. MFS is on CPU 0,
 thus each `stat(2)` on CPU 1 to 3 crosses CPUs twice.
 
-VFS gets a name cache and an attribute cache:
+VFS has a name cache and an attribute cache (`cache.c`):
 
-* The name cache maps `(directory vnode, name)` to a vnode. The attribute
-  cache keeps the `struct stat` of a vnode.
-* All changes of names go through VFS (`link`, `unlink`, `rename`, `mkdir`,
-  `rmdir`, `mount`, `umount`). VFS removes the entries before it sends the
-  request to the file system.
-* All changes of attributes go through VFS (`write`, `truncate`, `chmod`,
-  `chown`, `utimens`). VFS removes or updates the attribute entry. The file
-  system gives the new attributes in the reply where it can.
-* A file system tells VFS at mount time if VFS can cache its names and
-  attributes. MFS and ext2 can. devfs, procfs, ptyfs and virtiofs cannot,
-  until they tell VFS about their changes.
-* The read path uses a sequence counter for each hash bucket (a seqlock):
-  a reader does not write a shared cache line. A writer holds the bucket
-  lock.
+* The name cache maps `(directory inode, name)` to an inode. The attribute
+  cache keeps the `struct stat` of an inode, or only its type, owner and
+  permissions. The entries have no vnode and no reference in the file system.
+* `stat(2)` and `lstat(2)` find a path in the caches: they check the search
+  permission of each directory and go through mount points. The file system
+  does the lookup of a path with `..`, with a symbolic link in it, with a name
+  that is longer than 39 characters, or with a name that is not in the cache.
+  Its reply to `REQ_LOOKUP` gives each name that it found
+  (`PATH_GET_STEPS`), and VFS keeps them.
+* All changes of names and attributes go through VFS. `request.c` removes the
+  entries before it sends the request to the file system, and again after the
+  reply. A read also changes the access time.
+* A reply can be older than a change that a different thread makes at the same
+  time. A counter increases at the start and at the end of each change. VFS
+  keeps a reply only if the counter did not change after the request, and no
+  change is in progress. Each set of the attribute cache has a counter, and
+  the names have one counter.
+* A file system tells VFS at mount time if VFS can keep its names and
+  attributes (`RES_CACHE`). MFS and ext2 do. devfs, procfs, ptyfs and
+  virtiofs do not: their names and attributes change without VFS.
+* The caches have one short lock (`busy_enter()`). If it is busy in a trace,
+  use a sequence counter for each set: then a reader does not write a shared
+  cache line.
 
-`stat(2)` of a cached path then runs only in VFS, on the CPU of the
-caller, as `lseek(2)` does.
+`stat(2)` of a path in the cache then runs only in VFS, on the CPU of the
+caller, as `lseek(2)` does. The check `vfs_cache.c` makes changes in one process
+and looks at the files in three others.
+
+`vfsbench` on 4 CPUs of QEMU, in us for each call of a process (mean of 6 runs):
+
+| Call | Processes | Without the caches | With the caches |
+|---|---|---|---|
+| `stat` | 1 | 8.3 | 2.4 |
+| `stat` | 4 | 26.5 | 6.7 |
+| `stat` | 8 | 49.8 | 22.4 |
+| `fstat` | 1 | 4.6 | 2.0 |
+| `fstat` | 4 | 13.9 | 5.5 |
+| `fstat` | 8 | 29.8 | 16.1 |
+
+`open` and `read` still make requests to MFS, and their times do not change.
 
 ### 2.5 One owner for each object
 
@@ -591,7 +614,7 @@ The counts are estimates from the code paths. Step 0 measures them.
 | `ipc_dl_lock` | The deadlock chain | Each blocking send | 0 to 2 | (new) | Low | `ipc_deadlock.c`: two processes on two CPUs send to each other at the same time. FAIL unless one of them gets `ELOCKED`. |
 | `tmr_lock` | Kernel timers | ~5 | 0 | Timers for each CPU | Medium | `park_timeout.c`: 4 threads park with a time-out of 1 ms on 4 CPUs. FAIL if a park takes more than 50 ms or never ends. |
 | VFS lock | All VFS state | ~40 | ~5 | Dispatch order only (`msg_turn()`) plus object locks | High | `vfs_fd_race.c`: 4 threads of one process `open()`, `dup2()` and `close()` at the same time. FAIL if two calls give the same descriptor, or a descriptor points to the wrong file. `pty_poll_ready` and `vfs_turn` must stay green. |
-| VFS name and attribute cache | Names and attributes | ~10 | 2 | Seqlock for each bucket | Medium | `vfs_rename_stat.c`: one process swaps two names with `rename()`; 3 processes `stat()` both names. FAIL if a `stat()` of both names gives `ENOENT`, or the size of a file is older than the last `write()` that returned. |
+| VFS name and attribute cache | Names and attributes | ~10 | 2 | One short lock; counters of the changes | Medium | `vfs_cache.c`: one process changes files (`write`, `rename`, `unlink`, `link`, `chmod`); 3 processes `stat()` them. FAIL if a call that starts after a change gives the state before the change. |
 | VFS hand-off to file systems | Replies of file systems | ~30 | 2 | `SENDREC` from the worker | Medium | `fs_crash_wait.c` (with an `svc_*` test service): a worker waits for a file system that stops. FAIL if the call does not end with an error within 5 s. |
 | VM space lock | Regions and page table of a space | ~50 | 0 | (new, main session) | High | `vm_fork_fault.c`: thread A forks again and again while thread B writes to 64 pages on another CPU. FAIL if the child sees a page that differs from the parent at the time of the fork. |
 | VM allocator | Free pages | ~35 | 0 | Per-thread magazines, `alloc_lock` once for each 32 pages | Medium | `vm_parallel_fault.c`: 4 processes on 4 CPUs touch 64 MB each and write a pattern of their PID. FAIL on a wrong pattern, or if the free page count after the exit differs from the count before by more than the magazine size. |
@@ -638,7 +661,7 @@ commit, its test, and the `smoke` suite and the suites that apply.
 | 5 | Shrink the BKL: take it in the call handlers, not in `context_stop()`; no BKL for the time accounting, the local FPU trap, and the calls without process state. | Kernel | Low | ~100 fewer cycles under the BKL for each entry; `SYS_MEMSET` and `SYS_PHYSCOPY` of drivers on all CPUs |
 | 6 | libc keeps the process ID; PM does not wait for VM. | PM, libc | Low | Fewer calls to CPU 0; PM can do short calls during a fork |
 | 7 | VFS: a worker sends to a file system with `SENDREC` (section 2.3). Done for the file systems with one thread; the regress check `vfs_callback`. | VFS session | Medium | ~4 fewer kernel entries and 2 fewer lock hand-offs for each request to a file system |
-| 8 | VFS: name and attribute cache (section 2.4). | VFS session | Medium | `stat(2)` of a cached path does not go to MFS: an estimate of 3 to 5 us instead of 16 us, on the CPU of the caller |
+| 8 | VFS: name and attribute cache (section 2.4). Done for MFS and ext2; the regress check `vfs_cache`. | VFS session | Medium | `stat(2)` of a cached path does not go to MFS: 2.4 us instead of 8.3 us, on the CPU of the caller |
 | 9 | VFS: object locks for the global state (section 2.1); the VFS lock becomes the dispatch order only (section 2.2). Part done: the shared mode of the VFS lock for calls on open files, `open(2)`, `stat(2)` and `access(2)`; the regress checks `vfs_shared` and `vfs_names`. Next: calls that change names (`open(2)` with `O_CREAT`, `unlink(2)`, `rename(2)`). | VFS session | Medium to high | VFS calls of different processes run at the same time |
 | 10 | VM: threads with the space lock, magazines, the clear-page pool, the cache locks (section 3.3). | Main session (VM) | Medium to high | Page faults and `brk(2)` of different processes on all CPUs |
 | 11 | Kernel: `p_lock`, `rq_lock`, `space_lock`, `tmr_lock` under the BKL, with assertions and the lock order check. | Kernel | Medium | None alone: it prepares step 12. The assertions find the paths that change state without the fine lock. |

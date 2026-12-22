@@ -16,12 +16,18 @@
 #define PATH_GET_UCRED		020	/* Request provides a grant ID in m9_l1
 					 * and struct ucred size in m9_s4 (as
 					 * opposed to a REQ_UID). */
+#define PATH_GET_STEPS		040	/* Request provides a grant for
+					 * LOOKUP_STEPS 'struct lookup_step'. */
 
 #define RES_NOFLAGS		000
 #define RES_THREADED		001	/* FS supports multithreading */
 #define RES_HASPEEK		002	/* FS implements REQ_PEEK/REQ_BPEEK */
 #define RES_64BIT		004	/* FS can handle 64-bit file sizes */
 #define RES_HASPOKE		010	/* FS implements REQ_POKE */
+#define RES_CACHE		020	/* Names and attributes change only with
+					 * the requests of VFS: VFS can keep
+					 * them. An inode without links has the
+					 * link count 0. */
 
 /* VFS/FS error messages */
 #define EENTERMOUNT              (-301)
@@ -37,6 +43,21 @@ typedef struct {
 	int vu_ngroups;
 	gid_t vu_sgroups[NGROUPS_MAX];
 } vfs_ucred_t;
+
+/* One name that a lookup found: the characters of the path from 'ls_offset' are
+ * the name of an inode in a directory. The file system gives the steps from the
+ * start of the path, but none if it resolved a symbolic link. It gives no step
+ * for "." and "..". */
+struct lookup_step {
+	ino_t ls_dir;			/* the directory */
+	ino_t ls_ino;			/* the inode of the name */
+	mode_t ls_mode;
+	uid_t ls_uid;
+	gid_t ls_gid;
+	uint16_t ls_offset;
+	uint16_t ls_len;
+};
+#define LOOKUP_STEPS	16		/* the most steps of one reply */
 
 /* Request numbers */
 #define REQ_GETNODE	(FS_BASE + 1)	/* Should be removed */

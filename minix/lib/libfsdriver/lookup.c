@@ -112,12 +112,29 @@ resolve_link(const struct fsdriver * __restrict fdp, ino_t ino_nr, char * pptr,
 }
 
 /*
+ * Copy the names that a lookup found to VFS.
+ */
+static int
+copy_steps(const message * __restrict m_in, const struct lookup_step * steps,
+	int nr_steps)
+{
+
+	if (nr_steps == 0)
+		return OK;
+
+	return sys_safecopyto(m_in->m_source,
+	    m_in->m_vfs_fs_lookup.grant_steps, 0, (vir_bytes)steps,
+	    (phys_bytes)(nr_steps * sizeof(*steps)));
+}
+
+/*
  * Process a LOOKUP request from VFS.
  */
 int
 fsdriver_lookup(const struct fsdriver * __restrict fdp,
 	const message * __restrict m_in, message * __restrict m_out)
 {
+	struct lookup_step steps[LOOKUP_STEPS], *step;
 	ino_t dir_ino_nr, root_ino_nr;
 	struct fsdriver_node cur_node, next_node;
 	char path[PATH_MAX], name[NAME_MAX+1];
@@ -126,7 +143,7 @@ fsdriver_lookup(const struct fsdriver * __restrict fdp,
 	vfs_ucred_t ucred;
 	unsigned int flags;
 	size_t path_len, path_size;
-	int r, r2, going_up, is_mountpt, symloop;
+	int r, r2, going_up, is_mountpt, symloop, nr_steps;
 
 	if (fdp->fdr_lookup == NULL)
 		return ENOSYS;
@@ -169,6 +186,7 @@ fsdriver_lookup(const struct fsdriver * __restrict fdp,
 		return r;
 
 	symloop = 0;
+	nr_steps = 0;
 
 	/* Whenever we leave this loop, 'cur_node' holds a referenced inode. */
 	for (ptr = last = path; *ptr != 0; ) {
@@ -276,6 +294,20 @@ fsdriver_lookup(const struct fsdriver * __restrict fdp,
 			continue;
 		}
 
+		/* Tell VFS about the name, if it wants to know. */
+		if ((flags & PATH_GET_STEPS) && !going_up &&
+		    nr_steps < LOOKUP_STEPS) {
+			step = &steps[nr_steps++];
+			memset(step, 0, sizeof(*step));
+			step->ls_dir = cur_node.fn_ino_nr;
+			step->ls_ino = next_node.fn_ino_nr;
+			step->ls_mode = next_node.fn_mode;
+			step->ls_uid = next_node.fn_uid;
+			step->ls_gid = next_node.fn_gid;
+			step->ls_offset = (uint16_t)(last - path);
+			step->ls_len = (uint16_t)(ptr - last);
+		}
+
 		/* We have found a new node.  Continue from this node. */
 		if (fdp->fdr_putnode != NULL)
 			fdp->fdr_putnode(cur_node.fn_ino_nr, 1);
@@ -314,6 +346,14 @@ fsdriver_lookup(const struct fsdriver * __restrict fdp,
 		} else
 			r = r2;
 	}
+
+	/*
+	 * Give the names to VFS.  After a symbolic link, the path is not the
+	 * path of VFS, and VFS cannot use the names.
+	 */
+	if (symloop > 0 || copy_steps(m_in, steps, nr_steps) != OK)
+		nr_steps = 0;
+	m_out->m_fs_vfs_lookup.nr_steps = (uint16_t)nr_steps;
 
 	/*
 	 * On success, leave the resulting file open and return its details.
