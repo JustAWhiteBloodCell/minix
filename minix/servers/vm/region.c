@@ -72,7 +72,7 @@ struct phys_region *physblock_get(struct vir_region *region, vir_bytes offset)
 void physblock_set(struct vir_region *region, vir_bytes offset,
 	struct phys_region *newphysr)
 {
-	int i;
+	unsigned int i;
 	struct vmproc *proc;
 	assert(!(offset % VM_PAGE_SIZE));
 	assert( /* offset >= 0 && */ offset < region->length);
@@ -85,6 +85,13 @@ void physblock_set(struct vir_region *region, vir_bytes offset,
 		proc->vm_total += VM_PAGE_SIZE;
 		if (proc->vm_total > proc->vm_total_max)
 			proc->vm_total_max = proc->vm_total;
+		if(region->used_lo == region->used_end) {
+			region->used_lo = i;
+			region->used_end = i + 1;
+		} else {
+			region->used_lo = MIN(region->used_lo, i);
+			region->used_end = MAX(region->used_end, i + 1);
+		}
 	} else {
 		assert(region->physblocks[i]);
 		proc->vm_total -= VM_PAGE_SIZE;
@@ -551,9 +558,10 @@ static int map_subfree(struct vir_region *region,
 {
 	struct phys_region *pr;
 	vir_bytes end = start+len;
+	unsigned int slot, endslot;
+#if SANITYCHECKS
 	vir_bytes voffset;
 
-#if SANITYCHECKS
 	SLABSANE(region);
 	for(voffset = 0; voffset < phys_slot(region->length);
 		voffset += VM_PAGE_SIZE) {
@@ -575,8 +583,10 @@ static int map_subfree(struct vir_region *region,
 	if(region->def_memtype->ev_release)
 		region->def_memtype->ev_release(region, start, len);
 
-	for(voffset = start; voffset < end; voffset+=VM_PAGE_SIZE) {
-		if(!(pr = physblock_get(region, voffset)))
+	slot = MAX(start / VM_PAGE_SIZE, region->used_lo);
+	endslot = MIN(end / VM_PAGE_SIZE, region->used_end);
+	for(; slot < endslot; slot++) {
+		if(!(pr = region->physblocks[slot]))
 			continue;
 		assert(pr->offset >= start);
 		assert(pr->offset < end);
@@ -843,7 +853,7 @@ struct vir_region *map_copy_region(struct vmproc *vmp, struct vir_region *vr)
 	unsigned int cr;
 	cr = physregions(vr);
 #endif
-	vir_bytes p;
+	unsigned int i;
 
 	if(!(newvr = region_new(vr->parent, vr->vaddr, vr->length, vr->flags, vr->def_memtype)))
 		return NULL;
@@ -856,10 +866,10 @@ struct vir_region *map_copy_region(struct vmproc *vmp, struct vir_region *vr)
 		return NULL;
 	}
 
-	for(p = 0; p < phys_slot(vr->length); p++) {
+	for(i = vr->used_lo; i < vr->used_end; i++) {
 		struct phys_region *newph;
 
-		if(!(ph = physblock_get(vr, p*VM_PAGE_SIZE))) continue;
+		if(!(ph = vr->physblocks[i])) continue;
 		newph = pb_reference(ph->ph, ph->offset, newvr,
 			vr->def_memtype);
 
@@ -936,9 +946,10 @@ int map_writept(struct vmproc *vmp)
 	region_start_iter_least(&vmp->vm_regions_avl, &v_iter);
 
 	while((vr = region_get_iter(&v_iter))) {
-		vir_bytes p;
-		for(p = 0; p < vr->length; p += VM_PAGE_SIZE) {
-			if(!(ph = physblock_get(vr, p))) continue;
+		unsigned int i;
+
+		for(i = vr->used_lo; i < vr->used_end; i++) {
+			if(!(ph = vr->physblocks[i])) continue;
 
 			if((r=map_ph_writept(vmp, vr, ph)) != OK) {
 				printf("VM: map_writept: failed\n");
@@ -1134,7 +1145,7 @@ int map_unmap_region(struct vmproc *vmp, struct vir_region *r,
 		USE(r,
 		r->vaddr += len;);
 
-		remslots = phys_slot(r->length);
+		remslots = phys_slot(r->length - len);
 
 		region_insert(&vmp->vm_regions_avl, r);
 
@@ -1152,10 +1163,14 @@ int map_unmap_region(struct vmproc *vmp, struct vir_region *r,
 		if(remslots)
 			memmove(r->physblocks, r->physblocks + freeslots,
 				remslots * sizeof(struct phys_region *));
-		USE(r, r->length -= len;);
+		USE(r, r->length -= len;
+		r->used_lo -= MIN(r->used_lo, freeslots);
+		r->used_end -= MIN(r->used_end, freeslots););
 	} else if(offset + len == r->length) {
 		assert(len <= r->length);
 		r->length -= len;
+		r->used_lo = MIN(r->used_lo, phys_slot(r->length));
+		r->used_end = MIN(r->used_end, phys_slot(r->length));
 	}
 
 	SANITYCHECK(SCL_DETAIL);

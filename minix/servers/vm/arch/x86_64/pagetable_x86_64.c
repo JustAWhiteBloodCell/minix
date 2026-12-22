@@ -265,7 +265,23 @@ int pt_ptalloc_in_range(pt_t *pt, vir_bytes start, vir_bytes end,
 static int pt_writemap_entries(pt_t *pt, vir_bytes v, phys_bytes physaddr,
 	size_t bytes, u32_t flags, u32_t writemapflags);
 
+/* The bits of an entry that the CPU sets. */
+#define CPU_BITS	((uint64_t) (I386_VM_ACC | I386_VM_DIRTY))
+
 #ifdef CONFIG_SMP
+/*
+ * Before a change of an entry that a TLB can have, stop the processes of the
+ * address space until VM waits for the next message (see pt_inhibit() in
+ * utility.c). VM does not have to stop a process that ends, that it stopped
+ * before, or that does not run yet.
+ */
+static int pt_must_inhibit(struct vmproc *vmp)
+{
+	return vmp && vmp->vm_endpoint != NONE &&
+	    vmp->vm_endpoint != VM_PROC_NR &&
+	    !(vmp->vm_flags & (VMF_EXITING | VMF_INHIBITED));
+}
+
 /* Return 1 if the mapping changes an entry that is present. Only such an
  * entry can be in a TLB: x86 does not keep entries that are not present.
  * The CPU writes an entry in one 64-bit write, thus a process that runs on
@@ -275,7 +291,6 @@ static int pt_writemap_entries(pt_t *pt, vir_bytes v, phys_bytes physaddr,
 static int pt_changes_present(pt_t *pt, vir_bytes v, phys_bytes physaddr,
 	size_t bytes, u32_t flags, u32_t writemapflags)
 {
-	const uint64_t mask = ~(uint64_t)(I386_VM_ACC | I386_VM_DIRTY);
 	vir_bytes end = v + bytes, skip;
 	uint64_t *e, entry;
 
@@ -294,7 +309,7 @@ static int pt_changes_present(pt_t *pt, vir_bytes v, phys_bytes physaddr,
 			if (writemapflags & (WMF_WRITEFLAGSONLY | WMF_FREE))
 				return 1;
 			entry = (physaddr & ARCH_VM_ADDR_MASK) | flags;
-			if ((*e & mask) != entry)
+			if ((*e & ~CPU_BITS) != entry)
 				return 1;
 		}
 		if (physaddr != MAP_NONE)
@@ -305,19 +320,47 @@ static int pt_changes_present(pt_t *pt, vir_bytes v, phys_bytes physaddr,
 }
 #endif
 
+/*
+ * Write the mapping of one page into the page table of vmp, with one walk of
+ * the table. fork(2) does this for each page of the parent and of the child.
+ */
+static int pt_writepage(struct vmproc *vmp, pt_t *pt, vir_bytes v,
+	phys_bytes physaddr, u32_t flags)
+{
+	uint64_t *e, entry = 0;
+	int r = OK;
+
+	if (physaddr != MAP_NONE)
+		entry = (physaddr & ARCH_VM_ADDR_MASK) | flags;
+	if (!(e = pt_entry(pt, v, entry != 0, NULL, &r)))
+		return r;	/* OK: there is no mapping to clear */
+	if ((*e & ~CPU_BITS) == entry)
+		return OK;
+#ifdef CONFIG_SMP
+	if ((*e & I386_VM_PRESENT) && pt_must_inhibit(vmp))
+		pt_inhibit(vmp);
+#endif
+	*e = entry;
+	return OK;
+}
+
 int pt_writemap(struct vmproc * vmp, pt_t *pt, vir_bytes v,
 	phys_bytes physaddr, size_t bytes, u32_t flags, u32_t writemapflags)
 {
 /* Write a mapping into the page table of vmp. */
-#ifdef CONFIG_SMP
-	/* Before a change of an entry that a TLB can have, stop the
-	 * processes of the address space until VM waits for the next
-	 * message (see pt_inhibit() in utility.c).
+	assert(!(v % VM_PAGE_SIZE));
+	assert(!(flags & ~(PTF_ALLFLAGS)));
+
+	/* MAP_NONE clears the mapping: without PRESENT, the rest of the
+	 * entry has no meaning.
 	 */
-	if (vmp && vmp->vm_endpoint != NONE &&
-	    vmp->vm_endpoint != VM_PROC_NR &&
-	    !(vmp->vm_flags & (VMF_EXITING | VMF_INHIBITED)) &&
-	    !(writemapflags & WMF_VERIFY) &&
+	assert(physaddr == MAP_NONE || (flags & ARCH_VM_PTE_PRESENT));
+	assert(physaddr != MAP_NONE || !flags);
+
+	if (bytes == VM_PAGE_SIZE && !(writemapflags & ~WMF_OVERWRITE))
+		return pt_writepage(vmp, pt, v, physaddr, flags);
+#ifdef CONFIG_SMP
+	if (pt_must_inhibit(vmp) && !(writemapflags & WMF_VERIFY) &&
 	    pt_changes_present(pt, v, physaddr, bytes, flags, writemapflags))
 		pt_inhibit(vmp);
 #endif
@@ -336,14 +379,6 @@ static int pt_writemap_entries(pt_t *pt, vir_bytes v, phys_bytes physaddr,
 	int r;
 
 	assert(!(bytes % VM_PAGE_SIZE));
-	assert(!(v % VM_PAGE_SIZE));
-	assert(!(flags & ~(PTF_ALLFLAGS)));
-
-	/* MAP_NONE clears the mapping: without PRESENT, the rest of the
-	 * entry has no meaning.
-	 */
-	assert(physaddr == MAP_NONE || (flags & ARCH_VM_PTE_PRESENT));
-	assert(physaddr != MAP_NONE || !flags);
 
 	pages = bytes / VM_PAGE_SIZE;
 
@@ -365,7 +400,7 @@ static int pt_writemap_entries(pt_t *pt, vir_bytes v, phys_bytes physaddr,
 		entry = (physaddr & ARCH_VM_ADDR_MASK) | flags;
 
 		if(verify) {
-			found = *e & ~(uint64_t)(I386_VM_ACC | I386_VM_DIRTY);
+			found = *e & ~CPU_BITS;
 			/* If we expect a writable page, allow a read-only one. */
 			if(entry & ARCH_VM_PTE_RW)
 				found |= ARCH_VM_PTE_RW;

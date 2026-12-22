@@ -103,6 +103,11 @@ struct memobj {
 };
 
 static struct memobj memobjs[NR_MEMOBJS];
+
+/* The end of the part of memobjs[] that had an object. Each exit of a process
+ * searches the objects, and most systems use a small part of the table.
+ */
+static struct memobj *memobjs_end = &memobjs[0];
 static int memobj_next_id = 1;
 
 /* A page fault that waits for the pager of an object. */
@@ -157,7 +162,7 @@ static struct memobj *memobj_get(int id)
 {
 	struct memobj *mo;
 
-	for(mo = &memobjs[0]; mo < &memobjs[NR_MEMOBJS]; mo++)
+	for(mo = &memobjs[0]; mo < memobjs_end; mo++)
 		if(mo->mo_in_use && mo->mo_id == id)
 			return mo;
 	return NULL;
@@ -384,7 +389,7 @@ static struct memobj *memobj_find_file(dev_t dev, ino_t ino)
 {
 	struct memobj *mo;
 
-	for(mo = &memobjs[0]; mo < &memobjs[NR_MEMOBJS]; mo++)
+	for(mo = &memobjs[0]; mo < memobjs_end; mo++)
 		if(mo->mo_in_use && mo->mo_bound && mo->mo_dev == dev &&
 		    mo->mo_ino == ino)
 			return mo;
@@ -472,6 +477,8 @@ static struct memobj *memobj_new(size_t len, int flags)
 	if(memobj_set_size(mo, len) != OK)
 		return NULL;
 	mo->mo_in_use = TRUE;
+	if(mo >= memobjs_end)
+		memobjs_end = mo + 1;
 	mo->mo_flags = flags;
 	mo->mo_id = memobj_next_id++;
 	if(memobj_next_id <= 0)
@@ -796,7 +803,7 @@ void memobj_exit(endpoint_t ep)
 	struct memobj *mo;
 	int i;
 
-	for(mo = &memobjs[0]; mo < &memobjs[NR_MEMOBJS]; mo++) {
+	for(mo = &memobjs[0]; mo < memobjs_end; mo++) {
 		if(mo->mo_in_use && mo->mo_has_pager && mo->mo_pager == ep) {
 			/* The faults that wait for the pager fail. */
 			mo->mo_has_pager = FALSE;

@@ -43,6 +43,10 @@ typedef struct vir_region {
 	vir_bytes	vaddr;	/* virtual address, offset from pagetable */
 	vir_bytes	length;	/* length in bytes */
 	struct phys_region	**physblocks;
+	/* All pages of the region are in the slots [used_lo, used_end) of
+	 * physblocks. A stack has 1024 slots and a few pages at its end.
+	 */
+	unsigned int	used_lo, used_end;
 	u16_t		flags;
 	struct vmproc *parent;	/* Process that owns this vir_region. */
 	mem_type_t	*def_memtype; /* Default instantiated memory type. */
