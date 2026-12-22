@@ -452,6 +452,9 @@ THREAD_CHECKS = [
      "cc -o mq_cancel mq_cancel.c -lpthread", "./mq_cancel"),
     ("cancellation point aio_suspend",
      "cc -o aio_cancel aio_cancel.c -lpthread", "./aio_cancel"),
+    ("a worker thread of aio waits for the lock of aio (it used the pthread "
+     "structure that it does not have)",
+     "cc -o aio_lock aio_lock.c -lpthread", "./aio_lock"),
     ("cancellation point kevent",
      "cc -o kevent_cancel kevent_cancel.c -lpthread", "./kevent_cancel"),
     ("pread and pwrite do not use the file offset of other threads",

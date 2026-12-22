@@ -15,7 +15,6 @@
 #include <fcntl.h>
 #include <lwp.h>
 #include <pthread.h>
-#include <sched.h>
 #include <signal.h>
 #include <string.h>
 #include <time.h>
@@ -30,8 +29,9 @@
  * read from an empty pipe, then does not stop the other jobs.
  *
  * The workers do not use errno, malloc or other state of libc: a program
- * without libpthread has one errno for all threads. They send the calls to
- * VFS and PM themselves, and use the lock of this file only.
+ * without libpthread has one errno for all threads. They also do not use
+ * functions that libpthread replaces: they have no pthread structure. They
+ * send the calls to VFS and PM themselves, and use the lock of this file only.
  *
  * aio_suspend(2) parks the thread in PM. A worker that ends a job unparks
  * the threads that wait. aio_suspend is a cancellation point: libpthread
@@ -90,21 +90,6 @@ int _sys___aio_suspend50(const struct aiocb * const [], int,
 __weak_alias(__aio_suspend50, _sys___aio_suspend50)
 #endif
 
-static void
-lock(void)
-{
-
-	while (!__cpu_simple_lock_try(&aio_lock))
-		sched_yield();
-}
-
-static void
-unlock(void)
-{
-
-	__cpu_simple_unlock(&aio_lock);
-}
-
 /* Send a call; give the result, or a negative error code. No errno. */
 static int
 raw_call(endpoint_t who, int type, message *m)
@@ -115,6 +100,35 @@ raw_call(endpoint_t who, int type, message *m)
 	if ((r = ipc_sendrec(who, m)) != 0)
 		return r < 0 ? r : -r;
 	return m->m_type;
+}
+
+/*
+ * Let other threads run. sched_yield(3) is a function of libpthread in a
+ * program that uses libpthread, and it writes to the pthread structure of the
+ * thread. A worker has no such structure.
+ */
+static void
+raw_yield(void)
+{
+	message m;
+
+	memset(&m, 0, sizeof(m));
+	(void)raw_call(PM_PROC_NR, PM_SCHED_YIELD, &m);
+}
+
+static void
+lock(void)
+{
+
+	while (!__cpu_simple_lock_try(&aio_lock))
+		raw_yield();
+}
+
+static void
+unlock(void)
+{
+
+	__cpu_simple_unlock(&aio_lock);
 }
 
 /*
