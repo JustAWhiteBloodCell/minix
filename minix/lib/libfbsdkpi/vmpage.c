@@ -1668,14 +1668,29 @@ pmap_qremove(vm_offset_t va, int count)
 /*
  * vm_free_count(9): the free pages of RAM that VM has. A program that is
  * not a service has no page host: it then gives all RAM (physmem).
+ *
+ * The number is a call to VM. ZFS reads it for each buffer of its cache, so
+ * the result stays valid for FREE_COUNT_AGE. Two threads can read the number
+ * at the same time: the later one wins.
  */
+#define FREE_COUNT_AGE	(10 * SBT_1MS)
+
 u_int
 vm_free_count(void)
 {
 
+	static u_int count;
+	static uint64_t valid_until;
+	uint64_t now;
+
 	if (page_host == NULL)
 		return ((u_int)physmem);
-	return ((u_int)page_host->free_pages());
+	now = sbinuptime();
+	if (now >= atomic_load_acq_64(&valid_until)) {
+		atomic_store_int(&count, (u_int)page_host->free_pages());
+		atomic_store_rel_64(&valid_until, now + FREE_COUNT_AGE);
+	}
+	return (atomic_load_int(&count));
 }
 
 /*

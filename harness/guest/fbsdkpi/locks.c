@@ -15,6 +15,12 @@
  * mutex and a held spin mutex, and examines the critical section after
  * the spin mutex.
  *
+ * Thread state: a thread had the state TDS_RUNNING until its first sleep in
+ * a sleep queue. lockmgr(9) waits in a loop, and does not sleep, for an owner
+ * with this state. The owner of a vnode lock of ZFS waited for VM, and the
+ * loop kept the CPU from it: a test of 20 s did not end in 400 s. The check
+ * examines the state of a new thread.
+ *
  * The program is FreeBSD kernel code. Compile it with the flags of
  * FreeBSD code (FBSDKPI_CC in harness/mxh/suites.py) and link it with
  * -lfbsdkpi -lpthread.
@@ -492,6 +498,27 @@ check_mtx_destroy_owned(void)
 	    curthread->td_critnest, crit);
 }
 
+/* No thread has the state TDS_RUNNING, also before its first sleep. */
+static int new_state;
+
+static void
+state_thread(void *arg __unused)
+{
+
+	new_state = TD_GET_STATE(curthread);
+	thread_done();
+}
+
+static void
+check_thread_state(void)
+{
+
+	new_state = -1;
+	run_threads(state_thread, 1, "state");
+	CHECK(new_state != -1 && new_state != TDS_RUNNING,
+	    "a new thread has the state %d", new_state);
+}
+
 int main(void);
 
 int
@@ -501,6 +528,7 @@ main(void)
 	fbsdkpi_init();
 	mtx_init(&done_mtx, "done", NULL, MTX_DEF);
 
+	check_thread_state();
 	check_mtx_recurse();
 	check_mtx_destroy_owned();
 	check_sx();

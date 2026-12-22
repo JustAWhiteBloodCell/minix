@@ -90,7 +90,13 @@ fbsdkpi_thread_link(struct thread *td)
 	td->td_ucred = proc0.p_ucred;
 	td->td_limit = proc0.p_limit;
 	td->td_tid = atomic_fetchadd_int(&next_tid, 1);
-	TD_SET_STATE(td, TDS_RUNNING);
+	/*
+	 * No thread has the state TDS_RUNNING: the shim does not know if a
+	 * thread of the process has a CPU. lockmgr(9) waits in a loop for an
+	 * owner with this state. If the owner waited for that CPU or for a
+	 * reply, the loop would run until the end of its quantum.
+	 */
+	TD_SET_STATE(td, TDS_CAN_RUN);
 	mtx_lock(&proc0.p_mtx);
 	TAILQ_INSERT_TAIL(&proc0.p_threads, td, td_plist);
 	proc0.p_numthreads++;
