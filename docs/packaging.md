@@ -193,7 +193,7 @@ The times of today, amd64 SMP with 16 jobs, on the build computer:
 The build cache already gives most of the gain on this computer. Packages help
 in other places:
 
-* **A new computer or a CI job.** It downloads the build tools and the
+* **A new computer.** It downloads the build tools and the
   packages in place of 42 minutes of compilation.
 * **Large software.** X11, LLVM, Qt and LXQt come from packages.
 * **An image with a change in one service.** The harness builds the service
@@ -219,53 +219,118 @@ Recommendation: a second repository, `minix-packages`.
 
 | | This repository | `minix-packages` |
 |---|---|---|
-| Contents | The system, the set lists with the package names, `mxh build packages`, the source of `pkg` | The CI jobs, the pkgsrc overlay, the list of packages to build, the published files |
+| Contents | The system, the set lists with the package names, `mxh build packages`, `mxh ci`, the source of `pkg` | The settings of the CI, the pkgsrc overlay, the list of packages to build, the published files |
 | Changes | With each commit of the system | When a package gets a new version |
 
-Reasons: the credentials and the signing key are not in the repository where
-all agents push. A failed Qt build does not mark a commit of the kernel as
+Reasons: the token for the upload has no access to the repository of the
+system. A failed Qt build does not mark a commit of the kernel as
 bad. And updates of recipes do not fill the history of the system.
 
 Each published build has the commits of the two repositories.
 
 ## CI
 
-The repository on GitHub is public. The standard Linux computers of GitHub
-Actions are free for public repositories: 4 CPUs, 16 GB of memory, 14 GB of
-disk, 6 hours for each job.
+The project has its own CI, on its own computer (decided). It has no limit on
+the minutes, the disk or the time of a job, and no cost for each build. It
+can be slower than a rented one.
+
+### What runs the jobs
+
+| | For | Against |
+|---|---|---|
+| `mxh ci`, started by a systemd timer | Uses the harness, which already builds, takes turns and tests. No server, no open port. It gets the work itself, so nobody outside can start a job | No web page with the jobs |
+| Forgejo, Woodpecker or Buildbot | Web page, history, more than one build computer | A server with accounts, updates and an open port. It must learn which jobs are safe |
+| The runner of GitHub Actions on our computer | Web page of GitHub | The jobs depend on GitHub. GitHub advises against it for public repositories: a pull request can run code on the computer |
+
+Recommendation: `mxh ci`. It is a small addition to the harness, and the steps
+of a job are the same commands that a developer uses. If there is a second
+build computer later, Buildbot or Woodpecker can call the same commands.
+
+### Triggers
+
+The timer starts `mxh ci` each 10 minutes. It asks GitHub for the last commit
+of `master` in the two repositories, and of nothing else.
 
 | Job | When | Work |
 |---|---|---|
-| `base` | Each night, if `master` changed | Build with `mxh`, make the packages, keep the old ones that are equal |
-| `extra` | When a recipe or the ABI changes | Build only these packages and those that depend on them |
+| `base` | One time each night, if `master` changed | Build with `mxh`, make the packages, keep the old ones that are equal |
+| `extra` | At night, when a recipe or the ABI changed | Build only these packages and those that depend on them |
 | `test` | After each build | Install the packages on a new disk in QEMU, start it, update from the last published build, run the `smoke` suite |
 | `publish` | After `test` passes | Sign the catalogue and publish |
 
-* The limits are sufficient by estimate: a build with an empty cache is
-  approximately 3 hours with 4 CPUs, and its object directory has 3 to 6 GB.
-  With the tools in the cache (10 GB for each repository, free), it is much
-  shorter. The first step of the CI work is to measure this.
-* QEMU needs KVM. GitHub made it available on its Linux computers in 2024. If
-  it is not there, the tests run on the build computer.
-* Qt or LLVM can need more than 6 hours. Such a package builds on the build
-  computer and is uploaded, or is split into jobs.
-* A runner on the build computer is faster, but GitHub advises against
-  such runners for public repositories: a pull request of a stranger can run
-  code on them. Use it only if the free computers are too slow, and only
-  for jobs that a pull request cannot start.
-* GitHub stops scheduled jobs of a public repository after 60 days without
-  activity.
+`mxh ci run` starts the jobs at once, and `mxh ci status` shows the last ones.
+A job that fails publishes nothing: the last good release stays. It also opens
+an issue in `minix-packages` with the end of the log, thus GitHub sends a
+mail.
+
+### The computer
+
+| Need | Value (estimate) |
+|---|---|
+| CPU | amd64 with KVM, 8 threads or more |
+| Memory | 32 GB (LLVM and Qt need much when they link) |
+| Disk | 200 GB SSD: objects 3 to 6 GB, compiler cache up to 30 GB, the work of the other packages, the last 14 releases |
+| Software | Linux, Podman, QEMU, `pkg` |
+| Operation | On at night, and no sleep |
+
+Recommendation: start on the computer that has the builds and tests now. It
+has all of this, and the base needs little time: a build with a full cache
+takes 2 to 5 minutes. Move the CI to a computer of its own when the packages
+of Qt and LXQt come, or when it disturbs the other work. A setup script in
+the harness makes the move small.
+
+On the shared computer:
+
+* The CI has an account and a state directory of its own, thus also its own
+  nodes. It uses at most two nodes.
+* The base build takes a turn, as the builds of all worktrees do. The
+  directory of the turns is a part of the build cache now: it needs its own
+  setting, because the CI does not use the shared cache.
+* The CI has its own build tools and compiler cache. An object from a worktree
+  with changes must not get into a release.
+* The jobs run at night with a low priority. A job for other software takes a
+  turn for one package at a time and uses half of the CPUs, so a build of Qt
+  does not stop all other builds.
+
+### Untrusted code
+
+The repositories are public. Each person can open a pull request, and it must
+not run on our computer.
+
+* The CI gets only `refs/heads/master`. It never gets the branches of pull
+  requests, and it has no webhook and no open port. There is no setting that
+  a stranger could use.
+* A change from outside runs only after a person of the project read it and
+  put it on `master`. `master` accepts pushes only from the project.
+* A pull request has thus no automatic test. If this is necessary later, use
+  the free computers of GitHub for it, without secrets.
+
+The source archives of other software are also code from outside, and their
+build scripts run on the computer:
+
+* A job has two parts. The first one downloads the archives and compares
+  their checksums with the recipe. The second one builds in a container
+  without a network.
+* The container has only the sources and its object directory: no home
+  directory, no key and no token. Podman runs without root.
+* The tests run in QEMU.
 
 ## Hosting
+
+A CI of our own does not need a server of our own for the files. The two are
+separate choices.
 
 | Place | Cost | Limits |
 |---|---|---|
 | GitHub Releases | None | 1000 files for each release, 2 GiB for each file, no limit on the total size or the traffic |
-| GitHub Pages | None | 1 GB in total, 100 GB of traffic for each month |
 | Cloudflare R2 | 10 GB free, then 0.0185 dollars for each GB and month for new customers from January 2027. Traffic is free | Needs an account and a payment method |
-| The build computer | None | Only the local network, or a public address for a home computer |
+| The build computer | None | The upload speed of the connection. It needs a public address and an open port, and must always be on |
+| A rented server | A monthly price | Needs updates and care |
 
-Recommendation: GitHub Releases of `minix-packages`. It needs no new account.
+Recommendation: GitHub Releases of `minix-packages`. The CI uploads the files.
+The computer then has no open port, and users can download when it is off.
+GitHub Actions is not used, thus its limits have no effect.
+
 The address `releases/latest/download/` always gives the newest release, thus
 `pkg` has one fixed address, and a new release replaces the old one in one
 step. Each release has all packages, and old releases stay for a return to an
@@ -277,25 +342,36 @@ earlier version. Two details need a test:
   missing file or a wrong checksum. `minix-update` then gets the catalogue
   again.
 
-If there are more than 1000 packages, move to R2. Only the address in one file
-changes, and an update of the base can change it.
+The computer keeps the last 14 releases, and serves them in the local network
+for the nodes and test computers.
+
+If there are more than 1000 packages, or if GitHub adds a limit, move to R2 or
+to a server. Only the address in one file changes, and an update of the base
+can change it.
 
 ## Signatures
 
-The computer trusts the keys in `/usr/share/keys/pkg`, a directory of the
-base. `pkg` checks the signature of the catalogue, and the catalogue has the
-checksum of each package. An unsigned repository is not accepted, except on
-the USB image and in the harness.
+The computer of a user trusts the keys in `/usr/share/keys/pkg`, a directory
+of the base. `pkg` checks the signature of the catalogue, and the catalogue
+has the checksum of each package. An unsigned repository is not accepted,
+except on the USB image and in the harness.
 
 * **Two keys from the start.** The daily key signs each release. The second
   key is not on a computer that has a network, and signs nothing. All systems
   know both. If the daily key is lost or stolen, the second one signs an
   update that removes it.
-* **The daily key is a secret of the CI**, in a GitHub environment that only
-  the `publish` job on `master` can use. Jobs of pull requests from other
-  people do not get secrets.
-* The alternative is to sign on the build computer. This protects against a
-  stolen GitHub account, but that computer must then run for each release.
+* **The daily key is on the build computer, in an account that only signs and
+  publishes.** `pkg repo` can call a program to sign (`signing_command`). It
+  gives this program only a checksum, thus the account of the builds never
+  sees the key. The program signs only a build that passed the tests.
+* **The same account has the token for the upload.** The token is for
+  releases and issues of `minix-packages` only, and has an end date. A stolen token cannot make a
+  valid catalogue.
+* An account does not protect a key from a person or an agent with root
+  access, and the groups `lxd` and `docker` give root access. The accounts
+  that do daily work must not have it. If this is not possible, the key goes
+  on a hardware token or a different computer; `signing_command` can use
+  `ssh`.
 
 ## License
 
@@ -317,19 +393,24 @@ not an update of an installed MINIX-CS.
 
 ## Decisions
 
-These choices belong to the owner of the project. The design continues with
-the recommendation if there is no other answer, but nothing that needs an
-account, a repository or a key starts without a yes.
+Decided: the project runs its own CI, not GitHub Actions.
+
+These choices are open, and belong to the owner of the project. Nothing that
+needs an account, a repository, a token or a key starts without a yes.
 
 | No. | Question | Recommendation |
 |---|---|---|
 | 1 | Does `pkg` replace the plan with sets and `pkgin`, with Debian as a later and separate system? | Yes |
 | 2 | Recipes for other software: pkgsrc or FreeBSD ports? | pkgsrc |
 | 3 | A second public repository, `minix-packages`? | Yes |
-| 4 | Where do the packages live? | GitHub Releases, no cost |
-| 5 | Where does the CI run? | The free computers of GitHub |
-| 6 | Who has the keys? | The daily key in the CI, the second key offline with the owner |
-| 7 | How often is there a release? | One channel, each night, only if the tests pass. A slower channel when there are other users |
+| 4 | Which computer runs the CI? | The computer of the builds now, a computer of its own when Qt and LXQt come |
+| 5 | What runs the jobs? | `mxh ci` with a timer, no CI server |
+| 6 | Where do users download the packages? | GitHub Releases, no cost |
+| 7 | Who has the keys? | The daily key in a separate account of the build computer, the second key offline with the owner |
+| 8 | How often is there a release? | One channel, each night, only if the tests pass. A slower channel when there are other users |
+
+The setup of the CI needs root one time: two accounts, the systemd units, and
+the limits of the accounts.
 
 ## Steps
 
@@ -342,7 +423,7 @@ Steps 1 to 5 need no decision except number 1, and no account.
 | 3 | Package names in the set lists, `mxh build packages` | Each file is in one package. A system from packages is equal to a system from sets |
 | 4 | Images and `minix-install` with packages | The `install` suite. `pkg check` finds no changed file |
 | 5 | `minix-update`, the interface number, the kernel in `/boot` | Updates between two builds with the same and with a new interface. A power failure during an update |
-| 6 | `minix-packages` with the CI, the signatures and the releases | A node updates from GitHub. It refuses a changed package and a wrong key |
+| 6 | `mxh ci` with a local repository, then `minix-packages`, the signatures and the releases | A node updates from the published release. It refuses a changed package and a wrong key. The account of the builds cannot read the key. A commit on a different branch does not start a job |
 | 7 | `mxh build --prebuilt` | The image is equal to the image of a full build |
 | 8 | The `pkg` format for pkgsrc, then the first packages, then Qt and LXQt | A node installs `git` and clones a repository |
 
@@ -360,3 +441,5 @@ for publishing, on step 6.
   power failure can damage the database. Correct this before step 5.
 * A system that runs from RAM has little space for downloads. `minix-update`
   is for installed systems.
+* The CI is one computer. If it breaks, there are no new packages until the
+  setup runs on a different one. Users can still download the last release.
