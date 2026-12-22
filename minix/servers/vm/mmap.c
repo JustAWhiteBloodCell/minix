@@ -754,9 +754,9 @@ int do_mprotect(message *m)
 		 * memory. A page that is not in memory gets its entry at its
 		 * first page fault.
 		 */
-		for(offset = 0; offset < vr->length; offset += VM_PAGE_SIZE) {
-			if(!(pr = physblock_get(vr, offset)))
-				continue;
+		for(offset = 0;
+		    (pr = physblock_next(vr, &offset, vr->length)) != NULL;
+		    offset += VM_PAGE_SIZE) {
 			if((r=map_ph_writept(vmp, vr, pr)) != OK)
 				return r;
 		}

@@ -16,6 +16,7 @@
 #include <minix/const.h>
 
 #include "phys_region.h"
+#include "pageslots.h"
 #include "memtype.h"
 #include "vm.h"
 #include "fdref.h"
@@ -40,11 +41,11 @@ struct phys_block {
 typedef struct vir_region {
 	vir_bytes	vaddr;	/* virtual address, offset from pagetable */
 	vir_bytes	length;	/* length in bytes */
-	struct phys_region	**physblocks;
-	/* All pages of the region are in the slots [used_lo, used_end) of
-	 * physblocks. A stack has 1024 slots and a few pages at its end.
+	/* The page at offset 0 has slot 'first_slot': a region that loses pages
+	 * at its start keeps the slots of its other pages.
 	 */
-	unsigned int	used_lo, used_end;
+	struct page_slots	slots;
+	vir_bytes	first_slot;
 	u16_t		flags;
 	struct vmproc *parent;	/* Process that owns this vir_region. */
 	mem_type_t	*def_memtype; /* Default instantiated memory type. */

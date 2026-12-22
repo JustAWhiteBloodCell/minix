@@ -345,6 +345,29 @@ static int pt_writepage(struct vmproc *vmp, pt_t *pt, vir_bytes v,
 	return OK;
 }
 
+/*
+ * Clear the mappings of [v, v + bytes). The range can be a large region with few
+ * pages: this function makes no page tables, and skips the missing ones.
+ */
+static void pt_clear(struct vmproc *vmp, pt_t *pt, vir_bytes v, size_t bytes)
+{
+	vir_bytes end = v + bytes, skip;
+	uint64_t *e;
+
+	while (v < end) {
+		if (!(e = pt_entry(pt, v, 0, &skip, NULL))) {
+			v = next_boundary(v, skip);
+			continue;
+		}
+#ifdef CONFIG_SMP
+		if ((*e & I386_VM_PRESENT) && pt_must_inhibit(vmp))
+			pt_inhibit(vmp);
+#endif
+		*e = 0;
+		v += VM_PAGE_SIZE;
+	}
+}
+
 int pt_writemap(struct vmproc * vmp, pt_t *pt, vir_bytes v,
 	phys_bytes physaddr, size_t bytes, u32_t flags, u32_t writemapflags)
 {
@@ -360,6 +383,10 @@ int pt_writemap(struct vmproc * vmp, pt_t *pt, vir_bytes v,
 
 	if (bytes == VM_PAGE_SIZE && !(writemapflags & ~WMF_OVERWRITE))
 		return pt_writepage(vmp, pt, v, physaddr, flags);
+	if (physaddr == MAP_NONE && !(writemapflags & ~WMF_OVERWRITE)) {
+		pt_clear(vmp, pt, v, bytes);
+		return OK;
+	}
 #ifdef CONFIG_SMP
 	if (pt_must_inhibit(vmp) && !(writemapflags & WMF_VERIFY) &&
 	    pt_changes_present(pt, v, physaddr, bytes, flags, writemapflags))

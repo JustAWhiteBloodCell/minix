@@ -904,6 +904,8 @@ REGRESS_CHECKS = [
      "cc -o vm_exit_fault vm_exit_fault.c", "./vm_exit_fault 12"),
     ("page faults of 4 processes give each its own pages",
      "cc -O2 -o vm_parallel_fault vm_parallel_fault.c", "./vm_parallel_fault 32"),
+    ("a mapping of 256 GB with few pages works, and keeps its pages when parts go",
+     "cc -o vm_sparse_map vm_sparse_map.c", "./vm_sparse_map"),
     ("mmap of a file on a file system without a device (builtin peek)",
      "cc -o peek peek.c", "./peek"),
     ("the dynamic linker calls C code with an aligned stack (lazy binding)",

@@ -81,9 +81,13 @@ struct	phys_region *pb_reference(struct phys_block *newpb,
 	newphysr->memtype = memtype;
 
 	/* New physical region. */
+	newphysr->offset = offset;
+	if(physblock_set(region, offset, newphysr) != OK) {
+		printf("vm: pb_reference: no memory for the slot\n");
+		SLABFREE(newphysr);
+		return NULL;
+	}
 	pb_link(newphysr, newpb, offset, region);
-
-	physblock_set(region, offset, newphysr);
 
 	return newphysr;
 }
@@ -110,7 +114,7 @@ void pb_unreferenced(struct vir_region *region, struct phys_region *pr, int rm)
 
 	pr->ph = NULL;
 
-	if(rm) physblock_set(region, pr->offset, NULL);
+	if(rm) (void) physblock_set(region, pr->offset, NULL);
 }
 
 int mem_cow(struct vir_region *region,
