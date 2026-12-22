@@ -98,12 +98,13 @@ thread A before thread A can write a flag. The kernel knows it: P waits for a
 reply of PM. Thus the kernel extends the delay that it already has for a
 process that sends a message (`MF_SIG_DELAY`, `do_runctl.c`):
 
-* `SYS_RUNCTL` with `RC_STOP` and `RC_DELAY` gives `EBUSY` also when the
-  process waits for the reply of a call to the caller of `SYS_RUNCTL`. The
-  kernel sends `SIGSNDELAY` when the process gets the reply.
-* PM uses `RC_DELAY` only for a process that does not wait in a call that PM
-  knows (`PM_SUSPENDED`, `VFS_CALL`, `EVENT_CALL`). For the other processes,
-  PM stops the process at once, as before.
+* `SYS_RUNCTL` with `RC_STOP` and `RC_DELAY | RC_DELAY_REPLY` gives `EBUSY`
+  also when the process waits for the reply of a call to the caller of
+  `SYS_RUNCTL`. The kernel sends `SIGSNDELAY` when the process gets the reply
+  (`sys_delay_reply_stop()`).
+* PM uses `RC_DELAY_REPLY` only for a process that does not wait in a call that
+  PM knows (`PM_SUSPENDED`, `VFS_CALL`, `EVENT_CALL`). For the other
+  processes, PM uses only `RC_DELAY`.
 * PM then has the flag `DELAY_CALL` for the process, and continues with the
   signal when `SIGSNDELAY` comes. The code for this case is there already.
 
