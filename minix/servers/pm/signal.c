@@ -36,6 +36,7 @@
 
 static int sigwait_take(struct mproc *rmp, int signo);
 static int sig_send(struct mproc *rmp, int signo);
+static int signals_itself(struct mproc *rmp);
 static void sig_proc_exit(struct mproc *rmp, int signo);
 static void sig_deliver(struct mproc *rmp, int signo, int trace, int ksig);
 static int check_sig_from(pid_t proc_id, int signo, int ksig,
@@ -1335,6 +1336,27 @@ restart_sigs(struct mproc *rmp)
 }
 
 /*===========================================================================*
+ *				signals_itself				     *
+ *===========================================================================*/
+static int
+signals_itself(struct mproc *rmp)
+{
+/* Tell if this thread does a kill(2) or an _lwp_kill(2) of 'rmp', and 'rmp' can
+ * get a signal frame at once. The process waits for the reply of PM: it does not
+ * run, and it has no call to VFS that a signal must interrupt. Thus PM does not
+ * stop it and does not ask VFS. The process gets the reply after the frame, and
+ * the handler runs before the call returns.
+ *
+ * Other calls that deliver a signal to the caller are not in this list: after a
+ * PM_SIGPROCMASK, VFS must count the signal (VFS_SELECT_SIGCOUNT).
+ */
+
+  return rmp == call_slot &&
+	(call_nr == PM_KILL || call_nr == PM_THREAD_KILL) &&
+	!(rmp->mp_flags & (PROC_STOPPED | DELAY_CALL | PM_SUSPENDED));
+}
+
+/*===========================================================================*
  *				unpause					     *
  *===========================================================================*/
 int
@@ -1353,6 +1375,9 @@ unpause(
   message m;
 
   assert(!(rmp->mp_flags & (VFS_CALL | EVENT_CALL)));
+
+  if (signals_itself(rmp))
+	return TRUE;
 
   /* If the UNPAUSED flag is set, VFS replied to an earlier unpause request. */
   if (rmp->mp_flags & UNPAUSED) {
@@ -1414,7 +1439,7 @@ sig_send(
   struct sigorigin *so;
   int i, r, restart, sigflags, slot;
 
-  assert(rmp->mp_flags & PROC_STOPPED);
+  assert((rmp->mp_flags & PROC_STOPPED) || signals_itself(rmp));
 
   sigflags = rmp->mp_sigact[signo].sa_flags;
   slot = (int) (rmp - mproc);
@@ -1493,9 +1518,10 @@ sig_send(
 	/* If the process was not suspended in PM, VFS must first have
 	 * confirmed that it has tried to unsuspend any blocking call. Thus, we
 	 * got here from restart_sigs() as part of handling PM_UNPAUSE_REPLY,
-	 * and restart_sigs() will resume the process later.
+	 * and restart_sigs() will resume the process later. A process that
+	 * signals itself is not stopped.
 	 */
-	assert(rmp->mp_flags & UNPAUSED);
+	assert((rmp->mp_flags & UNPAUSED) || signals_itself(rmp));
   }
 
   return(TRUE);

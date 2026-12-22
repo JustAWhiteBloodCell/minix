@@ -242,7 +242,10 @@ int do_sigsend(struct proc * caller, message * m_ptr)
   /* Signal handler should get clean FPU. */
   rp->p_misc_flags &= ~MF_FPU_INITIALIZED;
 
-  if(!RTS_ISSET(rp, RTS_PROC_STOP)) {
+  /* The process must not run while its registers change: PM stopped it, or it
+   * waits for the reply of PM.
+   */
+  if (proc_is_runnable(rp)) {
 	printf("system: warning: sigsend a running process\n");
 	printf("caller stack: ");
 	proc_stacktrace(caller);
