@@ -2995,9 +2995,13 @@ static int is_group(const struct proc *rp)
  *===========================================================================*/
 static struct donation *best_donation(struct proc *rp)
 {
-/* Find the donation of the highest priority to 'rp', or NULL. For a
- * LEADER_IPC service, look at the donations to all its threads: the
- * threads share them (group_donations()).
+/* Find the donation of the highest priority to 'rp', or NULL. A thread of
+ * a LEADER_IPC service without a donation of its own (for example the
+ * leader, which sends the requests of the threads) works for the clients of
+ * the service: then look at the donations to all its threads
+ * (group_donations()). A thread with a donation of its own works for that
+ * client, and the scan of all threads costs too much for each context
+ * switch.
  */
   struct proc *leader = ipc_proc(rp), *tp;
   struct donation *d, *best = NULL;
@@ -3007,7 +3011,7 @@ static struct donation *best_donation(struct proc *rp)
   for (d = rp->p_donations; d != NULL; d = d->d_next)
 	if (best == NULL || d->d_prio < best->d_prio)
 		best = d;
-  if (!is_group(rp))
+  if (best != NULL || !is_group(rp))
 	return best;
   for (q = 0; q < NR_SCHED_QUEUES; q++)
 	if (leader->p_donors[q] != 0)
