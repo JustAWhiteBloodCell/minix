@@ -2076,7 +2076,7 @@ def _fork_ipi(cfg: Config, node: Node, log) -> int:
     return not ok
 
 
-# The check of idle polling: the getpid calls of each worker, and the most
+# The check of idle polling: the calls to MIB of each worker, and the most
 # halts (HLT exits) of a call with idle polling, as a part of the halts
 # without idle polling.
 IDLE_POLL_CALLS = 100000
@@ -2090,17 +2090,18 @@ def _idle_poll(cfg: Config, node: Node, log) -> int:
     """Check that a call to a server on a different CPU does not halt the CPUs.
 
     Start the node again with the boot option no_ipc_affinity=1: the callers
-    then stay on their CPUs, and each call to PM goes to the boot CPU. One
-    worker for each CPU calls getpid(2). Without idle polling
-    (idle_poll_us=0), the CPU of the server halts after each reply and the
-    CPU of the caller halts until the reply comes: each message wakes a
-    halted CPU with an IPI. With idle polling, an idle CPU polls for work
-    before it halts, and a CPU that gives work to a polling CPU sends no
-    IPI. Count the halts of all vCPUs (HLT exits, KVM statistics) for each
-    call. With idle polling, also count all VM exits for each call: a CPU
-    that finds work in its poll must not change its timer (each access to
-    the timer is a VM exit). Then start the node again with its boot
-    options. Return the number of failures.
+    then stay on their CPUs. One worker for each CPU makes sysctl(3) calls to
+    MIB. MIB has one thread, thus most calls go to a different CPU (a server
+    with a receive pool, for example PM, answers on the CPU of the caller).
+    Without idle polling (idle_poll_us=0), the CPU of the server halts after
+    each reply and the CPU of the caller halts until the reply comes: each
+    message wakes a halted CPU with an IPI. With idle polling, an idle CPU
+    polls for work before it halts, and a CPU that gives work to a polling CPU
+    sends no IPI. Count the halts of all vCPUs (HLT exits, KVM statistics) for
+    each call. With idle polling, also count all VM exits for each call: a CPU
+    that finds work in its poll must not change its timer (each access to the
+    timer is a VM exit). Then start the node again with its boot options.
+    Return the number of failures.
     """
     if not kvm_available():
         log("SKIP  idle polling: no KVM\n")
@@ -2115,7 +2116,7 @@ def _idle_poll(cfg: Config, node: Node, log) -> int:
             node.start()
             tool = _guest_tool(cfg, node, "syscalls")
             cpus = int(node.run_checked("sysctl -n hw.ncpu").output.split()[-1])
-            loop = (f"i=0; while [ $i -lt {cpus} ]; do {tool} {IDLE_POLL_CALLS} & "
+            loop = (f"i=0; while [ $i -lt {cpus} ]; do {tool} {IDLE_POLL_CALLS} mib & "
                     "i=$((i+1)); done; wait")
             node.run_checked("sleep 1")
             before = _vm_stats(node, ["halt_exits", "exits"])
@@ -2132,13 +2133,13 @@ def _idle_poll(cfg: Config, node: Node, log) -> int:
     ratio = per_call["on"] / per_call["off"] if per_call["off"] else float("inf")
     ok = ratio <= MAX_IDLE_POLL_HALT_RATIO
     log(f"{'PASS' if ok else 'FAIL'}  an idle CPU polls for work before it halts "
-        f"({per_call['on']:.3f} halts for each getpid to a different CPU, "
+        f"({per_call['on']:.3f} halts for each call to a server on a different CPU, "
         f"{per_call['off']:.3f} without idle polling; ratio {ratio:.2f}, at most "
         f"{MAX_IDLE_POLL_HALT_RATIO})\n")
     exits_ok = exits_per_call <= MAX_IDLE_POLL_EXITS_PER_CALL
     log(f"{'PASS' if exits_ok else 'FAIL'}  a CPU that finds work in its idle "
         f"poll does not change its timer ({exits_per_call:.2f} VM exits for "
-        f"each getpid to a different CPU, at most "
+        f"each call to a server on a different CPU, at most "
         f"{MAX_IDLE_POLL_EXITS_PER_CALL})\n")
     return (not ok) + (not exits_ok)
 
