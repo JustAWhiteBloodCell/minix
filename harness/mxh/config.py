@@ -1,10 +1,12 @@
 """Paths and settings of the harness.
 
 All state lives below one directory (MXH_STATE, default <repo>/.mxh), so each
-git worktree has its own builds and nodes.
+git worktree has its own builds and nodes. All worktrees share one build
+cache (MXH_CACHE, see cache.py).
 """
 
 import os
+import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -30,6 +32,7 @@ class Config:
     jobs: int
     memory_mb: int
     container_image: str
+    cache: Path
 
     @property
     def obj(self) -> Path:
@@ -61,6 +64,18 @@ class Config:
         return self.repo / "harness" / "guest"
 
 
+def _cache_dir(repo: Path) -> Path:
+    """The build cache: one for all worktrees, in the state directory of the
+    main checkout."""
+    if "MXH_CACHE" in os.environ:
+        return Path(os.environ["MXH_CACHE"]).resolve()
+    out = subprocess.run(["git", "-C", str(repo), "rev-parse", "--path-format=absolute",
+                          "--git-common-dir"], capture_output=True, text=True)
+    common = Path(out.stdout.strip())
+    main = common.parent if out.returncode == 0 and common.name == ".git" else repo
+    return main / ".mxh" / "cache"
+
+
 def load() -> Config:
     repo = _repo_root()
     return Config(
@@ -69,4 +84,5 @@ def load() -> Config:
         jobs=int(os.environ.get("MXH_JOBS", os.cpu_count() or 1)),
         memory_mb=int(os.environ.get("MXH_MEMORY_MB", "1024")),
         container_image=os.environ.get("MXH_CONTAINER", "localhost/mxh-build:1"),
+        cache=_cache_dir(repo),
     )

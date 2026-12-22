@@ -54,3 +54,22 @@ external/bsd/llvm/dist/llvm/test/Verifier/bitcast-address-space-through-constant
 lib/libc/compat__*
 .gdbinit
 /.mxh/
+# Archives that the fetch.sh scripts download
+/crypto/external/apache2/openssl/*.tar.*
+/external/gpl2/gmake/*.tar.*
+/external/gpl3/bash/*.tar.*
+/external/gpl3/binutils/*.tar.*
+/external/gpl3/gcc/*.tar.*
+/external/lgpl3/gmp/*.tar.*
+/external/lgpl3/mpc/*.tar.*
+/external/lgpl3/mpfr/*.tar.*
+/external/mit/libffi/*.tar.*
+/external/mit/xorg/lib/libxkbcommon/*.tar.*
+/external/mit/xorg/lib/xcb-util/*.tar.*
+/gnu/dist/*.tar.*
+/external/gpl3/bash/bash52-*
+# Source trees that "make do-tools-dist" gets
+/external/gpl3/binutils/dist/
+/gnu/dist/texinfo/
+# The cache of C++ modules, if a makefile runs without an object directory
+module.cache/

@@ -26,3 +26,8 @@ RUN curl -fsSL -o /tmp/cmake.tar.gz \
  && ln -s /opt/cmake-${CMAKE_VERSION}-linux-x86_64/bin/cmake /usr/local/bin/cmake \
  && ln -s /opt/cmake-${CMAKE_VERSION}-linux-x86_64/bin/ctest /usr/local/bin/ctest \
  && rm /tmp/cmake.tar.gz
+
+# The compiler cache (harness/mxh/cache.py).
+RUN apt-get update \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ccache \
+ && rm -rf /var/lib/apt/lists/*

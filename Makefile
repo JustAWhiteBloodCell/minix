@@ -223,12 +223,18 @@ BUILDTARGETS+=	cleandir
 .if ${MKOBJDIRS} != "no"
 BUILDTARGETS+=	do-top-obj
 .endif
-.if ${USETOOLS} == "yes"	# {
+# With MKTOOLS=no, TOOLDIR has the complete tools of a different build.
+.if ${USETOOLS} == "yes" && ${MKTOOLS:Uyes} != "no"	# {
 .if ${MKOBJDIRS} != "no"
 BUILDTARGETS+=	do-tools-obj
 .endif
 BUILDTARGETS+=	do-tools
-.endif # USETOOLS		# }
+.elif ${MKTOOLS:Uyes} == "no"
+BUILDTARGETS+=	do-tools-dist
+.if ${MKX11} != "no"
+BUILDTARGETS+=	do-tools-x11
+.endif
+.endif # USETOOLS && MKTOOLS	# }
 BUILDTARGETS+=	params
 .if ${MKOBJDIRS} != "no"
 BUILDTARGETS+=	obj
@@ -512,6 +518,24 @@ do-top-obj: .PHONY .MAKE
 
 do-tools-obj: .PHONY .MAKE
 	${MAKEDIRTARGET} tools obj
+
+# The sources of binutils and texinfo are not in the tree. The build of the
+# tools gets them, and the system also uses them (the binutils libraries and
+# the texinfo programs). Without a build of the tools, get them before all
+# other steps: make looks for the files when it reads the makefiles.
+do-tools-dist: .PHONY
+.for dir in external/gpl3/binutils gnu/dist
+	${HOST_SH} ${.CURDIR}/${dir}/fetch.sh
+.endfor
+
+# The tools for X11 come from the X11 sources: tools that are ready to use do
+# not contain them.
+do-tools-x11: .PHONY .MAKE
+.for dir in makestrs makekeys
+.for targ in obj dependall install
+	${MAKEDIRTARGET} tools/${dir} ${targ}
+.endfor
+.endfor
 
 do-build: .PHONY .MAKE
 .for targ in dependall install

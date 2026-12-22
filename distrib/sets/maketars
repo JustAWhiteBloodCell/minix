@@ -215,7 +215,7 @@ runpax() {
 # now build the tarfiles
 #
 
-GZIP=-9n		# for pax -z
+GZIP=${SETS_GZIP:--9n}	# for pax -z
 export GZIP
 es=0
 

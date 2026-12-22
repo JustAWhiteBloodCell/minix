@@ -22,7 +22,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from . import build
+from . import build, cache
 from . import capture as capture_mod
 from . import ktrace
 from .config import Config, HarnessError
@@ -499,7 +499,9 @@ def run_gdb(program: Path | None, core: Path, commands: list[str] | None = None,
     With sysroot, GDB loads the shared libraries of a dynamic program from
     that tree.
     """
-    args = ["gdb", "-nx", "-q", "-ex", "set pagination off", "-ex", "set confirm off"]
+    args = ["gdb", "-nx", "-q", "-ex", "set pagination off", "-ex", "set confirm off",
+            "-ex", f"set substitute-path {cache.DEBUG_SOURCE_DIR} "
+                   f"{Path(__file__).resolve().parents[2]}"]
     if sysroot:
         args += ["-iex", f"set sysroot {sysroot}"]
     script = None

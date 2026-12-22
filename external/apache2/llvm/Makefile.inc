@@ -47,7 +47,11 @@ CLANG_INCLUDE_CONFIG=	${LLVM_TOPLEVEL}/config
 LLVM_INCLUDE_OBJDIR!=	cd ${LLVM_TOPLEVEL}/include && ${PRINTOBJDIR}
 LLVM_MODULE_CACHE=	${LLVM_INCLUDE_OBJDIR}/module.cache
 LLVM_TARGETS=	x86,powerpc,sparc,aarch64,arm,mips,amdgpu
+# Modules make one compilation faster, but a compiler cache cannot keep its
+# result. LLVM_CXX_MODULES=no compiles without them.
+.if ${LLVM_CXX_MODULES:Uyes} != "no"
 CXXFLAGS+=		${${ACTIVE_CC} == "clang":? ${MODULES_CXXFLAGS} :}
+.endif
 
 CXXFLAGS+=	-std=c++14
 .if ${MKDEBUG:Uno} != "no"

@@ -13,7 +13,7 @@ import time
 import tty
 from pathlib import Path
 
-from . import amd64, build, capture, check, config, core, fuse, inspect, ktrace, mfs, suites
+from . import amd64, build, capture, check, config, core, fuse, inspect, ktrace, mfs, suites, turns
 from .channel import SerialChannel
 from .config import MAX_NODES, Config, HarnessError
 from .node import FB_DISPLAY_ID, Node, run_root
@@ -40,6 +40,11 @@ def cmd_build(cfg: Config, args) -> int:
     if args.action == "shell":
         build.run_in_container(cfg, ["bash"], {"OBJ": str(cfg.obj)})
         return 0
+    with turns.build_turn(cfg, f"mxh build {args.action or ''}".strip()):
+        return _build(cfg, args)
+
+
+def _build(cfg: Config, args) -> int:
     if args.action == "usb":
         build.usb_image(cfg, arch=args.arch, smp=args.smp, x11=args.x11,
                         sets=args.sets, overlay=args.overlay)
@@ -59,13 +64,15 @@ def cmd_build(cfg: Config, args) -> int:
         if args.smp:
             # The check programs of the amd64 suites use the build without SMP.
             build.build(cfg, image_only=args.image_only, x11=args.x11, arch="amd64",
-                        smp=True)
+                        smp=True, full=args.full)
             return 0
         if not args.checks_only:
-            build.build(cfg, image_only=args.image_only, x11=args.x11, arch="amd64")
+            build.build(cfg, image_only=args.image_only, x11=args.x11, arch="amd64",
+                        full=args.full)
         amd64.build_amd64(cfg)
         return 0
-    build.build(cfg, image_only=args.image_only, x11=args.x11, smp=args.smp)
+    build.build(cfg, image_only=args.image_only, x11=args.x11, smp=args.smp,
+                full=args.full)
     return 0
 
 
@@ -469,6 +476,9 @@ def parser() -> argparse.ArgumentParser:
                    help="also build X11 (clones the xsrc repository to .mxh/xsrc)")
     p.add_argument("--image-only", action="store_true",
                    help="run, qcow2: make only the disk image from the last build")
+    p.add_argument("--full", action="store_true",
+                   help="run: go through all directories, also if only the kernel and "
+                        "the services changed")
     p.add_argument("--sets", metavar="SETS",
                    help="usb, qcow2, netboot: the distribution sets of the root file system, separated "
                         "by spaces (default: minix-base minix-comp, and the X11 sets "
