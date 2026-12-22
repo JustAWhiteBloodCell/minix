@@ -35,6 +35,8 @@
 ./etc/system.conf.d/vt6105                              minix-base
 ./lib/firmware/i915/kbl_dmc_ver1_04.bin                 minix-base
 ./lib/firmware/i915/skl_dmc_ver1_27.bin                 minix-base
+./sbin/zdb                                              minix-base
+./sbin/ztest                                            minix-base
 ./service/3c90x                                         minix-base
 ./service/acpi                                          minix-base
 ./service/ahci                                          minix-base

@@ -4742,6 +4742,7 @@ SUITES = {
             "goes off without a panic (4 minutes, 2 CPUs or more).",
     "ufs": "Run the checks of the UFS tools and the UFS file server in harness/guest/ufs "
            "(amd64).",
+    "zfs": "Check zdb and ztest of OpenZFS, and exchange pools with Linux (amd64, 3 minutes).",
     "dtrace": "Run the DTrace checks of harness/guest/dtrace.",
     "bash": "Run the checks of GNU bash in harness/guest/bash.",
     "libs": "Run the checks of the libraries for LXQt in harness/guest/libs (amd64).",
@@ -5910,6 +5911,70 @@ def _install_on(name: str, image: Path, tmp: Path, results: dict[str, bool], x11
             vm.stop()
 
 
+# The directory of the pools of the zfs suite: a pool is larger than /tmp.
+ZFS_DIR = "/usr/tmp/zfs"
+# The block pointers of harness/guest/zfs/linux-pool.tar.xz.
+ZFS_LINUX_BLOCKS = 403
+
+
+def _zfs(cfg: Config, node: Node, log) -> int:
+    """Check the user emulation of OpenZFS (docs/zfs.md).
+
+    zdb must read a pool that ztest of Linux made, and zdb of the host, if
+    there is one, must read a pool that ztest of MINIX-CS made. zdb -bcc
+    examines the checksum of each block and finds blocks that no file uses.
+    Return the number of failures.
+    """
+    failures = 0
+
+    def result(title: str, ok: bool, output: str = "") -> None:
+        nonlocal failures
+        failures += not ok
+        log(f"{'PASS' if ok else 'FAIL'}  {title}\n{output}\n")
+
+    def pool_is_good(output: str) -> bool:
+        return "No leaks (block sum matches space maps exactly)" in output
+
+    node.run_checked(f"rm -rf {ZFS_DIR} && mkdir -p {ZFS_DIR}")
+    with tempfile.TemporaryDirectory(dir=cfg.state) as tmp:
+        linux, minix = Path(tmp) / "linux", Path(tmp) / "minix"
+        linux.mkdir()
+        minix.mkdir()
+        subprocess.run(["tar", "-xJf", str(cfg.guest_dir / "zfs/linux-pool.tar.xz"),
+                        "-C", str(linux)], check=True)
+        node.push(sorted(linux.iterdir()), ZFS_DIR)
+        run = node.run(f"zdb -e -p {ZFS_DIR} -bcc linux 2>&1", timeout=120)
+        count = re.search(r"bp count: *(\d+)", run.output)
+        result("zdb reads a RAID-Z pool of Linux: all checksums are correct",
+               run.ok and pool_is_good(run.output) and count is not None
+               and int(count[1]) == ZFS_LINUX_BLOCKS, run.output)
+
+        node.run_checked(f"rm -f {ZFS_DIR}/*")
+        # ztest does random operations on a pool, kills itself, and examines
+        # the pool with zdb, again and again.
+        run = node.run(f"cd {ZFS_DIR} && ztest -f {ZFS_DIR} -s 64m -v 1 -m 1 -K raidz -r 3 "
+                       "-T 60 -P 15 >log 2>&1; status=$?; tail -n 40 log; exit $status",
+                       timeout=300)
+        result("ztest does random operations on a pool for 60 s",
+               run.ok and "ASSERT" not in run.output and "died" not in run.output
+               and "killed" in run.output, run.output)
+
+        zdb = shutil.which("zdb", path=os.environ.get("PATH", "") + ":/usr/sbin:/sbin")
+        if zdb is None:
+            log("SKIP  zdb of the host reads the pool of ztest: the host has no zdb\n")
+        else:
+            files = node.run_checked(f"ls {ZFS_DIR}/ztest.*").output.split()
+            for name in files:
+                node.pull([name], minix)
+            run = subprocess.run([zdb, "-e", "-p", str(minix), "-bcc", "ztest"],
+                                 capture_output=True, text=True)
+            result("zdb of Linux reads the pool of ztest: all checksums are correct",
+                   run.returncode == 0 and pool_is_good(run.stdout),
+                   run.stdout + run.stderr)
+    node.run(f"rm -rf {ZFS_DIR}")
+    return failures
+
+
 def run_host_suite(cfg: Config, suite: str) -> int:
     """Run a suite that does not use a node and return its number of failures."""
     results = cfg.state / "results"
@@ -5983,6 +6048,8 @@ def run_tests(cfg: Config, node: Node, suite: str, only: str | None,
             status = _guest_checks(cfg, node, log, "ufs", UFS_CHECKS,
                                    UFS_CHECK_SECONDS)
             status += _ufs_root_power_cut(node, log)
+        elif suite == "zfs":
+            status = _zfs(cfg, node, log)
         elif suite == "dtrace":
             status = _guest_checks(cfg, node, log, "dtrace", DTRACE_CHECKS)
         elif suite == "bash":
