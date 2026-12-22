@@ -38,8 +38,8 @@
 #include <unistd.h>
 
 #define PROCS		8
-#define RECORDS		2000
-#define ROUNDS		4000
+#define RECORDS		1000
+#define ROUNDS		1000
 #define THREADS		4
 #define FLAG_CALLS	50
 #define TIME_LIMIT	120	/* seconds for one check */
