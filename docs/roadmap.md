@@ -74,7 +74,7 @@ it are complete, if it does not need them.
 | Hardware crypto acceleration (notes below) | Not started | Fast TLS, SSH and disk encryption; less CPU time for the desktop |
 | Packages and updates (`packaging.md`): `pkg` of FreeBSD for the base system and other software, a CI that publishes signed packages, builds that use them | Design done, not started. Debian/MINIX-CS keeps dpkg and APT | Updates on real computers, faster builds, LXQt as packages |
 | A C library and toolchain that Debian can use | Not started | Debian, with dpkg and APT |
-| Hardware virtualization (VT-x, AMD-V) and IOMMU (VT-d, AMD-Vi) | Not started | Linux driver domains |
+| Hardware virtualization (VT-x, AMD-V) and IOMMU (VT-d, AMD-Vi): bhyve of FreeBSD (`bhyve.md`) | Design done; port not started | Linux driver domains |
 | Servers that use devices in a Linux virtual machine | Not started | Linux driver domains |
 
 ## Open items of kernel threads
