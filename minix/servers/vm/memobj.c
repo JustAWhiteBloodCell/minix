@@ -791,6 +791,22 @@ static void memobj_faults_end(int id, int all, size_t index, int result)
 }
 
 /*===========================================================================*
+ *				memobj_uses				     *
+ *===========================================================================*/
+int memobj_uses(endpoint_t ep)
+{
+/* Tell if memobj_exit() has work for process 'ep'. */
+	struct memobj *mo;
+
+	for(mo = &memobjs[0]; mo < memobjs_end; mo++)
+		if(mo->mo_in_use &&
+		    ((mo->mo_has_pager && mo->mo_pager == ep) ||
+		    memobj_holder(mo, ep) >= 0))
+			return TRUE;
+	return FALSE;
+}
+
+/*===========================================================================*
  *				memobj_exit				     *
  *===========================================================================*/
 void memobj_exit(endpoint_t ep)

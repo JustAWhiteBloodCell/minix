@@ -126,6 +126,8 @@ void vm_lock(void)
 {
 	(void) lock_wait(&lock_excl);
 	alloc_limbo_stamp();
+	if (fdref_must_reap())
+		fdref_reap();
 }
 
 /*===========================================================================*

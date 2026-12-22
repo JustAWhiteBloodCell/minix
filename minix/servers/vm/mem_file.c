@@ -8,6 +8,7 @@
 #include "region.h"
 #include "glo.h"
 #include "cache.h"
+#include "vmthread.h"
 
 /* These functions are static so as to not pollute the
  * global namespace, and are accessed through their function
@@ -153,6 +154,8 @@ static int mappedfile_pagefault(struct vmproc *vmp, struct vir_region *region,
 
 	/* Totally new block? Create it. */
 	if(ph->ph->phys == MAP_NONE) {
+		if(vm_self()->vt_shared)
+			return EFAULT;	/* the cache needs exclusive mode */
 		struct cached_page *cp;
 		u64_t referenced_offset =
 			region->param.file.offset + ph->offset;
@@ -300,11 +303,8 @@ static void mappedfile_release(struct vir_region *region, vir_bytes start,
 int mappedfile_copy(struct vir_region *vr, struct vir_region *newvr)
 {
 	assert(vr->param.file.inited);
-	mappedfile_setfile(newvr->parent, newvr, vr->param.file.fdref->fd,
-		vr->param.file.offset,
-		vr->param.file.fdref->dev, vr->param.file.fdref->ino,
-		vr->param.file.clearend, 0, 0);
-	assert(newvr->param.file.inited);
+	newvr->param.file = vr->param.file;
+	fdref_ref(vr->param.file.fdref, newvr);
 
 	return OK;
 }

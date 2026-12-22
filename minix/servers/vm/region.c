@@ -25,6 +25,7 @@
 #include "util.h"
 #include "glo.h"
 #include "region.h"
+#include "vmthread.h"
 #include "sanitycheck.h"
 #include "memlist.h"
 #include "memtype.h"
@@ -459,7 +460,7 @@ USE(newregion,
 	newregion->flags = flags;
 	newregion->def_memtype = memtype;
 	newregion->remaps = 0;
-	newregion->id = id++;
+	newregion->id = VM_COUNT_ADD(id, 1);
 	newregion->lower = newregion->higher = NULL;
 	newregion->parent = vmp;);
 
@@ -601,6 +602,20 @@ int map_free_proc(struct vmproc *vmp)
 	SANITYCHECK(SCL_FUNCTIONS);
 
 	return OK;
+}
+
+/*===========================================================================*
+ *				region_is_private			     *
+ *===========================================================================*/
+int region_is_private(const struct vir_region *vr)
+{
+/* Tell if a change of the region uses only state that has a lock or an atomic
+ * counter, and can thus use shared mode. Memory objects, shared mappings and the
+ * memory of devices need exclusive mode.
+ */
+	return vr->def_memtype == &mem_type_anon ||
+	    (vr->def_memtype == &mem_type_mappedfile &&
+	    !(vr->flags & VR_SHARED));
 }
 
 /*===========================================================================*

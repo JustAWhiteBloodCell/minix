@@ -8,6 +8,7 @@ struct slot_node;
 struct page_slots {
 	struct slot_node *ps_root;
 	int		ps_levels;
+	int		ps_nodes;	/* nodes of the tree */
 };
 
 struct phys_region *slots_get(const struct page_slots *ps, vir_bytes slot);

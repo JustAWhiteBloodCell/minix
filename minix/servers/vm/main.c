@@ -137,13 +137,27 @@ static void receive_one(message *m_ptr, int *status)
 }
 
 /*===========================================================================*
+ *				handle_shared				     *
+ *===========================================================================*/
+static int handle_shared(message *m_ptr, int status)
+{
+/* Handle a message in shared mode. Return FALSE if it needs exclusive mode. */
+  if (is_ipc_notify(status))
+	return FALSE;
+  if (m_ptr->m_type == VM_PAGEFAULT)
+	return IPC_STATUS_FLAGS_TEST(status, IPC_FLG_MSG_FROM_KERNEL) &&
+	    pagefault_shared(m_ptr);
+  return request_shared(m_ptr);
+}
+
+/*===========================================================================*
  *				receive_pool				     *
  *===========================================================================*/
 static int receive_pool(message *m_ptr, int *status)
 {
 /* VM has threads: receive a message without the VM lock. Handle the page faults
- * that need only shared mode. Return FALSE if VM has nothing to do for the
- * message.
+ * and the requests that need only shared mode. Return FALSE if VM has nothing to
+ * do for the message.
  */
   struct vm_thread *vt = vm_self();
   int r, leader = (vt == &vm_thread_main);
@@ -160,10 +174,7 @@ static int receive_pool(message *m_ptr, int *status)
 	else
 		r = _ipc_pool_receive(ANY, m_ptr, status);
 	/* An unpark that comes late ends the receive of a thread. */
-  } while (r == EINTR || (r == OK && m_ptr->m_type == VM_PAGEFAULT &&
-      !is_ipc_notify(*status) &&
-      IPC_STATUS_FLAGS_TEST(*status, IPC_FLG_MSG_FROM_KERNEL) &&
-      pagefault_shared(m_ptr)));
+  } while (r == EINTR || (r == OK && handle_shared(m_ptr, *status)));
   if (r != OK)
 	panic("VM: receive failed: %d", r);
   vm_lock();

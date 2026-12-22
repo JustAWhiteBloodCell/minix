@@ -81,7 +81,7 @@ static phys_clicks take_pages(int pages, int flags, phys_clicks limit);
  * frees in shared mode gets its count when the next thread enters exclusive
  * mode (alloc_limbo_stamp()). At that time no other thread is in a kernel call.
  */
-#define LIMBO_MAX	1024
+#define LIMBO_MAX	16384
 static struct {
 	phys_clicks base;
 	int pages;
@@ -100,6 +100,11 @@ static struct vm_spin page_lock;
  * less.
  */
 #define SHARED_PAGES	(8 * VM_THREADS_MAX)
+
+/* The free pages and the free limbo entries that the larger requests in shared
+ * mode hold (alloc_shared_hold()).
+ */
+static int held_pages, held_frees;
 
 /* Memory reserve. User processes cannot allocate the last free pages, so
  * that system processes (servers and drivers) get the memory for their page
@@ -464,6 +469,9 @@ void memstats(int *nodes, int *pages, int *largest)
 		if(size > *largest)
 			*largest = size;
 	}
+
+	/* The next kernel call makes these pages free. */
+	(*pages) += limbo_pages;
 }
 
 static phys_clicks findbit(int low, int startscan, int pages, int memflags,
@@ -593,7 +601,7 @@ static void free_pages(phys_clicks pageno, int npages)
 
 	vm_spin_lock(&page_lock);
 	if (limbo_count == LIMBO_MAX) {
-		assert(!shared);	/* see alloc_shared_ok() */
+		assert(!shared);	/* see alloc_shared_hold() */
 		limbo_wait();
 	}
 	limbo[limbo_count].base = pageno;
@@ -626,8 +634,44 @@ int alloc_shared_ok(void)
 /* Tell if there are sufficient pages for a page fault in shared mode. All
  * threads can ask at the same time, before one of them takes a page.
  */
-	return free_page_count >= reserve_pages + SHARED_PAGES &&
-	    limbo_count <= LIMBO_MAX - SHARED_PAGES;
+	return free_page_count >= reserve_pages + SHARED_PAGES + held_pages &&
+	    limbo_count + held_frees <= LIMBO_MAX - SHARED_PAGES;
+}
+
+/*===========================================================================*
+ *				alloc_shared_hold			     *
+ *===========================================================================*/
+int alloc_shared_hold(int pages, int frees)
+{
+/* Before a request in shared mode that can use more than a page fault: hold
+ * 'pages' free pages, and the limbo entries for 'frees' pages that the request
+ * can free. Return FALSE if there are too few. 'frees' is a limit: free_pages()
+ * cannot wait in shared mode. 'pages' can be an estimate, because an allocation
+ * can fail.
+ */
+	int ok;
+
+	vm_spin_lock(&page_lock);
+	held_pages += pages;
+	held_frees += frees;
+	if (!(ok = alloc_shared_ok())) {
+		held_pages -= pages;
+		held_frees -= frees;
+	}
+	vm_spin_unlock(&page_lock);
+	return ok;
+}
+
+/*===========================================================================*
+ *				alloc_shared_drop			     *
+ *===========================================================================*/
+void alloc_shared_drop(int pages, int frees)
+{
+/* The request has ended: end its hold. */
+	vm_spin_lock(&page_lock);
+	held_pages -= pages;
+	held_frees -= frees;
+	vm_spin_unlock(&page_lock);
 }
 
 /*===========================================================================*

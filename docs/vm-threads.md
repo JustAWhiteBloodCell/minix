@@ -6,7 +6,7 @@ one CPU at the same time. It is stage 5 of `service-threads.md` and step 10 of
 example. `pm-threads.md` is the design for PM, which is the largest caller of
 VM.
 
-Status: steps 1 to 5 are done. VM has threads only with the boot option
+Status: steps 1 to 6 are done. VM has threads only with the boot option
 `vm_threads=N`.
 
 ## Goal
@@ -58,8 +58,10 @@ work small:
   such stop is 20 to 60 us. The `apic` suite counts the stops, and the check
   `fork_fpu` compares the FPU state.
 * `pt_writemap()` writes one page with one walk of the page table.
-* A region knows which part of its slots has pages (`used_lo`, `used_end`). A
-  stack has 1024 slots and a few pages.
+* A region has its pages in a tree (`pageslots.c`), and the tree has no nodes
+  for a part without pages. A stack has 1024 slots and a few pages. The nodes
+  come from the slabs, not from the heap: the heap of VM can grow only in
+  exclusive mode.
 
 The time that stays is approximately 0.3 us for each page of the process: a
 `phys_region` for each page of the child, two page table entries, and the free
@@ -160,7 +162,10 @@ calls, and the count is sufficient. Thus a page that a thread frees in shared
 mode gets its count at the next entry to exclusive mode
 (`alloc_limbo_stamp()`). A page fault uses shared mode only while there are
 sufficient free pages and there is space in `limbo[]` (`alloc_shared_ok()`):
-else it uses exclusive mode, which makes the pages free.
+else it uses exclusive mode, which makes the pages free. A fork, an exit or a
+change of a mapping can need many pages. It holds the number that it can use
+before it changes state (`alloc_shared_hold()`): an estimate of the pages that
+it allocates, and a limit for the pages that it frees.
 
 ## The order of the messages of PM
 
@@ -210,21 +215,32 @@ runs in the thread that receives the reply, and takes the space lock itself.
 VM never waits for VFS while it holds a lock: VFS sends requests to VM and
 waits for them.
 
+A thread in shared mode sends no request to VFS. If it removes the last
+reference to a file, the reference stays in a list, and the next entry to
+exclusive mode closes the file (`fdref_reap()`). `request_shared()` makes this
+entry before it sends the reply: VFS thus gets the close before the caller
+continues. The close is for no process (endpoint `NONE`), because the process
+can have ended.
+
 ## Shared calls
 
-The page fault on anonymous memory uses shared mode (`pagefault_shared()`). The
-other rows are the plan of steps 6 and 7.
+A region is private if it has anonymous memory, or a file without `MAP_SHARED`
+(`region_is_private()`). Only user processes use shared mode.
 
-| Request | Locks | Note |
-|---|---|---|
-| Page fault on anonymous memory, or on a file page in the cache | Space; cache for a file page | The most frequent request |
-| Page fault that needs VFS | Space, object | The space lock is free while VFS works |
-| `VM_FORK`, `VM_EXEC_NEWMEM` | Space | Exclusive mode if a region is a memory object |
-| `VM_WILLEXIT`, `VM_EXIT` | Space | As for `VM_FORK` |
-| `VM_BRK`, `VM_MMAP` without a file, `VM_MUNMAP` | Space | |
-| `VM_GETRUSAGE`, `VM_INFO` | Space | `VM_INFO` copies out: the target must have its pages before the copy |
-| `VM_MAPCACHEPAGE`, `VM_SETCACHEPAGE` | Space, cache | File systems |
-| All others | Exclusive mode | RS calls, memory objects, DMA, live update |
+| Request | Step | Locks | Note |
+|---|---|---|---|
+| Page fault on a private region | 5, 6 | Space | `pagefault_shared()`. A file page must be in the region |
+| `VM_FORK`, `VM_WILLEXIT`, `VM_EXIT` | 6 | Space | `shared.c`. Exclusive mode if a region is not private, or if the process has a memory object |
+| `VM_BRK`, `VM_MUNMAP`, private `VM_MMAP` without a file | 6 | Space | `shared.c`. Exclusive mode if a region in the range is not private |
+| Page fault on a file page in the cache, or that needs VFS | 7 | Space, object, cache | The space lock is free while VFS works |
+| `VM_MMAP` of a file, `VM_EXEC_NEWMEM`, regions that are not private | 7 | Space, object | |
+| `VM_GETRUSAGE`, `VM_INFO` | 7 | Space | `VM_INFO` copies out: the target must have its pages before the copy |
+| `VM_MAPCACHEPAGE`, `VM_SETCACHEPAGE` | 7 | Space, cache | File systems |
+| All others | | Exclusive mode | RS calls, memory objects, DMA, live update |
+
+In `pmbench fork` and `pmbench exec`, more than 99 % of the calls of PM use
+shared mode. Most calls of `munmap(2)` in an exec do not: the region is not
+private.
 
 `pagefault_shared()` examines the page fault before it changes state. In all
 cases that it does not know, it changes nothing, and the thread does the page
@@ -264,7 +280,7 @@ it.
 | 3 | The threads, the pool and the VM lock, in exclusive mode only, with the boot option `vm_threads`. | The `vmthreads` suite; `vm_exit_fault.c`: processes end at all points of their page faults, on all CPUs. It stops VM if a thread does not drop the page fault of a process that ended. |
 | 4 | The page lock, the slab lock and the grace period of pages that a thread frees in shared mode. | `vm_parallel_fault.c` (`lock-removal.md`): 4 processes write their patterns; the free pages come back |
 | 5 | The space locks, and shared mode for page faults without VFS. | `vm_parallel_fault.c` with `ipc_fast=1`: 4 processes that touch new memory take at most 2.3 times as long as 1 process |
-| 6 | Shared mode for `VM_FORK`, `VM_WILLEXIT`, `VM_EXIT`, `VM_BRK` and `VM_MUNMAP`. | `vm_fork_fault.c` (`lock-removal.md`): a thread forks while a second thread writes to its pages |
+| 6 | Shared mode for `VM_FORK`, `VM_WILLEXIT`, `VM_EXIT`, `VM_BRK`, `VM_MUNMAP` and the private `VM_MMAP` without a file. | `vm_fork_fault.c`: a thread forks while a second thread writes to its pages |
 | 7 | The object locks and the cache lock: page faults and `mmap(2)` of files in shared mode. | `vm_cache_race.c` (`lock-removal.md`) |
 | 8 | With step 6 of `pm-threads.md`: PM does not hold its lock while it waits for VM. | `pmbench fork 4` takes at most 2 times as long as `pmbench fork 1` |
 

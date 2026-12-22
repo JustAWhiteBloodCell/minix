@@ -67,10 +67,12 @@ int vfs_request_flags(int reqno, int fd, struct vmproc *vmp, u64_t offset,
  * and then handle the reply as it if were a VM_VFS_REPLY request.
  * VFS handles the requests in the order in which VM makes them: for example,
  * the write-back of a mapping comes before the close of its descriptor.
+ * 'vmp' is NULL for a close that is not for one process.
  */
  	message *m;
 	static int reqid = 0;
 	struct vfs_request_node *reqnode;
+	endpoint_t who = vmp != NULL ? vmp->vm_endpoint : NONE;
 
 	reqid++;
 
@@ -87,12 +89,12 @@ int vfs_request_flags(int reqno, int fd, struct vmproc *vmp, u64_t offset,
 	m->VFS_VMCALL_REQ = reqno;
 	m->VFS_VMCALL_FD = fd;
 	m->VFS_VMCALL_REQID = reqid;
-	m->VFS_VMCALL_ENDPOINT = vmp->vm_endpoint;
+	m->VFS_VMCALL_ENDPOINT = who;
 	m->VFS_VMCALL_OFFSET = offset;
 	m->VFS_VMCALL_LENGTH = len;
 	m->VFS_VMCALL_FLAGS = flags;
 
-	reqnode->who = vmp->vm_endpoint;
+	reqnode->who = who;
 	reqnode->req_id = reqid;
 	reqnode->next = NULL;
 	reqnode->callback = reply_callback;

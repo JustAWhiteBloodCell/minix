@@ -31,8 +31,14 @@
 #include "fdref.h"
 #include "vmproc.h"
 #include "glo.h"
+#include "vmthread.h"
 
 static struct fdref *fdrefs;
+
+/* A thread in shared mode removed the last reference of an entry. The list, and
+ * the requests to VFS, need exclusive mode: fdref_reap() then removes it.
+ */
+static volatile int must_reap;
 
 void fdref_sanitycheck(void)
 {
@@ -110,23 +116,15 @@ void fdref_ref(struct fdref *ref, struct vir_region *region)
 {
 	assert(ref);
 	region->param.file.fdref = ref;
-	ref->refcount++;
+	(void) VM_COUNT_ADD(ref->refcount, 1);
 }
 
-void fdref_deref(struct vir_region *region)
+static void fdref_remove(struct fdref *ref, struct vmproc *vmp)
 {
-	struct fdref *ref = region->param.file.fdref;
-	int fd;
+/* Remove an entry without references. The caller is in exclusive mode. */
+	int fd = ref->fd;
 
-	assert(ref);
-	assert(ref->refcount > 0);
-
-	fd = ref->fd;
-	region->param.file.fdref = NULL;
-	ref->refcount--;
-	assert(ref->refcount >= 0);
-	if(ref->refcount > 0) return;
-
+	assert(ref->refcount == 0);
 	if(fdrefs == ref) fdrefs = ref->next;
 	else {
 		struct fdref *r;
@@ -147,9 +145,45 @@ void fdref_deref(struct vir_region *region)
 	 * unexpected, isn't a problem and can't be handled. VFS
 	 * will print a diagnostic.
 	 */
-	if(vfs_request(VMVFSREQ_FDCLOSE, fd, region->parent,
+	if(vfs_request(VMVFSREQ_FDCLOSE, fd, vmp,
 		0, 0, NULL, NULL, NULL, 0) != OK) {
-		panic("fdref_deref: could not send close request");
+		panic("fdref_remove: could not send close request");
+	}
+}
+
+void fdref_deref(struct vir_region *region)
+{
+	struct fdref *ref = region->param.file.fdref;
+
+	assert(ref);
+	assert(ref->refcount > 0);
+
+	region->param.file.fdref = NULL;
+	if(VM_COUNT_ADD(ref->refcount, -1) > 0) return;
+
+	if(vm_self()->vt_shared)
+		must_reap = TRUE;
+	else
+		fdref_remove(ref, region->parent);
+}
+
+int fdref_must_reap(void)
+{
+	return must_reap;
+}
+
+void fdref_reap(void)
+{
+/* Remove the entries that lost their last reference in shared mode. An entry can
+ * have a new reference: then it stays.
+ */
+	struct fdref *fr, *next;
+
+	must_reap = FALSE;
+	for(fr = fdrefs; fr; fr = next) {
+		next = fr->next;
+		if(fr->refcount == 0)
+			fdref_remove(fr, NULL);
 	}
 }
 

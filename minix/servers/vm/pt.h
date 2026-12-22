@@ -15,6 +15,7 @@
 typedef struct {
 	uint64_t *pt_dir;	/* the PML4, in the direct map */
 	phys_bytes pt_dir_phys;	/* physical address of the PML4 */
+	int pt_tables;		/* page tables below the PML4 */
 } pt_t;
 #else
 /* A pagetable. */
@@ -33,6 +34,13 @@ typedef struct {
 	 */
 	u32_t pt_virtop;
 } pt_t;
+#endif
+
+/* The number of page tables of a space below its root. */
+#if defined(__x86_64__)
+#define VM_PT_TABLES(vmp)	((vmp)->vm_pt.pt_tables)
+#else
+#define VM_PT_TABLES(vmp)	ARCH_VM_DIR_ENTRIES
 #endif
 
 #define CLICKSPERPAGE (VM_PAGE_SIZE/CLICK_SIZE)

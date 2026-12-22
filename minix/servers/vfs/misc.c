@@ -436,7 +436,13 @@ int do_vm_call(void)
 	if(job_m_in.m_source != VM_PROC_NR)
 		return ENOSYS;
 
-	if(isokendpt(ep, &slot) != OK) rfp = NULL;
+	/* The request can be for no process (NONE), or for a process that ended
+	 * after VM made the request. Both are usual, thus this does not use
+	 * isokendpt(), which writes a message to the console.
+	 */
+	slot = _ENDPOINT_P(ep);
+	if(ep == NONE || slot < 0 || slot >= NR_PROCS ||
+	    fproc[slot].fp_endpoint != ep) rfp = NULL;
 	else rfp = &fproc[slot];
 
 #if !defined(NDEBUG)

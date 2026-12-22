@@ -43,12 +43,14 @@ static int has_place(int levels, vir_bytes slot)
 	    (levels > 0 && (slot >> (levels * SHIFT)) == 0);
 }
 
-static struct slot_node *node_new(void)
+static struct slot_node *node_new(struct page_slots *ps)
 {
 	struct slot_node *node;
 
-	if (SLABALLOC(node))
+	if (SLABALLOC(node)) {
 		memset(node, 0, sizeof(*node));
+		ps->ps_nodes++;
+	}
 	return node;
 }
 
@@ -85,7 +87,7 @@ int slots_set(struct page_slots *ps, vir_bytes slot,
 	while (!has_place(ps->ps_levels, slot)) {
 		if (ps->ps_root != NULL) {
 			/* The tree gets a new root above the present one. */
-			if ((node = node_new()) == NULL)
+			if ((node = node_new(ps)) == NULL)
 				return ENOMEM;
 			node->sn_slot[0] = ps->ps_root;
 			ps->ps_root = node;
@@ -98,7 +100,7 @@ int slots_set(struct page_slots *ps, vir_bytes slot,
 		if ((node = *p) == NULL) {
 			if (pr == NULL)
 				return OK;
-			if ((node = node_new()) == NULL)
+			if ((node = node_new(ps)) == NULL)
 				return ENOMEM;
 			*p = node;
 		}
@@ -168,4 +170,5 @@ void slots_free(struct page_slots *ps)
 		free_node(ps->ps_root, ps->ps_levels - 1);
 	ps->ps_root = NULL;
 	ps->ps_levels = 0;
+	ps->ps_nodes = 0;
 }

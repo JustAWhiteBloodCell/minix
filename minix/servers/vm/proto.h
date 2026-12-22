@@ -43,6 +43,8 @@ void free_mem(phys_clicks base, phys_clicks clicks);
 void alloc_limbo_release(void);
 void alloc_limbo_stamp(void);
 int alloc_shared_ok(void);
+int alloc_shared_hold(int pages, int frees);
+void alloc_shared_drop(int pages, int frees);
 void phys_clear(phys_bytes addr, phys_bytes len);
 void phys_copy_vm(phys_bytes src, phys_bytes dst, phys_bytes len);
 void mem_add_total_pages(int pages);
@@ -112,6 +114,7 @@ int memobj_mmap_device(struct vmproc *vmp, endpoint_t driver, int id,
 	u64_t offset, int fdmode, vir_bytes addr, int mflags, size_t len,
 	int prot, vir_bytes *retaddr);
 void memobj_exit(endpoint_t ep);
+int memobj_uses(endpoint_t ep);
 
 /* pagefaults.c */
 void do_pagefaults(message *m);
@@ -225,6 +228,7 @@ void map_setparent(struct vmproc *vmp);
 u32_t vrallocflags(u32_t flags);
 int map_free(struct vir_region *region);
 struct phys_region *physblock_get(struct vir_region *region, vir_bytes offset);
+int region_is_private(const struct vir_region *vr);
 struct phys_region *physblock_next(struct vir_region *region, vir_bytes *offset,
 	vir_bytes end);
 int physblock_set(struct vir_region *region, vir_bytes offset,
@@ -305,6 +309,9 @@ int mappedfile_setfile(struct vmproc *owner, struct vir_region *region,
 int mappedfile_writeback(struct vir_region *region, vir_bytes start,
 	vir_bytes len, int flags, vfs_callback_t cb, void *state, int statelen);
 
+/* shared.c */
+int request_shared(message *m);
+
 /* fdref.c */
 struct fdref *fdref_new(struct vmproc *owner, ino_t ino, dev_t dev, int fd);
 struct fdref *fdref_dedup_or_new(struct vmproc *owner, ino_t ino, dev_t dev,
@@ -312,3 +319,5 @@ struct fdref *fdref_dedup_or_new(struct vmproc *owner, ino_t ino, dev_t dev,
 void fdref_ref(struct fdref *ref, struct vir_region *region);
 void fdref_deref(struct vir_region *region);
 void fdref_sanitycheck(void);
+int fdref_must_reap(void);
+void fdref_reap(void);

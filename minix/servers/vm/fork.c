@@ -67,6 +67,7 @@ int do_fork(message *msg)
   region_init(&vmc->vm_regions_avl);
   vmc->vm_endpoint = NONE;	/* In case someone tries to use it. */
   vmc->vm_pt = origpt;
+  vmc->vm_busy = 0;	/* a request in shared mode has the lock of the parent */
 
 #if VMSTATS
   vmc->vm_bytecopies = 0;
@@ -101,16 +102,11 @@ int do_fork(message *msg)
 	panic("fork can't pt_bind: %d", r);
 
   {
-	vir_bytes vir;
-	/* making these messages writable is an optimisation
-	 * and its return value needn't be checked.
+	/* Both processes write their message soon. A page fault does the same
+	 * if there is no memory now.
 	 */
-	vir = msgaddr;
-	if (handle_memory_once(vmc, vir, sizeof(message), 1) != OK)
-	    panic("do_fork: handle_memory for child failed\n");
-	vir = msgaddr;
-	if (handle_memory_once(vmp, vir, sizeof(message), 1) != OK)
-	    panic("do_fork: handle_memory for parent failed\n");
+	(void) handle_memory_once(vmc, msgaddr, sizeof(message), 1);
+	(void) handle_memory_once(vmp, msgaddr, sizeof(message), 1);
   }
 
   /* Inform caller of new child endpoint. */

@@ -116,6 +116,7 @@ static uint64_t *pt_entry(pt_t *pt, vir_bytes v, int alloc, vir_bytes *skip,
 			}
 			memset(p, 0, VM_PAGE_SIZE);
 			*e = ph | TABLE_FLAGS;
+			pt->pt_tables++;
 		}
 		assert(!(*e & I386_VM_PS));
 		t = table_of(*e);
@@ -568,6 +569,7 @@ void pt_free(pt_t *pt)
 		vm_freepages((vir_bytes) table_of(pt->pt_dir[i]), 1);
 		pt->pt_dir[i] = 0;
 	}
+	pt->pt_tables = 0;
 }
 
 int pt_mapkernel(pt_t *pt)

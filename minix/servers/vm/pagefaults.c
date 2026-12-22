@@ -274,10 +274,10 @@ static void handle_memory_final(struct hm_state *state, int result)
  *===========================================================================*/
 int pagefault_shared(const message *m)
 {
-/* Handle a page fault of a user process on anonymous memory, at the same time
- * as other threads. The caller does not have the VM lock. Return FALSE if the
- * page fault needs exclusive mode: nothing has changed then, or the caller can
- * do the same again.
+/* Handle a page fault of a user process on anonymous memory, or on a page of a
+ * file that is in memory (copy-on-write), at the same time as other threads. The
+ * caller does not have the VM lock. Return FALSE if the page fault needs
+ * exclusive mode: nothing has changed then, or the caller can do the same again.
  */
 	const vir_bytes addr = m->m_krn_vm_pagefault.addr;
 	const int wr = PFERR_WRITE(m->m_krn_vm_pagefault.flags);
@@ -296,18 +296,19 @@ int pagefault_shared(const message *m)
 	if (!vm_space_trylock(vmp))
 		goto unlock;
 
-	/* A page of a file can need the cache or VFS. A bad access makes a
+	/* The process can end before this thread gets the lock. A page of a file
+	 * that is not in memory needs the cache or VFS. A bad access makes a
 	 * signal.
 	 */
-	region = map_lookup(vmp, addr, NULL);
-	if (region != NULL && region->def_memtype == &mem_type_anon &&
+	region = vm_is_ending(ep) ? NULL : map_lookup(vmp, addr, NULL);
+	if (region != NULL && region_is_private(region) &&
 	    !(region->flags & (VR_NOACCESS | VR_PHYS64K | VR_LOWER16MB |
 	    VR_LOWER1MB | VR_LOWER4GB)) &&
 	    (!wr || (region->flags & VR_WRITABLE))) {
 		offset = addr - region->vaddr;
 		pr = physblock_get(region, offset - offset % VM_PAGE_SIZE);
-		if (pr == NULL || (pr->memtype == &mem_type_anon &&
-		    pr->ph->phys != MAP_NONE)) {
+		if (pr != NULL ? pr->ph->phys != MAP_NONE :
+		    region->def_memtype == &mem_type_anon) {
 			alloc_set_user(TRUE);
 			if (map_pf(vmp, region, offset, wr, NULL, NULL, 0,
 			    &io) == OK) {
