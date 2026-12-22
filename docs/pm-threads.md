@@ -136,7 +136,8 @@ error of PM.
   call, an exit of the parent waits until the call has its reply.
 * PM can wait for VM, SCHED and the kernel while it has the lock, because they
   do not wait for PM. PM does not wait for VFS, for RS or for a driver while it
-  has the lock: they call PM. `reboot(2)` calls the clock driver
+  has the lock: they call PM. For example, VFS waits for PM when the signals
+  that a kqueue watches change. `reboot(2)` calls the clock driver
   (`RTCDEV_PWR_OFF`), which must not call PM at that time.
 * PM is in the boot image. Its threads start when VM and the kernel can make
   threads, and PM does not use libpthread: the start of the full C library

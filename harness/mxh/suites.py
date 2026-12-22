@@ -946,6 +946,9 @@ REGRESS_CHECKS = [
      "cc -o kqueue kqueue.c", "./kqueue"),
     ("kqueue file, process and signal events",
      "cc -o kqueue_notes kqueue_notes.c", "./kqueue_notes"),
+    ("a signal directly after EV_ADD of EVFILT_SIGNAL counts (the kill "
+     "overtook the message of VFS to PM)",
+     "cc -o kqueue_sigorder kqueue_sigorder.c", "./kqueue_sigorder"),
     ("makefs and isofs keep the Rock Ridge time stamps",
      "true", "sh isofs_times.sh"),
     ("isofs reads the target of a link only from its Rock Ridge entry, and "

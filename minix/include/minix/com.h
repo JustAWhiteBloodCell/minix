@@ -528,7 +528,8 @@
 						 */
 #define VFS_PM_KQSIGNALS (VFS_PM_RQ_BASE + 14)	/* From VFS to PM: the signals
 						 * that the kqueues of a
-						 * process watch; no reply
+						 * process watch. VFS waits
+						 * for the reply
 						 */
 
 /* Replies from VFS to PM */

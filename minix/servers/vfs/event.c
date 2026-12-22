@@ -899,8 +899,12 @@ void kqueue_proc_exit(pid_t pid, int status)
  *===========================================================================*/
 static void kqueue_signals_update(struct fproc *owner)
 {
-/* Tell PM which signals the kqueues of process 'owner' watch. This function
- * MUST NOT block its calling thread.
+/* Tell PM which signals the kqueues of process 'owner' watch, and wait until PM
+ * has the set. PM has more than one thread: without the reply, a kill(2) after
+ * the kevent(2) can overtake this message, and the signal does not count.
+ *
+ * This function MUST NOT block its calling thread in worker_wait(). The wait for
+ * PM is short and keeps the locks: PM never waits for VFS while it has its lock.
  */
   struct kqueue *kq;
   struct knote *kn;
@@ -910,7 +914,6 @@ static void kqueue_signals_update(struct fproc *owner)
   if (owner->fp_pid == PID_FREE) return;
 
   memset(&m, 0, sizeof(m));
-  m.m_type = VFS_PM_KQSIGNALS;
   m.m_vfs_pm_kqsig.endpt = owner->fp_endpoint;
   sigemptyset(&m.m_vfs_pm_kqsig.set);
   for (kq = &kqueues[0]; kq < &kqueues[NR_KQUEUES]; kq++) {
@@ -920,8 +923,8 @@ static void kqueue_signals_update(struct fproc *owner)
 			sigaddset(&m.m_vfs_pm_kqsig.set, (int) kn->kn_ident);
   }
 
-  if ((r = asynsend3(PM_PROC_NR, &m, AMF_NOREPLY)) != OK)
-	panic("VFS: asynsend to PM failed: %d", r);
+  if ((r = _taskcall(PM_PROC_NR, VFS_PM_KQSIGNALS, &m)) != OK)
+	panic("VFS: PM does not take the signals of a kqueue: %d", r);
 }
 
 /*===========================================================================*
