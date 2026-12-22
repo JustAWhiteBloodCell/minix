@@ -3,6 +3,8 @@
  */
 #include <minix/drivers.h>
 
+#include <unistd.h>
+
 #include <fbsdkpi/fbsdvfs.h>
 
 #include "zfs_host.h"
@@ -14,6 +16,7 @@ main(int argc, char *argv[])
 	env_setargs(argc, argv);
 	sef_setcb_signal_handler(fbsdvfs_signal);
 	sef_startup();
+	zfs_set_hostid(gethostid());
 
 	/*
 	 * The SYSINITs start ZFS and make /dev/zfs. The source of a mount is

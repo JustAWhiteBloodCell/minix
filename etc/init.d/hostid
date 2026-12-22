@@ -1,0 +1,23 @@
+#!/sbin/openrc-run
+# Set the ID of the computer, gethostid(3), from /etc/hostid. The first start
+# makes the file with a random number. ZFS writes the ID to its pools, to find
+# out that a different computer uses a pool. The number is hexadecimal with 0x:
+# od fills a number with zeros, and sysctl reads a number that starts with 0 as
+# octal.
+
+description="Sets the ID of the computer."
+file=/etc/hostid
+
+depend()
+{
+	keyword -prefix
+}
+
+start()
+{
+	ebegin "Setting the ID of the computer"
+	[ -s $file ] ||
+	    echo "0x$(od -An -N4 -tx4 /dev/urandom | tr -d ' ')" >$file
+	sysctl -qw kern.hostid=$(cat $file)
+	eend $? "Failed to set the ID of the computer"
+}

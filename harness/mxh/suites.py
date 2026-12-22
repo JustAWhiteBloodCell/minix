@@ -5961,7 +5961,18 @@ def _zfs(cfg: Config, node: Node, log) -> int:
                run.ok and pool_is_good(run.output) and count is not None
                and int(count[1]) == ZFS_LINUX_BLOCKS, run.output)
 
-        node.run_checked(f"rm -f {ZFS_DIR}/*")
+        # ztest asks /dev/zfs if its pool is in use: the service must run. Pools
+        # with the property multihost need the ID of the computer.
+        node.run_checked(f"rm -f {ZFS_DIR}/*; zpool list")
+        # Many random numbers: sysctl did not take a decimal number that od
+        # had filled with zeros, thus one of four computers had no ID.
+        run = node.run("for i in $(seq 1 40); do rm -f /etc/hostid; "
+                       "service hostid restart >/dev/null 2>&1; "
+                       'id=$(sysctl -n kern.hostid); test "$id" != 0 && '
+                       'test $((id)) = $(($(cat /etc/hostid))) || '
+                       '{ echo "$id, not $(cat /etc/hostid)"; exit 1; }; done')
+        result("the computer gets an ID (gethostid) from each random number",
+               run.ok, run.output)
         # ztest does random operations on a pool, kills itself, and examines
         # the pool with zdb, again and again. With -V it gives the number of
         # kills at the end.

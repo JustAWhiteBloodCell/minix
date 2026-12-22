@@ -34,6 +34,9 @@ int	zfs_host_file_stat(int fd, unsigned long long *size,
 int	zfs_host_file_sync(int fd);
 int	zfs_host_file_unlink(const char *path);
 
+/* Set the ID of the computer, before the start of ZFS (compat.c). */
+void	zfs_set_hostid(unsigned long hostid);
+
 /* Close all pools, before the service ends (compat.c). */
 void	zfs_service_stop(void);
 

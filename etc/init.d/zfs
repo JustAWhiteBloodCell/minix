@@ -9,6 +9,7 @@ cache=/etc/zfs/zpool.cache
 
 depend()
 {
+	after hostid
 	keyword -prefix
 }
 

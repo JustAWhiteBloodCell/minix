@@ -117,6 +117,7 @@
 ./etc/inetd.conf                                        minix-base
 ./etc/init.d                                            minix-base
 ./etc/init.d/cron                                       minix-base
+./etc/init.d/hostid                                     minix-base
 ./etc/init.d/hostname                                   minix-base
 ./etc/init.d/inetd                                      minix-base
 ./etc/init.d/local                                      minix-base
@@ -208,6 +209,7 @@
 ./etc/rs.single                                         minix-base
 ./etc/runlevels                                         minix-base
 ./etc/runlevels/boot                                    minix-base
+./etc/runlevels/boot/hostid                             minix-base
 ./etc/runlevels/boot/hostname                           minix-base
 ./etc/runlevels/boot/loopback                           minix-base
 ./etc/runlevels/boot/sysctl                             minix-base

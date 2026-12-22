@@ -203,6 +203,13 @@ prison_init(void *arg __unused)
 }
 SYSINIT(zfs_prison, SI_SUB_INTRINSIC, SI_ORDER_ANY, prison_init, NULL);
 
+void
+zfs_set_hostid(unsigned long hostid)
+{
+
+	prison0.pr_hostid = hostid;
+}
+
 /* Give the jail with its lock. */
 struct prison *
 prison_find(int prid)

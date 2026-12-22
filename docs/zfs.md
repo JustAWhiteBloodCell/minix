@@ -16,10 +16,9 @@ Pools, mirrors, RAID-Z, scrub, snapshots, rollback, export, import and a
 mounted dataset work. The limits are:
 
 * Only one dataset of all pools can have a mount (step 3 of "Steps").
-* With more than one CPU, `ztest` needs more process slots (step 2).
 * The size of the ARC is fixed. It does not give memory back.
-* A power failure has no test (step 6). Do not keep the only copy of your data
-  on ZFS.
+* A power failure has a test by hand only ("Proof"), not a suite (step 6). Do
+  not keep the only copy of your data on ZFS.
 
 `harness/bin/mxh test NODE --suite zfs` tests ZFS.
 
@@ -34,6 +33,10 @@ zpool status
 `zpool` and `zfs` start the service. `/etc/zfs/zpool.cache` has the pools of the
 computer. At the start of the system, `/etc/init.d/zfs` imports them and mounts
 the datasets.
+
+ZFS writes the ID of the computer (`gethostid(3)`) to a pool, to find out that a
+different computer uses it. `/etc/init.d/hostid` makes the ID with a random
+number at the first start, and keeps it in `/etc/hostid`.
 
 ### Build without ZFS
 
@@ -286,6 +289,14 @@ of virtual disks of 512 MB. After an export, 400 MB of random data overwrote
 one disk of a mirror, and then of a RAID-Z of 4 disks. After the import all data
 were correct, and the scrub repaired the disk. The `zfs` suite does this with
 smaller disks.
+
+**Power failure.** On a node with a RAID-Z of virtual disks, programs wrote files
+and called `fsync`. The test stopped QEMU 6 times during the writes. After each
+start, the import worked, each file with a completed `fsync` was there and
+correct, and the scrub found no errors.
+
+**`ztest`.** 3 of 3 runs of 60 s on a RAID-Z pass with 4 CPUs. Each run kills the
+program some times and examines the pool with `zdb`.
 
 ## Risks
 

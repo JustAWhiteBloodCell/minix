@@ -8,7 +8,7 @@ OPENRC_DIST=	${NETBSDSRCDIR}/external/bsd/openrc/dist
 FILESDIR=	/etc/init.d
 FILESMODE=	${BINMODE}
 
-CONFIGFILES=	cron hostname inetd loopback networking sysctl sysdb \
+CONFIGFILES=	cron hostid hostname inetd loopback networking sysctl sysdb \
 		sshd syslogd update
 .if ${MKZFS:Uno} != "no"
 CONFIGFILES+=	zfs
@@ -26,7 +26,7 @@ ${s}: ${OPENRC_DIST}/init.d/${s}.in
 
 # The runlevels. sysinit is empty: /etc/rc.minix starts the MINIX system
 # services (file systems, drivers, lwip) through RS before OpenRC starts.
-RUNLEVEL.boot=		hostname loopback sysctl sysdb update
+RUNLEVEL.boot=		hostid hostname loopback sysctl sysdb update
 .if ${MKZFS:Uno} != "no"
 RUNLEVEL.boot+=		zfs
 .endif
