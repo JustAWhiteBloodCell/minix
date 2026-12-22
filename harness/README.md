@@ -280,9 +280,11 @@ a real computer:
   does not need a driver for the USB stick. Changes are lost at shutdown.
 * The boot option `disks=no` starts no disk driver. The system does not
   read or write the disks of the computer.
-* GRUB for BIOS starts the kernel. The image is a hybrid ISO image: a BIOS
-  starts it from a USB stick or from a CD. Set the BIOS to legacy (CSM)
-  boot, and disable Secure Boot.
+* GRUB starts the kernel. The image is a hybrid ISO image with an EFI system
+  partition: a computer starts it from a USB stick or from a CD, with a BIOS
+  (or legacy boot, CSM) or with UEFI. Disable Secure Boot.
+* With UEFI, the text console is on the frame buffer that GRUB selects. The
+  messages of a kernel panic go only to the serial port.
 * The GRUB menu has these entries: all CPUs with the APIC (the default),
   one CPU with the APIC, one CPU with the 8259 PIC, and a serial console.
 * `--sets "SETS"` gives the sets of the root file system, for example
@@ -295,19 +297,22 @@ a real computer:
   into the repository, for example SSH host keys and
   `root/.ssh/authorized_keys`. Keep `DIR` outside the checkout.
 
-The command needs the GRUB modules for BIOS (package `grub-pc-bin`). The
-package does not need to be installed. Unpack it into the state directory:
+The command needs the GRUB modules for BIOS (package `grub-pc-bin`) and for
+UEFI (package `grub-efi-amd64-bin`). The packages do not need to be
+installed. Unpack them into the state directory:
 
-    apt-get download grub-pc-bin
+    apt-get download grub-pc-bin grub-efi-amd64-bin
     dpkg-deb -x grub-pc-bin_*.deb .mxh/grub/root
+    dpkg-deb -x grub-efi-amd64-bin_*.deb .mxh/grub/root
 
-Or set `MXH_GRUB_PC_DIR` to a directory with the modules. The host must
+Or set `MXH_GRUB_PC_DIR` and `MXH_GRUB_EFI_DIR` to directories with the
+modules. The host must
 have `grub-mkrescue` and `xorriso`. Write the image to a stick with
 `dd if=.mxh/usb/minix-cs-amd64-smp.img of=/dev/sdX bs=4M conv=fsync`.
 Examine the device name with `lsblk` first.
 
-The `usb-boot` suite makes the image and starts it in QEMU from a USB
-stick.
+The `usb-boot` suite makes the image and starts it in QEMU with a BIOS and
+with UEFI (package `ovmf`).
 
 #### Installation on a disk
 
@@ -346,8 +351,8 @@ virtio disks, and starts it from them. If the last build was made with
 makes a disk image with GRUB: `.mxh/qcow2/minix-cs-amd64-smp.qcow2`. With
 `--image-only`, it makes the image from the last build. The command does
 not make a build snapshot for the nodes. The system is on the
-disk, and changes stay. Use it in QEMU, libvirt or other hypervisors that
-start from a BIOS:
+disk, and changes stay. Use it in QEMU, libvirt or other hypervisors, with a
+BIOS or with UEFI:
 
 ```
 qemu-system-x86_64 -accel kvm -m 2048 -smp 2 -drive file=minix-cs-amd64-smp.qcow2
@@ -355,10 +360,15 @@ virt-install --name minix-cs --memory 2048 --vcpus 2 --osinfo generic \
     --disk minix-cs-amd64-smp.qcow2,bus=virtio --import
 ```
 
-* The disk is 13 GB: root 1 GB, `/usr` 8 GB, `/home` 4 GB (MFS), and a
-  boot partition of 128 MB (ext2, slot 4) with the kernel, the boot
-  modules and GRUB. Slots 1 to 3 have the same MINIX names as the disk of
-  the nodes (`c0d0p0` to `c0d0p2`).
+For UEFI, add `-bios /usr/share/ovmf/OVMF.fd` to the command of QEMU, or
+`--boot uefi` to `virt-install`. Disable Secure Boot.
+
+* The disk is 13 GB: root 1 GB, `/usr` 8 GB, `/home` 4 GB (MFS), and an EFI
+  system partition of 256 MB (slot 4). Slots 1 to 3 have the same MINIX
+  names as the disk of the nodes (`c0d0p0` to `c0d0p2`).
+* GRUB reads the root file system. The menu is `/boot/grub/grub.cfg`. The
+  kernel and the boot modules are in `/boot/minix_default`: to try a new
+  kernel, copy its `kernel32` there and restart.
 * The image has all sets of the disk image of the nodes. With `--x11` it
   also has the X11 sets. `--sets` gives other sets.
 * The image does not have the files of the harness: no agent, and no
@@ -369,7 +379,8 @@ virt-install --name minix-cs --memory 2048 --vcpus 2 --osinfo generic \
   the serial console, and single user.
 * The system finds an IDE, SATA (AHCI), virtio or NVMe disk itself.
 * The `qcow2-boot` suite boots the image from an IDE disk, writes a file,
-  and boots it again from a virtio disk and a SATA disk.
+  and boots it again from a virtio disk and a SATA disk, and with UEFI from
+  a virtio disk and an NVMe disk.
 
 ### Real computers with a JetKVM
 
@@ -398,9 +409,8 @@ Do these steps:
    HTTP range requests. A boot from a URL mount stopped once with
    "expecting 12 boot processes/modules, found 5".
 4. Set the firmware of the computer (on an Intel NUC, push F2 at power
-   on): legacy (CSM) boot on, Secure Boot off. If the firmware has no
-   legacy boot, the image does not start, because it has GRUB for BIOS
-   only.
+   on): Secure Boot off. The image starts with legacy (CSM) boot and with
+   UEFI.
 5. Start the computer and open the boot menu (on an Intel NUC, push F10
    at power on). Select the USB device of the JetKVM.
 6. In the GRUB menu, select an entry. Start with the default entry (all
@@ -779,9 +789,9 @@ Speed on KVM (`mxh bench`, median of 3 runs, 64 MiB with `dd bs=64k`):
 | `amd64-boot` | Boot test of the amd64 port. It does not use a node. Build first with `mxh build --arch amd64 --checks-only`: this builds the amd64 toolchain, the libraries, the kernel, the boot modules with the boot RAM disk, `harness/guest/amd64/bootcheck.c` and `harness/guest/amd64/initcheck.c`. The kernel starts the boot check as its first process. The boot check makes kernel calls with `int` and with `syscall`, waits for clock interrupts and uses the FPU. The suite reads the serial console. See `docs/amd64.md`. | 10 seconds |
 | `amd64-init` | Boot test of the amd64 system servers. It does not use a node. Build first with `mxh build --arch amd64 --checks-only`. The suite boots the real boot modules with the init check as the init module. The init check looks for addresses above 4 GB that a 32-bit field truncates, and runs `fork`, `exec` and `wait`. The suite reads the serial console. See `docs/amd64.md`. | 15 seconds |
 | `amd64-disk` | Boot test of the amd64 system from a disk. It does not use a node. Build first with `mxh build --arch amd64`. The suite boots the latest amd64 snapshot with the disk image on an IDE disk (at_wini), through a copy-on-write overlay. It checks that the root file system is mounted, that at_wini uses DMA, and that the system comes to the login prompt with no panic. | 1 minute |
-| `usb-boot` | Boot test of the USB image (see "USB images"). It does not use a node. The suite makes the image from the last amd64 SMP build, and starts it in QEMU from a USB stick on an xHCI controller, with SeaBIOS and GRUB. It selects the serial console entry of the GRUB menu. It checks that the RAM disk is the root file system, that no disk driver starts although the machine has a disk, and that the system comes to the login prompt with no panic. | 1 minute |
-| `qcow2-boot` | Boot test of the writable disk image (see "Writable disk images"). It does not use a node. Make the image first with `mxh build qcow2 --arch amd64 --smp`. The suite starts the image in QEMU with SeaBIOS and GRUB, from an IDE disk, a virtio disk and a SATA disk, on a copy-on-write overlay. It selects the serial console entry of the GRUB menu and logs in as root. In the first boot it writes a file; in the other boots the file must be there. It also checks that `lsblk` shows the boot partition, and that there is no panic. | 3 minutes |
-| `install` | Installation on a disk (see "Installation on a disk"). It does not use a node. The suite makes the USB image from the last amd64 SMP build. For an IDE, a SATA (AHCI), an NVMe and a virtio disk, it starts the image in QEMU from a USB stick, runs `minix-install`, and starts the computer two times from the disk without the stick. It checks that `minix-install -n` and a wrong disk name change nothing, and that the root file system has no errors. It cuts the power immediately after the installation. It also checks the host name, the time zone, the mount points and `/boot`, and that the files of the first boot are there in the second boot. | 15 minutes |
+| `usb-boot` | Boot test of the USB image (see "USB images"). It does not use a node. The suite makes the image from the last amd64 SMP build, and starts it in QEMU from a USB stick on an xHCI controller with SeaBIOS and with UEFI (OVMF), and from a CD with UEFI. It selects the serial console entry of the GRUB menu. It checks that the RAM disk is the root file system, that no disk driver starts although the machine has a disk, and that the system comes to the login prompt with no panic. With UEFI, it also checks the clock and the text on the screen. | 3 minutes |
+| `qcow2-boot` | Boot test of the writable disk image (see "Writable disk images"). It does not use a node. Make the image first with `mxh build qcow2 --arch amd64 --smp`. The suite starts the image in QEMU with SeaBIOS and GRUB, from an IDE disk, a virtio disk and a SATA disk, and with UEFI (OVMF) from a virtio disk and an NVMe disk, on a copy-on-write overlay. It selects the serial console entry of the GRUB menu and logs in as root. In the first boot it writes a file; in the other boots the file must be there. It also checks that `lsblk` shows the EFI system partition, that an empty CD drive is not a disk, that a disc in it has the correct size, and that there is no panic. | 3 minutes |
+| `install` | Installation on a disk (see "Installation on a disk"). It does not use a node. The suite makes the USB image from the last amd64 SMP build. For an IDE, a SATA (AHCI), an NVMe and a virtio disk, it starts the image in QEMU from a USB stick, runs `minix-install`, and starts the computer two times from the disk without the stick. The SATA test uses UEFI (OVMF); the NVMe disk starts with a BIOS and then with UEFI. It checks that `minix-install -n` and a wrong disk name change nothing, and that the root file system has no errors. It cuts the power immediately after the installation. It also checks the host name, the time zone, the mount points and `/boot`, and that the files of the first boot are there in the second boot. | 15 minutes |
 | `usb` | USB input (`minix/drivers/usb/xhci`). The suite starts the node again with the xHCI controller of QEMU, a USB keyboard, a USB mouse and a USB tablet, and reads `/dev/kbdmux0` and `/dev/sysmouse` (`harness/guest/usb/inputread.c`). It checks the key events in order, key repeat (with the guest clock), relative motion and buttons, absolute positions of the tablet, the removal and the addition of the keyboard, and a stop and start of the driver (a key while the driver is stopped must not give an interrupt storm). Then it adds a USB stick with QMP and checks the disk node `/dev/daN` and its partition, a read and a write, the removal of the stick (the node and `usb_storage` go), and the addition of the stick again. | 2 minutes |
 
 ### Parallel checks

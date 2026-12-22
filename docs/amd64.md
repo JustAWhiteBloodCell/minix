@@ -15,7 +15,6 @@ MINIX-CS. The i386 port stays. Both ports build from the same tree.
 These are not goals of the first version:
 
 * 32-bit programs on the 64-bit kernel.
-* UEFI boot. The harness boots with multiboot.
 
 ## Decisions
 
@@ -58,6 +57,21 @@ harness keeps `-kernel kernel -initrd mod01,...`.
   and `CR0.PG`, and jumps to 64-bit code.
 * `pre_init` is 64-bit C that runs after the stub. The "unpaged" objects of
   i386 (C that runs before paging) go away on amd64.
+* The kernel is at 16 MB of physical memory: a UEFI firmware can keep memory
+  below 16 MB for itself.
+
+The kernel starts from a BIOS and from UEFI. In both cases the boot loader
+starts the 32-bit stub:
+
+* A loader for BIOS, and QEMU, use Multiboot (version 1).
+* GRUB for UEFI uses Multiboot2. It ends the boot services of the firmware,
+  and gives the kernel data that Multiboot does not have: the address of the
+  ACPI tables (RSDP), the EFI system table and the frame buffer.
+  `pre_init` puts this data in `kinfo` (`acpi_rsdp`, `efi_systab`, `fb`).
+* The kernel does not call the runtime services of the firmware.
+* A computer with UEFI has no VGA text mode and no BIOS data. If
+  `kinfo.efi_systab` is not 0, the TTY service keeps the text of the consoles
+  in normal memory, and `fbcons.c` draws it on the frame buffer.
 * The multiboot structures use `uint32_t` fields, not `vaddr_t` and
   `paddr_t`, so that their layout is the same on both architectures.
 

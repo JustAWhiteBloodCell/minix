@@ -32,20 +32,29 @@ root.
 Before it writes to the disk, it shows the new partitions, and you must type
 the name of the disk.
 .Pp
-The disk gets an MBR partition table, the boot loader GRUB for a BIOS, and
-these partitions:
+The disk gets an MBR partition table, the boot loader GRUB for a BIOS and for
+UEFI, and these partitions:
 .Bl -column "Partition" "File system" "Mount point" -offset indent
 .It Sy Partition Ta Sy File system Ta Sy Mount point
 .It s1 Ta ext2 Ta Pa /boot No (not mounted at boot time)
 .It s2 Ta MFS Ta Pa /
 .It s3 Ta UFS Ta Pa /home
+.It s4 Ta FAT Ta the EFI system partition (not mounted)
 .El
 .Pp
-A disk with less than approximately 17 GB has no s3:
+A disk with less than approximately 17 GB has no partition for
+.Pa /home :
 .Pa /home
-is then a directory of the root file system.
-At the end of the disk, 256 MB stay free for the EFI system partition of a
-UEFI boot loader.
+is then a directory of the root file system, and the EFI system partition
+is s3.
+.Pp
+The computer can start from the disk with a BIOS and with UEFI.
+With UEFI, disable Secure Boot: the boot loader has no signature.
+The boot loader has the name that a firmware looks for on each disk
+.Pq Pa EFI/BOOT/BOOTX64.EFI ,
+and
+.Nm
+does not change the boot list of the firmware.
 .Pp
 The new system has the files of the system that runs, also the files that
 you changed.
@@ -144,8 +153,7 @@ network boot:
 .Xr newfs 8 ,
 .Xr partition 8
 .Sh BUGS
-The system starts only from a BIOS (legacy boot), and uses at most 2 TB of a
-disk.
+The system uses at most 2 TB of a disk.
 .Pp
 The system cannot start from a USB disk, because the boot RAM disk does not
 start the driver of these disks.

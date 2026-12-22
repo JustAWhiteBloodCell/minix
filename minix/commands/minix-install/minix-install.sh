@@ -4,7 +4,7 @@
 #
 # The program erases one disk, makes the partitions and the file systems,
 # copies the files of the running system to them, and installs GRUB for a
-# BIOS. It needs the GRUB files and the boot modules in /usr/mdec: the USB
+# BIOS and for UEFI. It needs the GRUB files and the boot modules in /usr/mdec: the USB
 # image and the network boot image have them (releasetools/
 # x86_usbimage_grub.sh).
 #
@@ -15,8 +15,7 @@
 #   s1 (p0)         /boot, ext2: the kernel, the boot modules, GRUB
 #   s2 (p1)         /, MFS
 #   s3 (p2)         /home, UFS (not on a small disk)
-#   the end         ESP_MB that no partition uses, for the EFI system
-#                   partition of a UEFI boot loader (s4)
+#   the last one    the EFI system partition, FAT: GRUB for UEFI
 #
 # Only /boot depends on GRUB. A root file system of a different type
 # changes only the type of s2 and the program that makes it.
@@ -24,7 +23,7 @@
 PATH=/sbin:/usr/sbin:/bin:/usr/bin
 export PATH
 
-GRUB=/usr/mdec/grub		# boot.img, core.img and i386-pc
+GRUB=/usr/mdec/grub		# boot.img, core.img, i386-pc and esp.img
 KERNEL=/usr/mdec/minix		# the kernel and the boot modules
 KEYMAPS=/usr/lib/keymaps
 ZONEINFO=/usr/share/zoneinfo
@@ -36,7 +35,7 @@ X11_SETS="xbase xetc xfont xserver"	# the sets of the name "x11"
 
 GAP_SECTORS=2048
 BOOT_MB=256
-ESP_MB=256
+ESP_MB=256			# the size of the file system in esp.img
 MIN_ROOT_MB=8192		# automatic size of /, if there is a /home
 MAX_ROOT_MB=32768
 MAX_DISK_MB=2097151		# an MBR has sector numbers of 32 bits
@@ -401,6 +400,9 @@ plan()
 	    die "/ and /home need more than the $avail MB of $disk"
 	# A very small /home is not useful.
 	[ $home_mb -ge 64 ] || home_mb=0
+	# The number of the EFI system partition.
+	esp=3
+	[ $home_mb -eq 0 ] || esp=4
 }
 
 show_plan()
@@ -414,6 +416,8 @@ show_plan()
 	    ${disk}s2 $root_mb mfs /
 	[ $home_mb -eq 0 ] ||
 	    printf '  %-8s %8d MB  %-5s %s\n' ${disk}s3 $home_mb ufs /home
+	printf '  %-8s %8d MB  %-5s %s\n' ${disk}s$esp $ESP_MB fat \
+	    "(the boot loader for UEFI)"
 	echo "  Sets to add: ${sets:-none}"
 	echo
 }
@@ -441,12 +445,10 @@ make_partitions()
 	# Some computers start only from a disk with an active partition (*).
 	set -- $GAP_SECTORS "83:$((BOOT_MB * 2048))*" 81:$((root_mb * 2048))
 	[ $home_mb -eq 0 ] || set -- "$@" a5:$((home_mb * 2048))
-	run partition -m /dev/$disk "$@"
+	run partition -m /dev/$disk "$@" ef:$((ESP_MB * 2048))
 
 	# A lookup makes devfs add the nodes of the new partitions.
-	last=2
-	[ $home_mb -eq 0 ] || last=3
-	for n in $(seq 1 $last)
+	for n in $(seq 1 $esp)
 	do	run test -b /dev/${disk}s$n
 	done
 }
@@ -539,11 +541,11 @@ configure()
 menuentry()	# TITLE OPTIONS
 {
 	echo "menuentry \"$1\" {"
-	echo "	multiboot /minix/kernel rootdevname=${minix_disk}p1 $disk_opts $2"
+	echo "	\$multiboot /minix/kernel rootdevname=${minix_disk}p1 $disk_opts $2"
 	for module in $KERNEL/mod*
 	do
 		module=$(basename $module)
-		echo "	module /minix/$module $module"
+		echo "	\$module /minix/$module $module"
 	done
 	echo "}"
 }
@@ -563,6 +565,17 @@ grub_cfg()
 		echo "terminal_input console serial"
 		echo "terminal_output console serial"
 	fi
+	# Multiboot does not give the kernel the data of a UEFI firmware.
+	cat <<'EOF'
+if [ "$grub_platform" = efi ]; then
+	insmod efi_gop
+	set multiboot=multiboot2
+	set module=module2
+else
+	set multiboot=multiboot
+	set module=module
+fi
+EOF
 	echo "set timeout=$GRUB_TIMEOUT"
 	echo "set default=0"
 	menuentry "MINIX-CS" "${opts# }"
@@ -587,8 +600,11 @@ install_boot()
 }
 
 # Write GRUB last: a disk that is not complete does not start.
-install_mbr()
+install_grub()
 {
+	# Only the kernel of amd64 starts from UEFI.
+	[ ! -e $GRUB/esp.img ] ||
+	    run dd if=$GRUB/esp.img of=/dev/${disk}s$esp bs=1048576
 	# The first 440 bytes of the MBR are code. The disk signature and the
 	# partition table follow.
 	run dd if=$GRUB/boot.img of=/dev/$disk bs=440 count=1
@@ -689,7 +705,7 @@ for dir in $mounted
 do	run umount $dir
 done
 mounted=
-install_mbr
+install_grub
 trap - INT TERM
 
 echo

@@ -26,7 +26,6 @@ fi
 : ${ROOT_SIZE=$((  192*(2**20) - ${BOOTXX_SECS} * 512 ))}
 : ${HOME_SIZE=$((  128*(2**20) ))}
 : ${USR_SIZE=$((  1728*(2**20) ))}
-: ${EFI_SIZE=$((  0  ))}
 
 # set up disk creation environment
 . releasetools/image.defaults
@@ -58,6 +57,46 @@ menu=Start MINIX 3 ($RELEASE_VERSION):load_mods /boot/minix/$RELEASE_VERSION/mod
 END_BOOT_CFG
 add_file_spec "boot.cfg" extra.boot
 
+# GRUB_DIR has the modules of GRUB for BIOS (i386-pc). GRUB reads the root file
+# system: its files, the kernel and the boot modules are in /boot.
+if [ -n "${GRUB_DIR}" ]
+then
+	echo "Adding the files of GRUB..."
+	BOOT_DIR=${WORK_DIR}/grub/boot
+	mkdir -p ${BOOT_DIR}/minix_default
+	cp -R ${GRUB_DIR} ${BOOT_DIR}/grub
+	GRUB_KERNEL=/boot/minix_default/kernel
+	if [ "${ARCH}" = amd64 ]
+	then
+		# The 32-bit multiboot stub that starts the 64-bit kernel.
+		GRUB_KERNEL=/boot/minix_default/kernel32
+		cp ${OBJ}/minix/kernel/kernel32 ${WORK_DIR}/grub/${GRUB_KERNEL}
+	fi
+	menuentry()
+	{
+		grub_menuentry "MINIX-CS ${ARCH}$1" ${GRUB_KERNEL} \
+		    "rootdevname=c0d0p0 $2" /boot/minix_default ${MODDIR}
+	}
+	{
+		# The menu is on the screen and on the first serial port.
+		echo "serial --unit=0 --speed=115200"
+		echo "terminal_input console serial"
+		echo "terminal_output console serial"
+		grub_header
+		echo "set timeout=5"
+		echo "set default=0"
+		# Without no_apic=0, the kernel uses the 8259 PIC and one CPU.
+		menuentry "" "acpi=1 no_apic=0"
+		menuentry ", one CPU" "acpi=1 no_apic=0 no_smp=1"
+		menuentry ", PIC, one CPU" ""
+		menuentry ", serial console" \
+		    "acpi=1 no_apic=0 console=tty00 consdev=com0"
+		menuentry ", single user" "acpi=1 no_apic=0 bootopts=-s"
+	} > ${BOOT_DIR}/grub/grub.cfg
+	chmod -R u=rwX,go=rX ${WORK_DIR}/grub
+	add_tree ${WORK_DIR}/grub
+fi
+
 echo "Bundling packages..."
 bundle_packages "$BUNDLE_PACKAGES"
 
@@ -81,18 +120,6 @@ ROOTSIZEARG="-b $((${ROOT_SIZE} / 512 / 8))"
 USRSIZEARG="-b $((${USR_SIZE} / 512 / 8))"
 HOMESIZEARG="-b $((${HOME_SIZE} / 512 / 8))"
 
-if [ ${EFI_SIZE} -ge 512 ]
-then
-       fetch_and_build_grub
-
-       : ${EFI_DIR=$OBJ/efi}
-       rm -rf ${EFI_DIR} && mkdir -p ${EFI_DIR}/boot/minix_default ${EFI_DIR}/boot/efi
-       create_grub_cfg
-       cp ${MODDIR}/* ${EFI_DIR}/boot/minix_default/
-       cp ${RELEASETOOLSDIR}/grub/grub-core/booti386.efi ${EFI_DIR}/boot/efi
-       cp ${RELEASETOOLSDIR}/grub/grub-core/*.mod ${EFI_DIR}/boot/efi
-fi
-
 ROOT_START=${BOOTXX_SECS}
 echo " * ROOT"
 _ROOT_SIZE=$(${CROSS_TOOLS}/nbmkfs.mfs -d ${ROOTSIZEARG} -I $((${ROOT_START}*512)) ${IMG} ${WORK_DIR}/proto.root)
@@ -110,17 +137,7 @@ _HOME_SIZE=$(($_HOME_SIZE / 512))
 # Write the partition table using the natively compiled
 # minix partition utility
 #
-if [ ${EFI_SIZE} -ge 512 ]
-then
-       dd if=/dev/zero bs=${EFI_SIZE} count=1 > ${OBJ}/efi.img
-       EFI_START=$((${HOME_START} + ${_HOME_SIZE}))
-       echo " * EFI"
-       ${CROSS_TOOLS}/nbmakefs -t msdos -s ${EFI_SIZE} -o "F=32,c=1" ${OBJ}/efi.img ${EFI_DIR}
-       dd if=${OBJ}/efi.img >> ${IMG}
-       ${CROSS_TOOLS}/nbpartition -m ${IMG} ${BOOTXX_SECS} 81:${_ROOT_SIZE}* 81:${_USR_SIZE} 81:${_HOME_SIZE} EF:1+
-else
-       ${CROSS_TOOLS}/nbpartition -m ${IMG} ${BOOTXX_SECS} 81:${_ROOT_SIZE}* 81:${_USR_SIZE} 81:${_HOME_SIZE}
-fi
+${CROSS_TOOLS}/nbpartition -m ${IMG} ${BOOTXX_SECS} 81:${_ROOT_SIZE}* 81:${_USR_SIZE} 81:${_HOME_SIZE}
 
 # The boot blocks are i386 code (see workdir_add_hdd_files).
 if [ ${ARCH} = i386 ]
@@ -136,5 +153,3 @@ echo "qemu-system-i386 --enable-kvm -m 256 -hda `pwd`/${IMG}"
 echo ""
 echo "To boot this image on kvm:"
 echo "cd ${MODDIR} && qemu-system-i386 --enable-kvm -m 256M -kernel kernel -append \"rootdevname=c0d0p0\" -initrd \"${mods}\" -hda `pwd`/${IMG}"
-echo "To boot this image on kvm with EFI (tianocore OVMF):"
-echo "qemu-system-i386 -L . -bios OVMF-i32.fd -m 256M -drive file=minix_x86.img,if=ide,format=raw"

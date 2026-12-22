@@ -22,7 +22,7 @@ import urllib.parse
 import uuid
 from pathlib import Path
 
-from . import cache, services
+from . import cache, esp, services
 from .config import Config, HarnessError
 
 DISK_IMAGE = "disk.img"
@@ -279,6 +279,54 @@ def grub_pc_dir(cfg: Config) -> Path:
                        "dpkg-deb -x grub-pc-bin_*.deb DIR), or set MXH_GRUB_PC_DIR")
 
 
+# The directory with the modules of GRUB for UEFI (the package
+# grub-efi-amd64-bin), below the same directories as GRUB_PC_DIRS.
+GRUB_EFI_DIR = "usr/lib/grub/x86_64-efi"
+
+
+def grub_efi_dir(cfg: Config) -> Path:
+    """The directory of the GRUB modules for UEFI (x86_64-efi)."""
+    candidates = [Path(os.environ["MXH_GRUB_EFI_DIR"])] if "MXH_GRUB_EFI_DIR" in os.environ else []
+    candidates += [cfg.state / "grub" / "root" / GRUB_EFI_DIR, Path("/") / GRUB_EFI_DIR]
+    for path in candidates:
+        if (path / "multiboot2.mod").is_file():
+            return path
+    raise HarnessError("no GRUB for UEFI: unpack the package grub-efi-amd64-bin to "
+                       f"{cfg.state / 'grub' / 'root'} (apt-get download grub-efi-amd64-bin; "
+                       "dpkg-deb -x grub-efi-amd64-bin_*.deb DIR), or set MXH_GRUB_EFI_DIR")
+
+
+# The modules of GRUB for UEFI. All of them are in the program BOOTX64.EFI:
+# no other file of GRUB for UEFI is necessary, only grub.cfg.
+EFI_MODULES = ["part_msdos", "part_gpt", "fat", "iso9660", "ext2", "minix3",
+               "normal", "configfile", "minicmd", "echo", "ls", "cat", "help", "test",
+               "sleep", "halt", "reboot", "regexp", "search", "search_fs_file", "chain",
+               "serial", "terminal", "efi_gop", "gfxterm", "lsefimmap", "multiboot2", "boot"]
+# The size of an EFI system partition on a disk, in MiB. minix-install.sh has
+# the same number (ESP_MB).
+ESP_MB = 256
+
+
+def esp_image(cfg: Config, image: Path, prefix: str, size_mb: int = ESP_MB,
+              early: str | None = None) -> None:
+    """Make the EFI system partition 'image' with GRUB for UEFI (esp.image()).
+
+    prefix is the directory of grub.cfg for GRUB. A prefix without a disk
+    name is on the disk that the firmware started. early has GRUB commands
+    that run first.
+    """
+    with tempfile.TemporaryDirectory(dir=cfg.state) as tmp:
+        program = Path(tmp) / "grub.efi"
+        cmd = ["grub-mkimage", "-O", "x86_64-efi", "-d", str(grub_efi_dir(cfg)),
+               "-p", prefix, "-o", str(program)]
+        if early is not None:
+            config = Path(tmp) / "early.cfg"
+            config.write_text(early)
+            cmd += ["-c", str(config)]
+        subprocess.run([*cmd, *EFI_MODULES], check=True)
+        image.write_bytes(esp.image(size_mb, program.read_bytes()))
+
+
 def grub_core(core_img: bytes) -> bytes:
     """Return a GRUB core image that boot.img can load from sector 1 of a disk.
 
@@ -298,11 +346,12 @@ def grub_core(core_img: bytes) -> bytes:
 INSTALLER_CORE_MODULES = ["biosdisk", "part_msdos", "ext2"]
 
 
-def installer_grub(cfg: Config, dest: Path) -> Path:
+def installer_grub(cfg: Config, arch: str, dest: Path) -> Path:
     """Make the GRUB files for minix-install(8) in dest, and return dest.
 
     boot.img goes to the MBR and core.img to the sectors that follow it. The
-    modules (i386-pc) go to the boot partition. The prefix of the core image
+    modules (i386-pc) go to the boot partition. On amd64, esp.img goes to the
+    EFI system partition. The prefix of the core image
     has no disk name: GRUB then uses the disk that the BIOS started. Thus
     the disk can have a different BIOS number after the installation.
     """
@@ -315,6 +364,8 @@ def installer_grub(cfg: Config, dest: Path) -> Path:
                     "-p", "(,msdos1)/grub", "-o", str(core),
                     *INSTALLER_CORE_MODULES], check=True)
     core.write_bytes(grub_core(core.read_bytes()))
+    if arch == "amd64":
+        esp_image(cfg, dest / "esp.img", "(,msdos1)/grub")
     return dest
 
 
@@ -352,7 +403,7 @@ def usb_files(cfg: Config, arch: str = "i386", smp: bool = False,
     usb_dir = obj / "usb"
     env = {"OBJ": str(obj), "JOBS": str(cfg.jobs), "USB_DIR": str(usb_dir),
            "RC": "/nonexistent", **tool_env(obj),
-           "GRUB_DIR": str(installer_grub(cfg, obj / "usb-grub"))}
+           "GRUB_DIR": str(installer_grub(cfg, arch, obj / "usb-grub"))}
     if arch == "amd64":
         env.update(ARCH="amd64", TOOLCHAIN_TRIPLET=TRIPLETS[arch])
     if smp:
@@ -402,13 +453,23 @@ def install_sets(cfg: Config, arch: str, smp: bool, dest: Path) -> None:
     (dest / "INDEX").write_text("".join(index))
 
 
+# The size of the EFI system partition of the USB image, in MiB, and the first
+# commands of its GRUB: find the ISO file system of the USB stick or the CD.
+USB_ESP_MB = 40
+USB_EFI_EARLY = """search --file --set=root /boot/grub/minix-cs-usb
+set prefix=($root)/boot/grub
+"""
+
+
 def usb_image(cfg: Config, arch: str = "i386", smp: bool = False,
               x11: bool = False, sets: str | None = None,
               overlay: Path | None = None) -> Path:
     """Make an image for a USB stick from the last build, and return its path.
 
     grub-mkrescue makes a hybrid image from the files of usb_files(): a
-    BIOS boots it from a USB stick (dd) or from a CD.
+    BIOS boots it from a USB stick (dd) or from a CD. The amd64 image also
+    has an EFI system partition after the ISO file system, which is the boot
+    image of the CD for UEFI too.
     """
     pc_dir = grub_pc_dir(cfg)
     usb_dir, log = usb_files(cfg, arch, smp, x11, sets, overlay)
@@ -416,8 +477,17 @@ def usb_image(cfg: Config, arch: str = "i386", smp: bool = False,
     out_dir = cfg.state / "usb"
     out_dir.mkdir(parents=True, exist_ok=True)
     image = out_dir / f"minix-cs{flavor(arch, smp)}.img"
+    efi = []
+    if arch == "amd64":
+        partition = obj_dir(cfg, arch, smp) / "usb-esp.img"
+        esp_image(cfg, partition, "/boot/grub", USB_ESP_MB, USB_EFI_EARLY)
+        with open(partition, "r+b") as f:
+            f.truncate(USB_ESP_MB << 20)
+        # Options of xorriso.
+        efi = ["-append_partition", "2", "0xef", str(partition), "-eltorito-alt-boot",
+               "-e", "--interval:appended_partition_2:all::", "-no-emul-boot"]
     with open(log, "a") as f:
-        subprocess.run(["grub-mkrescue", "-d", str(pc_dir), "-o", str(image), str(usb_dir)],
+        subprocess.run(["grub-mkrescue", "-d", str(pc_dir), "-o", str(image), str(usb_dir), *efi],
                        check=True, stdout=f, stderr=subprocess.STDOUT)
     print(f"mxh: USB image {image} ({image.stat().st_size >> 20} MB)")
     return image
@@ -426,13 +496,15 @@ def usb_image(cfg: Config, arch: str = "i386", smp: bool = False,
 # The layout of the writable disk image (qcow2_image()), in MiB. The first
 # MiB holds the MBR and the core image of GRUB. Slots 1 to 3 of the MBR are
 # root, /usr and /home, as in the disk image of the nodes, thus the MINIX
-# names (c0d0p0 to c0d0p2) and /etc/fstab do not change. Slot 4 is an ext2
-# file system with the kernel, the boot modules and GRUB.
+# names (c0d0p0 to c0d0p2) and /etc/fstab do not change. GRUB reads the kernel
+# and the boot modules from /boot of the root file system. Slot 4 is the EFI
+# system partition (ESP_MB).
 QCOW2_GAP_SECTORS = 2048
-QCOW2_SIZES_MB = {"root": 1024, "usr": 8192, "home": 4096, "boot": 128}
-# The GRUB modules in the core image: the minimum to read the boot partition.
-# GRUB loads the other modules from /boot/grub/i386-pc of the boot partition.
-QCOW2_CORE_MODULES = ["biosdisk", "part_msdos", "ext2", "normal", "configfile",
+QCOW2_SIZES_MB = {"root": 1024, "usr": 8192, "home": 4096}
+QCOW2_GRUB_PREFIX = "(,msdos1)/boot/grub"
+# The GRUB modules in the core image: the minimum to read the root file system.
+# GRUB loads the other modules from /boot/grub/i386-pc.
+QCOW2_CORE_MODULES = ["biosdisk", "part_msdos", "minix3", "normal", "configfile",
                       "serial", "terminal"]
 MBR_TABLE = 446
 MBR_ENTRY = 16
@@ -482,28 +554,8 @@ def install_grub_mbr(image: Path, boot_img: bytes, core_img: bytes) -> None:
         f.write(core)
 
 
-def _qcow2_grub_cfg(arch: str, modules: list[str]) -> str:
-    """The GRUB menu of the writable disk image. The menu is on the screen and
-    on the first serial port."""
-    def entry(title: str, options: str) -> str:
-        lines = [f'menuentry "MINIX-CS {arch}{title}" {{',
-                 f"\tmultiboot /boot/minix/kernel rootdevname=c0d0p0 {options}".rstrip()]
-        lines += [f"\tmodule /boot/minix/{m} {m}" for m in modules]
-        return "\n".join(lines + ["}"]) + "\n"
-    return ("serial --unit=0 --speed=115200\n"
-            "terminal_input console serial\n"
-            "terminal_output console serial\n"
-            "set timeout=5\nset default=0\n" +
-            # Without no_apic=0, the kernel uses the 8259 PIC and one CPU.
-            entry("", "acpi=1 no_apic=0") +
-            entry(", one CPU", "acpi=1 no_apic=0 no_smp=1") +
-            entry(", PIC, one CPU", "") +
-            entry(", serial console", "acpi=1 no_apic=0 console=tty00 consdev=com0") +
-            entry(", single user", "acpi=1 no_apic=0 bootopts=-s"))
-
-
 # The GRUB menu entry of the writable disk image with the serial console,
-# counted from 0 (_qcow2_grub_cfg()).
+# counted from 0 (releasetools/x86_hdimage.sh).
 QCOW2_SERIAL_ENTRY = 3
 
 
@@ -511,12 +563,13 @@ def qcow2_image(cfg: Config, arch: str = "i386", smp: bool = False,
                 x11: bool = False, sets: str | None = None,
                 image_only: bool = False) -> Path:
     """Build MINIX incrementally and make a writable disk image (qcow2) with
-    GRUB for BIOS, and return its path. With image_only, use the last build.
+    GRUB for BIOS and (amd64) for UEFI, and return its path. With image_only,
+    use the last build.
 
     releasetools/x86_hdimage.sh makes the MFS file systems root, /usr and
-    /home of QCOW2_SIZES_MB after a gap of QCOW2_GAP_SECTORS. This function
-    adds the boot partition (ext2) and GRUB, then converts the image to
-    qcow2. The image has no files of the harness (rc.local of the agent).
+    /home of QCOW2_SIZES_MB after a gap of QCOW2_GAP_SECTORS, and puts the
+    files of GRUB in /boot. This function adds the EFI system partition and
+    the GRUB core image, then converts the image to qcow2. The image has no files of the harness (rc.local of the agent).
     """
     pc_dir = grub_pc_dir(cfg)
     obj = obj_dir(cfg, arch, smp)
@@ -525,11 +578,14 @@ def qcow2_image(cfg: Config, arch: str = "i386", smp: bool = False,
     raw = obj / f"minix_{arch}_qcow2.img"
     sizes = {k: v << 20 for k, v in QCOW2_SIZES_MB.items()}
     cached = {} if image_only else prepare(cfg, obj, arch)
+    grub = obj / "qcow2-grub"
+    shutil.rmtree(grub, ignore_errors=True)
+    copy_grub_modules(pc_dir, grub / "i386-pc")
     # A work directory of its own, without the rc.local of the harness agent.
     work = obj / "work-qcow2"
     shutil.rmtree(work, ignore_errors=True)
     env = {"OBJ": str(obj), "JOBS": str(cfg.jobs), "IMG": str(raw), **cached, **tool_env(obj),
-           "WORK_DIR": str(work), "RC": "/nonexistent",
+           "WORK_DIR": str(work), "RC": "/nonexistent", "GRUB_DIR": str(grub),
            "CREATE_IMAGE_ONLY": "1" if image_only else "0",
            "BOOTXX_SECS": str(QCOW2_GAP_SECTORS),
            "ROOT_SIZE": str(sizes["root"] - QCOW2_GAP_SECTORS * 512),
@@ -552,39 +608,21 @@ def qcow2_image(cfg: Config, arch: str = "i386", smp: bool = False,
           f"of the disk image (log: {log})")
     run_in_container(cfg, ["bash", "releasetools/x86_hdimage.sh", *options], env, log)
 
-    # The boot partition: the kernel, the boot modules and GRUB.
-    moddir = obj / f"destdir.{arch}" / "boot" / "minix" / ".temp"
-    kernel = obj / "minix" / "kernel" / "kernel32" if arch == "amd64" else moddir / "kernel"
-    modules = sorted(p.name for p in moddir.glob("mod*"))
     with tempfile.TemporaryDirectory(dir=cfg.state) as tmp:
-        root = Path(tmp) / "root"
-        (root / "boot" / "minix").mkdir(parents=True)
-        shutil.copy2(kernel, root / "boot" / "minix" / "kernel")
-        for m in modules:
-            shutil.copy2(moddir / m, root / "boot" / "minix" / m)
-        grub_dir = root / "boot" / "grub"
-        copy_grub_modules(pc_dir, grub_dir / "i386-pc")
-        (grub_dir / "grub.cfg").write_text(_qcow2_grub_cfg(arch, modules))
-
-        entries = mbr_entries(raw)
-        end = max(start + size for ptype, start, size in entries if ptype)
-        boot_start = -(-end // 2048) * 2048
-        boot_sectors = sizes["boot"] // 512
-        part = Path(tmp) / "boot.ext2"
-        with open(part, "wb") as f:
-            f.truncate(sizes["boot"])
-        # No ext2 features that the MINIX ext2 server does not know.
-        subprocess.run(["mke2fs", "-q", "-F", "-t", "ext2", "-b", "4096", "-I", "128",
-                        "-O", "^dir_index,^ext_attr,^resize_inode", "-L", "minixboot",
-                        "-d", str(root), str(part)], check=True)
-        with open(raw, "r+b") as out, open(part, "rb") as src:
-            out.seek(boot_start * 512)
-            shutil.copyfileobj(src, out)
-        set_mbr_entry(raw, 3, 0x83, boot_start, boot_sectors)
+        if arch == "amd64":
+            partition = Path(tmp) / "esp.img"
+            esp_image(cfg, partition, QCOW2_GRUB_PREFIX)
+            end = max(start + size for ptype, start, size in mbr_entries(raw) if ptype)
+            esp_start = -(-end // 2048) * 2048
+            with open(raw, "r+b") as out:
+                out.seek(esp_start * 512)
+                out.write(partition.read_bytes())
+                out.truncate((esp_start + ESP_MB * 2048) * 512)
+            set_mbr_entry(raw, 3, 0xef, esp_start, ESP_MB * 2048)
 
         core = Path(tmp) / "core.img"
         subprocess.run(["grub-mkimage", "-O", "i386-pc", "-d", str(pc_dir),
-                        "-p", "(hd0,msdos4)/boot/grub", "-o", str(core),
+                        "-p", QCOW2_GRUB_PREFIX, "-o", str(core),
                         *QCOW2_CORE_MODULES], check=True)
         install_grub_mbr(raw, (pc_dir / "boot.img").read_bytes(), core.read_bytes())
 

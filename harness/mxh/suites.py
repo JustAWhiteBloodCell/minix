@@ -3378,10 +3378,10 @@ SUITES = {
     "amd64-init": "Boot amd64 with the system servers and the init check as init (no node).",
     "amd64-disk": "Boot the latest amd64 snapshot from an IDE disk to the login prompt (no node).",
     "usb-boot": "Make the USB image of the last amd64 SMP build and boot it from a USB stick "
-                "with GRUB (no node).",
+                "with a BIOS and with UEFI (no node).",
     "qcow2-boot": "Boot the writable disk image of the last 'mxh build qcow2 --arch amd64 --smp' "
-                  "with GRUB from an IDE disk, write a file, and boot again from a virtio "
-                  "disk (no node).",
+                  "from an IDE disk, write a file, and boot again from other disks and with "
+                  "UEFI (no node).",
     "install": "Boot the USB image, install the system on an IDE, SATA, NVMe and virtio disk "
                "with minix-install, and boot from each disk (no node).",
 }
@@ -3477,70 +3477,6 @@ def _amd64_disk(cfg: Config, log) -> int:
 USB_SERIAL_ENTRY = 3
 
 
-def _usb_boot(cfg: Config, log) -> int:
-    """Make the USB image of the last amd64 SMP build, and boot it in QEMU
-    from a USB stick on an xHCI controller with SeaBIOS and GRUB. The root
-    file system is in RAM. An IDE disk is attached: the boot option disks=no
-    must keep the system from the disks of the computer."""
-    image = build.usb_image(cfg, arch="amd64", smp=True)
-    done = "login:"
-    console = ""
-    with tempfile.TemporaryDirectory(dir=cfg.state) as tmp:
-        stick = Path(tmp) / "stick.qcow2"
-        disk = Path(tmp) / "disk.img"
-        qmp = Path(tmp) / "qmp.sock"
-        subprocess.run(["qemu-img", "create", "-q", "-f", "qcow2", "-F", "raw", "-b",
-                        str(image), str(stick)], check=True)
-        subprocess.run(["qemu-img", "create", "-q", "-f", "raw", str(disk), "64M"], check=True)
-        cmd = ["qemu-system-x86_64", "-machine", "pc",
-               "-accel", "kvm" if kvm_available() else "tcg",
-               "-cpu", "host" if kvm_available() else "max", "-m", "2048", "-smp", "2",
-               "-display", "none", "-no-reboot", "-nic", "none", "-serial", "stdio",
-               "-qmp", f"unix:{qmp},server=on,wait=off",
-               "-drive", f"if=none,id=stick,file={stick},format=qcow2",
-               "-device", "qemu-xhci", "-device", "usb-storage,drive=stick,bootindex=1",
-               "-drive", f"file={disk},if=ide,format=raw"]
-        log(f"# {' '.join(cmd)}\n")
-        with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                              stdin=subprocess.DEVNULL) as proc:
-            # GRUB shows its menu for 10 seconds; the BIOS needs some seconds.
-            time.sleep(4)
-            with Qmp(qmp) as monitor:
-                for key in ["down"] * USB_SERIAL_ENTRY + ["ret"]:
-                    monitor.execute("send-key", keys=[{"type": "qcode", "data": key}])
-                    time.sleep(0.2)
-            os.set_blocking(proc.stdout.fileno(), False)
-            deadline = time.monotonic() + 300
-            settle = None
-            while time.monotonic() < (settle or deadline) and proc.poll() is None:
-                ready, _, _ = select.select([proc.stdout], [], [], 0.2)
-                if ready:
-                    text = (proc.stdout.read() or b"").decode(errors="replace").replace("\r", "")
-                    console += text
-                    log(text)
-                if settle is None and done in console:
-                    settle = time.monotonic() + 2
-            proc.kill()
-    # (title, text that must be on the console, text that must not be there)
-    checks = [
-        ("GRUB starts the kernel from the USB stick", "MINIX 3", None),
-        ("the kernel starts the other CPU", "CPU   1 local APIC id", None),
-        ("the boot ramdisk is the root file system", "Root device name is imgrd", None),
-        ("no disk driver starts", "disks=no: no disk driver started.", None),
-        ("the system comes to the login prompt", done, None),
-        ("no service panics", None, "panic"),
-        ("no process gets a page fault that VM cannot handle", None, "VM: pagefault"),
-        ("no program of the startup dumps core", None, "coredump signal"),
-    ]
-    log("\n")
-    failures = 0
-    for title, present, absent in checks:
-        ok = (present is None or present in console) and (absent is None or absent not in console)
-        log(f"{'PASS' if ok else 'FAIL'}  {title}\n")
-        failures += not ok
-    return failures
-
-
 class _SerialQemu:
     """A QEMU process with the serial console on its standard input and output."""
 
@@ -3597,11 +3533,166 @@ class _SerialQemu:
         self.proc.wait()
 
 
+# OVMF, the UEFI firmware of QEMU (package ovmf): the program, and the variables
+# that a machine can change.
+OVMF_CODE = Path("/usr/share/OVMF/OVMF_CODE_4M.fd")
+OVMF_VARS = Path("/usr/share/OVMF/OVMF_VARS_4M.fd")
+
+
+def _uefi_options(tmp: Path) -> list[str]:
+    """The QEMU options that start a machine with UEFI. The variables are in tmp."""
+    if not OVMF_CODE.is_file():
+        raise HarnessError(f"no {OVMF_CODE}: install the package ovmf")
+    variables = tmp / "ovmf-vars.fd"
+    shutil.copy2(OVMF_VARS, variables)
+    return ["-drive", f"if=pflash,format=raw,readonly=on,file={OVMF_CODE}",
+            "-drive", f"if=pflash,format=raw,file={variables}"]
+
+
+def _select_grub_entry(vm: _SerialQemu, entry: int) -> None:
+    """Select an entry of the GRUB menu with the keyboard. The entry is counted
+    from 0. The key "home" also stops the timeout."""
+    vm.keys(["home"] + ["down"] * entry + ["ret"])
+
+
+def _select_usb_serial(vm: _SerialQemu, uefi: bool) -> None:
+    """Select the serial console in the menu of the USB image, which GRUB shows
+    for 10 seconds. With UEFI, the menu is also on the serial port. With a BIOS,
+    it is only on the screen: give the BIOS some seconds."""
+    if uefi:
+        vm.wait_for("GNU GRUB", 60)
+        time.sleep(1)
+    else:
+        time.sleep(4)
+    _select_grub_entry(vm, USB_SERIAL_ENTRY)
+
+
+def _screen(qmp: Path, picture: Path) -> tuple[str, float, float]:
+    """Write the screen of a machine to the PPM file picture. Return its size
+    ("1280 800"), the part of its pixels that is white, and the part that is
+    not black."""
+    with Qmp(qmp) as monitor:
+        monitor.execute("screendump", filename=str(picture))
+    # A PPM file: "P6", the width and the height, the maximum, the pixels.
+    _, size, _, pixels = picture.read_bytes().split(b"\n", 3)
+    count = len(pixels) // 3
+    black = sum(not any(pixels[i:i + 3]) for i in range(0, len(pixels), 3))
+    white = pixels.count(b"\xff\xff\xff")
+    return size.decode(), white / count, 1 - black / count
+
+
+def _report(results: dict[str, bool], log) -> int:
+    """Write the results of a host suite, and return the number of failures."""
+    log("\n")
+    for title, ok in results.items():
+        log(f"{'PASS' if ok else 'FAIL'}  {title}\n")
+    return sum(not ok for ok in results.values())
+
+
+def _usb_boot(cfg: Config, log) -> int:
+    """Make the USB image of the last amd64 SMP build, and boot it in QEMU
+    from a USB stick on an xHCI controller: with a BIOS (SeaBIOS), with UEFI
+    (OVMF), and with UEFI from a CD. The root file system is in RAM. A disk is
+    attached: the boot option disks=no must keep the system from the disks of
+    the computer."""
+    image = build.usb_image(cfg, arch="amd64", smp=True)
+    results: dict[str, bool] = {}
+    for boot, machine, uefi, media in [
+            ("BIOS", "pc", False, ["qemu-xhci", "usb-storage,drive=stick,bootindex=1"]),
+            ("UEFI", "q35", True, ["qemu-xhci", "usb-storage,drive=stick,bootindex=1"]),
+            ("UEFI, CD", "q35", True, ["ide-cd,drive=stick,bootindex=1"])]:
+        with tempfile.TemporaryDirectory(dir=cfg.state) as name:
+            tmp = Path(name)
+            stick, disk, qmp = tmp / "stick.qcow2", tmp / "disk.img", tmp / "qmp.sock"
+            subprocess.run(["qemu-img", "create", "-q", "-f", "qcow2", "-F", "raw", "-b",
+                            str(image), str(stick)], check=True)
+            subprocess.run(["qemu-img", "create", "-q", "-f", "raw", str(disk), "64M"],
+                           check=True)
+            cmd = ["qemu-system-x86_64", "-machine", machine,
+                   "-accel", "kvm" if kvm_available() else "tcg",
+                   "-cpu", "host" if kvm_available() else "max", "-m", "3072", "-smp", "2",
+                   "-display", "none", "-no-reboot", "-nic", "none", "-serial", "stdio",
+                   "-qmp", f"unix:{qmp},server=on,wait=off",
+                   "-drive", f"if=none,id=stick,file={stick},format=qcow2",
+                   *(option for device in media for option in ("-device", device)),
+                   "-drive", f"file={disk},if=ide,format=raw"]
+            if uefi:
+                cmd += _uefi_options(tmp)
+            log(f"# {' '.join(cmd)}\n")
+            vm = _SerialQemu(cmd, qmp, log)
+            try:
+                _select_usb_serial(vm, uefi)
+                results[f"{boot}: the system comes to the login prompt"] = \
+                    vm.wait_for("login:", 300)
+                vm.wait_for("no such text", 2)  # the messages after the prompt
+                if uefi:
+                    _check_uefi_system(vm, tmp / "screen.ppm", boot, results, log)
+            finally:
+                vm.stop()
+            for title, text in [
+                    ("GRUB starts the kernel", "MINIX 3"),
+                    ("the kernel starts the other CPU", "CPU   1 local APIC id"),
+                    ("the boot ramdisk is the root file system", "Root device name is imgrd"),
+                    ("no disk driver starts", "disks=no: no disk driver started.")]:
+                results[f"{boot}: {title}"] = text in vm.text
+            for word in CONSOLE_ERRORS:
+                results[f"{boot}: no '{word}' on the console"] = word not in vm.text
+    return _report(results, log)
+
+
+def _check_uefi_system(vm: _SerialQemu, picture: Path, boot: str,
+                       results: dict[str, bool], log) -> None:
+    """Check the parts of a system that are different with UEFI: the clock,
+    which has no BIOS that tells the type of the computer, and the screen,
+    which has no text mode. The serial console has the login prompt."""
+    vm.type("root")
+    vm.wait_for("# ", 30)
+    vm.type("date -u +now=%s=")
+    vm.wait_for("now=", 30)
+    vm.wait_for("no such text", 1)
+    clock = re.search(r"now=(\d+)=", vm.text)
+    results[f"{boot}: the clock has the time of the computer"] = \
+        clock is not None and abs(int(clock[1]) - time.time()) < 60
+    # The second screen has a login prompt, and shows the characters that a
+    # person types.
+    vm.keys(["alt-f2"])
+    time.sleep(2)
+    size, _, before = _screen(vm.qmp, picture)
+    vm.keys([*"root", "ret"])
+    time.sleep(5)
+    _, _, after = _screen(vm.qmp, picture)
+    log(f"\n# screen: {size}, {before:.2%} not black before the login, {after:.2%} after it\n")
+    results[f"{boot}: the screen shows a login on the second console"] = 0 < before < after
+
+
+def _check_cd_drive(vm: _SerialQemu, disc: Path, results: dict[str, bool]) -> None:
+    """Check the CD drive that QEMU adds to a machine (ada2 of at_wini). An empty
+    drive is not a disk: at_wini gets the size from the drive, and does not
+    make one up. After a person inserts a disc, the disk has the size of it."""
+    size = 3 * 2048 * 512
+    vm.type("lsblk -d -n -o NAME; echo lsblk-$?")
+    start = len(vm.text)
+    results["ide: lsblk does not show an empty CD drive"] = \
+        vm.wait_for("lsblk-0", 30) and re.search(r"^ada2", vm.text[start:], re.M) is None
+    disc.write_bytes(b"MINIX-CS".ljust(size, b"\0"))
+    with Qmp(vm.qmp) as monitor:
+        monitor.execute("blockdev-change-medium", device="ide1-cd0", filename=str(disc),
+                        format="raw")
+    # The first lookup of the name makes devfs probe the drive again.
+    start = len(vm.text)
+    vm.type("test -b /dev/ada2; lsblk -n -b -o SIZE /dev/ada2; "
+            "dd if=/dev/ada2 bs=2048 count=1 | head -c 8; echo; echo cd-$?")
+    vm.wait_for("cd-0", 60)
+    results["ide: lsblk shows the size of a CD"] = str(size) in vm.text[start:]
+    results["ide: the CD can be read"] = "MINIX-CS" in vm.text[start:]
+
+
 def _qcow2_boot(cfg: Config, log) -> int:
     """Boot the writable disk image (mxh build qcow2) in QEMU with SeaBIOS and
     GRUB: from an IDE disk (at_wini), a virtio disk (virtio_blk) and a SATA
-    disk (ahci; QEMU gives no PCS interrupt for the disk). In the first boot,
-    write a file; in the other boots, the file must be there."""
+    disk (ahci; QEMU gives no PCS interrupt for the disk). Then boot it with
+    UEFI (OVMF) from a virtio disk and an NVMe disk. In the first boot, write
+    a file; in the other boots, the file must be there."""
     image = cfg.state / "qcow2" / f"minix-cs{build.flavor('amd64', True)}.qcow2"
     if not image.is_file():
         raise HarnessError(f"no {image}: run 'mxh build qcow2 --arch amd64 --smp' first")
@@ -3616,7 +3707,11 @@ def _qcow2_boot(cfg: Config, log) -> int:
                 ("ide", "pc", [f"file={disk},if=ide,format=qcow2"]),
                 ("virtio", "pc", [f"file={disk},if=none,id=d0,format=qcow2",
                                   "virtio-blk-pci,drive=d0,disable-legacy=on"]),
-                ("sata", "q35", [f"file={disk},if=ide,format=qcow2"])]:
+                ("sata", "q35", [f"file={disk},if=ide,format=qcow2"]),
+                ("uefi-virtio", "q35", [f"file={disk},if=none,id=d0,format=qcow2",
+                                        "virtio-blk-pci,drive=d0"]),
+                ("uefi-nvme", "q35", [f"file={disk},if=none,id=d0,format=qcow2",
+                                      "nvme,drive=d0,serial=d0"])]:
             cmd = ["qemu-system-x86_64", "-machine", machine,
                    "-accel", "kvm" if kvm_available() else "tcg",
                    "-cpu", "host" if kvm_available() else "max", "-m", "2048", "-smp", "2",
@@ -3624,11 +3719,13 @@ def _qcow2_boot(cfg: Config, log) -> int:
                    "-qmp", f"unix:{qmp},server=on,wait=off", "-drive", drive[0]]
             if len(drive) > 1:
                 cmd += ["-device", drive[1]]
+            if boot.startswith("uefi"):
+                cmd += _uefi_options(Path(tmp))
             log(f"# {' '.join(cmd)}\n")
             vm = _SerialQemu(cmd, qmp, log)
             try:
                 results[f"{boot}: GRUB shows its menu"] = vm.wait_for("MINIX-CS amd64", 30)
-                vm.keys(["down"] * build.QCOW2_SERIAL_ENTRY + ["ret"])
+                _select_grub_entry(vm, build.QCOW2_SERIAL_ENTRY)
                 results[f"{boot}: the root file system is mounted"] = \
                     vm.wait_for("/dev/c0d0p0 is mounted on /", 120)
                 results[f"{boot}: the system comes to the login prompt"] = \
@@ -3643,8 +3740,10 @@ def _qcow2_boot(cfg: Config, log) -> int:
                     results[f"{boot}: the file of the first boot is there"] = \
                         vm.wait_for(token, 30)
                 vm.type("lsblk -l -n -o NAME,TYPE,FSTYPE,MOUNTPOINT; echo lsblk-$?")
-                results[f"{boot}: lsblk shows the boot partition"] = \
-                    vm.wait_for("ext2", 30) and vm.wait_for("lsblk-0", 10)
+                results[f"{boot}: lsblk shows the EFI system partition"] = \
+                    vm.wait_for("vfat", 30) and vm.wait_for("lsblk-0", 10)
+                if boot == "ide":
+                    _check_cd_drive(vm, Path(tmp) / "cd.img", results)
                 # A sync before the stop: QEMU stops without the shutdown.
                 vm.type("sync; shutdown -h now")
                 vm.wait_for("MINIX will now be shut down", 30)
@@ -3652,25 +3751,25 @@ def _qcow2_boot(cfg: Config, log) -> int:
                 vm.stop()
             for word in CONSOLE_ERRORS:
                 results[f"{boot}: no '{word}' on the console"] = word not in vm.text
-    log("\n")
-    failures = 0
-    for title, ok in results.items():
-        log(f"{'PASS' if ok else 'FAIL'}  {title}\n")
-        failures += not ok
-    return failures
+    return _report(results, log)
 
 
 # The disks of the install suite: the machine type of QEMU, the options that
-# add the disk "target", its name in devfs, and its size in GB. The IDE disk is
+# add the disk "target", its name in devfs, its size in GB, and the firmware of
+# the installation, of the first boot and of the second boot. The IDE disk is
 # the first drive of the second channel (drive 2 of at_wini): devfs must probe
-# the drives of both channels.
+# the drives of both channels. An installed disk must start with a BIOS and with
+# UEFI: the NVMe disk starts with both.
 INSTALL_DISKS = {
-    "ide": ("pc", ["-device", "ide-hd,drive=target,bus=ide.1"], "ada2", 40),
-    "ahci": ("q35", ["-device", "ide-hd,drive=target,bus=ide.0"], "ada0", 40),
+    "ide": ("pc", ["-device", "ide-hd,drive=target,bus=ide.1"], "ada2", 40,
+            ("BIOS", "BIOS", "BIOS")),
+    "ahci": ("q35", ["-device", "ide-hd,drive=target,bus=ide.0"], "ada0", 40,
+             ("UEFI", "UEFI", "UEFI")),
     # A small disk has no partition for /home.
-    "nvme": ("q35", ["-device", "nvme,drive=target,serial=target"], "nda0", 8),
+    "nvme": ("q35", ["-device", "nvme,drive=target,serial=target"], "nda0", 8,
+             ("BIOS", "BIOS", "UEFI")),
     "virtio": ("pc", ["-device", "virtio-blk-pci,drive=target,disable-legacy=on"],
-               "vtbd0", 40),
+               "vtbd0", 40, ("BIOS", "BIOS", "BIOS")),
 }
 # The words that must not be on the console.
 CONSOLE_ERRORS = ["panic", "VM: pagefault", "coredump signal"]
@@ -3692,17 +3791,14 @@ def _install(cfg: Config, log) -> int:
         log(f"\n# install on {name}\n")
         with tempfile.TemporaryDirectory(dir=cfg.state) as tmp:
             _install_on(name, image, Path(tmp), results, x11, log)
-    log("\n")
-    for title, ok in results.items():
-        log(f"{'PASS' if ok else 'FAIL'}  {title}\n")
-    return sum(not ok for ok in results.values())
+    return _report(results, log)
 
 
 def _install_on(name: str, image: Path, tmp: Path, results: dict[str, bool], x11: bool,
                 log) -> None:
     """Do the install test for one disk of INSTALL_DISKS. With x11, the image
     has the sets of X11: start X on the installed system."""
-    machine, device, disk, size = INSTALL_DISKS[name]
+    machine, device, disk, size, (install_firmware, *boot_firmware) = INSTALL_DISKS[name]
     has_home = size > 20
     target, stick, qmp = tmp / "target.qcow2", tmp / "stick.qcow2", tmp / "qmp.sock"
     subprocess.run(["qemu-img", "create", "-q", "-f", "qcow2", str(target), f"{size}G"],
@@ -3721,6 +3817,7 @@ def _install_on(name: str, image: Path, tmp: Path, results: dict[str, bool], x11
     # With more than 2 GB, SeaBIOS puts the registers of an NVMe controller
     # above 4 GB, and then it cannot read the disk.
     base += ["-m", "2048"]
+    firmware = {"BIOS": [], "UEFI": _uefi_options(tmp)}
 
     def check(title: str, ok: bool) -> bool:
         results[f"{name}: {title}"] = ok
@@ -3749,12 +3846,8 @@ def _install_on(name: str, image: Path, tmp: Path, results: dict[str, bool], x11
         if not check("X starts, and shows a terminal window", ok):
             command(vm, "tail -n 40 /var/log/Xorg.0.log")
         picture = tmp / "x11.ppm"
-        with Qmp(qmp) as monitor:
-            monitor.execute("screendump", filename=str(picture))
-        # A PPM file: "P6", the width and the height, the maximum, the pixels.
-        _, dimensions, _, pixels = picture.read_bytes().split(b"\n", 3)
-        white = pixels.count(b"\xff\xff\xff") * 3 / len(pixels)
-        log(f"# screen: {dimensions.decode()}, white pixels: {white:.0%}\n")
+        dimensions, white, _ = _screen(qmp, picture)
+        log(f"# screen: {dimensions}, white pixels: {white:.0%}\n")
         shutil.copy2(picture, tmp.parent / "results" / f"install-x11-{name}.ppm")
         # The terminal windows are white; a text console is black.
         check("the screen shows the white windows of X", white > 0.2)
@@ -3763,11 +3856,11 @@ def _install_on(name: str, image: Path, tmp: Path, results: dict[str, bool], x11
         for word in CONSOLE_ERRORS:
             check(f"{title}: no '{word}' on the console", word not in vm.text)
 
-    log(f"# {' '.join(base + usb)}\n")
-    vm = _SerialQemu(base + usb, qmp, log)
+    cmd = base + usb + firmware[install_firmware]
+    log(f"# {' '.join(cmd)}\n")
+    vm = _SerialQemu(cmd, qmp, log)
     try:
-        time.sleep(4)  # the BIOS; GRUB then shows its menu for 10 seconds
-        vm.keys(["down"] * USB_SERIAL_ENTRY + ["ret"])
+        _select_usb_serial(vm, install_firmware == "UEFI")
         if not check("the USB image boots", vm.wait_for("login:", 300)):
             return
         check("no disk driver runs before the installation",
@@ -3776,7 +3869,8 @@ def _install_on(name: str, image: Path, tmp: Path, results: dict[str, bool], x11
         vm.wait_for("# ", 30)
         ok, text = command(vm, f"minix-install -n {disk}", 60)
         check("minix-install -n shows the partitions",
-              ok and f"{disk}s2" in text and (f"{disk}s3" in text) == has_home)
+              ok and f"{disk}s2" in text and ("/home" in text) == has_home and
+              "UEFI" in text)
         # -n must not change the disk: it has no partition table.
         ok, text = command(vm, f"lsblk -n -o PTTYPE /dev/{disk}")
         check("minix-install -n writes nothing", ok and "dos" not in text)
@@ -3802,13 +3896,14 @@ def _install_on(name: str, image: Path, tmp: Path, results: dict[str, bool], x11
     finally:
         vm.stop()
 
-    log(f"# {' '.join(base)}\n")
     token = f"install-{secrets.token_hex(4)}"
-    for boot in ("first boot", "second boot"):
-        vm = _SerialQemu(base, qmp, log)
+    for boot, kind in zip(("first boot", "second boot"), boot_firmware):
+        cmd = base + firmware[kind]
+        log(f"# {' '.join(cmd)}\n")
+        vm = _SerialQemu(cmd, qmp, log)
         try:
             # The serial console of the installation is in the first entry.
-            if not check(f"{boot}: the disk boots to the login prompt",
+            if not check(f"{boot}: the disk boots to the login prompt ({kind})",
                          vm.wait_for("login:", 300)):
                 return
             vm.type("root")

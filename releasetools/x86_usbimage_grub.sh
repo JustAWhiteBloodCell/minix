@@ -48,28 +48,6 @@ build_workdir "$SETS"
 echo "Adding extra files..."
 workdir_add_ramdisk_files
 
-# Add the files of the directory $1 to the root file system, with their
-# modes and the owner root. A directory that the root file system already
-# has keeps its mode.
-add_tree()
-{
-	(cd "$1" && find . -mindepth 1 -type d) | sort | while read d
-	do
-		if [ ! -d "${ROOT_DIR}/${d}" ]
-		then
-			mkdir -p "${ROOT_DIR}/${d}"
-			echo "${d} type=dir uid=0 gid=0 mode=$(stat -c %a "$1/${d}")" \
-			    >> ${WORK_DIR}/extra.trees
-		fi
-	done
-	(cd "$1" && find . -type f) | sort | while read f
-	do
-		cp "$1/${f}" "${ROOT_DIR}/${f}"
-		echo "${f} type=file uid=0 gid=0 mode=$(stat -c %a "$1/${f}") size=$(wc -c < "${ROOT_DIR}/${f}")" \
-		    >> ${WORK_DIR}/extra.trees
-	done
-}
-
 # The files that minix-install(8) puts on a disk: GRUB (from GRUB_DIR), the
 # kernel, and the boot modules with the boot RAM disk of a system on a disk.
 if [ -n "${GRUB_DIR}" ]
@@ -113,26 +91,22 @@ cp ${WORK_DIR}/mod* ${USB_DIR}/boot/minix/
 
 menuentry()
 {
-	echo "menuentry \"$1\" {"
-	echo "	multiboot /boot/minix/kernel bootramdisk=1 disks=no $2"
-	for m in ${USB_DIR}/boot/minix/mod*
-	do
-		echo "	module /boot/minix/$(basename $m) $(basename $m)"
-	done
-	echo "}"
+	grub_menuentry "MINIX-CS ${ARCH} (root in RAM$1)" /boot/minix/kernel \
+	    "bootramdisk=1 disks=no $2" /boot/minix ${USB_DIR}/boot/minix
 }
 
 {
+	grub_header
 	echo "set timeout=10"
 	echo "set default=0"
 	# Without no_apic=0, the kernel uses the 8259 PIC and one CPU.
-	menuentry "MINIX-CS ${ARCH} (root in RAM)" "acpi=1 no_apic=0"
-	menuentry "MINIX-CS ${ARCH} (root in RAM, one CPU)" \
-	    "acpi=1 no_apic=0 no_smp=1"
-	menuentry "MINIX-CS ${ARCH} (root in RAM, PIC, one CPU)" ""
-	menuentry "MINIX-CS ${ARCH} (root in RAM, serial console)" \
-	    "acpi=1 no_apic=0 console=tty00 consdev=com0"
+	menuentry "" "acpi=1 no_apic=0"
+	menuentry ", one CPU" "acpi=1 no_apic=0 no_smp=1"
+	menuentry ", PIC, one CPU" ""
+	menuentry ", serial console" "acpi=1 no_apic=0 console=tty00 consdev=com0"
 } > ${USB_DIR}/boot/grub/grub.cfg
+# GRUB for UEFI finds the USB stick by this file.
+echo "MINIX-CS ${ARCH}" > ${USB_DIR}/boot/grub/minix-cs-usb
 
 echo ""
 echo "Boot files in ${USB_DIR}"
