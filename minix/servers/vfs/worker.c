@@ -766,18 +766,40 @@ struct worker_thread *worker_get(thread_t worker_tid)
  *===========================================================================*/
 void worker_dump(void)
 {
-/* Print the state of the worker threads. */
+/* Print the state of the worker threads. Workers with the same state share
+ * one line, so that the dump after a panic does not push the panic message
+ * off a text console of 25 lines.
+ */
   struct worker_thread *wp;
-  int i;
+  endpoint_t proc, waits;
+  int i, first, call;
+  const char *what;
 
-  for (i = 0; i < NR_WTHREADS; i++) {
+  for (i = first = 0; i < NR_WTHREADS; i++) {
 	wp = &workers[i];
-	printf("VFS: worker %d: process %d, call 0x%x, waits for %d (%s)\n",
-	    wp->w_tid, wp->w_fp != NULL ? wp->w_fp->fp_endpoint : NONE,
-	    wp->w_fp != NULL ? wp->w_m_in.m_type : 0,
-	    wp->w_fs_task != NONE ? wp->w_fs_task : wp->w_task,
-	    wp->w_drv_sendrec != NULL ? "driver" :
-	    wp->w_sendrec != NULL || wp->w_fs_task != NONE ? "file system" : "-");
+	proc = wp->w_fp != NULL ? wp->w_fp->fp_endpoint : NONE;
+	call = wp->w_fp != NULL ? wp->w_m_in.m_type : 0;
+	waits = wp->w_fs_task != NONE ? wp->w_fs_task : wp->w_task;
+	what = wp->w_drv_sendrec != NULL ? "driver" :
+	    wp->w_sendrec != NULL || wp->w_fs_task != NONE ? "file system" : "-";
+	if (i + 1 < NR_WTHREADS) {
+		struct worker_thread *np = &workers[i + 1];
+		if ((np->w_fp != NULL ? np->w_fp->fp_endpoint : NONE) == proc &&
+		    (np->w_fp != NULL ? np->w_m_in.m_type : 0) == call &&
+		    (np->w_fs_task != NONE ? np->w_fs_task : np->w_task) ==
+		    waits &&
+		    (np->w_drv_sendrec != NULL) == (wp->w_drv_sendrec != NULL) &&
+		    (np->w_sendrec != NULL) == (wp->w_sendrec != NULL) &&
+		    (np->w_fs_task != NONE) == (wp->w_fs_task != NONE))
+			continue;
+	}
+	if (first == i)
+		printf("VFS: worker %d: ", i);
+	else
+		printf("VFS: workers %d-%d: ", first, i);
+	printf("process %d, call 0x%x, waits for %d (%s)\n", proc, call,
+	    waits, what);
+	first = i + 1;
   }
 }
 
