@@ -944,6 +944,13 @@ static int do_sync_ipc(struct proc * caller_ptr, /* who made the call */
   /* Only POOLRECV receives for the leader. */
   caller_ptr->p_misc_flags &= ~MF_POOL_RECV;
 
+  /* Only a SENDREC waits for a reply. An earlier SENDREC can have failed after
+   * it set the flag. mini_send() takes a message of a caller with the flag as
+   * a request, and does not give it to a process that waits for a reply.
+   */
+  if (call_nr != SENDREC)
+	caller_ptr->p_misc_flags &= ~MF_REPLY_PEND;
+
   switch(call_nr) {
   case SENDREC:
 	/* A flag is set so that notifications cannot interrupt SENDREC. */
@@ -958,10 +965,8 @@ static int do_sync_ipc(struct proc * caller_ptr, /* who made the call */
 		rwait_add(caller_ptr);
 	/* fall through for SENDREC */
   case RECEIVE:			
-	if (call_nr == RECEIVE) {
-		caller_ptr->p_misc_flags &= ~MF_REPLY_PEND;
+	if (call_nr == RECEIVE)
 		IPC_STATUS_CLEAR(caller_ptr);  /* clear IPC status code */
-	}
 	result = mini_receive(caller_ptr, src_dst_e, m_ptr, 0);
 #ifdef CONFIG_SMP
 	/* Follow the slot that does the work: a thread of the receive pool
@@ -977,7 +982,6 @@ static int do_sync_ipc(struct proc * caller_ptr, /* who made the call */
 	 * kernel call. If the send fails, the call does not receive: the
 	 * process then knows that the error comes from the send.
 	 */
-	caller_ptr->p_misc_flags &= ~MF_REPLY_PEND;
 	IPC_STATUS_CLEAR(caller_ptr);
 	result = mini_send(caller_ptr, src_dst_e, m_ptr, NON_BLOCKING);
 	if (result == OK)
@@ -992,7 +996,6 @@ static int do_sync_ipc(struct proc * caller_ptr, /* who made the call */
   case POOLRECV:
 	if (src_dst_e != ANY)
 		return EINVAL;
-	caller_ptr->p_misc_flags &= ~MF_REPLY_PEND;
 	IPC_STATUS_CLEAR(caller_ptr);
 	result = mini_pool_receive(caller_ptr, m_ptr);
 	break;
@@ -1004,7 +1007,6 @@ static int do_sync_ipc(struct proc * caller_ptr, /* who made the call */
 	 */
 	if (priv_leader(caller_ptr) == caller_ptr)
 		return EPERM;			/* not a thread of a service */
-	caller_ptr->p_misc_flags &= ~MF_REPLY_PEND;
 	IPC_STATUS_CLEAR(caller_ptr);
 	result = mini_send(caller_ptr, src_dst_e, m_ptr,
 	    NON_BLOCKING | FROM_POOL);
@@ -1016,7 +1018,6 @@ static int do_sync_ipc(struct proc * caller_ptr, /* who made the call */
 	 * message, in one kernel call (the work of VMCTL_CLEAR_PAGEFAULT and
 	 * of RECEIVE). If the end fails, the call does not receive.
 	 */
-	caller_ptr->p_misc_flags &= ~MF_REPLY_PEND;
 	IPC_STATUS_CLEAR(caller_ptr);
 	result = end_pagefault(caller_ptr, proc_addr(src_dst_p));
 	if (result == OK)
@@ -2622,6 +2623,7 @@ int try_deliver_senda(struct proc *caller_ptr,
 		dst_ptr->p_misc_flags |= MF_DELIVERMSG;
 		IPC_STATUS_ADD_CALL(dst_ptr, SENDA);
 		ipc_seq_add(dst_ptr, dst_ptr->p_getfrom_e);
+		dst_ptr->p_misc_flags &= ~MF_REPLY_PEND;
 		end_donation(dst_ptr);
 		end_requests(caller_ptr, dst_ptr);
 		if (flags & AMF_REQUEST)
