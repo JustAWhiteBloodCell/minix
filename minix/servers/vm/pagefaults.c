@@ -198,8 +198,8 @@ static void pf_cont(struct vmproc *vmp, message *m,
         void *arg, void *statearg)
 {
 	struct pf_state *state = statearg;
-	int p;
-	if(vm_isokendpt(state->ep, &p) != OK) return;	/* signal */
+
+	if(vm_is_ending(state->ep)) return;	/* signal */
 	handle_pagefault(state->ep, state->vaddr, state->err, 1);
 }
 
@@ -239,7 +239,9 @@ static void handle_memory_final(struct hm_state *state, int result)
 	assert(state->valid == VALID);
 
 	if(state->caller == KERNEL) {
-		if((r=sys_vmctl(state->requestor, VMCTL_MEMREQ_REPLY, result)) != OK)
+		if(vm_is_ending(state->requestor)) {
+			/* The kernel forgets the request with the process. */
+		} else if((r=sys_vmctl(state->requestor, VMCTL_MEMREQ_REPLY, result)) != OK)
 			panic("handle_memory_continue: sys_vmctl failed: %d", r);
 	} else if(state->caller != NONE) {
 		/* Send a reply msg */

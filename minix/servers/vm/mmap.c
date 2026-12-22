@@ -193,6 +193,19 @@ static void mmap_file_cont(struct vmproc *vmp, message *replymsg, void *cbarg,
 	message mmap_reply;
 	int result;
 	vir_bytes v = (vir_bytes) MAP_FAILED;
+	endpoint_t dest;
+
+	/* No process waits for the mapping if a signal ended it. VMP is NULL if
+	 * its memory is free already: the close then goes in the name of VFS.
+	 */
+	dest = (vmp != NULL && (origmsg->m_mmap.flags & MAP_THIRDPARTY)) ?
+	    vmp->vm_endpoint : origmsg->m_source;
+	if(vmp == NULL || vm_is_ending(dest)) {
+		if(replymsg->VMV_RESULT == OK)
+			close_vfs_fd(vmp != NULL ? vmp : &vmproc[VFS_PROC_NR],
+			    replymsg->VMV_FD);
+		return;
+	}
 
 	if(replymsg->VMV_RESULT != OK) {
 #if 0   /* Noisy diagnostic for mmap() by ld.so */
@@ -257,8 +270,7 @@ static void mmap_file_cont(struct vmproc *vmp, message *replymsg, void *cbarg,
 	mmap_reply.m_type = result;
 	mmap_reply.m_mmap.retaddr = (void *) v;
 
-	if(ipc_send((origmsg->m_mmap.flags & MAP_THIRDPARTY) ?
-		vmp->vm_endpoint : origmsg->m_source, &mmap_reply) != OK)
+	if(ipc_send(dest, &mmap_reply) != OK)
 		panic("VM: mmap_file_cont: ipc_send() failed");
 }
 

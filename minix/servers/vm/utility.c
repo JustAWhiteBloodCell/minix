@@ -87,6 +87,23 @@ int vm_isokendpt(endpoint_t endpoint, int *procn)
         return OK;
 }
 
+/*===========================================================================*
+ *                              vm_is_ending                           	     *
+ *===========================================================================*/
+int vm_is_ending(endpoint_t endpoint)
+{
+/* Return TRUE if process 'endpoint' does not run again: PM ends it or has
+ * ended it. PM tells VM first (VM_WILLEXIT), then removes the process from the
+ * kernel, and then tells VM to free its memory (VM_EXIT). If VM continues the
+ * work for a process after a reply of VFS, the kernel can thus refuse to
+ * start the process or to send it a message.
+ */
+	int p;
+
+	return vm_isokendpt(endpoint, &p) != OK ||
+	    (vmproc[p].vm_flags & VMF_EXITING);
+}
+
 
 /*===========================================================================*
  *                              vm_space                               	     *

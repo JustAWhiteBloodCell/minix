@@ -887,6 +887,9 @@ REGRESS_CHECKS = [
      "cc -o vm_readfault vm_readfault.c", "./vm_readfault"),
     ("VM keeps a memory reserve for system processes",
      "cc -o memreserve memreserve.c", "./memreserve"),
+    ("VM continues after a signal ends processes that wait for a page or a mapping "
+     "of a file (VM answered a process that did not exist)",
+     "cc -o fault_kill fault_kill.c", "./fault_kill 12"),
     ("mmap of a file on a file system without a device (builtin peek)",
      "cc -o peek peek.c", "./peek"),
     ("the dynamic linker calls C code with an aligned stack (lazy binding)",

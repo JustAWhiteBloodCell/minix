@@ -349,16 +349,31 @@ int do_fsync(void)
 
 int dupvm(struct fproc *rfp, int pfd, int *vmfd, struct filp **newfilp)
 {
+/* Give VM a descriptor for the open file 'pfd' of process 'rfp'. Return the
+ * descriptor in 'vmfd' and the locked filp in 'newfilp'.
+ */
 	int result, procfd;
 	struct filp *f = NULL;
 	struct fproc *vmf = fproc_addr(VM_PROC_NR);
 
 	*newfilp = NULL;
 
-	if ((f = get_filp2(rfp, pfd, VNODE_READ)) == NULL) {
-		printf("VFS dupvm: get_filp2 failed\n");
+	if ((f = get_filp2(rfp, pfd, VNODE_NONE)) == NULL)
 		return EBADF;
+
+	/* get free FD in VM */
+	if((result=get_fd(vmf, 0, 0, &procfd, NULL)) != OK) {
+		printf("VFS dupvm: getfd failed\n");
+		return result;
 	}
+
+	/* A signal can end the process while this thread waits for the lock of
+	 * the vnode, and the exit closes the files of the process. The
+	 * descriptor of VM keeps the filp open: make it before the wait.
+	 */
+	f->filp_count++;
+	vmf->fp_fdt->fd_filp[procfd] = f;
+	lock_filp(f, VNODE_READ);
 
 	assert(f->filp_vno);
 
@@ -367,6 +382,7 @@ int dupvm(struct fproc *rfp, int pfd, int *vmfd, struct filp **newfilp)
 		printf("VFS: mmap of a file, a block device or a character device only; dev 0x%llx ino %llu has mode 0%o\n",
 			(unsigned long long)f->filp_vno->v_dev, (unsigned long long)f->filp_vno->v_inode_nr, f->filp_vno->v_mode);
 		unlock_filp(f);
+		(void) close_fd(vmf, procfd, FALSE /*may_suspend*/);
 		return EINVAL;
 	}
 
@@ -378,6 +394,7 @@ int dupvm(struct fproc *rfp, int pfd, int *vmfd, struct filp **newfilp)
 		assert(f->filp_vno->v_vmnt);
 		if (!(f->filp_vno->v_vmnt->m_fs_flags & RES_HASPEEK)) {
 			unlock_filp(f);
+			(void) close_fd(vmf, procfd, FALSE /*may_suspend*/);
 #if 0	/* Noisy diagnostic for mmap() by ld.so */
 			printf("VFS dupvm: no peek available\n");
 #endif
@@ -385,19 +402,7 @@ int dupvm(struct fproc *rfp, int pfd, int *vmfd, struct filp **newfilp)
 		}
 	}
 
-	/* get free FD in VM */
-	if((result=get_fd(vmf, 0, 0, &procfd, NULL)) != OK) {
-		unlock_filp(f);
-		printf("VFS dupvm: getfd failed\n");
-		return result;
-	}
-
 	*vmfd = procfd;
-
-	f->filp_count++;
-	assert(f->filp_count > 0);
-	vmf->fp_fdt->fd_filp[procfd] = f;
-
 	*newfilp = f;
 
 	return OK;
@@ -448,7 +453,7 @@ int do_vm_call(void)
 			/* Lookup fd in referenced process. */
 
 			if(!rfp) {
-				printf("VFS: why isn't ep %d here?!\n", ep);
+				/* A signal ended the process. */
 				result = ESRCH;
 				goto reqdone;
 			}
@@ -466,9 +471,10 @@ int do_vm_call(void)
 				    rfp->fp_endpoint, offset, length,
 				    f->filp_mode, &job_m_out)) != OK) {
 					/* Remove the descriptor of VM. */
-					fp->fp_fdt->fd_filp[procfd] = NULL;
-					f->filp_count--;
-					assert(f->filp_count > 0);
+					unlock_filp(f);
+					f = NULL;
+					(void) close_fd(fp, procfd,
+					    FALSE /*may_suspend*/);
 					goto reqdone;
 				}
 			} else if(S_ISBLK(f->filp_vno->v_mode)) {
