@@ -210,6 +210,24 @@ def latest_name(arch: str, smp: bool = False) -> str:
     return f"{LATEST}{flavor(arch, smp)}"
 
 
+def zfs_env(cfg: Config, obj: Path, arch: str, zfs: bool) -> dict[str, str]:
+    """The variables of the build that leave out ZFS if zfs is false.
+
+    bsd.own.mk takes MKZFS from the environment. An earlier build with ZFS put
+    files into DESTDIR, which the set lists do not have with MKZFS=no: the build
+    would stop at them. The objects stay for the next build with ZFS.
+    """
+    if zfs:
+        return {}
+    dest = obj / f"destdir.{arch}"
+    for path in cfg.repo.glob("distrib/sets/lists/minix-*/*"):
+        for line in path.read_text().splitlines():
+            words = line.split()
+            if len(words) == 3 and "zfs" in words[2].split(","):
+                (dest / words[0]).unlink(missing_ok=True)
+    return {"MKZFS": "no"}
+
+
 # The record of the last complete build of an object directory: the commit of
 # the sources, and what the build has. The images for people take their names
 # from it (images.py).
@@ -224,13 +242,15 @@ def start_record(cfg: Config, obj: Path, x11: bool) -> dict:
 
 
 def build(cfg: Config, image_only: bool = False, x11: bool = False,
-          arch: str = "i386", smp: bool = False, full: bool = False) -> Path:
+          arch: str = "i386", smp: bool = False, full: bool = False,
+          zfs: bool = True) -> Path:
     """Build MINIX incrementally, make the disk image and keep it as a snapshot.
 
     With x11, also build X11 from cfg.xsrc and put the X sets in the image.
     With smp, build the kernel and the servers for SMP (CONFIG_SMP).
     If only the kernel and the services changed, the build goes only to their
     directories (see services.py). With full, it always goes to all.
+    Without zfs, leave out OpenZFS: its programs and the service.
     """
     obj = obj_dir(cfg, arch, smp)
     scratch_img = obj / ("minix_x86.img" if arch == "i386" else f"minix_{arch}.img")
@@ -243,6 +263,8 @@ def build(cfg: Config, image_only: bool = False, x11: bool = False,
     if smp:
         # bsd.own.mk takes these variables from the environment.
         env.update(CONFIG_SMP="yes", CONFIG_MAX_CPUS=str(SMP_MAX_CPUS))
+    if not image_only:
+        env.update(zfs_env(cfg, obj, arch, zfs))
     # The disk image goes to a node, not to a mirror: a fast compression.
     env["SETS_GZIP"] = "-1n"
     log = cfg.state / f"build{flavor(arch, smp)}.log"
@@ -258,7 +280,7 @@ def build(cfg: Config, image_only: bool = False, x11: bool = False,
         return snapshot(cfg, scratch_img, arch, smp)
     record = start_record(cfg, obj, x11)
     sources = cache.source_tree(cfg)
-    flags = {"arch": arch, "smp": smp, "container": container_tag(cfg),
+    flags = {"arch": arch, "smp": smp, "zfs": zfs, "container": container_tag(cfg),
              "x11": cache.source_tree(cfg, cfg.xsrc) if x11 else None}
     reason = "--full" if full else services.full_build_needed(cfg, obj, flags, sources)
     if reason:
@@ -576,7 +598,7 @@ QCOW2_SERIAL_ENTRY = 3
 
 def qcow2_image(cfg: Config, arch: str = "i386", smp: bool = False,
                 x11: bool = False, sets: str | None = None,
-                image_only: bool = False) -> Path:
+                image_only: bool = False, zfs: bool = True) -> Path:
     """Build MINIX incrementally and make a writable disk image (qcow2) with
     GRUB for BIOS and (amd64) for UEFI, and return its path. With image_only,
     use the last build.
@@ -609,6 +631,8 @@ def qcow2_image(cfg: Config, arch: str = "i386", smp: bool = False,
         env.update(ARCH="amd64", TOOLCHAIN_TRIPLET=TRIPLETS[arch])
     if smp:
         env.update(CONFIG_SMP="yes", CONFIG_MAX_CPUS=str(SMP_MAX_CPUS))
+    if not image_only:
+        env.update(zfs_env(cfg, obj, arch, zfs))
     if sets:
         env["SETS"] = sets
     log = cfg.state / f"qcow2{flavor(arch, smp)}.log"

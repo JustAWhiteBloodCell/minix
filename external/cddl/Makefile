@@ -7,7 +7,7 @@
 SUBDIR+= osnet
 .endif
 
-.if defined(__MINIX) && ${MACHINE_ARCH} == "x86_64"
+.if defined(__MINIX) && ${MKZFS} != "no"
 SUBDIR+= openzfs
 .endif
 

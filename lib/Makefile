@@ -135,7 +135,7 @@ SUBDIR+=	../external/bsd/sljit/lib
 SUBDIR+=	libbpfjit
 .endif
 
-.if (${MKZFS} != "no")
+.if (${MKZFS} != "no") && !defined(__MINIX)
 SUBDIR+=        ../external/cddl/osnet/lib/libavl
 SUBDIR+=        ../external/cddl/osnet/lib/libnvpair
 SUBDIR+=        ../external/cddl/osnet/lib/libumem
@@ -219,7 +219,7 @@ SUBDIR+=	../external/bsd/file/lib	# depends on libz
 SUBDIR+=	../external/bsd/iscsi/lib	# depends on libpthread
 .endif
 
-.if (${MKZFS} != "no")
+.if (${MKZFS} != "no") && !defined(__MINIX)
 SUBDIR+=        ../external/cddl/osnet/lib/libzfs
 SUBDIR+=        ../external/cddl/osnet/lib/libzpool
 .endif

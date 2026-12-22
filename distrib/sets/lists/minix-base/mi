@@ -258,6 +258,7 @@
 ./etc/termcap                                           minix-base
 ./etc/ttys                                              minix-base
 ./etc/utmp                                              minix-base
+./etc/zfs                                               minix-base
 ./home                                                  minix-base
 ./home/ast                                              minix-base      obsolete
 ./home/ast/.exrc                                        minix-base      obsolete

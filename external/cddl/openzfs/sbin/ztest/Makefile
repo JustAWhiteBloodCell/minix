@@ -1,6 +1,7 @@
 PROG=	ztest
 MAN=	ztest.1
 SRCS=	ztest.c
+ZFSLIBS=	zpool
 
 .include "../Makefile.inc"
 

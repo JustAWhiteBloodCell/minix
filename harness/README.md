@@ -66,6 +66,7 @@ Run `mxh COMMAND --help` for all options of a command.
 |---|---|
 | `build` | Build MINIX and the disk image in the build container. |
 | `build --x11` | Also build X11 and put the X sets in the disk image. |
+| `build --no-zfs` | Leave out ZFS: the programs and the service, for a faster build. Sets `MKZFS=no`. |
 | `build --smp` | Build the kernel and the servers for SMP. See "SMP" in section 4. |
 | `build list` | Show the build snapshots. |
 | `build shell` | Open a shell in the build container. |

@@ -9,7 +9,6 @@ LIB=	zutil
 SRCS=	zutil_device_path.c zutil_import.c zutil_nicenum.c zutil_pool.c \
 	zutil_minix.c
 
-CPPFLAGS+=	-I${ZFSTOP}/lib/libzutil -DTEXT_DOMAIN=\"zfs\"
-CPPFLAGS+=	-Ddirent64=dirent -Dreaddir64=readdir
+CPPFLAGS+=	-I${ZFSTOP}/lib/libzutil
 
 .include <bsd.lib.mk>

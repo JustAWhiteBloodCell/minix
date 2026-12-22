@@ -85,7 +85,8 @@
 #define FDESC_MAJOR		 139	/* 139 = /dev/fd/N (VFS: dup of fd N) */
 #define DRM_MAJOR		 140	/* 140 = /dev/dri/card0 (DRM drivers) */
 
-#define NR_DEVICES   		 141	/* number of (major) devices */
+#define ZFS_MAJOR		 141	/* 141 = /dev/zfs (zfs)            */
+#define NR_DEVICES   		 142	/* number of (major) devices */
 
 /* Minor device numbers for memory driver. */
 #  define RAM_DEV_OLD  		   0	/* minor device for /dev/ram */
