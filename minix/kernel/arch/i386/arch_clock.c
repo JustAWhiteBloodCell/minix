@@ -675,13 +675,18 @@ static void context_stop_mode(struct proc * p, int shared)
 		/* The time of a kernel call or an IPC call counts against the
 		 * quantum of the process that pays for the caller (D14): a
 		 * large copy of a server (SYS_SAFECOPY) is work for its
-		 * client.
+		 * client. The entry in which a server replies ends the
+		 * donation of the client: the client pays for this entry also.
 		 */
+		if (kbill != NULL && get_cpu_var(cpu, kbill_payer) != NULL)
+			kbill = get_cpu_var(cpu, kbill_payer);
 		if (kbill != NULL && kbill->p_endpoint >= 0)
 			charge_quantum(charged_proc(kbill), tsc_delta,
 			    bkl_is_shared());
 #endif
 	}
+
+	get_cpu_var(cpu, kbill_payer) = NULL;
 
 	get_cpu_var(cpu, tsc_per_state[counter]) += tsc_delta;
 

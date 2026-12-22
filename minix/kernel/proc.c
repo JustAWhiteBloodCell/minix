@@ -2991,18 +2991,12 @@ static struct donation *best_donation(struct proc *rp)
   struct proc *leader = ipc_proc(rp), *tp;
   struct donation *d, *best = NULL;
   struct priv *pp;
-  int q;
 
   for (d = rp->p_donations; d != NULL; d = d->d_next)
 	if (best == NULL || d->d_prio < best->d_prio)
 		best = d;
   if (best != NULL || !is_group(rp))
 	return best;
-  for (q = 0; q < NR_SCHED_QUEUES; q++)
-	if (leader->p_donors[q] != 0)
-		break;
-  if (q == NR_SCHED_QUEUES)
-	return best;		/* no donations to the service */
   for (pp = BEG_PRIV_ADDR; pp < END_PRIV_ADDR; pp++) {
 	if (pp->s_proc_nr == NONE)
 		continue;
@@ -3144,6 +3138,9 @@ static void remove_donation(struct donation *d)
 	assert(*dp != NULL);
   *dp = d->d_next;
   d->d_to = NULL;
+  /* This kernel entry does the end of the call of the client. */
+  if (!d->d_request)
+	get_cpulocal_var(kbill_payer) = d->d_from;
   if (!d->d_counted)
 	return;
   if (--counter->p_donors[(int) d->d_prio] != 0)

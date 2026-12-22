@@ -103,6 +103,8 @@ extern struct __cpu_local_vars {
  */
 	struct proc *kbill_kcall; /* the process that made the kernel call or */
 	struct proc *kbill_ipc; /* the IPC call: it pays for the kernel time */
+	struct proc *kbill_payer; /* the client whose call ended in this entry,
+				     or NULL: it pays in place of the server */
 	u64_t tsc_per_state[MINIX_CPUSTATES]; /* cycles in each CP_ state */
 	u64_t kernel_ticks; /* cycles in the kernel */
 	u64_t kernel_unbilled; /* the part of them that the KERNEL process does
