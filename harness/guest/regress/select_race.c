@@ -16,7 +16,7 @@
  * On a real computer, ssh under a large TCP load caused it: sshd selects
  * on its socket and on pipes that its child process writes.
  *
- * The test makes the three conditions at the same time, for 20 seconds:
+ * The test makes the three conditions at the same time, for 15 seconds:
  *   - a process selects on a socket and a pipe (the socket has the lower
  *     descriptor, so its filp is in the entry first);
  *   - two processes write and read that pipe, so that its lock is busy;
@@ -37,7 +37,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#define RUN_SECONDS	20
+#define RUN_SECONDS	15	/* less than the time limit of a check (20 s) */
 #define NR_CHILDREN	4
 
 static pid_t children[NR_CHILDREN];
