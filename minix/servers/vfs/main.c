@@ -586,6 +586,12 @@ static int sef_cb_init_fresh(int UNUSED(type), sef_init_info_t *info)
   worker_start(fproc_addr(VFS_PROC_NR), do_init_root, &mess /*unused*/,
 	FALSE /*is_srv*/);
 
+  /* Disallow requests from e.g. init(8) while doing the initial mounting. The
+   * main thread does this, while it has the VFS lock: another worker can
+   * receive a request before the worker of do_init_root() runs.
+   */
+  worker_allow(FALSE);
+
   return(OK);
 }
 
@@ -594,11 +600,9 @@ static int sef_cb_init_fresh(int UNUSED(type), sef_init_info_t *info)
  *===========================================================================*/
 static void do_init_root(void)
 {
+/* Mount PFS and the root file system. The requests wait in the meantime. */
   char *mount_type, *mount_label;
   int r;
-
-  /* Disallow requests from e.g. init(8) while doing the initial mounting. */
-  worker_allow(FALSE);
 
   /* Mount the pipe file server. */
   mount_pfs();
