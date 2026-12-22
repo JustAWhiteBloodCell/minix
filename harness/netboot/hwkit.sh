@@ -16,7 +16,7 @@ set -e
 [ $# -ge 1 ] || { echo "usage: $0 OVERLAY [STATE]" >&2; exit 2; }
 top=$(cd "$(dirname "$0")/../.." && pwd)
 obj=${2:-$top/.mxh}/obj.amd64-smp
-tooldir=$(ls -dt "$obj"/tooldir.* | head -1)
+tooldir=$(ls -dt "$obj"/tooldir* | head -1)
 cc="$tooldir/bin/x86_64-elf64-minix-clang --sysroot=$obj/destdir.amd64 -O2 -static"
 kit=$1/root/kit
 mkdir -p "$kit"

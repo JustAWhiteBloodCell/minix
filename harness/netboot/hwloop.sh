@@ -27,7 +27,7 @@
 #  HW_WAIT       seconds to wait for SSH (default 600)
 # --boot-opt adds a boot option to the default entry of the GRUB menu,
 # for example --boot-opt ipc_fast=1.
-set -e
+set -e -o pipefail
 top=$(cd "$(dirname "$0")/../.." && pwd)
 mxh=$top/harness/bin/mxh
 state=${MXH_STATE:-$top/.mxh}
