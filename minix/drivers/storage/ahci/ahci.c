@@ -41,6 +41,9 @@
  * until either the spin-up timer expires, or a device has been identified on
  * that port. This prevents early BDEV_OPEN calls from failing erroneously at
  * startup time if the device has not yet been able to announce its presence.
+ * A device announces its presence with a PCS interrupt. Some controllers (QEMU,
+ * VirtualBox) do not give this interrupt after a port reset, so the driver also
+ * polls the status of a port in SPIN_UP state.
  *
  * If a device is detected, either at startup time or after hot-plug, its
  * signature is checked and it is identified, after which it may be determined
@@ -92,11 +95,11 @@
  * to 4MB. This limit has been chosen for a number of reasons:
  * - The size that can be specified in a Physical Region Descriptor (PRD) is
  *   limited to 4MB for AHCI. Limiting the total transfer size to at most this
- *   size implies that no I/O vector element needs to be split up across PRDs.
- *   This means that the maximum number of needed PRDs can be predetermined.
+ *   size implies that no physically contiguous range needs more than one PRD.
  * - The limit is below what can be transferred in a single ATA request, namely
- *   64k sectors (i.e., at least 32MB). This means that transfer requests need
- *   never be split up into smaller chunks, reducing implementation complexity.
+ *   64k sectors (i.e., at least 32MB). This means that a transfer request is
+ *   split up into more than one command only if its memory consists of more
+ *   physically contiguous ranges than there are PRDs.
  * - A single, static timeout can be used for transfers. Very large transfers
  *   can legitimately take up to several minutes -- well beyond the appropriate
  *   timeout range for small transfers. The limit obviates the need for a
@@ -196,6 +199,7 @@ static int ahci_verbose;			/* verbosity level (0..4) */
 static clock_t ahci_spinup_timeout;
 static clock_t ahci_device_timeout;
 static clock_t ahci_device_delay;
+static unsigned int ahci_spinup_checks;
 static unsigned int ahci_device_checks;
 static clock_t ahci_command_timeout;
 static clock_t ahci_transfer_timeout;
@@ -1056,19 +1060,25 @@ static int sum_iovec(struct port_state *ps, endpoint_t endpt,
  *				setup_prdt				     *
  *===========================================================================*/
 static int setup_prdt(struct port_state *ps, endpoint_t endpt,
-	iovec_s_t *iovec, int nr_req, vir_bytes size, vir_bytes lead,
-	int write, prd_t *prdt)
+	iovec_s_t *iovec, int nr_req, vir_bytes offset, vir_bytes *sizep,
+	vir_bytes lead, int write, prd_t *prdt)
 {
 	/* Convert (the first part of) an I/O vector to a Physical Region
 	 * Descriptor Table describing array that can later be used to set the
-	 * command's real PRDT. The resulting table as a whole should be
-	 * sector-aligned; leading and trailing local buffers may have to be
-	 * used for padding as appropriate. Return the number of PRD entries,
-	 * or a negative error code.
+	 * command's real PRDT. Start at the given offset in the first element.
+	 * The resulting table as a whole should be sector-aligned; leading and
+	 * trailing local buffers may have to be used for padding as
+	 * appropriate. An element can consist of more than one physically
+	 * contiguous range. If there are more ranges than PRD entries, reduce
+	 * the size to the part that fits. Return the number of PRD entries, or
+	 * a negative error code.
 	 */
-	struct vumap_vir vvec[NR_PRDS];
-	size_t bytes, trail;
+	struct vumap_vir vvec[NR_IOREQS];
+	vir_bytes size, left, bytes, mapped, excess;
+	size_t trail;
 	int i, r, pcount, nr_prds = 0;
+
+	size = *sizep;
 
 	if (lead > 0) {
 		/* Allocate a buffer for the data we don't want. */
@@ -1080,43 +1090,39 @@ static int setup_prdt(struct port_state *ps, endpoint_t endpt,
 		nr_prds++;
 	}
 
-	/* The sum of lead, size, trail has to be sector-aligned. */
-	trail = (ps->sector_size - (lead + size)) % ps->sector_size;
-
 	/* Get the physical addresses of the given buffers. */
-	for (i = 0; i < nr_req && size > 0; i++) {
-		bytes = MIN(iovec[i].iov_size, size);
+	left = size;
+	for (i = 0; i < nr_req && left > 0; i++) {
+		bytes = iovec[i].iov_size - (i == 0 ? offset : 0);
+		bytes = MIN(bytes, left);
 
 		if (endpt == SELF)
 			vvec[i].vv_addr = iovec[i].iov_addr;
 		else
 			vvec[i].vv_grant = iovec[i].iov_grant;
 
-		vvec[i].vv_size = bytes;
+		vvec[i].vv_size = bytes + (i == 0 ? offset : 0);
 
-		size -= bytes;
+		left -= bytes;
 	}
 
-	pcount = i;
+	/* Keep one entry for the trailing buffer. */
+	pcount = NR_PRDS - 1 - nr_prds;
 
-	if ((r = sys_vumap(endpt, vvec, i, 0, write ? VUA_READ : VUA_WRITE,
-			&prdt[nr_prds], &pcount)) != OK) {
+	if ((r = sys_vumap(endpt, vvec, i, offset,
+			write ? VUA_READ : VUA_WRITE, &prdt[nr_prds],
+			&pcount)) != OK) {
 		dprintf(V_ERR, ("%s: unable to map memory from %d (%d)\n",
 			ahci_portname(ps), endpt, r));
 		return r;
 	}
 
-	assert(pcount > 0 && pcount <= i);
+	assert(pcount > 0 && pcount <= NR_PRDS - 1 - nr_prds);
 
-	/* Make sure all buffers are physically contiguous and word-aligned. */
+	/* Make sure all ranges are word-aligned and can be addressed. */
+	mapped = 0;
 	for (i = 0; i < pcount; i++) {
-		if (vvec[i].vv_size != prdt[nr_prds].vp_size) {
-			dprintf(V_ERR, ("%s: non-contiguous memory from %d\n",
-				ahci_portname(ps), endpt));
-			return EINVAL;
-		}
-
-		if (prdt[nr_prds].vp_addr & 1) {
+		if ((prdt[nr_prds].vp_addr | prdt[nr_prds].vp_size) & 1) {
 			dprintf(V_ERR, ("%s: bad physical address from %d\n",
 				ahci_portname(ps), endpt));
 			return EINVAL;
@@ -1132,10 +1138,43 @@ static int setup_prdt(struct port_state *ps, endpoint_t endpt,
 			return EINVAL;
 		}
 
+		mapped += prdt[nr_prds].vp_size;
 		nr_prds++;
 	}
 
+	assert(mapped <= size);
+
+	if (mapped < size) {
+		/* The table is full. End this part at a sector boundary, so
+		 * that the next part starts at one.
+		 */
+		excess = (lead + mapped) % ps->sector_size;
+		if (excess >= mapped) {
+			dprintf(V_ERR, ("%s: memory too scattered from %d\n",
+				ahci_portname(ps), endpt));
+			return EINVAL;
+		}
+
+		mapped -= excess;
+		while (excess > 0) {
+			bytes = MIN(excess, prdt[nr_prds - 1].vp_size);
+			prdt[nr_prds - 1].vp_size -= bytes;
+			if (prdt[nr_prds - 1].vp_size == 0)
+				nr_prds--;
+			excess -= bytes;
+		}
+		*sizep = size = mapped;
+	}
+
+	/* The sum of lead, size, trail has to be sector-aligned. */
+	trail = (ps->sector_size - (lead + size) % ps->sector_size) %
+		ps->sector_size;
+
 	if (trail > 0) {
+		/* The padding buffer has one sector. */
+		if ((r = port_get_padbuf(ps, ps->sector_size)) != OK)
+			return r;
+
 		assert(nr_prds < NR_PRDS);
 		prdt[nr_prds].vp_addr = ps->pad_phys + lead;
 		prdt[nr_prds].vp_size = trail;
@@ -1154,7 +1193,7 @@ static ssize_t port_transfer(struct port_state *ps, u64_t pos, u64_t eof,
 	/* Perform an I/O transfer on a port.
 	 */
 	prd_t prdt[NR_PRDS];
-	vir_bytes size, lead;
+	vir_bytes size, lead, done, part, offset;
 	unsigned int count, nr_prds;
 	u64_t start_lba;
 	int r, cmd;
@@ -1185,7 +1224,6 @@ static ssize_t port_transfer(struct port_state *ps, u64_t pos, u64_t eof,
 
 	start_lba = pos / ps->sector_size;
 	lead = (vir_bytes) (pos % ps->sector_size);
-	count = (lead + size + ps->sector_size - 1) / ps->sector_size;
 
 	/* Position must be word-aligned for read requests, and sector-aligned
 	 * for write requests. We do not support read-modify-write for writes.
@@ -1205,23 +1243,42 @@ static ssize_t port_transfer(struct port_state *ps, u64_t pos, u64_t eof,
 		return EINVAL;
 	}
 
-	/* Create a vector of physical addresses and sizes for the transfer. */
-	nr_prds = r = setup_prdt(ps, endpt, iovec, nr_req, size, lead, write,
-		prdt);
+	/* Perform the transfer. One command is enough, unless the memory is in
+	 * too many physically contiguous ranges.
+	 */
+	offset = 0;
+	for (done = 0; done < size; done += part) {
+		/* Create a vector of physical addresses and sizes. */
+		part = size - done;
+		nr_prds = r = setup_prdt(ps, endpt, iovec, nr_req, offset,
+			&part, lead, write, prdt);
 
-	if (r < 0) return r;
+		if (r < 0) return r;
 
-	/* Perform the actual transfer. */
-	cmd = port_find_cmd(ps);
+		count = (lead + part + ps->sector_size - 1) / ps->sector_size;
 
-	if (ps->flags & FLAG_ATAPI)
-		r = atapi_transfer(ps, cmd, start_lba, count, write, prdt,
-			nr_prds);
-	else
-		r = ata_transfer(ps, cmd, start_lba, count, write,
-			!!(flags & BDEV_FORCEWRITE), prdt, nr_prds);
+		/* Perform the actual transfer. */
+		cmd = port_find_cmd(ps);
 
-	if (r != OK) return r;
+		if (ps->flags & FLAG_ATAPI)
+			r = atapi_transfer(ps, cmd, start_lba, count, write,
+				prdt, nr_prds);
+		else
+			r = ata_transfer(ps, cmd, start_lba, count, write,
+				!!(flags & BDEV_FORCEWRITE), prdt, nr_prds);
+
+		if (r != OK) return r;
+
+		/* Go to the next part. It starts at a sector boundary. */
+		start_lba += count;
+		lead = 0;
+		offset += part;
+		while (nr_req > 0 && offset >= iovec->iov_size) {
+			offset -= iovec->iov_size;
+			iovec++;
+			nr_req--;
+		}
+	}
 
 	return size;
 }
@@ -1728,6 +1785,42 @@ static void port_intr(struct port_state *ps)
 }
 
 /*===========================================================================*
+ *				port_spinup_check			     *
+ *===========================================================================*/
+static int port_spinup_check(struct port_state *ps)
+{
+	/* Look for a device on a port in SPIN_UP state, for controllers that
+	 * do not give a PCS interrupt. If there is a device, change to the
+	 * WAIT_DEV state. Return FALSE if there is no device yet, and the
+	 * check must be done again; the timer is then set.
+	 */
+	u32_t status;
+
+	status = port_read(ps, AHCI_PORT_SSTS) & AHCI_PORT_SSTS_DET_MASK;
+
+	if (status == AHCI_PORT_SSTS_DET_DET ||
+		status == AHCI_PORT_SSTS_DET_PHY ||
+		(port_read(ps, AHCI_PORT_IS) & AHCI_PORT_IS_PCS)) {
+		dprintf(V_INFO, ("%s: device found by polling\n",
+			ahci_portname(ps)));
+
+		ps->state = STATE_WAIT_DEV;
+		ps->left = ahci_device_checks;
+
+		return TRUE;
+	}
+
+	if (ps->left <= 0)
+		return TRUE;
+
+	ps->left--;
+	set_timer(&ps->cmd_info[0].timer, ahci_device_delay,
+		port_timeout, BUILD_ARG(ps - port_state, 0));
+
+	return FALSE;
+}
+
+/*===========================================================================*
  *				port_timeout				     *
  *===========================================================================*/
 static void port_timeout(int arg)
@@ -1745,6 +1838,10 @@ static void port_timeout(int arg)
 
 	ps = &port_state[port];
 
+	/* During startup, look for a device until the spin-up time is over. */
+	if (ps->state == STATE_SPIN_UP && !port_spinup_check(ps))
+		return;
+
 	/* Regardless of the outcome of this timeout, wake up the thread if it
 	 * is suspended. This applies only during the initialization.
 	 */
@@ -1757,31 +1854,14 @@ static void port_timeout(int arg)
 	 * detection and only look for hot plug events from now on.
 	 */
 	if (ps->state == STATE_SPIN_UP) {
-		/* One exception: if the PCS interrupt bit is set here, then we
-		 * are probably running on VirtualBox, which is currently not
-		 * always raising interrupts when setting interrupt bits (!).
+		dprintf(V_INFO, ("%s: spin-up timeout\n", ahci_portname(ps)));
+
+		/* If the busy flag is set, a BDEV_OPEN request is waiting for
+		 * the detection to finish; clear the busy flag to return an
+		 * error to the caller.
 		 */
-		if (port_read(ps, AHCI_PORT_IS) & AHCI_PORT_IS_PCS) {
-			dprintf(V_INFO, ("%s: bad controller, no interrupt\n",
-				ahci_portname(ps)));
-
-			ps->state = STATE_WAIT_DEV;
-			ps->left = ahci_device_checks;
-
-			port_dev_check(ps);
-
-			return;
-		} else {
-			dprintf(V_INFO, ("%s: spin-up timeout\n",
-				ahci_portname(ps)));
-
-			/* If the busy flag is set, a BDEV_OPEN request is
-			 * waiting for the detection to finish; clear the busy
-			 * flag to return an error to the caller.
-			 */
-			ps->state = STATE_NO_DEV;
-			ps->flags &= ~FLAG_BUSY;
-		}
+		ps->state = STATE_NO_DEV;
+		ps->flags &= ~FLAG_BUSY;
 
 		return;
 	}
@@ -1831,8 +1911,10 @@ static void port_issue(struct port_state *ps, int cmd, clock_t timeout)
 	 * if the command takes too long to complete.
 	 */
 
-	/* Set the corresponding NCQ command bit, if applicable. */
-	if (ps->flags & FLAG_HAS_NCQ)
+	/* Set the corresponding NCQ command bit, only for an NCQ command: no
+	 * other command clears the bit when it completes.
+	 */
+	if (ps->flags & FLAG_NCQ_MODE)
 		port_write(ps, AHCI_PORT_SACT, 1 << cmd);
 
 	/* Make sure that the compiler does not delay any previous write
@@ -2023,7 +2105,8 @@ static void port_init(struct port_state *ps)
 	/* Trigger a port reset. */
 	port_hardreset(ps);
 
-	set_timer(&ps->cmd_info[0].timer, ahci_spinup_timeout,
+	ps->left = ahci_spinup_checks;
+	set_timer(&ps->cmd_info[0].timer, ahci_device_delay,
 		port_timeout, BUILD_ARG(ps - port_state, 0));
 }
 
@@ -2273,6 +2356,8 @@ static void ahci_get_params(void)
 
 	ahci_device_delay = millis_to_hz(DEVICE_DELAY);
 	ahci_device_checks = (ahci_device_timeout + ahci_device_delay - 1) /
+		ahci_device_delay;
+	ahci_spinup_checks = (ahci_spinup_timeout + ahci_device_delay - 1) /
 		ahci_device_delay;
 }
 
