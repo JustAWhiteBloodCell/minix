@@ -1,6 +1,7 @@
 """Tests of the build commands of the harness (no container starts)."""
 
 import os
+import struct
 import tempfile
 import unittest
 from pathlib import Path
@@ -79,3 +80,16 @@ class Qcow2BootTest(unittest.TestCase):
             disk = self._disk(Path(d))
             with self.assertRaises(build.HarnessError):
                 build.install_grub_mbr(disk, bytes(512), bytes(512 * 2048))
+
+
+class InstallerGrubTest(unittest.TestCase):
+    """minix-install writes core.img with dd: the file must be full sectors,
+    and its blocklist must be complete, because no program changes it."""
+
+    def test_core_image_is_padded_and_has_its_blocklist(self):
+        core = bytearray(512 * 3 + 7)
+        struct.pack_into("<H", core, build.DISKBOOT_BLOCKLIST + 10, 0x820)
+        out = build.grub_core(bytes(core))
+        self.assertEqual(len(out), 4 * 512)
+        self.assertEqual(struct.unpack_from("<QHH", out, build.DISKBOOT_BLOCKLIST),
+                         (2, 3, 0x820))

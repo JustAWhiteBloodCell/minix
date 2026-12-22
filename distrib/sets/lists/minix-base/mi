@@ -1333,6 +1333,7 @@
 ./usr/sbin/link                                         minix-base
 ./usr/sbin/lwresd                                       minix-base
 ./usr/sbin/makefs                                       minix-base
+./usr/sbin/minix-install                                minix-base
 ./usr/sbin/mkfs.mfsv3                                   minix-base
 ./usr/sbin/mkproto                                      minix-base
 ./usr/sbin/mtree                                        minix-base

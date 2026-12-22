@@ -3226,10 +3226,12 @@ SUITES = {
     "qcow2-boot": "Boot the writable disk image of the last 'mxh build qcow2 --arch amd64 --smp' "
                   "with GRUB from an IDE disk, write a file, and boot again from a virtio "
                   "disk (no node).",
+    "install": "Boot the USB image, install the system on an IDE, SATA, NVMe and virtio disk "
+               "with minix-install, and boot from each disk (no node).",
 }
 
 # Suites that start their own QEMU and do not use a node.
-HOST_SUITES = {"amd64-boot", "amd64-init", "amd64-disk", "usb-boot", "qcow2-boot"}
+HOST_SUITES = {"amd64-boot", "amd64-init", "amd64-disk", "usb-boot", "qcow2-boot", "install"}
 
 
 def _amd64_boot(cfg: Config, log) -> int:
@@ -3476,7 +3478,7 @@ def _qcow2_boot(cfg: Config, log) -> int:
                 vm.wait_for("halt", 30)
             finally:
                 vm.stop()
-            for word in ["panic", "VM: pagefault", "coredump signal"]:
+            for word in CONSOLE_ERRORS:
                 results[f"{boot}: no '{word}' on the console"] = word not in vm.text
     log("\n")
     failures = 0
@@ -3484,6 +3486,140 @@ def _qcow2_boot(cfg: Config, log) -> int:
         log(f"{'PASS' if ok else 'FAIL'}  {title}\n")
         failures += not ok
     return failures
+
+
+# The disks of the install suite: the machine type of QEMU, the options that
+# add the disk "target", its name in devfs, and its size in GB.
+INSTALL_DISKS = {
+    "ide": ("pc", ["-device", "ide-hd,drive=target"], "ada0", 40),
+    "ahci": ("q35", ["-device", "ide-hd,drive=target,bus=ide.0"], "ada0", 40),
+    "nvme": ("q35", ["-device", "nvme,drive=target,serial=target"], "nda0", 40),
+    # A small disk has no partition for /home.
+    "virtio": ("pc", ["-device", "virtio-blk-pci,drive=target,disable-legacy=on"],
+               "vtbd0", 8),
+}
+# The words that must not be on the console.
+CONSOLE_ERRORS = ["panic", "VM: pagefault", "coredump signal"]
+
+
+def _install(cfg: Config, log) -> int:
+    """Install the system of the USB image on virtual disks, and boot them.
+
+    For each disk of INSTALL_DISKS: boot the USB image from a USB stick, run
+    minix-install, then boot two times without the stick. The first boot
+    writes files to / and /home; the second boot must find them."""
+    image = build.usb_image(cfg, arch="amd64", smp=True)
+    results: dict[str, bool] = {}
+    for name in INSTALL_DISKS:
+        log(f"\n# install on {name}\n")
+        with tempfile.TemporaryDirectory(dir=cfg.state) as tmp:
+            _install_on(name, image, Path(tmp), results, log)
+    log("\n")
+    for title, ok in results.items():
+        log(f"{'PASS' if ok else 'FAIL'}  {title}\n")
+    return sum(not ok for ok in results.values())
+
+
+def _install_on(name: str, image: Path, tmp: Path, results: dict[str, bool], log) -> None:
+    """Do the install test for one disk of INSTALL_DISKS."""
+    machine, device, disk, size = INSTALL_DISKS[name]
+    has_home = size > 20
+    target, stick, qmp = tmp / "target.qcow2", tmp / "stick.qcow2", tmp / "qmp.sock"
+    subprocess.run(["qemu-img", "create", "-q", "-f", "qcow2", str(target), f"{size}G"],
+                   check=True)
+    subprocess.run(["qemu-img", "create", "-q", "-f", "qcow2", "-F", "raw", "-b",
+                    str(image), str(stick)], check=True)
+    base = ["qemu-system-x86_64", "-machine", machine,
+            "-accel", "kvm" if kvm_available() else "tcg",
+            "-cpu", "host" if kvm_available() else "max", "-m", "3072", "-smp", "2",
+            "-display", "none", "-no-reboot", "-nic", "none", "-serial", "stdio",
+            "-qmp", f"unix:{qmp},server=on,wait=off",
+            "-drive", f"if=none,id=target,file={target},format=qcow2", *device]
+    usb = ["-drive", f"if=none,id=stick,file={stick},format=qcow2", "-device", "qemu-xhci",
+           "-device", "usb-storage,drive=stick,bootindex=1"]
+
+    def check(title: str, ok: bool) -> bool:
+        results[f"{name}: {title}"] = ok
+        return ok
+
+    def command(vm: _SerialQemu, line: str, timeout: float = 60) -> tuple[bool, str]:
+        """Run a command on the console. Return its success and its output."""
+        start = len(vm.text)
+        # The echo of the command line does not have the text "status=0".
+        vm.type(f"{line}; echo status=$?")
+        if not vm.wait_for("status=0", timeout):
+            return False, vm.text[start:]
+        return True, vm.text[start:]
+
+    def finish(vm: _SerialQemu, title: str) -> None:
+        for word in CONSOLE_ERRORS:
+            check(f"{title}: no '{word}' on the console", word not in vm.text)
+
+    log(f"# {' '.join(base + usb)}\n")
+    vm = _SerialQemu(base + usb, qmp, log)
+    try:
+        time.sleep(4)  # the BIOS; GRUB then shows its menu for 10 seconds
+        vm.keys(["down"] * USB_SERIAL_ENTRY + ["ret"])
+        if not check("the USB image boots", vm.wait_for("login:", 300)):
+            return
+        check("no disk driver runs before the installation",
+              "disks=no: no disk driver started." in vm.text)
+        vm.type("root")
+        vm.wait_for("# ", 30)
+        ok, text = command(vm, f"minix-install -n {disk}", 60)
+        check("minix-install -n shows the partitions",
+              ok and f"{disk}s2" in text and (f"{disk}s3" in text) == has_home)
+        # -n must not change the disk: it has no partition table.
+        ok, text = command(vm, f"lsblk -n -o PTTYPE /dev/{disk}")
+        check("minix-install -n writes nothing", ok and "dos" not in text)
+        ok, _ = command(vm, f"echo wrong | minix-install {disk} | grep 'Nothing was changed'")
+        check("minix-install stops if the name of the disk is wrong", ok)
+        ok, text = command(vm, f"lsblk -n -o PTTYPE /dev/{disk}")
+        check("the disk is then not changed", ok and "dos" not in text)
+        ok, _ = command(vm, f"minix-install -y -H mxhtest -z America/New_York {disk}", 900)
+        if not check("minix-install installs the system", ok):
+            command(vm, "tail -n 40 /tmp/minix-install.log")
+            return
+        ok, _ = command(vm, f"fsck_mfs -n /dev/{disk}s2", 120)
+        check("the new root file system has no errors", ok)
+        finish(vm, "installation")
+    finally:
+        vm.stop()
+
+    log(f"# {' '.join(base)}\n")
+    token = f"install-{secrets.token_hex(4)}"
+    for boot in ("first boot", "second boot"):
+        vm = _SerialQemu(base, qmp, log)
+        try:
+            # The serial console of the installation is in the first entry.
+            if not check(f"{boot}: the disk boots to the login prompt",
+                         vm.wait_for("login:", 300)):
+                return
+            vm.type("root")
+            vm.wait_for("# ", 30)
+            if boot == "first boot":
+                ok, text = command(vm, "hostname; date +%Z; mount")
+                check("the host name and the time zone are set",
+                      ok and "mxhtest" in text and re.search(r"^E[SD]T$", text, re.M) is not None)
+                check("the root file system is on the disk",
+                      re.search(r"/dev/c0d0p1 (is mounted )?on / ", text) is not None)
+                check("/home is on UFS", (" on /home type ufs" in text) == has_home)
+                ok, _ = command(vm, "test ! -e /etc/rc.ramdisk && mount /boot && "
+                                    "cmp /boot/minix/kernel /usr/mdec/minix/kernel && "
+                                    "umount /boot")
+                check("/boot has the kernel", ok)
+                ok, _ = command(vm, f"echo {token} >/root/persist && "
+                                    f"echo {token} >/home/persist && sync")
+                check("files are written", ok)
+            else:
+                ok, _ = command(vm, f"grep {token} /root/persist && "
+                                    f"grep {token} /home/persist")
+                check("the files of the first boot are there", ok)
+            vm.type("shutdown -h now")
+            vm.wait_for("halt", 60)
+            finish(vm, boot)
+        finally:
+            vm.stop()
 
 
 def run_host_suite(cfg: Config, suite: str) -> int:
@@ -3508,6 +3644,8 @@ def run_host_suite(cfg: Config, suite: str) -> int:
             status = _usb_boot(cfg, log)
         elif suite == "qcow2-boot":
             status = _qcow2_boot(cfg, log)
+        elif suite == "install":
+            status = _install(cfg, log)
         else:
             raise HarnessError(f"unknown host suite '{suite}'")
         log(f"# {status} failures, log: {log_path}\n")

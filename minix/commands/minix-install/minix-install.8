@@ -1,0 +1,121 @@
+.Dd December 21, 2026
+.Dt MINIX-INSTALL 8
+.Os
+.Sh NAME
+.Nm minix-install
+.Nd install the running system on a disk
+.Sh SYNOPSIS
+.Nm
+.Op Fl ny
+.Op Fl H Ar hostname
+.Op Fl h Ar home_mb
+.Op Fl k Ar keymap
+.Op Fl r Ar root_mb
+.Op Fl z Ar timezone
+.Op Ar disk
+.Sh DESCRIPTION
+The
+.Nm
+utility installs the MINIX-CS system that runs on a disk of the computer.
+.Em It erases all data on that disk .
+Start the computer from the USB image or from the network, log in as root,
+and run
+.Nm .
+.Pp
+The USB image and the network boot start no disk driver.
+.Nm
+starts the drivers of the disk controllers, shows the disks, and asks for
+the disk, the host name, the time zone, the keyboard and the password of
+root.
+Before it writes to the disk, it shows the new partitions, and you must type
+the name of the disk.
+.Pp
+The disk gets an MBR partition table, the boot loader GRUB for a BIOS, and
+these partitions:
+.Bl -column "Partition" "File system" "Mount point" -offset indent
+.It Sy Partition Ta Sy File system Ta Sy Mount point
+.It s1 Ta ext2 Ta Pa /boot No (not mounted at boot time)
+.It s2 Ta MFS Ta Pa /
+.It s3 Ta UFS Ta Pa /home
+.El
+.Pp
+A disk with less than approximately 17 GB has no s3:
+.Pa /home
+is then a directory of the root file system.
+At the end of the disk, 256 MB stay free for the EFI system partition of a
+UEFI boot loader.
+.Pp
+The new system has the files of the system that runs, also the files that
+you changed.
+It does not have the files in
+.Pa /tmp .
+The first entry of the GRUB menu has the boot options of the system that
+runs
+.Pq for example one CPU, or the serial console .
+.Pp
+The options are as follows:
+.Bl -tag -width Ds
+.It Fl H Ar hostname
+Set the host name.
+.It Fl h Ar home_mb
+The size of
+.Pa /home
+in MB.
+0 makes no partition for
+.Pa /home .
+.It Fl k Ar keymap
+The keyboard map, a name in
+.Pa /usr/lib/keymaps
+without
+.Ql .map .
+.It Fl n
+Show the partitions that
+.Nm
+would make, and stop.
+.It Fl r Ar root_mb
+The size of the root file system in MB.
+.It Fl y
+Ask no questions.
+You must give the
+.Ar disk .
+The password of root stays the same as on the system that runs.
+The password of root on the USB image is empty.
+.It Fl z Ar timezone
+The time zone, a name in
+.Pa /usr/share/zoneinfo .
+.El
+.Pp
+.Ar disk
+is the name that
+.Xr lsblk 8
+shows, for example
+.Ql nda0 .
+.Sh FILES
+.Bl -tag -width "/tmp/minix-install.log" -compact
+.It Pa /usr/mdec/grub
+The files of GRUB.
+.It Pa /usr/mdec/minix
+The kernel and the boot modules.
+.It Pa /tmp/minix-install.log
+The output of the commands.
+The new system has a copy in
+.Pa /var/log .
+.El
+.Sh EXAMPLES
+Install the system on the first NVMe disk with no questions:
+.Pp
+.Dl # minix-install -y -H nuc -z America/Los_Angeles nda0
+.Sh SEE ALSO
+.Xr lsblk 8 ,
+.Xr newfs 8 ,
+.Xr partition 8
+.Sh BUGS
+The system starts only from a BIOS (legacy boot), and uses at most 2 TB of a
+disk.
+.Pp
+The system cannot start from a USB disk, because the boot RAM disk does not
+start the driver of these disks.
+.Pp
+If the computer has an AHCI controller and an IDE controller,
+.Nm
+does not show the disks of the IDE controller.

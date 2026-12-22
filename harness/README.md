@@ -309,6 +309,27 @@ Examine the device name with `lsblk` first.
 The `usb-boot` suite makes the image and starts it in QEMU from a USB
 stick.
 
+#### Installation on a disk
+
+`minix-install` copies the system of the USB image, or of the network
+boot, to a disk of the computer. The computer then starts from the disk,
+and changes stay. The program erases the disk.
+
+1. Start the computer from the USB image, and log in as root.
+2. Type `minix-install`. The program starts the disk drivers and shows the
+   disks. Select a disk, and type its name again to continue.
+3. Answer the questions (host name, time zone, keyboard, password of
+   root).
+4. Remove the USB stick and type `shutdown -r now`.
+
+`minix-install -n DISK` shows the partitions and writes nothing. The
+manual page `minix-install(8)` gives the options and the partitions. The
+image does not have the agent of the harness. Files of `--overlay` (for
+example SSH keys) go to the disk also.
+
+The `install` suite installs the system on virtual IDE, SATA, NVMe and
+virtio disks, and starts it from them.
+
 ### Writable disk images
 
 `mxh build qcow2 --arch amd64 --smp` builds MINIX (as `mxh build`) and
@@ -751,6 +772,7 @@ Speed on KVM (`mxh bench`, median of 3 runs, 64 MiB with `dd bs=64k`):
 | `amd64-disk` | Boot test of the amd64 system from a disk. It does not use a node. Build first with `mxh build --arch amd64`. The suite boots the latest amd64 snapshot with the disk image on an IDE disk (at_wini), through a copy-on-write overlay. It checks that the root file system is mounted, that at_wini uses DMA, and that the system comes to the login prompt with no panic. | 1 minute |
 | `usb-boot` | Boot test of the USB image (see "USB images"). It does not use a node. The suite makes the image from the last amd64 SMP build, and starts it in QEMU from a USB stick on an xHCI controller, with SeaBIOS and GRUB. It selects the serial console entry of the GRUB menu. It checks that the RAM disk is the root file system, that no disk driver starts although the machine has a disk, and that the system comes to the login prompt with no panic. | 1 minute |
 | `qcow2-boot` | Boot test of the writable disk image (see "Writable disk images"). It does not use a node. Make the image first with `mxh build qcow2 --arch amd64 --smp`. The suite starts the image in QEMU with SeaBIOS and GRUB, first from an IDE disk and then from a virtio disk, on a copy-on-write overlay. It selects the serial console entry of the GRUB menu and logs in as root. In the first boot it writes a file; in the second boot the file must be there. It also checks that `lsblk` shows the boot partition, and that there is no panic. | 2 minutes |
+| `install` | Installation on a disk (see "Installation on a disk"). It does not use a node. The suite makes the USB image from the last amd64 SMP build. For an IDE, a SATA (AHCI), an NVMe and a virtio disk, it starts the image in QEMU from a USB stick, runs `minix-install`, and starts the computer two times from the disk without the stick. It checks that `minix-install -n` and a wrong disk name change nothing, and that the root file system has no errors. It also checks the host name, the time zone, the mount points and `/boot`, and that the files of the first boot are there in the second boot. | 15 minutes |
 | `usb` | USB input (`minix/drivers/usb/xhci`). The suite starts the node again with the xHCI controller of QEMU, a USB keyboard, a USB mouse and a USB tablet, and reads `/dev/kbdmux0` and `/dev/sysmouse` (`harness/guest/usb/inputread.c`). It checks the key events in order, key repeat (with the guest clock), relative motion and buttons, absolute positions of the tablet, the removal and the addition of the keyboard, and a stop and start of the driver (a key while the driver is stopped must not give an interrupt storm). Then it adds a USB stick with QMP and checks the disk node `/dev/daN` and its partition, a read and a write, the removal of the stick (the node and `usb_storage` go), and the addition of the stick again. | 2 minutes |
 
 ### Parallel checks

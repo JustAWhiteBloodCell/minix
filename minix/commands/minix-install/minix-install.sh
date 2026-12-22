@@ -1,0 +1,544 @@
+#!/bin/sh
+#
+# minix-install - install the running MINIX-CS system on a disk.
+#
+# The program erases one disk, makes the partitions and the file systems,
+# copies the files of the running system to them, and installs GRUB for a
+# BIOS. It needs the GRUB files and the boot modules in /usr/mdec: the USB
+# image and the network boot image have them (releasetools/
+# x86_usbimage_grub.sh).
+#
+# The layout of the disk (MBR). The disk drivers sort the partitions by
+# their position, thus the order on the disk gives the names.
+#
+#   sectors 0-2047  the MBR and the core image of GRUB
+#   s1 (p0)         /boot, ext2: the kernel, the boot modules, GRUB
+#   s2 (p1)         /, MFS
+#   s3 (p2)         /home, UFS (not on a small disk)
+#   the end         ESP_MB that no partition uses, for the EFI system
+#                   partition of a UEFI boot loader (s4)
+#
+# Only /boot depends on GRUB. A root file system of a different type
+# changes only the type of s2 and the program that makes it.
+
+PATH=/sbin:/usr/sbin:/bin:/usr/bin
+export PATH
+
+GRUB=/usr/mdec/grub		# boot.img, core.img and i386-pc
+KERNEL=/usr/mdec/minix		# the kernel and the boot modules
+KEYMAPS=/usr/lib/keymaps
+ZONEINFO=/usr/share/zoneinfo
+TARGET=/mnt			# where the new file systems are mounted
+LOG=/tmp/minix-install.log
+
+GAP_SECTORS=2048
+BOOT_MB=256
+ESP_MB=256
+MIN_ROOT_MB=8192		# automatic size of /, if there is a /home
+MAX_ROOT_MB=32768
+MAX_DISK_MB=2097151		# an MBR has sector numbers of 32 bits
+GRUB_TIMEOUT=5
+
+prog=$(basename "$0")
+dryrun=
+yes=
+hostname=
+home_mb=
+root_mb=
+keymap=
+timezone=
+mounted=			# the mount points, the last one first
+
+usage()
+{
+	cat >&2 <<EOF
+Usage: $prog [-ny] [-H hostname] [-h home_mb] [-k keymap] [-r root_mb]
+	[-z timezone] [disk]
+EOF
+	exit 1
+}
+
+cleanup()
+{
+	cd /
+	for dir in $mounted
+	do	umount "$dir" >/dev/null 2>&1
+	done
+	mounted=
+}
+
+die()
+{
+	trap - INT TERM
+	echo "$prog: $*" >&2
+	cleanup
+	[ -z "$erased" ] ||
+	    echo "$prog: the disk $disk is not complete and does not start" >&2
+	exit 1
+}
+
+# Run a command with its output in the log. Stop if it fails.
+run()
+{
+	echo "+ $*" >>$LOG
+	"$@" >>$LOG 2>&1 || {
+		tail -n 10 $LOG >&2
+		die "failed: $* (log: $LOG)"
+	}
+}
+
+# Ask a question: ask VARIABLE PROMPT DEFAULT
+ask()
+{
+	printf '%s [%s] ' "$2" "$3"
+	read -r answer || die "no answer"
+	eval "$1=\${answer:-\$3}"
+}
+
+is_number()
+{
+	case $1 in
+	""|*[!0-9]*)	return 1 ;;
+	esac
+}
+
+# --- The disks --------------------------------------------------------------
+
+# The label of the driver with the major number $1.
+driver_of_major()
+{
+	awk -v major="$1" '$1 == major { print $2 }' /proc/dmap
+}
+
+# Start the driver $1 (instance $2) on the first free disk controller, if it
+# does not run.
+start_driver()
+{
+	grep " ${1}_$2 " /proc/dmap >/dev/null && return 0
+	for major in 3 8 10 12
+	do
+		[ -z "$(driver_of_major $major)" ] || continue
+		echo "Starting the disk driver $1 ($2)."
+		minix-service -c up /service/$1 -major $major -label ${1}_$2 \
+		    -args instance=$2 >>$LOG 2>&1 || return 1
+		started="$started ${1}_$2"
+		return 0
+	done
+	return 1
+}
+
+# Start a driver $1 for each PCI device that matches $2 in /proc/pci.
+start_drivers()
+{
+	count=$(grep -c -E "$2" /proc/pci)
+	i=0
+	while [ $i -lt $count ]
+	do
+		start_driver $1 $i
+		i=$((i + 1))
+	done
+}
+
+# The USB image and the network boot start no disk driver (boot option
+# disks=no). Start the drivers of all disk controllers, with the PCI classes
+# and devices of the boot RAM disk (minix/drivers/storage/ramdisk/rc).
+start_all_drivers()
+{
+	started=
+	start_drivers virtio_blk ' 1AF4:(1001|1042)'
+	start_drivers nvme '^[^ ]* 1/8/2/'
+	start_drivers ahci '^[^ ]* 1/6/1/'
+	# at_wini and ahci give the same names (ada0) to their disks.
+	grep ' ahci_' /proc/dmap >/dev/null ||
+	    start_drivers at_wini '^[^ ]* 1/1/'
+
+	# devfs adds the disks when their drivers answer: a SATA controller
+	# waits 5 seconds for its disks.
+	wait=15
+	while [ $wait -gt 0 ]
+	do
+		missing=
+		majors=" $(lsblk -d -l -n -o MAJ:MIN | sed 's/:.*//' |
+		    tr -s ' \n' '  ')"
+		for label in $started
+		do
+			major=$(awk -v l=$label '$2 == l { print $1 }' \
+			    /proc/dmap)
+			case $majors in
+			*" $major "*)	;;
+			*)		missing=yes ;;
+			esac
+		done
+		[ -n "$missing" ] || break
+		sleep 1
+		wait=$((wait - 1))
+	done
+}
+
+# Write a line for each disk that the system can start from:
+#	NAME MAJOR BYTES MINIX-NAME
+# The boot RAM disk does not start the drivers of USB disks and vnd disks.
+list_disks()
+{
+	lsblk -d -l -n -b -o NAME,TYPE,MAJ:MIN,SIZE,RO,MINIX |
+	while read -r name type majmin size ro minix
+	do
+		[ "$type" = disk ] && [ "$ro" = 0 ] && [ -n "$minix" ] ||
+		    continue
+		is_number "$size" && [ "$size" -gt 0 ] || continue
+		case $(driver_of_major ${majmin%%:*}) in
+		virtio_blk_*|nvme_*|ahci_*|at_wini_*)
+			echo "$name ${majmin%%:*} $size $minix" ;;
+		esac
+	done
+}
+
+# Set disk, disk_mb, minix_disk (its MINIX name when it starts) and
+# disk_opts (the boot options that start its driver) for the disk $1.
+select_disk()
+{
+	disk=${1#/dev/}
+	set -- $(list_disks | awk -v d="$disk" '$1 == d')
+	[ $# -eq 4 ] || die "$disk is not a disk that MINIX-CS can start from"
+	disk_mb=$(($3 / 1048576))
+	[ $disk_mb -le $MAX_DISK_MB ] || disk_mb=$MAX_DISK_MB
+	label=$(driver_of_major $2)
+	driver=${label%_*}
+	instance=${label##*_}
+	# The boot RAM disk starts one driver, as the first controller.
+	minix_disk=c0d${4##*d}
+	case $driver in
+	virtio_blk)	disk_opts="virtio_blk=yes disk_instance=$instance" ;;
+	nvme)		disk_opts="nvme=yes disk_instance=$instance" ;;
+	ahci)		disk_opts="ahci=yes disk_instance=$instance" ;;
+	at_wini)	disk_opts="virtio_blk=no nvme=no ahci=no"
+			minix_disk=c${instance}d${4##*d} ;;
+	esac
+	in_use=$(lsblk -l -n -o MOUNTPOINT /dev/$disk | grep /)
+	[ -z "$in_use" ] ||
+	    die "$disk is in use: a file system is mounted on" $in_use
+}
+
+# --- The plan ---------------------------------------------------------------
+
+# The size of the files of the system in MB: / and, if it is a different
+# file system, /usr.
+system_mb()
+{
+	for dir in $trees
+	do	df -k $dir | tail -n 1
+	done | awk '{ kb += $(NF - 3) } END { print int(kb / 1024) + 1 }'
+}
+
+# Set root_mb and home_mb. home_mb is 0 if /home is a directory of /.
+plan()
+{
+	avail=$((disk_mb - GAP_SECTORS / 2048 - BOOT_MB - ESP_MB - 1))
+	min_mb=$(($(system_mb) * 5 / 4 + 256))
+	[ $avail -ge $min_mb ] || die "$disk is too small:" \
+	    "it has $disk_mb MB, the system needs $((disk_mb - avail + min_mb)) MB"
+	if [ -z "$root_mb" ]
+	then
+		if [ -n "$home_mb" ]
+		then	root_mb=$((avail - home_mb))
+		elif [ $avail -lt $((MIN_ROOT_MB * 2)) ]
+		then	root_mb=$avail
+		else
+			root_mb=$((avail / 4))
+			[ $root_mb -ge $MIN_ROOT_MB ] || root_mb=$MIN_ROOT_MB
+			[ $root_mb -le $MAX_ROOT_MB ] || root_mb=$MAX_ROOT_MB
+			[ $root_mb -ge $min_mb ] || root_mb=$min_mb
+		fi
+	fi
+	[ -n "$home_mb" ] || home_mb=$((avail - root_mb))
+	[ $root_mb -ge $min_mb ] ||
+	    die "/ has $root_mb MB, the system needs $min_mb MB"
+	[ $((root_mb + home_mb)) -le $avail ] ||
+	    die "/ and /home need more than the $avail MB of $disk"
+	# A very small /home is not useful.
+	[ $home_mb -ge 64 ] || home_mb=0
+}
+
+show_plan()
+{
+	echo
+	echo "The disk $disk now:"
+	lsblk -o NAME,SIZE,TYPE,FSTYPE,LABEL /dev/$disk
+	echo
+	echo "The disk $disk after the installation:"
+	printf '  %-8s %8d MB  %-5s %s\n' ${disk}s1 $BOOT_MB ext2 /boot \
+	    ${disk}s2 $root_mb mfs /
+	[ $home_mb -eq 0 ] ||
+	    printf '  %-8s %8d MB  %-5s %s\n' ${disk}s3 $home_mb ufs /home
+	echo
+}
+
+confirm()
+{
+	echo "ALL DATA ON THE DISK $disk WILL BE LOST."
+	printf 'Type the name of the disk (%s) to continue: ' $disk
+	read -r answer && [ "$answer" = $disk ] || {
+		echo "Nothing was changed."
+		exit 1
+	}
+}
+
+# --- The installation -------------------------------------------------------
+
+make_partitions()
+{
+	# Remove the partition tables: a GPT has a copy at the end of the disk.
+	sectors=$(devsize /dev/$disk)
+	run dd if=/dev/zero of=/dev/$disk bs=1048576 count=1
+	run dd if=/dev/zero of=/dev/$disk bs=512 seek=$((sectors - 40)) count=40
+
+	# Some computers start only from a disk with an active partition (*).
+	set -- $GAP_SECTORS "83:$((BOOT_MB * 2048))*" 81:$((root_mb * 2048))
+	[ $home_mb -eq 0 ] || set -- "$@" a5:$((home_mb * 2048))
+	run partition -m /dev/$disk "$@"
+
+	# A lookup makes devfs add the nodes of the new partitions.
+	last=2
+	[ $home_mb -eq 0 ] || last=3
+	for n in $(seq 1 $last)
+	do	run test -b /dev/${disk}s$n
+	done
+}
+
+mount_target()	# TYPE PARTITION DIRECTORY
+{
+	run mkdir -p "$3"
+	run mount -t $1 /dev/$2 "$3"
+	mounted="$3 $mounted"
+}
+
+make_filesystems()
+{
+	run newfs_ext2fs -V 0 -v boot /dev/${disk}s1
+	run mkfs.mfs /dev/${disk}s2
+	mount_target mfs ${disk}s2 $TARGET
+	mount_target ext2 ${disk}s1 $TARGET/boot
+	if [ $home_mb -ne 0 ]
+	then
+		run newfs -L home /dev/${disk}s3
+		mount_target ufs ${disk}s3 $TARGET/home
+	fi
+}
+
+# The files to copy below the current directory: not the other file systems,
+# not the temporary files, and not the sockets (their programs make them).
+list_files()
+{
+	find -x . \( -path ./dev -o -path ./proc -o -path ./sys -o \
+	    -path ./mnt -o -path './tmp/*' -o -path './boot/*' \) -prune -o \
+	    ! -type s ! \( -path './var/run/*' -type f \) -print
+}
+
+copy_tree()	# DIRECTORY
+{
+	echo "Copying $1 ..."
+	cd $1 || die "no directory $1"
+	run mkdir -p $TARGET/$1
+	total=$(list_files | wc -l)
+	# pax writes a line for each file, and a line "pax: ..." for an error.
+	{
+		list_files | pax -rw -d -pe -v $TARGET/$1 2>&1
+		echo "pax-status $?"
+	} | awk -v total=$total -v log_file=$LOG '
+		/^pax-status / { status = $2; next }
+		/^pax: / { print >>log_file; print; next }
+		{
+			percent = int(++n * 100 / total)
+			if (percent > 100) percent = 100
+			if (percent != shown) {
+				printf "\r%3d%%", percent
+				fflush()
+				shown = percent
+			}
+		}
+		END { print ""; exit (status != 0) }' ||
+	    die "the copy of $1 failed (log: $LOG)"
+	cd /
+}
+
+configure()
+{
+	run mkdir -p $TARGET/dev $TARGET/proc $TARGET/sys $TARGET/mnt \
+	    $TARGET/tmp $TARGET/var/run
+	run chmod 1777 $TARGET/tmp
+	# devfs hides these nodes. The boot uses them before it mounts devfs.
+	(cd $TARGET/dev && MAKEDEV -s all) >>$LOG 2>&1 ||
+	    die "cannot make the nodes in $TARGET/dev"
+
+	# The files of the system in RAM, and the random seed of this boot.
+	run rm -f $TARGET/etc/issue $TARGET/etc/rc.ramdisk $TARGET/README.TXT \
+	    $TARGET/usr/adm/tcpisn.dat
+	run dd if=/dev/random of=$TARGET/usr/adm/random.dat bs=1024 count=1
+
+	{
+		echo "/dev/minix/${minix_disk}p0	/boot	ext2	rw,noauto	0	0"
+		[ $home_mb -eq 0 ] ||
+		    echo "/dev/minix/${minix_disk}p2	/home	ufs	rw		0	2"
+		grep '^none[ 	]' /etc/fstab
+	} >$TARGET/etc/fstab || die "cannot write $TARGET/etc/fstab"
+
+	[ -z "$hostname" ] || echo "$hostname" >$TARGET/etc/hostname.file ||
+	    die "cannot write $TARGET/etc/hostname.file"
+	[ -z "$timezone" ] ||
+	    echo "export TZ=$timezone" >$TARGET/etc/rc.timezone ||
+	    die "cannot write $TARGET/etc/rc.timezone"
+	[ -z "$keymap" ] || run cp $KEYMAPS/$keymap.map $TARGET/etc/keymap
+}
+
+menuentry()	# TITLE OPTIONS
+{
+	echo "menuentry \"$1\" {"
+	echo "	multiboot /minix/kernel rootdevname=${minix_disk}p1 $disk_opts $2"
+	for module in $KERNEL/mod*
+	do
+		module=$(basename $module)
+		echo "	module /minix/$module $module"
+	done
+	echo "}"
+}
+
+# GRUB reads /boot as its root. The first entry uses the options that
+# started this system, because they work on this computer.
+grub_cfg()
+{
+	opts=
+	for name in acpi no_apic no_smp console consdev
+	do
+		value=$(sysenv $name) && opts="$opts $name=$value"
+	done
+	if sysenv console >/dev/null
+	then
+		echo "serial --unit=0 --speed=115200"
+		echo "terminal_input console serial"
+		echo "terminal_output console serial"
+	fi
+	echo "set timeout=$GRUB_TIMEOUT"
+	echo "set default=0"
+	menuentry "MINIX-CS" "${opts# }"
+	menuentry "MINIX-CS, one CPU" "acpi=1 no_apic=0 no_smp=1"
+	menuentry "MINIX-CS, PIC, one CPU" ""
+	menuentry "MINIX-CS, serial console" \
+	    "acpi=1 no_apic=0 console=tty00 consdev=com0"
+	menuentry "MINIX-CS, single user" "${opts# } bootopts=-s"
+}
+
+install_boot()
+{
+	echo "Installing the boot loader ..."
+	run mkdir -p $TARGET/boot/minix $TARGET/boot/grub
+	run cp $KERNEL/kernel $KERNEL/mod* $TARGET/boot/minix/
+	run cp -R $GRUB/i386-pc $TARGET/boot/grub/
+	grub_cfg >$TARGET/boot/grub/grub.cfg ||
+	    die "cannot write $TARGET/boot/grub/grub.cfg"
+	for file in $KERNEL/*
+	do	run cmp $file $TARGET/boot/minix/$(basename $file)
+	done
+}
+
+# Write GRUB last: a disk that is not complete does not start.
+install_mbr()
+{
+	# The first 440 bytes of the MBR are code. The disk signature and the
+	# partition table follow.
+	run dd if=$GRUB/boot.img of=/dev/$disk bs=440 count=1
+	run dd if=$GRUB/core.img of=/dev/$disk bs=512 seek=1
+	run sync
+}
+
+while getopts H:h:k:nr:yz: opt
+do
+	case $opt in
+	H)	hostname=$OPTARG ;;
+	h)	home_mb=$OPTARG ;;
+	k)	keymap=$OPTARG ;;
+	n)	dryrun=yes ;;
+	r)	root_mb=$OPTARG ;;
+	y)	yes=yes ;;
+	z)	timezone=$OPTARG ;;
+	*)	usage ;;
+	esac
+done
+shift $((OPTIND - 1))
+[ $# -le 1 ] || usage
+[ -z "$yes" ] || [ $# -eq 1 ] || die "-y needs the name of the disk"
+
+erased=
+[ "$(id -u)" = 0 ] || die "only root can install the system"
+[ -z "$home_mb" ] || is_number "$home_mb" || die "bad size of /home: $home_mb"
+[ -z "$root_mb" ] || is_number "$root_mb" || die "bad size of /: $root_mb"
+for file in $GRUB/boot.img $GRUB/core.img $GRUB/i386-pc $KERNEL/kernel
+do
+	[ -e $file ] || die "no $file: start the USB image or the network" \
+	    "boot image, and install from it"
+done
+trees=/
+mount | grep ' on /usr ' >/dev/null && trees="/ /usr"
+: >$LOG || exit 1
+
+start_all_drivers
+if [ $# -eq 0 ]
+then
+	[ -n "$(list_disks)" ] || die "no disk that MINIX-CS can start from"
+	echo "The disks of this computer:"
+	echo
+	lsblk -o NAME,SIZE,TYPE,FSTYPE,LABEL $(list_disks |
+	    while read -r name rest; do echo /dev/$name; done)
+	echo
+	first=$(list_disks | sed -n '1s/ .*//p')
+	ask answer "Install MINIX-CS on which disk?" "$first"
+	set -- "$answer"
+fi
+select_disk "$1"
+plan
+show_plan
+[ -z "$dryrun" ] || exit 0
+if [ -z "$yes" ]
+then
+	confirm
+	[ -n "$hostname" ] || ask hostname "Host name?" "$(hostname)"
+	[ -n "$timezone" ] || ask timezone \
+	    "Time zone (a name below $ZONEINFO)?" UTC
+	[ -n "$keymap" ] || ask keymap \
+	    "Keyboard (a name below $KEYMAPS)?" us-std
+fi
+case $hostname in
+*[!A-Za-z0-9.-]*)	die "bad host name: $hostname" ;;
+esac
+[ -z "$timezone" ] || [ -f "$ZONEINFO/$timezone" ] ||
+    die "no time zone $timezone"
+[ -z "$keymap" ] || [ -f "$KEYMAPS/$keymap.map" ] ||
+    die "no keyboard map $keymap"
+
+trap 'die "stopped"' INT TERM
+erased=yes
+echo "Making the partitions and the file systems ..."
+make_partitions
+make_filesystems
+for tree in $trees
+do	copy_tree $tree
+done
+configure
+install_boot
+if [ -z "$yes" ]
+then
+	echo
+	echo "The password of root on the new system:"
+	chroot $TARGET passwd root ||
+	    echo "The password of root is the same as on this system."
+fi
+run cp $LOG $TARGET/var/log/minix-install.log
+for dir in $mounted
+do	run umount $dir
+done
+mounted=
+install_mbr
+trap - INT TERM
+
+echo
+echo "MINIX-CS is on the disk $disk. Remove the USB stick, then type:"
+echo "	shutdown -r now"

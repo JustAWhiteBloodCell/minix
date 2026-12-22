@@ -128,4 +128,4 @@ until VFS lets go of the directory at the unmount.
 | F3 | A new partition table gives new nodes at the next lookup. Done. | `posix`: `testvnd.sh` |
 | F4 | libfbsdkpi gives the `make_dev(9)` nodes (`drm/*`, `dri/*`) to devfs, in place of rules. Done. | `fbsdkpi`: `drmtest.sh`, `i915.sh` |
 | F5 | The rules of FreeBSD `devfs.rules` (mode and owner by a pattern). | |
-| F6 | The installer (`setup`, `part`, `autopart`) finds the disks in `/dev/minix`. | |
+| F6 | The installer (`minix-install(8)`) finds the disks with `lsblk` and uses the FreeBSD names. In progress. | `install` suite |

@@ -278,6 +278,52 @@ def grub_pc_dir(cfg: Config) -> Path:
                        "dpkg-deb -x grub-pc-bin_*.deb DIR), or set MXH_GRUB_PC_DIR")
 
 
+def grub_core(core_img: bytes) -> bytes:
+    """Return a GRUB core image that boot.img can load from sector 1 of a disk.
+
+    boot.img loads the first sector of the core image. The blocklist in that
+    sector gives the other sectors: here, the sectors that follow it. The
+    result is a number of full sectors.
+    """
+    sectors = -(-len(core_img) // 512)
+    core = bytearray(core_img.ljust(sectors * 512, b"\0"))
+    segment = struct.unpack_from("<H", core, DISKBOOT_BLOCKLIST + 10)[0]
+    struct.pack_into("<QHH", core, DISKBOOT_BLOCKLIST, 2, sectors - 1, segment)
+    return bytes(core)
+
+
+# The GRUB modules in the core image that minix-install writes: the minimum
+# to read the boot partition of the disk.
+INSTALLER_CORE_MODULES = ["biosdisk", "part_msdos", "ext2"]
+
+
+def installer_grub(cfg: Config, dest: Path) -> Path:
+    """Make the GRUB files for minix-install(8) in dest, and return dest.
+
+    boot.img goes to the MBR and core.img to the sectors that follow it. The
+    modules (i386-pc) go to the boot partition. The prefix of the core image
+    has no disk name: GRUB then uses the disk that the BIOS started. Thus
+    the disk can have a different BIOS number after the installation.
+    """
+    pc_dir = grub_pc_dir(cfg)
+    shutil.rmtree(dest, ignore_errors=True)
+    copy_grub_modules(pc_dir, dest / "i386-pc")
+    shutil.copy2(pc_dir / "boot.img", dest / "boot.img")
+    core = dest / "core.img"
+    subprocess.run(["grub-mkimage", "-O", "i386-pc", "-d", str(pc_dir),
+                    "-p", "(,msdos1)/grub", "-o", str(core),
+                    *INSTALLER_CORE_MODULES], check=True)
+    core.write_bytes(grub_core(core.read_bytes()))
+    return dest
+
+
+def copy_grub_modules(pc_dir: Path, dest: Path) -> None:
+    """Copy the GRUB modules and their lists to the new directory dest."""
+    shutil.copytree(pc_dir, dest,
+                    ignore=lambda d, names: [n for n in names
+                                             if not n.endswith((".mod", ".lst"))])
+
+
 def usb_files(cfg: Config, arch: str = "i386", smp: bool = False,
               x11: bool = False, sets: str | None = None,
               overlay: Path | None = None) -> tuple[Path, Path]:
@@ -295,11 +341,17 @@ def usb_files(cfg: Config, arch: str = "i386", smp: bool = False,
     overlay is a directory whose files go into the root file system. The
     build container sees only the checkout and the state directory, thus a
     copy of the overlay goes to the state directory first.
+
+    The root file system also has the files that minix-install(8) puts on a
+    disk (installer_grub()). It does not have the rc.local of the harness
+    agent: a real computer must not have a root shell on a serial port, and
+    minix-install copies the root file system to the disk.
     """
     obj = obj_dir(cfg, arch, smp)
     usb_dir = obj / "usb"
     env = {"OBJ": str(obj), "JOBS": str(cfg.jobs), "USB_DIR": str(usb_dir),
-           "RC": str(cfg.guest_dir / "rc.local"), **tool_env(obj)}
+           "RC": "/nonexistent", **tool_env(obj),
+           "GRUB_DIR": str(installer_grub(cfg, obj / "usb-grub"))}
     if arch == "amd64":
         env.update(ARCH="amd64", TOOLCHAIN_TRIPLET=TRIPLETS[arch])
     if smp:
@@ -389,17 +441,14 @@ def install_grub_mbr(image: Path, boot_img: bytes, core_img: bytes) -> None:
     table stays) and the core image in the sectors after the MBR.
 
     This is the work of grub-bios-setup for a disk image file, which that
-    tool does not do without a device. boot.img reads the core image from
-    sector 1; the blocklist of its first sector gives the other sectors.
+    tool does not do without a device.
     """
-    sectors = -(-len(core_img) // 512)
+    core = grub_core(core_img)
+    sectors = len(core) // 512
     first = min(start for ptype, start, size in mbr_entries(image) if ptype)
     if 1 + sectors > first:
         raise HarnessError(f"the GRUB core image ({sectors} sectors) does not fit "
                            f"before the first partition (sector {first})")
-    core = bytearray(core_img)
-    segment = struct.unpack_from("<H", core, DISKBOOT_BLOCKLIST + 10)[0]
-    struct.pack_into("<QHH", core, DISKBOOT_BLOCKLIST, 2, sectors - 1, segment)
     with open(image, "r+b") as f:
         mbr = bytearray(f.read(512))
         mbr[0:MBR_TABLE - 6] = boot_img[0:MBR_TABLE - 6]  # to the disk signature
@@ -489,9 +538,7 @@ def qcow2_image(cfg: Config, arch: str = "i386", smp: bool = False,
         for m in modules:
             shutil.copy2(moddir / m, root / "boot" / "minix" / m)
         grub_dir = root / "boot" / "grub"
-        shutil.copytree(pc_dir, grub_dir / "i386-pc",
-                        ignore=lambda d, names: [n for n in names
-                                                 if not n.endswith((".mod", ".lst"))])
+        copy_grub_modules(pc_dir, grub_dir / "i386-pc")
         (grub_dir / "grub.cfg").write_text(_qcow2_grub_cfg(arch, modules))
 
         entries = mbr_entries(raw)

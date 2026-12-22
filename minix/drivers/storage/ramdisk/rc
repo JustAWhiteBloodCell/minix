@@ -46,22 +46,37 @@ then	if [ -e $ACPI -a -n "`sysenv acpi`" ]
 		nvme=yes
 	fi
 
+	# A Serial ATA controller (AHCI, PCI class 1/6/1) is the default if
+	# there is no virtio block device, no NVM Express controller and no
+	# IDE controller (class 1/1).
+	if sysenv ahci >/dev/null
+	then	ahci="`sysenv ahci`"
+	elif [ X"$virtio_blk" != Xyes -a X"$nvme" != Xyes ] &&
+	    ! grep '^[^ ]* 1/1/' /proc/pci >/dev/null &&
+	    grep '^[^ ]* 1/6/1/' /proc/pci >/dev/null
+	then	echo "ahci not set, defaulting to using found AHCI controller."
+		ahci=yes
+	fi
+
+	# The controller of the root disk, if there is more than one of the
+	# same type (counted from 0).
+	disk_instance=`sysenv disk_instance` || disk_instance=0
+
 	minix-service -cn up /service/floppy -dev /dev/fd0
 	if [ X`sysenv disks` = Xno ]
 	then
 		# A boot from a RAM disk that must not use the disks of the
 		# computer, for example a test of new hardware from USB.
 		echo "disks=no: no disk driver started."
-	elif [ X`sysenv ahci` = Xyes ]
+	elif [ X"$ahci" = Xyes ]
 	then
-		# this is here temporarily, for testing purposes
-		minix-service -c up /service/ahci -dev /dev/c0d0 -label ahci_0 -args instance=0
+		minix-service -c up /service/ahci -dev /dev/c0d0 -label ahci_$disk_instance -args instance=$disk_instance
 	elif [ X"$nvme" = Xyes ]
 	then
-		minix-service -c up /service/nvme -dev /dev/c0d0 -label nvme_0 -args instance=0
+		minix-service -c up /service/nvme -dev /dev/c0d0 -label nvme_$disk_instance -args instance=$disk_instance
 	elif [ X"$virtio_blk" = Xyes ]
 	then
-		minix-service -c up /service/virtio_blk -dev /dev/c0d0 -label virtio_blk_0 -args instance=0
+		minix-service -c up /service/virtio_blk -dev /dev/c0d0 -label virtio_blk_$disk_instance -args instance=$disk_instance
 	else
 		minix-service -c up /service/at_wini -dev /dev/c0d0 -label at_wini_0
 		minix-service -cr up /service/at_wini -dev /dev/c1d0 -label at_wini_1 -args instance=1 2>/dev/null || :

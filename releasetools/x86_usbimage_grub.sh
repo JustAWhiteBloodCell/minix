@@ -48,27 +48,53 @@ build_workdir "$SETS"
 echo "Adding extra files..."
 workdir_add_ramdisk_files
 
-# USB_OVERLAY is a directory whose files go into the root file system, with
-# their modes and the owner root. A directory that the sets already have
-# keeps its mode.
-if [ -n "${USB_OVERLAY}" ]
-then
-	echo "Adding the overlay ${USB_OVERLAY}..."
-	(cd "${USB_OVERLAY}" && find . -mindepth 1 -type d) | sort | while read d
+# Add the files of the directory $1 to the root file system, with their
+# modes and the owner root. A directory that the root file system already
+# has keeps its mode.
+add_tree()
+{
+	(cd "$1" && find . -mindepth 1 -type d) | sort | while read d
 	do
 		if [ ! -d "${ROOT_DIR}/${d}" ]
 		then
 			mkdir -p "${ROOT_DIR}/${d}"
-			echo "${d} type=dir uid=0 gid=0 mode=$(stat -c %a "${USB_OVERLAY}/${d}")" \
-			    >> ${WORK_DIR}/extra.overlay
+			echo "${d} type=dir uid=0 gid=0 mode=$(stat -c %a "$1/${d}")" \
+			    >> ${WORK_DIR}/extra.trees
 		fi
 	done
-	(cd "${USB_OVERLAY}" && find . -type f) | sort | while read f
+	(cd "$1" && find . -type f) | sort | while read f
 	do
-		cp "${USB_OVERLAY}/${f}" "${ROOT_DIR}/${f}"
-		echo "${f} type=file uid=0 gid=0 mode=$(stat -c %a "${USB_OVERLAY}/${f}") size=$(wc -c < "${ROOT_DIR}/${f}")" \
-		    >> ${WORK_DIR}/extra.overlay
+		cp "$1/${f}" "${ROOT_DIR}/${f}"
+		echo "${f} type=file uid=0 gid=0 mode=$(stat -c %a "$1/${f}") size=$(wc -c < "${ROOT_DIR}/${f}")" \
+		    >> ${WORK_DIR}/extra.trees
 	done
+}
+
+# The files that minix-install(8) puts on a disk: GRUB (from GRUB_DIR), the
+# kernel, and the boot modules with the boot RAM disk of a system on a disk.
+if [ -n "${GRUB_DIR}" ]
+then
+	echo "Adding the files of the installer..."
+	INSTALL_DIR=${WORK_DIR}/install
+	mkdir -p ${INSTALL_DIR}/etc ${INSTALL_DIR}/usr/mdec/minix
+	cp -R ${GRUB_DIR} ${INSTALL_DIR}/usr/mdec/grub
+	cp ${BOOT_KERNEL} ${INSTALL_DIR}/usr/mdec/minix/kernel
+	cp ${MODDIR}/mod* ${INSTALL_DIR}/usr/mdec/minix/
+	cat > ${INSTALL_DIR}/etc/issue <<END_ISSUE
+
+This MINIX-CS system is in RAM: changes are lost at shutdown.
+Log in as root. To install the system on a disk, type: minix-install
+
+END_ISSUE
+	chmod -R u=rwX,go=rX ${INSTALL_DIR}
+	add_tree ${INSTALL_DIR}
+fi
+
+# USB_OVERLAY is a directory whose files go into the root file system.
+if [ -n "${USB_OVERLAY}" ]
+then
+	echo "Adding the overlay ${USB_OVERLAY}..."
+	add_tree "${USB_OVERLAY}"
 fi
 
 echo "Creating specification files..."
