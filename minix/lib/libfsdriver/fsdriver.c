@@ -5,6 +5,7 @@
 dev_t fsdriver_device;
 ino_t fsdriver_root;
 int fsdriver_mounted = FALSE;
+int fsdriver_threaded = FALSE;	/* threads do the requests (pool.c) */
 
 static int fsdriver_running;
 
@@ -89,10 +90,11 @@ fsdriver_terminate(void)
 }
 
 /*
- * Main program of any file server task.
+ * Receive messages and process them, until the file server stops. Call
+ * 'before', if any, before each receive.
  */
 void
-fsdriver_task(struct fsdriver * fdp)
+fsdriver_loop(const struct fsdriver * fdp, void (*before)(void))
 {
 	message mess;
 	int r, ipc_status;
@@ -100,6 +102,12 @@ fsdriver_task(struct fsdriver * fdp)
 	fsdriver_running = TRUE;
 
 	while (fsdriver_running || fsdriver_mounted) {
+		if (before != NULL) {
+			before();
+			if (!fsdriver_running && !fsdriver_mounted)
+				break;
+		}
+
 		if ((r = sef_receive_status(ANY, &mess, &ipc_status)) != OK) {
 			if (r == EINTR)
 				continue;	/* sef_cancel() was called */
@@ -109,4 +117,14 @@ fsdriver_task(struct fsdriver * fdp)
 
 		fsdriver_process(fdp, &mess, ipc_status, FALSE /*asyn_reply*/);
 	}
+}
+
+/*
+ * Main program of a file server without threads.
+ */
+void
+fsdriver_task(struct fsdriver * fdp)
+{
+
+	fsdriver_loop(fdp, NULL);
 }

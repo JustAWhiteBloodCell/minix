@@ -4,6 +4,9 @@
 #include <minix/drivers.h>
 #include <minix/fsdriver.h>
 #include <minix/vfsif.h>
+#include <sys/mman.h>
+#include <assert.h>
+#include <string.h>
 
 #define ROOT_UID	0	/* user ID of superuser */
 
@@ -80,6 +83,13 @@ extern int fsdriver_getname(endpoint_t endpt, cp_grant_id_t grant, size_t len,
 extern dev_t fsdriver_device;
 extern ino_t fsdriver_root;
 extern int fsdriver_mounted;
+extern int fsdriver_threaded;
+
+extern void fsdriver_threads_start(unsigned int n, void (*func)(void *));
+extern endpoint_t fsdriver_thread_self(void);
+extern void fsdriver_park(void);
+extern void fsdriver_unpark(endpoint_t lid);
+extern void fsdriver_loop(const struct fsdriver *fdp, void (*before)(void));
 extern int (*fsdriver_callvec[])(const struct fsdriver * __restrict,
 	const message * __restrict, message * __restrict);
 

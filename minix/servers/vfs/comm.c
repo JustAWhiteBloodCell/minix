@@ -149,13 +149,15 @@ int fs_sendrec(endpoint_t fs_e, message *reqmp)
 
 #ifdef VFS_KERNEL_THREADS
   /* A file system with one thread does the requests in the order in which they
-   * come: the requests wait in the kernel. A file system with more threads can
-   * reply in any order, thus its replies come with do_reply(). VFS knows this
-   * only after the mount. A file system that is also a driver (devman) ends
+   * come: the requests wait in the kernel. A file system with more threads replies
+   * in any order: the kernel can give the reply to the correct thread of VFS only
+   * if the thread that received the request replies (RES_DIRECT). Else the
+   * replies come with do_reply(). VFS knows this only after the mount. A file system that is also a driver (devman) ends
    * the SENDREC calls to it when it announces itself during the mount: the
    * request for the mount does not use SENDREC.
    */
-  if (!(vmp->m_fs_flags & RES_THREADED) && !(vmp->m_flags & VMNT_MOUNTING))
+  if ((vmp->m_fs_flags & (RES_THREADED | RES_DIRECT)) != RES_THREADED &&
+      !(vmp->m_flags & VMNT_MOUNTING))
 	return(fs_sendrec_direct(fs_e, reqmp));
 #endif
   (void) thread_exclusive();

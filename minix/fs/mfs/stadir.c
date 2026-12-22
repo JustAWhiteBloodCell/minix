@@ -38,21 +38,14 @@ static blkcnt_t estimate_blocks(struct inode *rip)
 
 
 /*===========================================================================*
- *                             fs_stat					     *
+ *				stat_inode				     *
  *===========================================================================*/
-int fs_stat(ino_t ino_nr, struct stat *statbuf)
+void stat_inode(struct inode *rip, struct stat *statbuf)
 {
-  struct inode *rip;
+/* Fill in the statbuf struct from an inode with correct times. */
   mode_t mo;
   int s;
 
-  if ((rip = get_inode(fs_dev, ino_nr)) == NULL)
-	return(EINVAL);
-
-  /* Update the atime, ctime, and mtime fields in the inode, if need be. */
-  if (rip->i_update) update_times(rip);
-
-  /* Fill in the statbuf struct. */
   mo = rip->i_mode & I_TYPE;
 
   /* true iff special */
@@ -69,6 +62,23 @@ int fs_stat(ino_t ino_nr, struct stat *statbuf)
   statbuf->st_ctime = rip->i_ctime;
   statbuf->st_blksize = lmfs_fs_block_size();
   statbuf->st_blocks = estimate_blocks(rip);
+}
+
+
+/*===========================================================================*
+ *                             fs_stat					     *
+ *===========================================================================*/
+int fs_stat(ino_t ino_nr, struct stat *statbuf)
+{
+  struct inode *rip;
+
+  if ((rip = get_inode(fs_dev, ino_nr)) == NULL)
+	return(EINVAL);
+
+  /* Update the atime, ctime, and mtime fields in the inode, if need be. */
+  if (rip->i_update) update_times(rip);
+
+  stat_inode(rip, statbuf);
 
   put_inode(rip);		/* release the inode */
 

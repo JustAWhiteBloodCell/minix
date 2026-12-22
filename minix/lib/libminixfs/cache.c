@@ -31,7 +31,8 @@
  * done.  The second parameter to put_block() can violate the LRU order and put
  * a block on the front of the list, if it will probably not be needed again.
  * This is used internally only; the lmfs_put_block() API call has no second
- * parameter.  If a block is modified, the modifying routine must mark the
+ * parameter.  lmfs_find_cached() only marks a block as used: such a block goes
+ * to the rear when it becomes the front.  If a block is modified, the modifying routine must mark the
  * block as dirty, so the block will eventually be rewritten to the disk.
  */
 
@@ -48,6 +49,7 @@ static struct buf *rear;        /* points to most recently used free block */
 static unsigned int bufs_in_use;/* # bufs currently in use (not on free list)*/
 
 static void rm_lru(struct buf *bp);
+static void add_lru_rear(struct buf *bp);
 static int read_block(struct buf *bp, size_t size);
 static void freeblock(struct buf *bp);
 static void cache_heuristic_check(void);
@@ -293,6 +295,51 @@ static struct buf *find_block(dev_t dev, block64_t block)
 }
 
 /*===========================================================================*
+ *				lmfs_find_cached			     *
+ *===========================================================================*/
+struct buf *lmfs_find_cached(dev_t dev, block64_t block, ino_t ino,
+	u64_t ino_off)
+{
+/* Give the buffer of a block, only if the block is in the cache and belongs to
+ * the given part of the given inode (or 'ino' is VMC_NO_INODE); else NULL. Except
+ * for the mark that the block is used, this function changes nothing. Thus
+ * threads can call it at the same time, and read the block, while no thread
+ * calls a different function of this library. Do not call lmfs_put_block() for it.
+ */
+  struct buf *bp;
+
+  bp = find_block(dev, block);
+  if (bp == NULL || (bp->lmfs_flags & VMMC_EVICTED) ||
+      bp->lmfs_bytes != fs_block_size)
+	return NULL;
+  if (ino != VMC_NO_INODE &&
+      (bp->lmfs_inode != ino || bp->lmfs_inode_offset != ino_off))
+	return NULL;
+  /* Do not write to the cache line if it is not necessary. */
+  if (!bp->lmfs_used)
+	bp->lmfs_used = TRUE;
+  return bp;
+}
+
+/*===========================================================================*
+ *				find_victim				     *
+ *===========================================================================*/
+static struct buf *find_victim(void)
+{
+/* Give the least recently used block that is not in use. A block that
+ * lmfs_find_cached() gave gets a second turn in the chain.
+ */
+  struct buf *bp;
+
+  while ((bp = front) != NULL && bp->lmfs_used) {
+	bp->lmfs_used = FALSE;
+	rm_lru(bp);
+	add_lru_rear(bp);
+  }
+  return bp;
+}
+
+/*===========================================================================*
  *				get_block_ino				     *
  *===========================================================================*/
 static int get_block_ino(struct buf **bpp, dev_t dev, block64_t block, int how,
@@ -391,7 +438,7 @@ static int get_block_ino(struct buf **bpp, dev_t dev, block64_t block, int how,
   if(bp) {
   	ASSERT(bp->lmfs_flags & VMMC_EVICTED);
   } else {
-	if ((bp = front) == NULL) panic("all buffers in use: %d", nr_bufs);
+	if ((bp = find_victim()) == NULL) panic("all buffers in use: %d", nr_bufs);
   }
   assert(bp);
 
@@ -420,6 +467,7 @@ static int get_block_ino(struct buf **bpp, dev_t dev, block64_t block, int how,
 
   bp->lmfs_flags = VMMC_BLOCK_LOCKED;
   bp->lmfs_needsetcache = 0;
+  bp->lmfs_used = FALSE;
   bp->lmfs_dev = dev;		/* fill in device number */
   bp->lmfs_blocknr = block;	/* fill in block number */
   ASSERT(bp->lmfs_count == 0);
@@ -546,13 +594,7 @@ static void put_block(struct buf *bp, int put_flags)
 	/* Block may be needed again.  Put it on rear of chain.
   	 * It will not be evicted from the cache for a long time.
   	 */
-	bp->lmfs_prev = rear;
-	bp->lmfs_next = NULL;
-	if (rear == NULL)
-		front = bp;
-	else
-		rear->lmfs_next = bp;
-	rear = bp;
+	add_lru_rear(bp);
   }
 
   assert(bp->lmfs_flags & VMMC_BLOCK_LOCKED);
@@ -1186,6 +1228,22 @@ static void rm_lru(struct buf *bp)
 	next_ptr->lmfs_prev = prev_ptr;
   else
 	rear = prev_ptr;	/* this block was at rear of chain */
+}
+
+/*===========================================================================*
+ *				add_lru_rear				     *
+ *===========================================================================*/
+static void add_lru_rear(struct buf *bp)
+{
+/* Put a block at the rear of the LRU chain. */
+
+  bp->lmfs_prev = rear;
+  bp->lmfs_next = NULL;
+  if (rear == NULL)
+	front = bp;	/* LRU chain was empty */
+  else
+	rear->lmfs_next = bp;
+  rear = bp;
 }
 
 /*===========================================================================*

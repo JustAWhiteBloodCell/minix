@@ -828,6 +828,10 @@ REGRESS_CHECKS = [
     ("processes that wait for a disk in a file on a disk in a file leave worker "
      "threads of VFS for the drivers of the two disks",
      "cc -O2 -o vfs_nested vfs_nested.c", "sh vfs_nested.sh"),
+    ("requests that a file system does at the same time get their own correct "
+     "replies", "cc -O2 -o fs_parallel fs_parallel.c",
+     "mkdir -p /usr/tmp/fs_parallel && ./fs_parallel /usr/tmp/fs_parallel 8 && "
+     "rmdir /usr/tmp/fs_parallel"),
     ("a file system can call VFS while threads of VFS wait for its reply "
      "(the kernel gave the call to a thread that waited for the reply)",
      "cc -O2 -o vfs_callback vfs_callback.c", "./vfs_callback"),
@@ -1084,6 +1088,9 @@ REGRESS_CHECKS = [
      "cc -o rlimit_nofile rlimit_nofile.c", "./rlimit_nofile"),
     ("fork(2) does not give the child a lock of rtld that a different thread holds",
      "cc -o fork_rtld_lock fork_rtld_lock.c -lpthread", "./fork_rtld_lock"),
+    ("an unmount stops the file server at once (a thread of MFS took the SIGTERM of "
+     "RS and dropped it)",
+     "true", "sh umount_stop.sh"),
     ("fork(2) while a different thread waits in a page fault of a file mapping",
      "cc -o fork_pagein fork_pagein.c -lpthread", "sh fork_pagein.sh ."),
     ("sigaltstack(2) and SA_ONSTACK",

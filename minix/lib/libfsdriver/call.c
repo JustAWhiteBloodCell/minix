@@ -59,6 +59,8 @@ fsdriver_readsuper(const struct fsdriver * __restrict fdp,
 			res_flags |= RES_HASPEEK;
 		if (fdp->fdr_poke != NULL)
 			res_flags |= RES_HASPOKE;
+		if (fsdriver_threaded)
+			res_flags |= RES_THREADED | RES_DIRECT;
 
 		m_out->m_fs_vfs_readsuper.inode = root_node.fn_ino_nr;
 		m_out->m_fs_vfs_readsuper.mode = root_node.fn_mode;

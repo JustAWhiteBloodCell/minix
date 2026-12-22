@@ -20,6 +20,7 @@ struct buf {
   block64_t lmfs_blocknr;      /* block number of its (minor) device */
   char lmfs_count;             /* number of users of this buffer */
   char lmfs_needsetcache;      /* to be identified to VM */
+  volatile char lmfs_used;     /* lmfs_find_cached() gave the block */
   size_t lmfs_bytes;           /* size of this block (allocated and used) */
   u32_t lmfs_flags;            /* Flags shared between VM and FS */
 
@@ -43,6 +44,7 @@ int lmfs_get_block(struct buf **bpp, dev_t dev, block64_t block, int how);
 int lmfs_get_block_ino(struct buf **bpp, dev_t dev, block64_t block, int how,
 	ino_t ino, u64_t off);
 void lmfs_put_block(struct buf *bp);
+struct buf *lmfs_find_cached(dev_t dev, block64_t block, ino_t ino, u64_t off);
 void lmfs_free_block(dev_t dev, block64_t block);
 void lmfs_zero_block_ino(dev_t dev, ino_t ino, u64_t off);
 void lmfs_invalidate(dev_t device);

@@ -19,8 +19,13 @@ int main(int argc, char *argv[])
   env_setargs(argc, argv);
   sef_local_startup();
 
-  /* The fsdriver library does the actual work here. */
-  fsdriver_task(&mfs_table);
+  /* The fsdriver library does the actual work here. MFS of the boot image starts
+   * before PM and VFS can make threads, and is in use only during the boot.
+   */
+  if (sef_self() == MFS_PROC_NR)
+	fsdriver_task(&mfs_table);
+  else
+	fsdriver_task_threads(&mfs_table, NR_THREADS);
 
   return(0);
 }
@@ -72,7 +77,7 @@ static void sef_cb_signal_handler(int signo)
   /* Only check for termination signal, ignore anything else. */
   if (signo != SIGTERM) return;
 
-  fs_sync();
+  mfs_table.fdr_sync();
 
   fsdriver_terminate();
 }

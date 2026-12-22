@@ -11,6 +11,27 @@
 
 
 /*===========================================================================*
+ *				inode_node				     *
+ *===========================================================================*/
+void inode_node(struct inode *rip, struct fsdriver_node *node,
+	int *is_mountpt)
+{
+/* Give the details of an inode to VFS. */
+
+  node->fn_ino_nr = rip->i_num;
+  node->fn_mode = rip->i_mode;
+  node->fn_size = rip->i_size;
+  node->fn_uid = rip->i_uid;
+  node->fn_gid = rip->i_gid;
+  /* This is only valid for block and character specials. But it doesn't
+   * cause any harm to always set the device field. */
+  node->fn_dev = (dev_t) rip->i_zone[0];
+
+  *is_mountpt = rip->i_mountpoint;
+}
+
+
+/*===========================================================================*
  *                             fs_lookup				     *
  *===========================================================================*/
 int fs_lookup(ino_t dir_nr, char *name, struct fsdriver_node *node,
@@ -27,16 +48,7 @@ int fs_lookup(ino_t dir_nr, char *name, struct fsdriver_node *node,
 	return err_code;
 
   /* On success, leave the resulting inode open and return its details. */
-  node->fn_ino_nr = rip->i_num;
-  node->fn_mode = rip->i_mode;
-  node->fn_size = rip->i_size;
-  node->fn_uid = rip->i_uid;
-  node->fn_gid = rip->i_gid;
-  /* This is only valid for block and character specials. But it doesn't
-   * cause any harm to always set the device field. */
-  node->fn_dev = (dev_t) rip->i_zone[0];
-
-  *is_mountpt = rip->i_mountpoint;
+  inode_node(rip, node, is_mountpt);
 
   return OK;
 }

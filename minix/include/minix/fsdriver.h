@@ -133,6 +133,13 @@ void fsdriver_call(const struct fsdriver * __restrict fdp,
 	const message * __restrict m_in, message * __restrict m_out);
 void fsdriver_terminate(void);
 void fsdriver_task(struct fsdriver *fdp);
+/* The same with threads, for functions that can run at the same time. */
+#define FSDRIVER_MAX_THREADS	16
+void fsdriver_task_threads(struct fsdriver *fdp, unsigned int nthreads);
+/* A lock for the state of the file server. */
+void fsdriver_lock_shared(void);
+void fsdriver_lock_exclusive(void);
+void fsdriver_unlock(void);
 
 int fsdriver_copyin(const struct fsdriver_data *data, size_t off, void *ptr,
 	size_t len);

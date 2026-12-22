@@ -40,6 +40,7 @@ EXTERN struct inode {
   off_t i_last_dpos;		/* where to start dentry search */
   
   char i_mountpoint;		/* true if mounted on */
+  char i_listed;		/* true if on the list of unused inodes */
 
   char i_seek;			/* set on LSEEK, cleared on READ/WRITE */
   char i_update;		/* the ATIME, CTIME, and MTIME bits are here */
@@ -49,7 +50,9 @@ EXTERN struct inode {
   
 } inode[NR_INODES];
 
-/* list of unused/free inodes */ 
+/* list of unused/free inodes: all inodes with an i_count of 0, and inodes that
+ * inode_ref_cached() took into use without a change of the list
+ */
 EXTERN TAILQ_HEAD(unused_inodes_t, inode)  unused_inodes;
 
 /* inode hashtable */

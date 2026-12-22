@@ -24,6 +24,10 @@
 
 #define RES_NOFLAGS		000
 #define RES_THREADED		001	/* FS supports multithreading */
+#define RES_DIRECT		040	/* each thread replies to the requests
+					 * that it received: VFS can use
+					 * SENDREC with RES_THREADED
+					 */
 #define RES_HASPEEK		002	/* FS implements REQ_PEEK/REQ_BPEEK */
 #define RES_64BIT		004	/* FS can handle 64-bit file sizes */
 #define RES_HASPOKE		010	/* FS implements REQ_POKE */

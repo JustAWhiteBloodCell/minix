@@ -29,6 +29,7 @@ static void free_inode(dev_t dev, ino_t numb);
 static void new_icopy(struct inode *rip, d2_inode *dip, int direction,
 	int norm);
 static void unhash_inode(struct inode *node);
+static void unlist_inode(struct inode *rip);
 static void wipe_inode(struct inode *rip);
 
 
@@ -86,6 +87,7 @@ void init_inode_cache()
   for (rip = &inode[0]; rip < &inode[NR_INODES]; ++rip) {
       rip->i_num = NO_ENTRY;
       TAILQ_INSERT_HEAD(&unused_inodes, rip, i_unused);
+      rip->i_listed = TRUE;
   }
 }
 
@@ -113,6 +115,67 @@ static void unhash_inode(struct inode *node)
 
 
 /*===========================================================================*
+ *				unlist_inode      			     *
+ *===========================================================================*/
+static void unlist_inode(struct inode *rip)
+{
+  /* remove from the list of unused inodes, if the inode is there */
+  if (rip->i_listed) {
+	TAILQ_REMOVE(&unused_inodes, rip, i_unused);
+	rip->i_listed = FALSE;
+  }
+}
+
+
+/*===========================================================================*
+ *				inode_ref_cached			     *
+ *===========================================================================*/
+struct inode *inode_ref_cached(ino_t numb)
+{
+/* Take a reference to an inode of the file system, only if the inode is in the
+ * table; else return NULL. The list of unused inodes does not change. Threads
+ * can call this function at the same time (parallel.c).
+ */
+  struct inode *rip;
+
+  LIST_FOREACH(rip, &hash_inodes[numb & INODE_HASH_MASK], i_hash) {
+      if (rip->i_num == numb && rip->i_dev == fs_dev) {
+          __sync_fetch_and_add(&rip->i_count, 1);
+          return(rip);
+      }
+  }
+  return(NULL);
+}
+
+
+/*===========================================================================*
+ *				inode_unref_cached			     *
+ *===========================================================================*/
+int inode_unref_cached(ino_t numb, unsigned int count)
+{
+/* Drop 'count' references to an inode, only if this needs no other change: other
+ * references stay, or the inode stays as it is in the table. Return TRUE if
+ * done. Threads can call this function at the same time (parallel.c).
+ */
+  struct inode *rip;
+  int old;
+
+  if ((rip = find_inode(fs_dev, numb)) == NULL)
+	return FALSE;
+  do {
+	old = rip->i_count;
+	if (old <= 0 || (unsigned int) old < count)
+		return FALSE;
+	if ((unsigned int) old == count && (rip->i_nlinks == NO_LINK ||
+	    rip->i_mountpoint || IN_ISDIRTY(rip) || !rip->i_listed))
+		return FALSE;
+  } while (!__sync_bool_compare_and_swap(&rip->i_count, old,
+      old - (int) count));
+  return TRUE;
+}
+
+
+/*===========================================================================*
  *				get_inode				     *
  *===========================================================================*/
 struct inode *get_inode(
@@ -132,10 +195,9 @@ struct inode *get_inode(
   LIST_FOREACH(rip, &hash_inodes[hashi], i_hash) {
       if (rip->i_num == numb && rip->i_dev == dev) {
           /* If unused, remove it from the unused/free list */
-          if (rip->i_count == 0) {
+          if (rip->i_count == 0)
 	      inode_cache_hit++;
-              TAILQ_REMOVE(&unused_inodes, rip, i_unused);
-	  }
+          unlist_inode(rip);
           ++rip->i_count;
           return(rip);
       }
@@ -143,19 +205,22 @@ struct inode *get_inode(
 
   inode_cache_miss++;
 
-  /* Inode is not on the hash, get a free one */
-  if (TAILQ_EMPTY(&unused_inodes)) {
+  /* Inode is not on the hash, get a free one. The list can have inodes that
+   * inode_ref_cached() took into use.
+   */
+  while ((rip = TAILQ_FIRST(&unused_inodes)) != NULL && rip->i_count > 0)
+      unlist_inode(rip);
+  if (rip == NULL) {
       err_code = ENFILE;
       return(NULL);
   }
-  rip = TAILQ_FIRST(&unused_inodes);
 
   /* If not free unhash it */
   if (rip->i_num != NO_ENTRY)
       unhash_inode(rip);
   
   /* Inode is not unused any more */
-  TAILQ_REMOVE(&unused_inodes, rip, i_unused);
+  unlist_inode(rip);
 
   /* Load the inode. */
   rip->i_dev = dev;
@@ -233,6 +298,7 @@ register struct inode *rip;	/* pointer to inode to be released */
         rip->i_mountpoint = FALSE;
 	if (IN_ISDIRTY(rip)) rw_inode(rip, WRITING);
 
+	unlist_inode(rip);	/* it can be there: inode_ref_cached() */
 	if (rip->i_nlinks == NO_LINK) {
 		/* free, put at the front of the LRU list */
 		unhash_inode(rip);
@@ -242,6 +308,7 @@ register struct inode *rip;	/* pointer to inode to be released */
 		/* unused, put at the back of the LRU (cache it) */
 		TAILQ_INSERT_TAIL(&unused_inodes, rip, i_unused);
 	}
+	rip->i_listed = TRUE;
   }
 }
 

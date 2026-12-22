@@ -4,7 +4,11 @@
  * time divided by CALLS) and the wall time.
  *
  * OP is one of getpid (a call to PM), lseek, fstat, stat, dup, open and
- * read (calls to VFS; stat, open and read also go to the file system).
+ * read (calls to VFS; stat, open and read also go to the file system), or
+ * readbig (64 KB of a file in the cache: the kernel copies them for the file
+ * system), or miss (stat of a name that is not in the directory
+ * /usr/tmp/vfsbench: the file system compares all names of the directory. Make
+ * many files there first).
  * With more than one process, the time shows how well the calls of the
  * processes run in parallel. docs/ipc-without-bkl.md uses this program.
  */
@@ -18,7 +22,8 @@
 #include <unistd.h>
 
 static const char *ops[] = {
-	"getpid", "lseek", "fstat", "stat", "dup", "open", "read", NULL
+	"getpid", "lseek", "fstat", "stat", "dup", "open", "read",
+	"readbig", "miss", NULL
 };
 
 static double
@@ -34,6 +39,7 @@ static int
 call(const char *op, int fd)
 {
 	struct stat st;
+	static char big[65536];
 	char buf[64];
 	int d;
 
@@ -45,6 +51,8 @@ call(const char *op, int fd)
 		return fstat(fd, &st);
 	if (strcmp(op, "stat") == 0)
 		return stat("/etc/passwd", &st);
+	if (strcmp(op, "miss") == 0)
+		return stat("/usr/tmp/vfsbench/none", &st) == 0 ? -1 : 0;
 	if (strcmp(op, "dup") == 0) {
 		if ((d = dup(fd)) < 0)
 			return -1;
@@ -55,6 +63,8 @@ call(const char *op, int fd)
 			return -1;
 		return close(d);
 	}
+	if (strcmp(op, "readbig") == 0)
+		return pread(fd, big, sizeof(big), 0) == sizeof(big) ? 0 : -1;
 	return pread(fd, buf, sizeof(buf), 0) < 0 ? -1 : 0;
 }
 
@@ -88,7 +98,8 @@ main(int argc, char **argv)
 			perror("fork");
 			return 1;
 		case 0:
-			if ((fd = open("/etc/passwd", O_RDONLY)) < 0) {
+			if ((fd = open(strcmp(op, "readbig") == 0 ?
+			    "/usr/lib/libc.so" : "/etc/passwd", O_RDONLY)) < 0) {
 				perror("open");
 				_exit(1);
 			}

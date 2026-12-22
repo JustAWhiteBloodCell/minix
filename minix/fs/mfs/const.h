@@ -14,6 +14,9 @@
 #define INODE_HASH_SIZE   ((unsigned long)1<<INODE_HASH_LOG2)
 #define INODE_HASH_MASK   (((unsigned long)1<<INODE_HASH_LOG2)-1)
 
+/* The threads that do requests at the same time. More requests wait. */
+#define NR_THREADS	  8
+
 /* Max. filename length */
 #define MFS_NAME_MAX	 MFS_DIRSIZ
 
@@ -35,6 +38,11 @@
 #define ENTER              1 /* tells search_dir to make dir entry */
 #define DELETE             2 /* tells search_dir to delete entry */
 #define IS_EMPTY           3 /* tells search_dir to ret. OK or ENOTEMPTY */  
+
+/* How read_map() gets the indirect blocks: NORMAL and PEEK (libminixfs), or only
+ * with lmfs_find_cached().
+ */
+#define CACHED		100
 
 /* write_map() args */
 #define WMAP_FREE	(1 << 0)

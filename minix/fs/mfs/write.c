@@ -266,7 +266,7 @@ off_t position;			/* file pointer */
   int scale, r;
 
   /* Is another block available in the current zone? */
-  if ( (b = read_map(rip, position, 0)) == NO_BLOCK) {
+  if ( (b = read_map(rip, position, NORMAL)) == NO_BLOCK) {
 	if (rip->i_zsearch == NO_ZONE) {
 		/* First search for this file. Start looking from
 		 * the file's first data zone to prevent fragmentation

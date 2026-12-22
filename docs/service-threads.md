@@ -26,11 +26,12 @@ same time.
 | hdaudio (`libnbkpi`) | libmthread | The main thread; it gives each request to a worker | One for each request in progress | No |
 | usbd, usb_hub, usb_storage (DDEkit) | DDEkit threads (contexts) | The DDEkit main loop | Not fixed | No |
 | PM, VM, RS, DS, SCHED, IPC, MIB, IS | One thread | The process | None | No |
-| All other file systems (MFS, ext2, ISOFS, PFS, procfs, ptyfs, SHMFS, virtiofs, and others) | One thread (`libfsdriver`) | The process | None | No |
+| MFS (`libfsdriver`, `pool.c`) | amd64: kernel threads (`thread.c` of `libfsdriver`); the MFS of the boot image has one thread | Pool threads (`NR_THREADS`, 8) receive the requests of VFS, run them and reply; the leader does the mount, the unmount, the change of the driver and the other messages | Pool threads | Reads, `stat`, lookups and putnodes of data in memory: yes. Other requests: no, they need the lock of MFS in exclusive mode (`parallel.c`) |
+| All other file systems (ext2, ISOFS, PFS, procfs, ptyfs, SHMFS, virtiofs, and others) | One thread (`libfsdriver`) | The process | None | No |
 | UDS, LWIP (`libsockdriver`) | One thread | The process | None | No |
 | All other drivers (tty, pty, network, audio, input, pci, acpi, xhci, and others) | One thread (`libchardriver`, `libblockdriver`, `libnetdriver`) | The process | None | No |
 
-Only i915 and VFS have threads that run in parallel. The block drivers have
+Only i915, ufs, VFS and MFS have threads that run in parallel. The block drivers have
 threads only to wait for more than one request at a time.
 
 ## Problem

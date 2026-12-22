@@ -145,7 +145,7 @@ int *completed;			/* number of bytes copied */
 
   if (ex64hi(position) != 0)
 	panic("rw_chunk: position too high");
-  b = read_map(rip, (off_t) ex64lo(position), 0);
+  b = read_map(rip, (off_t) ex64lo(position), NORMAL);
   dev = rip->i_dev;
   ino = rip->i_num;
   assert(ino != VMC_NO_INODE);
@@ -213,26 +213,46 @@ int *completed;			/* number of bytes copied */
 
 
 /*===========================================================================*
+ *				read_indir				     *
+ *===========================================================================*/
+static zone_t read_indir(struct inode *rip, zone_t z, int index, int how)
+{
+/* Read zone number 'index' from the indirect block in zone 'z'. If the block is
+ * not in the cache and 'how' does not permit to read it, return NO_ZONE.
+ */
+  struct buf *bp;
+  block_t b;
+
+  b = (block_t) z << rip->i_sp->s_log_zone_size;
+  if (how == CACHED) {
+	bp = lmfs_find_cached(rip->i_dev, b, VMC_NO_INODE, 0);
+	return (bp != NULL) ? rd_indir(bp, index) : NO_ZONE;
+  }
+  if ((bp = get_block(rip->i_dev, b, how)) == NULL)
+	return NO_ZONE;				/* peeking failed */
+  z = rd_indir(bp, index);
+  put_block(bp);
+  return z;
+}
+
+
+/*===========================================================================*
  *				read_map				     *
  *===========================================================================*/
-block_t read_map(rip, position, opportunistic)
+block_t read_map(rip, position, how)
 register struct inode *rip;	/* ptr to inode to map from */
 off_t position;			/* position in file whose blk wanted */
-int opportunistic;		/* if nonzero, only use cache for metadata */
+int how;			/* NORMAL, PEEK or CACHED, for metadata */
 {
 /* Given an inode and a position within the corresponding file, locate the
  * block (not zone) number in which that position is to be found and return it.
  */
 
-  struct buf *bp;
   zone_t z;
   int scale, boff, index, zind;
   unsigned int dzones, nr_indirects;
   block_t b;
   unsigned long excess, zone, block_pos;
-  int iomode;
-
-  iomode = opportunistic ? PEEK : NORMAL;
 
   scale = rip->i_sp->s_log_zone_size;	/* for block-zone conversion */
   block_pos = position/rip->i_sp->s_block_size;	/* relative blk # in file */
@@ -260,27 +280,17 @@ int opportunistic;		/* if nonzero, only use cache for metadata */
 	/* 'position' can be located via the double indirect block. */
 	if ( (z = rip->i_zone[dzones+1]) == NO_ZONE) return(NO_BLOCK);
 	excess -= nr_indirects;			/* single indir doesn't count*/
-	b = (block_t) z << scale;
 	ASSERT(rip->i_dev != NO_DEV);
 	index = (int) (excess/nr_indirects);
 	if ((unsigned int) index > rip->i_nindirs)
 		return(NO_BLOCK);	/* Can't go beyond double indirects */
-	bp = get_block(rip->i_dev, b, iomode); /* get double indirect block */
-	if (bp == NULL)
-		return NO_BLOCK;		/* peeking failed */
-	z = rd_indir(bp, index);		/* z= zone for single*/
-	put_block(bp);				/* release double ind block */
+	z = read_indir(rip, z, index, how);	/* z= zone for single*/
 	excess = excess % nr_indirects;		/* index into single ind blk */
   }
 
   /* 'z' is zone num for single indirect block; 'excess' is index into it. */
   if (z == NO_ZONE) return(NO_BLOCK);
-  b = (block_t) z << scale;			/* b is blk # for single ind */
-  bp = get_block(rip->i_dev, b, iomode);	/* get single indirect block */
-  if (bp == NULL)
-	return NO_BLOCK;			/* peeking failed */
-  z = rd_indir(bp, (int) excess);		/* get block pointed to */
-  put_block(bp);				/* release single indir blk */
+  z = read_indir(rip, z, (int) excess, how);	/* get block pointed to */
   if (z == NO_ZONE) return(NO_BLOCK);
   b = (block_t) ((z << scale) + boff);
   return(b);
@@ -290,7 +300,7 @@ struct buf *get_block_map(register struct inode *rip, u64_t position)
 {
 	struct buf *bp;
 	int r, block_size;
-	block_t b = read_map(rip, position, 0);	/* get block number */
+	block_t b = read_map(rip, position, NORMAL);	/* get block number */
 	if(b == NO_BLOCK)
 		return NULL;
 	block_size = get_block_size(rip->i_dev);
@@ -431,7 +441,7 @@ unsigned bytes_ahead;		/* bytes beyond position for immediate use */
 	block++;
 	position_running += block_size;
 
-	thisblock = read_map(rip, (off_t) ex64lo(position_running), 1);
+	thisblock = read_map(rip, (off_t) ex64lo(position_running), PEEK);
 	if (thisblock != NO_BLOCK) {
 		r = lmfs_get_block_ino(&bp, dev, thisblock, PEEK, rip->i_num,
 		    position_running);

@@ -21,6 +21,8 @@ struct buf *get_block(dev_t dev, block_t block, int how);
 struct inode *alloc_inode(dev_t dev, mode_t bits, uid_t uid, gid_t gid);
 void dup_inode(struct inode *ip);
 struct inode *find_inode(dev_t dev, ino_t numb);
+struct inode *inode_ref_cached(ino_t numb);
+int inode_unref_cached(ino_t numb, unsigned int count);
 int fs_putnode(ino_t ino_nr, unsigned int count);
 void init_inode_cache(void);
 struct inode *get_inode(dev_t dev, ino_t numb);
@@ -59,6 +61,7 @@ void fs_seek(ino_t ino_nr);
 /* path.c */
 int fs_lookup(ino_t dir_nr, char *name, struct fsdriver_node *node,
 	int *is_mountpt);
+void inode_node(struct inode *rip, struct fsdriver_node *node, int *is_mountpt);
 struct inode *advance(struct inode *dirp, const char *string);
 int search_dir(struct inode *ldir_ptr, const char *string, ino_t *numb,
 	int flag);
@@ -70,7 +73,7 @@ int fs_chown(ino_t ino, uid_t uid, gid_t gid, mode_t *mode);
 /* read.c */
 ssize_t fs_readwrite(ino_t ino_nr, struct fsdriver_data *data, size_t bytes,
 	off_t pos, int call);
-block_t read_map(struct inode *rip, off_t pos, int opportunistic);
+block_t read_map(struct inode *rip, off_t pos, int how);
 struct buf *get_block_map(register struct inode *rip, u64_t position);
 zone_t rd_indir(struct buf *bp, int index);
 ssize_t fs_getdents(ino_t ino_nr, struct fsdriver_data *data, size_t bytes,
@@ -78,6 +81,7 @@ ssize_t fs_getdents(ino_t ino_nr, struct fsdriver_data *data, size_t bytes,
 
 /* stadir.c */
 int fs_stat(ino_t ino_nr, struct stat *statbuf);
+void stat_inode(struct inode *rip, struct stat *statbuf);
 int fs_statvfs(struct statvfs *st);
 
 /* super.c */

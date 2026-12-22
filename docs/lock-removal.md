@@ -404,13 +404,16 @@ thus their order stays.
 
 ### 2.3 Fewer hand-offs to file systems
 
-A worker sends a request to a file system with one thread with `SENDREC`
+A worker sends a request to a file system with `SENDREC`
 (`fs_sendrec_direct()` in `comm.c`), and releases the VFS lock in the
 meantime. The requests wait in the kernel, in the order in which they came.
 
-A file system with more threads (`RES_THREADED`) can reply in any order. For
-such a file system, and for the request that mounts a file system, a worker sends a request with `asynsend3()`
-(`sendmsg()` in `comm.c`) and waits (`worker_wait()`). The reply comes to a
+A file system with more threads (`RES_THREADED`) replies in any order. If the
+thread that receives a request also replies (`RES_DIRECT`), the kernel gives the
+reply to the thread of VFS whose request that thread received
+(`rwait_pick()`). For a file system with threads without `RES_DIRECT`, and for
+the request that mounts a file system, a worker sends a request with
+`asynsend3()` (`sendmsg()` in `comm.c`) and waits (`worker_wait()`). The reply comes to a
 receiving thread of VFS, which takes the VFS lock and wakes the worker
 (unpark). The worker then takes the VFS lock again. For each request to a
 file system this costs approximately 4 kernel entries and 2 changes of the
@@ -574,15 +577,37 @@ caller, and `pm-threads.md` tells how.
 
 ### 4.2 MFS and libminixfs
 
-MFS has one thread (`libfsdriver`). It also waits for each block read
-(`bdev_read()` in `lib/libminixfs/cache.c`): during a disk read, MFS does
-no other work.
+MFS has 8 pool threads (`pool.c` and `thread.c` of `libfsdriver`) and one lock
+(`fsdriver_lock_shared()`, `fsdriver_lock_exclusive()`). Reads, `stat`, lookups
+and putnodes that need only inodes and blocks in memory run in shared mode, at
+the same time (`minix/fs/mfs/parallel.c`). They do not change the lists of inodes
+and blocks: the count of references of an inode changes with atomic
+instructions, and a block gets a mark that it was used (`lmfs_find_cached()`).
+All other requests run in exclusive mode. The regress check `fs_parallel` tests
+this.
+
+Two limits stay:
+
+* A request in exclusive mode keeps the lock while it waits for the disk. During
+  a disk read, MFS does no other work (step 3 below).
+* The kernel copies the data of a read under the BKL (`SYS_SAFECOPYTO`): large
+  reads of different processes do not run at the same time (section 1).
+
+Time of a lookup of a name that is not in a directory of 8000 names, on a QEMU
+node with 4 CPUs (`vfsbench miss`, median of 3 runs, microseconds):
+
+| Processes | One thread | 8 threads |
+|---|---|---|
+| 1 | 67 | 47 |
+| 2 | 117 | 54 |
+| 4 | 238 | 78 |
+| 8 | 482 | 148 |
 
 | Step | Action | Locks |
 |---|---|---|
 | 1 | The VFS caches (section 2.4) remove most `REQ_LOOKUP` and `REQ_STAT` requests. | None in MFS |
 | 2 | Each mounted file system has its own MFS process, thus its own CPU. | None |
-| 3 | MFS gets pool threads, with one FS lock that a thread releases only for block I/O (the model of VFS stage 4). | One FS lock |
+| 3 | MFS has pool threads with one FS lock (done). A thread releases the lock for block I/O (the model of VFS stage 4). | One FS lock |
 | 4 | Only if a test shows contention: a lock for each inode, a lock for the block cache of libminixfs (hash and LRU, `find_block()`, `rm_lru()`), a lock for the bitmaps of the super block. | Fine locks |
 
 One owner for each object: a request for inode N goes to the thread
