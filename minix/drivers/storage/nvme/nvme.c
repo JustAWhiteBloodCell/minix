@@ -82,6 +82,9 @@ static int irq, irq_hook, irq_msi;
 static unsigned int pending;		/* I/O commands without a completion */
 static int alarm_set;			/* the watchdog alarm is set */
 static int lost_reported;		/* lost interrupts were reported */
+static unsigned long done_count;	/* I/O completions taken */
+static int watch_ready;			/* a completion was ready at the alarm */
+static unsigned long watch_count;	/* done_count at that alarm */
 
 static struct nvme_queue adminq, ioq;
 
@@ -218,6 +221,15 @@ queue_submit(struct nvme_queue *q, const struct nvme_sqe *sqe)
 	q->sq_tail = (q->sq_tail + 1) % q->entries;
 	barrier();
 	sq_doorbell(q);
+}
+
+/*
+ * Return TRUE if 'q' has a completion that the driver did not take.
+ */
+static int
+queue_ready(struct nvme_queue *q)
+{
+	return NVME_CQE_PHASE(&q->cq[q->cq_head]) == q->phase;
 }
 
 /*
@@ -877,6 +889,7 @@ complete_io(void)
 
 	while (queue_complete(&ioq, &cqe)) {
 		n++;
+		done_count++;
 		if (cqe.cid >= NVME_THREADS) {
 			dprintf(("completion with unknown identifier %u",
 			    cqe.cid));
@@ -906,18 +919,29 @@ nvme_intr(unsigned int UNUSED(mask))
  * The watchdog: each second while I/O commands are pending, look for
  * completions without an interrupt. Without it, a lost interrupt stops
  * the threads of the driver, and the file systems and VFS wait for them.
+ * A completion is lost only if it was ready at the previous alarm also,
+ * and the driver took no completion between the two alarms: a completion
+ * that is ready at one alarm can have its interrupt on the way.
  */
 static void
 nvme_alarm(clock_t UNUSED(stamp))
 {
 	unsigned int n;
+	int ready;
 
 	alarm_set = FALSE;
-	if ((n = complete_io()) > 0 && !lost_reported) {
-		printf("nvme: %u completions without an interrupt (IRQ %d%s)\n",
-		    n, irq, irq_msi ? ", MSI" : "");
-		lost_reported = TRUE;
+	ready = queue_ready(&ioq);
+	if (ready && watch_ready && done_count == watch_count) {
+		n = complete_io();
+		if (!lost_reported) {
+			printf("nvme: %u completions without an interrupt "
+			    "(IRQ %d%s)\n", n, irq, irq_msi ? ", MSI" : "");
+			lost_reported = TRUE;
+		}
+		ready = FALSE;
 	}
+	watch_ready = ready;
+	watch_count = done_count;
 	if (pending > 0 && sys_setalarm(sys_hz(), FALSE) == OK)
 		alarm_set = TRUE;
 }
