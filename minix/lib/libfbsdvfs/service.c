@@ -27,10 +27,10 @@
 #include "service.h"
 
 /*
- * The threads of the pool. VFS has at most NR_WTHREADS (9) requests in
+ * The threads of the pool. VFS has at most NR_WTHREADS (16) requests in
  * progress: with more threads than that, a request never waits for a thread.
  */
-#define POOL_THREADS	10
+#define POOL_THREADS	17
 
 static const char *fs_type;		/* the type of the file system */
 static dev_t fs_dev;
