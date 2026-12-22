@@ -62,6 +62,7 @@ static int try_async(struct proc *dst_ptr, struct proc *into_ptr);
 static int mini_pool_receive(struct proc *caller_ptr, message *m_buff_usr);
 static struct proc *pool_pick(struct proc *leader, struct proc *sender,
 	endpoint_t src_e, int cpu);
+static struct proc **pool_find(struct proc *leader, unsigned cpu);
 static void pool_add(struct proc *t);
 static endpoint_t queued_src(struct proc *sender);
 static void rwait_add(struct proc *t);
@@ -1040,10 +1041,16 @@ static int do_sync_ipc(struct proc * caller_ptr, /* who made the call */
 /*
  * The common message hand-offs run with the big kernel lock in shared mode
  * (docs/ipc-without-bkl.md). Other CPUs can run the same code at the same
- * time, but no CPU runs the slow path. A fast path takes the lock p_lock of
- * each process that it reads or changes. It changes only the run queue of
- * its own CPU. Before it changes state, it can bail out: then do_ipc()
- * changes to exclusive mode and runs the slow path from the start.
+ * time, but no CPU runs the slow path. Thus:
+ *
+ * - A CPU changes only the processes whose p_cpu is this CPU, its run queue
+ *   and its list of pool threads (pool_waiting). p_cpu changes only in
+ *   exclusive mode, thus no other CPU changes them, and they need no lock.
+ * - A CPU can read the leader of a service on a different CPU, but only fields
+ *   that change in exclusive mode, or of which each value is correct.
+ *
+ * Before the fast path changes state, it can bail out: then do_ipc() changes
+ * to exclusive mode and runs the slow path from the start.
  */
 static int is_group(const struct proc *rp);
 static void add_donation(struct donation *d, struct proc *from,
@@ -1054,85 +1061,6 @@ static void remove_donation(struct donation *d);
 #define FAST_MF_BAIL	(MF_SC_TRACE | MF_SC_DEFER | MF_SC_ACTIVE | \
 	MF_SIG_DELAY | MF_DELIVERMSG | MF_KCALL_RESUME | MF_REPLY_PEND | \
 	MF_SENDING_FROM_KERNEL | MF_MSGFAILED | MF_CONTEXT_SET)
-
-/* The p_lock locks that a fast path holds. */
-#define FAST_LOCKS	4
-struct fast_locks {
-  int n;
-  struct proc *p[FAST_LOCKS];
-};
-
-static void plock(struct proc *p)
-{
-#ifndef LOCK_TEST_BREAK_PLOCK
-  spinlock_lock(&p->p_lock);
-#endif
-}
-
-static int plock_try(struct proc *p)
-{
-#ifndef LOCK_TEST_BREAK_PLOCK
-  return __sync_bool_compare_and_swap(&p->p_lock.val, 0, 1);
-#else
-  return TRUE;
-#endif
-}
-
-static void punlock(struct proc *p)
-{
-#ifndef LOCK_TEST_BREAK_PLOCK
-  spinlock_unlock(&p->p_lock);
-#endif
-}
-
-/* Add 'p' to the set of locks that fast_lock_all() takes, in slot order. */
-static void fast_want(struct fast_locks *l, struct proc *p)
-{
-  int i, j;
-
-  for (i = 0; i < l->n; i++)
-	if (l->p[i] == p)
-		return;
-  assert(l->n < FAST_LOCKS);
-  for (i = 0; i < l->n && l->p[i] < p; i++)
-	;
-  for (j = l->n; j > i; j--)
-	l->p[j] = l->p[j - 1];
-  l->p[i] = p;
-  l->n++;
-}
-
-/* Take the locks of the set, in slot order: no cycle of waits can form. */
-static void fast_lock_all(struct fast_locks *l)
-{
-  int i;
-
-  for (i = 0; i < l->n; i++)
-	plock(l->p[i]);
-}
-
-/*
- * Take the lock of 'p' out of slot order. Return FALSE if another CPU holds
- * it: then the fast path must bail out.
- */
-static int fast_lock_more(struct fast_locks *l, struct proc *p)
-{
-  int i;
-
-  for (i = 0; i < l->n; i++)
-	if (l->p[i] == p)
-		return TRUE;
-  if (l->n == FAST_LOCKS || !plock_try(p))
-	return FALSE;
-  l->p[l->n++] = p;
-  return TRUE;
-}
-
-static void fast_unlock_all(struct fast_locks *l)
-{
-  while (l->n > 0)
-	punlock(l->p[--l->n]);
-}
 
 /*
  * Do the checks of do_sync_ipc() for a send of 'caller' to 'dst_e' with call
@@ -1162,28 +1090,27 @@ static int fast_local(const struct proc *p, int to_run)
 	RTS_VMREQUEST | RTS_VMREQTARGET | RTS_BOOTINHIBIT));
 }
 
-/* Tell if a donation of priority 'prio' to 'to' changes no priority. */
+/*
+ * Tell if a donation of priority 'prio' to 'to' changes no priority. The
+ * threads of a LEADER_IPC service count the donations in their leader, which
+ * can be on a different CPU: the fast path does not do such a donation.
+ */
 static int fast_add_quiet(struct proc *to, int prio)
 {
-  struct proc *counter = ipc_proc(to);
-
-  if (counter->p_donors[prio] != 0)
+  if (prio >= ipc_proc(to)->p_base_priority)
 	return TRUE;
-  if (is_group(to))
-	return prio >= counter->p_base_priority;
-  return prio >= to->p_priority;
+  return !is_group(to) && (to->p_donors[prio] != 0 || prio >= to->p_priority);
 }
 
 /* Tell if the end of donation 'd' changes no priority. */
 static int fast_remove_quiet(const struct donation *d)
 {
-  struct proc *to = d->d_to, *counter = ipc_proc(to);
+  const struct proc *to = d->d_to;
 
-  if (counter->p_donors[(int) d->d_prio] != 1)
+  if (!d->d_counted)
 	return TRUE;
-  if (is_group(to))
-	return d->d_prio >= counter->p_base_priority;
-  return d->d_prio != to->p_priority;
+  return !is_group(to) && (to->p_donors[(int) d->d_prio] != 1 ||
+	d->d_prio != to->p_priority);
 }
 
 /*
@@ -1210,7 +1137,7 @@ static int fast_receive_waits(struct proc *p)
 
 /*
  * Tell if 'client' has an asynchronous request to 'server' (a donation of
- * end_requests()). The caller holds the lock of 'server'.
+ * end_requests()). 'server' is on this CPU.
  */
 static int fast_has_request(const struct proc *client,
 	const struct proc *server)
@@ -1233,9 +1160,8 @@ static int fast_has_request(const struct proc *client,
 static int fast_sendrec(struct proc *caller, endpoint_t dst_e, message *m_ptr,
 	int *result)
 {
-  struct fast_locks l;
-  struct proc *dst, *t;
-  int dst_p, picked = FALSE;
+  struct proc *dst, *t, **pp = NULL;
+  int dst_p;
 
   if (priv_leader(caller) != caller || ipc_proc(caller) != caller ||
       !fast_local(caller, FALSE) || caller->p_call.d_to != NULL ||
@@ -1245,21 +1171,16 @@ static int fast_sendrec(struct proc *caller, endpoint_t dst_e, message *m_ptr,
   if (priv_leader(dst) != dst || dst == caller)
 	return FALSE;
 
-  l.n = 0;
-  fast_want(&l, caller);
-  fast_want(&l, dst);
-  fast_lock_all(&l);
-
   /* The caller then waits for the reply: nothing may wait for it, and the
    * chain of waits of the destination cannot come back to it (deadlock()).
    * The message ends the requests of the destination to the caller
    * (end_requests()): the slow path does that.
    */
-  if (dst->p_endpoint != dst_e || fast_has_request(dst, caller) ||
-      (dst->p_rts_flags & RTS_NO_ENDPOINT) || caller->p_caller_q != NULL ||
+  if (fast_has_request(dst, caller) || (dst->p_rts_flags & RTS_NO_ENDPOINT) ||
+      caller->p_caller_q != NULL ||
       get_sys_bit(priv(caller)->s_asyn_pending, nr_to_id(dst_p)) ||
       (P_BLOCKEDON(dst) != NONE && P_BLOCKEDON(dst) != ANY))
-	goto bail;
+	return FALSE;
 
   /* A thread of the destination that waits for a reply from the caller
    * takes the message first (rwait_pick()). Only the slow path changes the
@@ -1267,25 +1188,19 @@ static int fast_sendrec(struct proc *caller, endpoint_t dst_e, message *m_ptr,
    */
   for (t = dst->p_reply_waiting; t != NULL; t = t->p_rwait_next)
 	if (t->p_getfrom_e == caller->p_endpoint)
-		goto bail;
+		return FALSE;
 
-  /* A thread of the pool on this CPU, else the destination itself. */
+  /* The thread of the pool that waits on this CPU, else the destination
+   * itself if it has no pool. If all threads that wait are on other CPUs,
+   * the slow path selects one of them.
+   */
   t = dst;
-  if (dst->p_pool_waiting != NULL &&
-      !(RTS_ISSET(dst, RTS_RECEIVING) && dst->p_getfrom_e == caller->p_endpoint)) {
-	struct proc *p;
-
-	for (p = dst->p_pool_waiting; p != NULL; p = p->p_pool_next)
-		if ((int) p->p_cpu == cpuid)
-			break;
-	if (p == NULL || !fast_lock_more(&l, p))
-		goto bail;
-	if ((p->p_misc_flags & (MF_POOL_RECV | MF_POOL_LISTED | MF_DELIVERMSG))
-	    != (MF_POOL_RECV | MF_POOL_LISTED) ||
-	    p->p_rts_flags != RTS_RECEIVING || p->p_getfrom_e != ANY)
-		goto bail;
-	t = p;
-	picked = TRUE;
+  if (dst->p_misc_flags & MF_POOL_LEADER) {
+	pp = pool_find(dst, cpuid);
+	if ((t = *pp) == NULL || (t->p_misc_flags & (MF_POOL_RECV |
+	    MF_POOL_LISTED)) != (MF_POOL_RECV | MF_POOL_LISTED) ||
+	    t->p_getfrom_e != ANY)
+		return FALSE;
   }
 
   if (!fast_local(t, TRUE) || t->p_rts_flags != RTS_RECEIVING ||
@@ -1293,17 +1208,13 @@ static int fast_sendrec(struct proc *caller, endpoint_t dst_e, message *m_ptr,
       priv(t)->s_ipcf != NULL ||
       (t->p_getfrom_e != ANY && t->p_getfrom_e != caller->p_endpoint) ||
       !fast_add_quiet(t, caller->p_priority))
-	goto bail;
+	return FALSE;
 
   if (copy_msg_from_user(m_ptr, &t->p_delivermsg))
-	goto bail;
+	return FALSE;
 
   /* From here the call cannot fail. The hand-off of mini_send(). */
-  if (picked) {
-	struct proc **pp;
-
-	for (pp = &dst->p_pool_waiting; *pp != t; pp = &(*pp)->p_pool_next)
-		;
+  if (pp != NULL) {
 	*pp = t->p_pool_next;
 	t->p_pool_next = NULL;
 	t->p_misc_flags &= ~(MF_POOL_LISTED | MF_POOL_RECV);
@@ -1329,13 +1240,8 @@ static int fast_sendrec(struct proc *caller, endpoint_t dst_e, message *m_ptr,
   if (cpu_guest[cpuid] == caller->p_endpoint)
 	cpu_guest_call[cpuid] = get_monotonic();
 
-  fast_unlock_all(&l);
   *result = OK;
   return TRUE;
-
-bail:
-  fast_unlock_all(&l);
-  return FALSE;
 }
 
 /*
@@ -1346,11 +1252,11 @@ bail:
 static int fast_poolreplyrec(struct proc *t, endpoint_t dst_e, message *m_ptr,
 	int *result)
 {
-  struct fast_locks l;
   struct proc *leader = priv_leader(t), *src, *dst, *to;
   int dst_p;
 
-  if (leader == t || !fast_local(t, FALSE) || t->p_call.d_to != NULL ||
+  if (leader == t || !(leader->p_misc_flags & MF_POOL_LEADER) ||
+      !fast_local(t, FALSE) || t->p_call.d_to != NULL ||
       t->p_park_flags != 0 || !fast_may_send(t, POOLREPLYREC, dst_e, &dst_p))
 	return FALSE;
   dst = proc_addr(dst_p);
@@ -1358,38 +1264,31 @@ static int fast_poolreplyrec(struct proc *t, endpoint_t dst_e, message *m_ptr,
   if (priv_leader(dst) != dst || dst == leader || dst == t)
 	return FALSE;
 
-  l.n = 0;
-  fast_want(&l, t);
-  fast_want(&l, leader);
-  fast_want(&l, dst);
-  fast_lock_all(&l);
-
   /* The destination waits for exactly this reply (WILLRECEIVE()). */
-  if (dst->p_endpoint != dst_e || !fast_local(dst, TRUE) ||
+  if (!fast_local(dst, TRUE) ||
       dst->p_rts_flags != RTS_RECEIVING ||
       dst->p_getfrom_e != src->p_endpoint ||
       (dst->p_misc_flags & MF_DELIVERMSG) || dst->p_requests != 0 ||
-      dst->p_reply_waiting != NULL || dst->p_pool_waiting != NULL ||
+      dst->p_reply_waiting != NULL || (dst->p_misc_flags & MF_POOL_LEADER) ||
       priv(dst)->s_ipcf != NULL)
-	goto bail;
+	return FALSE;
 
   /* The end of the SENDREC of the destination: its donation goes to a
    * thread of the service.
    */
   to = dst->p_call.d_to;
-  if (to != NULL && (!fast_lock_more(&l, to) ||
-      !fast_lock_more(&l, ipc_proc(to)) || !fast_remove_quiet(&dst->p_call)))
-	goto bail;
+  if (to != NULL && (to->p_cpu != cpuid || !fast_remove_quiet(&dst->p_call)))
+	return FALSE;
 
   /* The next receive of the thread must block: nothing waits for it or for
    * the leader.
    */
   if (fast_receive_waits(t) || leader->p_caller_q != NULL ||
       fast_map_any(&priv(leader)->s_asyn_pending))
-	goto bail;
+	return FALSE;
 
   if (copy_msg_from_user(m_ptr, &dst->p_delivermsg))
-	goto bail;
+	return FALSE;
 
   /* From here the call cannot fail. The reply of mini_send(). */
   t->p_misc_flags &= ~(MF_POOL_RECV | MF_REPLY_PEND);
@@ -1412,21 +1311,16 @@ static int fast_poolreplyrec(struct proc *t, endpoint_t dst_e, message *m_ptr,
   pool_add(t);
   RTS_SET(t, RTS_RECEIVING);
 
-  fast_unlock_all(&l);
   *result = OK;
   return TRUE;
-
-bail:
-  fast_unlock_all(&l);
-  return FALSE;
 }
 
 /*
  * Tell if IPC call 'call_nr' of 'caller' to 'e' can use the fast path. The
  * entry of the IPC trap takes shared mode only for such a call: for other
  * calls the change from shared mode to exclusive mode costs time. The test
- * reads the destination without its lock: the fast path does all the checks
- * again.
+ * reads the destination without the big kernel lock: the fast path does all
+ * the checks again.
  */
 int ipc_may_fast(struct proc *caller, int call_nr, endpoint_t e)
 {
@@ -1439,8 +1333,8 @@ int ipc_may_fast(struct proc *caller, int call_nr, endpoint_t e)
       e == ANY || !isokendpt(e, &dst_p) || iskerneln(dst_p))
 	return FALSE;
   dst = proc_addr(dst_p);
-  if (call_nr == SENDREC && dst->p_pool_waiting != NULL)
-	return TRUE;
+  if (call_nr == SENDREC && (dst->p_misc_flags & MF_POOL_LEADER))
+	return *pool_find(dst, cpuid) != NULL;
   return dst->p_cpu == cpuid;
 }
 
@@ -2131,18 +2025,20 @@ static void ipc_seq_add(struct proc *p, endpoint_t from)
       !(priv(p)->s_flags & LEADER_IPC))
 	return;
   leader = priv_leader(p);
-  leader->p_ipc_seq++;
-  p->p_reg.IPC_STATUS_REG |= IPC_STATUS_SEQ_TO(leader->p_ipc_seq);
+  /* In shared mode, more than one CPU can deliver at the same time. */
+  p->p_reg.IPC_STATUS_REG |=
+	IPC_STATUS_SEQ_TO(__sync_add_and_fetch(&leader->p_ipc_seq, 1));
 }
 
 /*
  * The receive pool of a service (docs/service-threads.md). A thread of a
  * service that receives with POOLRECV can take the messages that other
- * processes send to the leader of the service. The leader keeps the threads
- * that wait in POOLRECV in p_pool_waiting, in the order in which they
- * started to wait. A thread stays in the list after it stops to wait (for
- * example for a message to the thread itself): pool_pick() removes such
- * threads when it finds them.
+ * processes send to the leader of the service. Each CPU has a list of its
+ * threads that wait in POOLRECV, of all services, in the order in which they
+ * started to wait (pool_waiting): thus a call to a service that finds a thread
+ * on its own CPU uses no memory that another CPU changes. A thread stays in
+ * the list after it stops to wait (for example for a message to the thread
+ * itself): pool_pick() removes such threads when it finds them.
  */
 
 /* Tell if pool thread 't' waits in POOLRECV and can take a message now. */
@@ -2153,19 +2049,72 @@ static int pool_ready(const struct proc *t)
 	t->p_getfrom_e == ANY;
 }
 
-/* Put pool thread 't' at the end of the list of its leader. */
+/*
+ * Find the first thread of the pool of 'leader' in the list of 'cpu'. Return
+ * the link to it; the link is NULL if the list has no such thread.
+ */
+static struct proc **pool_find(struct proc *leader, unsigned cpu)
+{
+  struct proc **pp;
+
+  for (pp = get_cpu_var_ptr(cpu, pool_waiting); *pp != NULL;
+      pp = &(*pp)->p_pool_next)
+	if (priv_leader(*pp) == leader)
+		break;
+  return pp;
+}
+
+/* Put pool thread 't' at the end of the list of its CPU. */
 static void pool_add(struct proc *t)
 {
-  struct proc *leader = priv_leader(t), **pp;
+  struct proc **pp;
 
   t->p_misc_flags |= MF_POOL_RECV;
   if (t->p_misc_flags & MF_POOL_LISTED)
 	return;
-  for (pp = &leader->p_pool_waiting; *pp != NULL; pp = &(*pp)->p_pool_next)
+  for (pp = get_cpu_var_ptr(t->p_cpu, pool_waiting); *pp != NULL;
+      pp = &(*pp)->p_pool_next)
 	;
   *pp = t;
   t->p_pool_next = NULL;
   t->p_misc_flags |= MF_POOL_LISTED;
+}
+
+/* Remove the thread at link 'pp' from its list. */
+static void pool_unlink(struct proc **pp)
+{
+  struct proc *t = *pp;
+
+  *pp = t->p_pool_next;
+  t->p_pool_next = NULL;
+  t->p_misc_flags &= ~MF_POOL_LISTED;
+}
+
+/* Remove pool thread 't' from the list of its CPU, if it is in the list. */
+static void pool_remove(struct proc *t)
+{
+  struct proc **pp;
+
+  if (!(t->p_misc_flags & MF_POOL_LISTED))
+	return;
+  for (pp = get_cpu_var_ptr(t->p_cpu, pool_waiting); *pp != t;
+      pp = &(*pp)->p_pool_next)
+	assert(*pp != NULL);
+  pool_unlink(pp);
+}
+
+/*
+ * Give process 'rp', which does not run, to 'cpu'. A pool thread goes to the
+ * list of its new CPU.
+ */
+void pool_move(struct proc *rp, unsigned cpu)
+{
+  int listed = rp->p_misc_flags & MF_POOL_LISTED;
+
+  pool_remove(rp);
+  rp->p_cpu = cpu;
+  if (listed)
+	pool_add(rp);
 }
 
 /*
@@ -2259,10 +2208,10 @@ static int senda_cpu(const struct proc *sender, unsigned flags)
 
 /*
  * Select a thread of the receive pool of 'leader' for a message that
- * 'sender' sends with the source 'src_e', and remove it from the list.
+ * 'sender' sends with the source 'src_e', and remove it from its list.
  * Prefer the thread on CPU 'cpu' (the CPU of the sender, or the home CPU of
- * the process that the request is for); else take the thread that waited
- * the longest. Return NULL if no thread waits, if the sender is a thread of
+ * the process that the request is for); else take a thread of the next CPU
+ * that has one. Return NULL if no thread waits, if the sender is a thread of
  * the same service, or if the leader waits for a message from exactly this
  * source (a reply). The source is not always the sender: a thread of a
  * LEADER_IPC service (VFS) sends as its leader.
@@ -2270,41 +2219,27 @@ static int senda_cpu(const struct proc *sender, unsigned flags)
 static struct proc *pool_pick(struct proc *leader, struct proc *sender,
 	endpoint_t src_e, int cpu)
 {
-  struct proc *t, *best = NULL, **pp, **best_pp = NULL;
+  struct proc *t, **pp;
+  int i;
 
-  if (leader->p_pool_waiting == NULL || priv_leader(sender) == leader)
+  if (!(leader->p_misc_flags & MF_POOL_LEADER) ||
+      priv_leader(sender) == leader)
 	return NULL;
   if (RTS_ISSET(leader, RTS_RECEIVING) && leader->p_getfrom_e == src_e)
 	return NULL;
 
-  pp = &leader->p_pool_waiting;
-  while ((t = *pp) != NULL) {
-	if (!pool_ready(t)) {
-		*pp = t->p_pool_next;
-		t->p_pool_next = NULL;
-		t->p_misc_flags &= ~MF_POOL_LISTED;
-		continue;
+  for (i = 0; i < CONFIG_MAX_CPUS; i++) {
+	pp = pool_find(leader, (cpu + i) % CONFIG_MAX_CPUS);
+	while ((t = *pp) != NULL) {
+		pool_unlink(pp);
+		if (pool_ready(t)) {
+			t->p_misc_flags &= ~MF_POOL_RECV;
+			return t;
+		}
+		pp = pool_find(leader, (cpu + i) % CONFIG_MAX_CPUS);
 	}
-	if (best == NULL) {
-		best = t;
-		best_pp = pp;
-	}
-#ifdef CONFIG_SMP
-	if ((int)t->p_cpu == cpu) {
-		best = t;
-		best_pp = pp;
-		break;
-	}
-#endif
-	pp = &t->p_pool_next;
   }
-
-  if (best != NULL) {
-	*best_pp = best->p_pool_next;
-	best->p_pool_next = NULL;
-	best->p_misc_flags &= ~(MF_POOL_LISTED | MF_POOL_RECV);
-  }
-  return best;
+  return NULL;
 }
 
 /*
@@ -2318,6 +2253,7 @@ static int mini_pool_receive(struct proc *caller_ptr, message *m_buff_usr)
 
   if (leader == caller_ptr)
 	return EPERM;			/* not a thread of a service */
+  leader->p_misc_flags |= MF_POOL_LEADER;
 
   /* An unpark came before the call (park.c). */
   if (park_take_unpark(caller_ptr))
@@ -2402,29 +2338,19 @@ int pool_unpark(struct proc *rp)
 
 /*
  * The slot 'rp' ends: remove it from the receive pool of its leader. For a
- * leader, empty its list of pool threads.
+ * leader, remove all threads of its pool from the lists.
  */
 void pool_clear(struct proc *rp)
 {
   struct proc *leader, **pp, *t;
+  unsigned cpu;
 
-  if (rp->p_misc_flags & MF_POOL_LISTED) {
-	leader = priv_leader(rp);
-	for (pp = &leader->p_pool_waiting; *pp != NULL;
-	    pp = &(*pp)->p_pool_next) {
-		if (*pp == rp) {
-			*pp = rp->p_pool_next;
-			break;
-		}
-	}
-  }
-  while ((t = rp->p_pool_waiting) != NULL) {
-	rp->p_pool_waiting = t->p_pool_next;
-	t->p_pool_next = NULL;
-	t->p_misc_flags &= ~MF_POOL_LISTED;
-  }
-  rp->p_pool_next = NULL;
-  rp->p_misc_flags &= ~(MF_POOL_RECV | MF_POOL_LISTED);
+  pool_remove(rp);
+  if (rp->p_misc_flags & MF_POOL_LEADER)
+	for (cpu = 0; cpu < CONFIG_MAX_CPUS; cpu++)
+		while (*(pp = pool_find(rp, cpu)) != NULL)
+			pool_unlink(pp);
+  rp->p_misc_flags &= ~(MF_POOL_RECV | MF_POOL_LEADER);
 
   if (rp->p_misc_flags & MF_RWAIT_LISTED) {
 	leader = priv_leader(rp);
@@ -3099,12 +3025,58 @@ static void group_donations(struct proc *leader, int prio)
 }
 
 /*===========================================================================*
+ *				count_donations_to			     *
+ *===========================================================================*/
+static void count_donations_to(struct proc *counter, struct proc *to)
+{
+/* Count the donations to 'to' in 'counter' that can raise its priority. The
+ * other donations change no priority. They are the common case (a user process
+ * calls a service), and they do not use the memory of 'counter', which other
+ * CPUs use at the same time.
+ */
+  struct donation *d;
+
+  for (d = to->p_donations; d != NULL; d = d->d_next) {
+	d->d_counted = d->d_prio < counter->p_base_priority;
+	if (d->d_counted)
+		counter->p_donors[(int) d->d_prio]++;
+  }
+}
+
+/*===========================================================================*
+ *				count_donations				     *
+ *===========================================================================*/
+static void count_donations(struct proc *counter)
+{
+/* The base priority of 'counter' changed: count again the donations to it and,
+ * for the leader of a LEADER_IPC service, to its threads.
+ */
+  struct priv *pp;
+  struct proc *rp;
+
+  if (ipc_proc(counter) != counter)
+	return;			/* the leader counts the donations */
+  memset(counter->p_donors, 0, sizeof(counter->p_donors));
+  count_donations_to(counter, counter);
+  if (!is_group(counter))
+	return;
+  for (pp = BEG_PRIV_ADDR; pp < END_PRIV_ADDR; pp++) {
+	if (pp->s_proc_nr == NONE)
+		continue;
+	rp = proc_addr(pp->s_proc_nr);
+	if (rp != counter && priv_leader(rp) == counter)
+		count_donations_to(counter, rp);
+  }
+}
+
+/*===========================================================================*
  *				set_base_priority			     *
  *===========================================================================*/
 void set_base_priority(struct proc *rp, int priority)
 {
 /* SCHED or the boot code sets the priority of a process. */
   rp->p_base_priority = priority;
+  count_donations(rp);
   update_priority(rp);
 }
 
@@ -3123,6 +3095,9 @@ static void add_donation(struct donation *d, struct proc *from,
   d->d_request = request;
   d->d_next = to->p_donations;
   to->p_donations = d;
+  d->d_counted = d->d_prio < counter->p_base_priority;
+  if (!d->d_counted)
+	return;
   if (counter->p_donors[(int) d->d_prio]++ != 0)
 	return;
   if (is_group(to))
@@ -3144,6 +3119,8 @@ static void remove_donation(struct donation *d)
 	assert(*dp != NULL);
   *dp = d->d_next;
   d->d_to = NULL;
+  if (!d->d_counted)
+	return;
   if (--counter->p_donors[(int) d->d_prio] != 0)
 	return;
   if (is_group(to))
@@ -3325,6 +3302,8 @@ void enqueue(
   assert(proc_is_runnable(rp));
 
 #ifdef CONFIG_SMP
+  /* In shared mode, other CPUs change their run queues at the same time. */
+  assert(!bkl_is_shared() || rp->p_cpu == cpuid);
   if (rp->p_cpu != rp->p_home_cpu)
 	  return_home(rp);
 #endif

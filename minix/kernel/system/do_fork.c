@@ -124,11 +124,11 @@ int do_fork(struct proc * caller, message * m_ptr)
   memset(rpc->p_donors, 0, sizeof(rpc->p_donors));
   rpc->p_priority = rpc->p_base_priority;
   park_init(rpc);
-  rpc->p_pool_waiting = NULL;
   rpc->p_pool_next = NULL;
   rpc->p_reply_waiting = NULL;
   rpc->p_rwait_next = NULL;
-  rpc->p_misc_flags &= ~(MF_POOL_RECV | MF_POOL_LISTED | MF_RWAIT_LISTED);
+  rpc->p_misc_flags &= ~(MF_POOL_RECV | MF_POOL_LISTED | MF_RWAIT_LISTED |
+	MF_POOL_LEADER);
 
   if(++gen >= _ENDPOINT_MAX_GENERATION)	/* increase generation */
 	gen = 1;			/* generation number wraparound */

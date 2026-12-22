@@ -27,6 +27,7 @@ void park_init(struct proc *rp);
 
 /* proc.c: the receive pool of a service */
 void pool_clear(struct proc *rp);
+void pool_move(struct proc *rp, unsigned cpu);
 #ifdef CONFIG_SMP
 void park_follow(struct proc *p);
 #endif

@@ -20,6 +20,11 @@
 #include "priv.h"
 #include "spinlock.h"
 
+/* A slot shares no cache line with another slot: different CPUs change
+ * different slots at the same time.
+ */
+#define PROC_ALIGN	64
+
 /* A priority donation: the process d_from gives its priority to the process
  * d_to (docs/amd64.md, D14).
  */
@@ -29,6 +34,7 @@ struct donation {
   struct donation *d_next;	/* next donation to d_to */
   char d_prio;			/* the priority that d_from gives */
   char d_request;		/* an asynchronous request (AMF_REQUEST) */
+  char d_counted;		/* p_donors counts it: it can raise d_to */
 };
 
 struct proc {
@@ -98,7 +104,8 @@ struct proc {
    */
   struct donation p_call;	/* the donation of the SENDREC */
   struct donation *p_donations;	/* the donations to the process */
-  u16_t p_donors[NR_SCHED_QUEUES]; /* donations to it for each priority */
+  u16_t p_donors[NR_SCHED_QUEUES]; /* donations to it for each priority that
+				    is higher than its base priority */
   u16_t p_requests;		/* donations of its asynchronous requests */
 
   sigset_t p_pending;		/* bit map for pending kernel signals */
@@ -157,8 +164,7 @@ struct proc {
    */
   struct { reg_t r1, r2, r3; } p_defer;
 
-  struct proc *p_pool_waiting;	/* leader: threads in POOLRECV, in order */
-  struct proc *p_pool_next;	/* thread: next in p_pool_waiting */
+  struct proc *p_pool_next;	/* thread: next in pool_waiting of its CPU */
   struct proc *p_reply_waiting;	/* LEADER_IPC threads that wait for a reply */
   struct proc *p_rwait_next;	/* next in p_reply_waiting of the leader */
   unsigned p_ipc_seq;		/* LEADER_IPC leader: the last delivery number */
@@ -166,16 +172,10 @@ struct proc {
   int p_park_flags;		/* PARK_UNPARKED: see park.c */
   minix_timer_t p_park_timer;	/* the time-out of the PARK call */
 
-  /* The IPC fast path takes this lock before it reads or changes the IPC
-   * state of the process; the slow path does not need it, because it holds
-   * the big kernel lock in exclusive mode (docs/ipc-without-bkl.md).
-   */
-  spinlock_t p_lock;
-
 #if DEBUG_TRACE
   int p_schedules;
 #endif
-};
+} __aligned(PROC_ALIGN);
 
 #endif /* __ASSEMBLY__ */
 
@@ -309,8 +309,9 @@ struct proc {
 #define MF_MSGFAILED	 0x80000
 #define MF_NICED	0x100000 /* user has lowered max process priority */
 #define MF_POOL_RECV	0x200000 /* receives in POOLRECV, also for its leader */
-#define MF_POOL_LISTED	0x400000 /* is in p_pool_waiting of its leader */
+#define MF_POOL_LISTED	0x400000 /* is in pool_waiting of its CPU */
 #define MF_RWAIT_LISTED	0x800000 /* is in p_reply_waiting of its leader */
+#define MF_POOL_LEADER	0x1000000 /* its threads receive with POOLRECV */
 
 /* Magic process table addresses. */
 #define BEG_PROC_ADDR (&proc[0])

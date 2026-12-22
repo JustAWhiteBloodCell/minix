@@ -816,7 +816,7 @@ int sched_proc(struct proc *p, int priority, int quantum, int cpu, int niced)
 	}
 #ifdef CONFIG_SMP
 	if (cpu != -1) {
-		p->p_cpu = cpu;
+		pool_move(p, cpu);
 		p->p_home_cpu = cpu;
 	}
 #endif

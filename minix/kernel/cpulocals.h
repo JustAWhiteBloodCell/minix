@@ -71,6 +71,7 @@ extern struct __cpu_local_vars {
 /* CPU private run queues */
 	struct proc * run_q_head[NR_SCHED_QUEUES]; /* ptrs to ready list headers */
 	struct proc * run_q_tail[NR_SCHED_QUEUES]; /* ptrs to ready list tails */
+	struct proc * pool_waiting; /* threads in POOLRECV, in order */
 	int cpu_is_idle; /* let the others know that you are idle */
 	int idle_timer_set; /* idle() changed the timer before the halt */
 
