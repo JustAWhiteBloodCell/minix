@@ -1786,6 +1786,7 @@ def _apic(cfg: Config, node: Node, log) -> int:
             f"({'level' if entry['level'] else 'edge'})\n")
     failures += _watchdog_nmis(node, log)
     failures += _ipc_fast_path(cfg, node, log)
+    failures += _ipc_fast_two_services(cfg, node, log)
     failures += _fork_ipi(cfg, node, log)
     failures += _idle_poll(cfg, node, log)
     failures += _tick_wrap(cfg, node, log)
@@ -2029,6 +2030,55 @@ def _ipc_fast_path(cfg: Config, node: Node, log) -> int:
     if not race.ok:
         log(race.output)
     return failures
+
+
+# _ipc_fast_two_services: the CPUs of the node, the processes and the seconds of
+# ufs_calls.c, and the time limit for the check.
+TWO_SERVICES_CPUS = 8
+TWO_SERVICES_PROCS = 16
+TWO_SERVICES_SECONDS = 60
+TWO_SERVICES_TIMEOUT = 150
+
+
+def _ipc_fast_two_services(cfg: Config, node: Node, log) -> int:
+    """Check the IPC fast path when two services have a receive pool.
+
+    Before the kernel takes the big kernel lock, ipc_may_fast() looks for a
+    waiting thread of the service in the list of its CPU (pool_waiting). At the
+    same time, a different CPU can take a thread from this list (pool_pick()). If
+    the function reads a link of the list two times, the second read can give
+    NULL: the kernel then has a page fault at the address of p_pool_next in
+    process slot 0. This needs a thread of a different service before the
+    thread of VFS in the list. The file server of UFS has a receive pool, and
+    many processes that use UFS on many CPUs give this state (ufs_calls.c).
+
+    Start the node again with ipc_fast=1 and more CPUs for this check, and then
+    with its own settings. Return 1 if the check fails.
+    """
+    opts, cpus = node.boot_opts(), node.cpus()
+    node.machine.stop()
+    node.set_boot_opts(opts + ["ipc_fast=1"])
+    node.set_cpus(TWO_SERVICES_CPUS)
+    try:
+        node.start()
+        node.push([cfg.guest_dir / "ufs"], "/tmp")
+        try:
+            result = node.run(f"cd /tmp/ufs && cc -O2 -o ufs_calls ufs_calls.c && sh calls.sh "
+                              f"{TWO_SERVICES_PROCS} {TWO_SERVICES_SECONDS}",
+                              timeout=TWO_SERVICES_TIMEOUT)
+            ok, output = result.ok, result.output
+        except (HarnessError, TimeoutError) as e:
+            ok, output = False, f"the node does not answer: {e}\n"
+    finally:
+        node.machine.stop()
+        node.set_boot_opts(opts)
+        node.set_cpus(cpus)
+        node.start()
+    log(f"{'PASS' if ok else 'FAIL'}  the IPC fast path works while {TWO_SERVICES_PROCS} "
+        f"processes use two services with a receive pool (VFS and UFS)\n")
+    if not ok:
+        log(output)
+    return not ok
 
 
 # The check of the IPIs of a fork: the forks of fork_fpu, the seconds after its
