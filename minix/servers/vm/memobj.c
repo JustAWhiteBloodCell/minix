@@ -232,7 +232,6 @@ static void memobj_drop_page(struct memobj *mo, size_t index)
 	assert(pb->refcount > 0);
 	USE(pb, pb->refcount--;);
 	if(pb->refcount == 0) {
-		assert(!pb->firstregion);
 		pb_free(pb);
 	}
 }
@@ -501,7 +500,6 @@ static void memobj_set_page(struct memobj *mo, size_t index,
 		assert(old->refcount > 0);
 		USE(old, old->refcount--;);
 		if(old->refcount == 0) {
-			assert(!old->firstregion);
 			pb_free(old);
 		}
 	}

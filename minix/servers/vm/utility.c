@@ -37,6 +37,7 @@
 #include "kernel/config.h"
 #include "kernel/type.h"
 #include "kernel/proc.h"
+#include "vmthread.h"
 
 /*===========================================================================*
  *                              get_mem_chunks                               *
@@ -126,7 +127,7 @@ int do_info(message *m)
 {
 	struct vm_stats_info vsi;
 	struct vm_usage_info vui;
-	static struct vm_region_info vri[MAX_VRI_COUNT];
+	struct vm_region_info *vri = vm_self()->vt_vri;
 	struct vmproc *vmp;
 	vir_bytes addr, size, next, ptr;
 	int r, pr, dummy, count, free_pages, largest_contig;
@@ -180,7 +181,7 @@ int do_info(message *m)
 		m->m_lsys_vm_info.next = next;
 
 		addr = (vir_bytes) vri;
-		size = sizeof(vri[0]) * count;
+		size = sizeof(*vri) * count;
 
 		break;
 
@@ -541,16 +542,14 @@ void adjust_proc_refs()
  * VMCTL_VMINHIBIT_CLEAR for it. The process waits for VM until VM replies
  * or clears its page fault at the end of the request.
  */
-static struct vmproc *inhibited[NR_PROCS];
-static int ninhibited;
-
 void pt_inhibit(struct vmproc *vmp)
 {
+	struct vm_thread *vt = vm_self();
 	int r;
 
 	if (vmp->vm_flags & VMF_INHIBITED)
 		return;
-	assert(ninhibited < NR_PROCS);
+	assert(vt->vt_ninhibited < NR_PROCS);
 	if (!(vmp->vm_flags & VMF_THREAD) && vmp->vm_threads == 0)
 		r = sys_vmctl(vmp->vm_endpoint, VMCTL_VMINHIBIT_TRY, 0);
 	else
@@ -560,7 +559,7 @@ void pt_inhibit(struct vmproc *vmp)
 	else if (r != OK)
 		panic("VMCTL_VMINHIBIT_SET failed: %d", r);
 	vmp->vm_flags |= VMF_INHIBITED;
-	inhibited[ninhibited++] = vmp;
+	vt->vt_inhibited[vt->vt_ninhibited++] = vmp;
 }
 #endif
 
@@ -570,8 +569,10 @@ void pt_inhibit(struct vmproc *vmp)
 void pt_inhibit_clear(void)
 {
 #ifdef CONFIG_SMP
-	while (ninhibited > 0) {
-		struct vmproc *vmp = inhibited[--ninhibited];
+	struct vm_thread *vt = vm_self();
+
+	while (vt->vt_ninhibited > 0) {
+		struct vmproc *vmp = vt->vt_inhibited[--vt->vt_ninhibited];
 
 		assert(vmp->vm_flags & VMF_INHIBITED);
 		if (vmp->vm_flags & VMF_NOSTOP) {

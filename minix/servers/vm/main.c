@@ -40,6 +40,7 @@ extern int missing_spares;
 #include "kernel/const.h"
 #include "kernel/config.h"
 #include "kernel/proc.h"
+#include "vmthread.h"
 
 #include <signal.h>
 #include <lib.h>
@@ -62,6 +63,8 @@ static int map_service(struct rprocpub *rpub);
 
 static struct rprocpub rprocpub[NR_SYS_PROCS];
 int __vm_init_fresh;
+
+struct vm_thread vm_thread_main = { .vt_fault_end = NONE };
 
 /* SEF functions and variables. */
 static void sef_local_startup(void);

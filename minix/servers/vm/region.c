@@ -234,26 +234,7 @@ void map_sanitycheck(const char *file, int line)
 				vr, pr->offset,
 				pr->ph->refcount, pr->ph->seencount);
 		}
-		{
-			int n_others = 0;
-			struct phys_region *others;
-			if(pr->ph->refcount > 0) {
-				MYASSERT(pr->ph->firstregion);
-				if(pr->ph->refcount == 1) {
-					MYASSERT(pr->ph->firstregion == pr);
-				}
-			} else {
-				MYASSERT(!pr->ph->firstregion);
-			}
-			for(others = pr->ph->firstregion; others;
-				others = others->next_ph_list) {
-				MYSLABSANE(others);
-				MYASSERT(others->ph == pr->ph);
-				n_others++;
-			}
-			if(pr->ph->flags & PBF_INCACHE) n_others++;
-			MYASSERT(pr->ph->refcount == n_others);
-		}
+		MYASSERT(pr->ph->refcount > 0);
 		MYASSERT(pr->ph->refcount == pr->ph->seencount);
 		MYASSERT(!(pr->offset % VM_PAGE_SIZE)););
 	ALLREGIONS(,MYASSERT(map_sanitycheck_pt(vmp, vr, pr) == OK));
@@ -559,26 +540,8 @@ static int map_subfree(struct vir_region *region,
 	struct phys_region *pr;
 	vir_bytes end = start+len;
 	unsigned int slot, endslot;
-#if SANITYCHECKS
-	vir_bytes voffset;
 
 	SLABSANE(region);
-	for(voffset = 0; voffset < phys_slot(region->length);
-		voffset += VM_PAGE_SIZE) {
-		struct phys_region *others;
-		struct phys_block *pb;
-
-		if(!(pr = physblock_get(region, voffset)))
-			continue;
-
-		pb = pr->ph;
-
-		for(others = pb->firstregion; others;
-			others = others->next_ph_list) {
-			assert(others->ph == pb);
-		}
-	}
-#endif
 
 	if(region->def_memtype->ev_release)
 		region->def_memtype->ev_release(region, start, len);

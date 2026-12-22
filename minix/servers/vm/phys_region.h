@@ -15,9 +15,6 @@ typedef struct phys_region {
 
 	/* what kind of memory is it? */
 	mem_type_t              *memtype;
-
-	/* list of phys_regions that reference the same phys_block */
-	struct phys_region	*next_ph_list;	
 } phys_region_t;
 
 #endif

@@ -44,7 +44,6 @@ struct	phys_block *pb_new(phys_bytes phys)
 USE(newpb,
 	newpb->phys = phys;
 	newpb->refcount = 0;
-	newpb->firstregion = NULL;
 	newpb->flags = 0;
 	);
 
@@ -64,9 +63,7 @@ void pb_link(struct phys_region *newphysr, struct phys_block *newpb,
 USE(newphysr,
 	newphysr->offset = offset;
 	newphysr->ph = newpb;
-	newphysr->parent = parent;
-	newphysr->next_ph_list = newpb->firstregion;
-	newpb->firstregion = newphysr;);
+	newphysr->parent = parent;);
 	newpb->refcount++;
 }
 
@@ -102,25 +99,7 @@ void pb_unreferenced(struct vir_region *region, struct phys_region *pr, int rm)
 	USE(pb, pb->refcount--;);
 /*	assert(pb->refcount >= 0); */ /* always true */
 
-	if(pb->firstregion == pr) {
-		USE(pb, pb->firstregion = pr->next_ph_list;);
-	} else {
-		struct phys_region *others;
-
-		for(others = pb->firstregion; others;
-			others = others->next_ph_list) {
-			assert(others->ph == pb);
-			if(others->next_ph_list == pr) {
-				USE(others, others->next_ph_list = pr->next_ph_list;);
-				break;
-			}
-		}
-
-		assert(others); /* Otherwise, wasn't on the list. */
-	}
-
 	if(pb->refcount == 0) {
-		assert(!pb->firstregion);
 		int r;
 		if((r = pr->memtype->ev_unreference(pr)) != OK)
 			panic("unref failed, %d", r);

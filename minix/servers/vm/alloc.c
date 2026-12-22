@@ -29,6 +29,7 @@
 #include "sanitycheck.h"
 #include "memlist.h"
 #include "pt.h"
+#include "vmthread.h"
 
 /* The most physical pages that VM can manage. The bitmap has a bit for each
  * page, and page_limit is the number of pages up to the end of memory.
@@ -95,7 +96,6 @@ static int limbo_pages;		/* pages in limbo[] */
 #define RESERVE_MAX		4096	/* and at most 16 MB */
 static int free_page_count;		/* free pages in the bitmap */
 static int reserve_pages;		/* pages for system processes only */
-static int alloc_user;			/* the allocation is for a user process */
 
 /*===========================================================================*
  *				alloc_set_user				     *
@@ -103,7 +103,7 @@ static int alloc_user;			/* the allocation is for a user process */
 void alloc_set_user(int user)
 {
 /* Set whether the next allocations are for a user process. */
-  alloc_user = user;
+  vm_self()->vt_alloc_user = user;
 }
 
 #if SANITYCHECKS
@@ -330,7 +330,7 @@ phys_clicks alloc_mem_below(phys_clicks clicks, u32_t memflags,
   }
 
   do {
-	if (alloc_user && !(memflags & PAF_RESERVE) &&
+	if (vm_self()->vt_alloc_user && !(memflags & PAF_RESERVE) &&
 	    free_page_count - (int) clicks < reserve_pages)
 		mem = NO_MEM;	/* only system processes use the reserve */
 	else

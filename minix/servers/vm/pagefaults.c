@@ -29,6 +29,7 @@
 #include "proto.h"
 #include "util.h"
 #include "region.h"
+#include "vmthread.h"
 
 struct pf_state {
         endpoint_t ep;
@@ -60,9 +61,9 @@ static void handle_memory_final(struct hm_state *state, int result);
  *===========================================================================*/
 char *pf_errstr(u32_t err)
 {
-	static char buf[100];
+	char *buf = vm_self()->vt_errstr;
 
-	snprintf(buf, sizeof(buf), "err 0x%lx ", (long)err);
+	snprintf(buf, PF_ERRSTR_LEN, "err 0x%lx ", (long)err);
 	if(PFERR_NOPAGE(err)) strcat(buf, "nopage ");
 	if(PFERR_PROT(err)) strcat(buf, "protection ");
 	if(PFERR_WRITE(err)) strcat(buf, "write");
@@ -73,12 +74,6 @@ char *pf_errstr(u32_t err)
 
 static void pf_cont(struct vmproc *vmp, message *m, void *arg, void *statearg);
 
-/* The process whose page fault VM handled, or NONE. VM lets it run again
- * in the trap of its next receive (FAULTREC, see main.c): this saves the
- * kernel call VMCTL_CLEAR_PAGEFAULT.
- */
-static endpoint_t fault_end = NONE;
-
 /*===========================================================================*
  *				pagefault_end_take			     *
  *===========================================================================*/
@@ -87,21 +82,23 @@ endpoint_t pagefault_end_take(void)
 /* Return the process whose page fault ends with the next receive, and
  * forget it.
  */
-	endpoint_t ep = fault_end;
+	struct vm_thread *vt = vm_self();
+	endpoint_t ep = vt->vt_fault_end;
 
-	fault_end = NONE;
+	vt->vt_fault_end = NONE;
 	return ep;
 }
 
 static void pagefault_end(endpoint_t ep)
 {
 /* Let process 'ep' run again after its page fault, with the next receive. */
+	struct vm_thread *vt = vm_self();
 	int s;
 
-	if (fault_end != NONE &&
-	    (s = sys_vmctl(fault_end, VMCTL_CLEAR_PAGEFAULT, 0)) != OK)
+	if (vt->vt_fault_end != NONE && (s = sys_vmctl(vt->vt_fault_end,
+	    VMCTL_CLEAR_PAGEFAULT, 0)) != OK)
 		panic("do_pagefaults: sys_vmctl failed: %d", s);
-	fault_end = ep;
+	vt->vt_fault_end = ep;
 }
 
 static void handle_memory_continue(struct vmproc *vmp, message *m, void *arg, void *statearg);

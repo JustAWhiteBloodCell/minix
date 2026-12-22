@@ -26,8 +26,6 @@ struct phys_block {
 #endif
 	phys_bytes		phys;	/* physical memory */
 
-	/* first in list of phys_regions that reference this block */
-	struct phys_region	*firstregion;	
 	/* The references: one for each mapping of the page, and one for the
 	 * cache. A page of libc.so has a reference from each process.
 	 */
