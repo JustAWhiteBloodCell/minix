@@ -1168,4 +1168,3 @@ Podman, OVMF, GRUB), the plugins, and the systemd settings of Jenkins. It
 starts Jenkins as the user that runs the script, with access to KVM. It is
 idempotent. Change of the `Jenkinsfile` only: push it, no setup is
 necessary.
-
