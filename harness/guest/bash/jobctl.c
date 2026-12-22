@@ -97,6 +97,27 @@ check(const char *what, const char *want)
 	}
 }
 
+/*
+ * Wait until the shell PID ends. Return 1 and its status in STATUS, or 0
+ * after WAIT_SECONDS. A shell that does not end gets SIGKILL.
+ */
+static int
+shell_ends(pid_t pid, int *status)
+{
+	time_t end = time(NULL) + WAIT_SECONDS;
+	pid_t r;
+
+	while ((r = waitpid(pid, status, WNOHANG)) == 0) {
+		if (time(NULL) >= end) {
+			kill(pid, SIGKILL);
+			(void)waitpid(pid, status, 0);
+			return 0;
+		}
+		usleep(10000);
+	}
+	return r == pid;
+}
+
 int
 main(void)
 {
@@ -110,6 +131,11 @@ main(void)
 		return 2;
 	}
 	if (pid == 0) {
+		/* A background job of a shell script has SIGINT ignored, and
+		 * a shell cannot change a signal that it got as ignored.
+		 */
+		signal(SIGINT, SIG_DFL);
+		signal(SIGQUIT, SIG_DFL);
 		setenv("PS1", "$ ", 1);
 		setenv("TERM", "dumb", 1);
 		execl("/bin/bash", "bash", "--norc", "--noprofile", "-i",
@@ -155,8 +181,14 @@ main(void)
 	check("kill ends the stopped job", "KILLED-2");
 
 	type("exit\n");
-	if (waitpid(pid, &status, 0) != pid || !WIFEXITED(status) ||
-	    WEXITSTATUS(status) != 0) {
+	if (!shell_ends(pid, &status)) {
+		/* The text is not in the output: this reads all of it. */
+		(void)expect("\001");
+		buf[len] = '\0';
+		printf("FAIL: exit: the shell did not end. Its output:\n%s\n",
+		    buf);
+		failures++;
+	} else if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
 		printf("FAIL: exit: status 0x%x\n", status);
 		failures++;
 	} else
