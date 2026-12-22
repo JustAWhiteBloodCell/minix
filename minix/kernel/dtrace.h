@@ -25,4 +25,13 @@ int dtk_pending(void);
 #define dtk_pending() 0
 #endif
 
+/* Record the message of type 'type' from 'from' to 'to', for process 'p'. A
+ * thread of a LEADER_IPC service gives the endpoint of its service, as in the
+ * messages that the processes see: which thread has the message is not a
+ * property of the message.
+ */
+#define dtk_message(id, p, from, to, type, call)			\
+	DTK_PROBE(id, p, ipc_proc(from)->p_endpoint,			\
+	    ipc_proc(to)->p_endpoint, type, call, 0)
+
 #endif /* DTRACE_H */

@@ -1221,10 +1221,10 @@ static void fast_deliver(struct proc *caller, struct proc *t,
   t->p_misc_flags &= ~MF_REPLY_PEND;
   add_donation(&caller->p_call, caller, t, FALSE);
   RTS_UNSET(t, RTS_RECEIVING);
-  DTK_PROBE(DTK_IPC_SEND, caller, caller->p_endpoint, t->p_endpoint,
-      t->p_delivermsg.m_type, call, 0);
-  DTK_PROBE(DTK_IPC_RECEIVE, t, caller->p_endpoint, t->p_endpoint,
-      t->p_delivermsg.m_type, call, 0);
+  dtk_message(DTK_IPC_SEND, caller, caller, t,
+      t->p_delivermsg.m_type, call);
+  dtk_message(DTK_IPC_RECEIVE, t, caller, t,
+      t->p_delivermsg.m_type, call);
 }
 
 /*
@@ -1353,10 +1353,10 @@ static int fast_poolreplyrec(struct proc *t, endpoint_t dst_e, message *m_ptr,
   if (to != NULL)
 	remove_donation(&dst->p_call);
   RTS_UNSET(dst, RTS_RECEIVING);
-  DTK_PROBE(DTK_IPC_SEND, t, t->p_endpoint, dst->p_endpoint,
-      dst->p_delivermsg.m_type, SENDNB, 0);
-  DTK_PROBE(DTK_IPC_RECEIVE, dst, t->p_endpoint, dst->p_endpoint,
-      dst->p_delivermsg.m_type, SENDNB, 0);
+  dtk_message(DTK_IPC_SEND, t, t, dst,
+      dst->p_delivermsg.m_type, SENDNB);
+  dtk_message(DTK_IPC_RECEIVE, dst, t, dst,
+      dst->p_delivermsg.m_type, SENDNB);
 
   fast_pool_wait(t, m_ptr);
 
@@ -1913,10 +1913,10 @@ int mini_send(
 	hook_ipc_msgsend(&dst_ptr->p_delivermsg, caller_ptr, dst_ptr);
 	hook_ipc_msgrecv(&dst_ptr->p_delivermsg, caller_ptr, dst_ptr);
 #endif
-	DTK_PROBE(DTK_IPC_SEND, caller_ptr, caller_ptr->p_endpoint,
-	    dst_ptr->p_endpoint, dst_ptr->p_delivermsg.m_type, call, 0);
-	DTK_PROBE(DTK_IPC_RECEIVE, dst_ptr, caller_ptr->p_endpoint,
-	    dst_ptr->p_endpoint, dst_ptr->p_delivermsg.m_type, call, 0);
+	dtk_message(DTK_IPC_SEND, caller_ptr, caller_ptr, dst_ptr,
+	    dst_ptr->p_delivermsg.m_type, call);
+	dtk_message(DTK_IPC_RECEIVE, dst_ptr, caller_ptr, dst_ptr,
+	    dst_ptr->p_delivermsg.m_type, call);
   } else {
 	if(flags & NON_BLOCKING) {
 		return(ENOTREADY);
@@ -1959,9 +1959,9 @@ int mini_send(
 #if DEBUG_IPC_HOOK
 	hook_ipc_msgsend(&caller_ptr->p_sendmsg, caller_ptr, dst_ptr);
 #endif
-	DTK_PROBE(DTK_IPC_SEND, caller_ptr, caller_ptr->p_endpoint,
-	    dst_ptr->p_endpoint, caller_ptr->p_sendmsg.m_type,
-	    (caller_ptr->p_misc_flags & MF_REPLY_PEND) ? SENDREC : SEND, 0);
+	dtk_message(DTK_IPC_SEND, caller_ptr, caller_ptr, dst_ptr,
+	    caller_ptr->p_sendmsg.m_type,
+	    (caller_ptr->p_misc_flags & MF_REPLY_PEND) ? SENDREC : SEND);
   }
   return(OK);
 }
@@ -2050,8 +2050,8 @@ static int mini_receive(struct proc * caller_ptr,
 	    IPC_STATUS_ADD_CALL(caller_ptr, NOTIFY);
 	    ipc_seq_add(caller_ptr, src_e);
 	    DTK_PROBE(DTK_IPC_RECEIVE, caller_ptr, sender_e,
-		caller_ptr->p_endpoint, caller_ptr->p_delivermsg.m_type,
-		NOTIFY, 0);
+		ipc_proc(caller_ptr)->p_endpoint,
+		caller_ptr->p_delivermsg.m_type, NOTIFY, 0);
 
 	    goto receive_done;
         }
@@ -2110,9 +2110,8 @@ static int mini_receive(struct proc * caller_ptr,
 #if DEBUG_IPC_HOOK
             hook_ipc_msgrecv(&caller_ptr->p_delivermsg, *xpp, caller_ptr);
 #endif
-	    DTK_PROBE(DTK_IPC_RECEIVE, caller_ptr, sender->p_endpoint,
-		caller_ptr->p_endpoint, caller_ptr->p_delivermsg.m_type,
-		call, 0);
+	    dtk_message(DTK_IPC_RECEIVE, caller_ptr, sender, caller_ptr,
+		caller_ptr->p_delivermsg.m_type, call);
 		
             *xpp = sender->p_q_link;		/* remove from queue */
 	    sender->p_q_link = NULL;
@@ -2484,9 +2483,8 @@ static int mini_pool_receive(struct proc *caller_ptr, message *m_buff_usr)
 		}
 		if (sender->p_misc_flags & MF_SIG_DELAY)
 			sig_delay_done(sender);
-		DTK_PROBE(DTK_IPC_RECEIVE, caller_ptr, sender->p_endpoint,
-		    caller_ptr->p_endpoint, caller_ptr->p_delivermsg.m_type,
-		    call, 0);
+		dtk_message(DTK_IPC_RECEIVE, caller_ptr, sender, caller_ptr,
+		    caller_ptr->p_delivermsg.m_type, call);
 
 		*xpp = sender->p_q_link;
 		sender->p_q_link = NULL;
@@ -2775,12 +2773,10 @@ int try_deliver_senda(struct proc *caller_ptr,
 #if DEBUG_IPC_HOOK
 		hook_ipc_msgrecv(&dst_ptr->p_delivermsg, caller_ptr, dst_ptr);
 #endif
-		DTK_PROBE(DTK_IPC_SEND, caller_ptr, caller_ptr->p_endpoint,
-		    dst_ptr->p_endpoint, dst_ptr->p_delivermsg.m_type, SENDA,
-		    0);
-		DTK_PROBE(DTK_IPC_RECEIVE, dst_ptr, caller_ptr->p_endpoint,
-		    dst_ptr->p_endpoint, dst_ptr->p_delivermsg.m_type, SENDA,
-		    0);
+		dtk_message(DTK_IPC_SEND, caller_ptr, caller_ptr, dst_ptr,
+		    dst_ptr->p_delivermsg.m_type, SENDA);
+		dtk_message(DTK_IPC_RECEIVE, dst_ptr, caller_ptr, dst_ptr,
+		    dst_ptr->p_delivermsg.m_type, SENDA);
 	} else if (r == OK) {
 		/* Inform receiver that something is pending */
 		set_sys_bit(priv(dst_ptr)->s_asyn_pending, 
@@ -2983,8 +2979,8 @@ static int try_one(endpoint_t receive_e, struct proc *src_ptr,
 #if DEBUG_IPC_HOOK
 	hook_ipc_msgrecv(&into_ptr->p_delivermsg, src_ptr, into_ptr);
 #endif
-	DTK_PROBE(DTK_IPC_RECEIVE, into_ptr, src_ptr->p_endpoint,
-	    into_ptr->p_endpoint, into_ptr->p_delivermsg.m_type, SENDA, 0);
+	dtk_message(DTK_IPC_RECEIVE, into_ptr, src_ptr, into_ptr,
+	    into_ptr->p_delivermsg.m_type, SENDA);
 
 store_result:
 	/* Store results for sender. We may just have started delivering a
