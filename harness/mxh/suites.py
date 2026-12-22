@@ -813,6 +813,9 @@ REGRESS_CHECKS = [
     ("calls to VFS of processes on all CPUs take at most 4 times as long as "
      "in one process (a thread of VFS parks for its turn)",
      "cc -O2 -o vfs_turn vfs_turn.c", "./vfs_turn"),
+    ("VFS keeps the order of its messages when a thread of VFS waits some "
+     "seconds for its CPU",
+     "cc -O2 -o vfs_late_thread vfs_late_thread.c", "./vfs_late_thread"),
     ("calls to VFS that run at the same time on several CPUs keep the open "
      "files, their counts and the locks of the vnodes correct",
      "cc -O2 -o vfs_shared vfs_shared.c -lpthread", "./vfs_shared"),
@@ -1789,6 +1792,7 @@ def _apic(cfg: Config, node: Node, log) -> int:
     failures += _ipc_fast_two_services(cfg, node, log)
     failures += _fork_ipi(cfg, node, log)
     failures += _idle_poll(cfg, node, log)
+    failures += _vfs_notify_order(cfg, node, log)
     failures += _tick_wrap(cfg, node, log)
     failures += _prio_donate_one_cpu(cfg, node, log)
     return failures
@@ -2146,6 +2150,48 @@ MAX_IDLE_POLL_HALT_RATIO = 0.5
 # The most VM exits of all vCPUs for each such call with idle polling. A
 # CPU that finds work in its poll does not change its timer.
 MAX_IDLE_POLL_EXITS_PER_CALL = 2.0
+
+
+# _vfs_notify_order: the calls of poll(2), and the most delivery numbers of VFS
+# for each call. A call is one message; other processes also use VFS.
+NOTIFY_POLLS = 1500
+MAX_NUMBERS_PER_POLL = 1.5
+
+
+def _vfs_notify_order(cfg: Config, node: Node, log) -> int:
+    """Check that a notification has no place in the message order of VFS.
+
+    The kernel gives each message to VFS a delivery number, and the threads of
+    VFS handle the messages in this order. Only the main thread of VFS receives
+    notifications. If a notification has a number (ipc_seq_add() in proc.c),
+    the later messages wait for the main thread. It runs only on the boot CPU:
+    busy processes of a higher priority on that CPU then stop all these
+    messages, also when other CPUs are idle.
+
+    poll_timeouts.c makes one call and gets one alarm notification for each
+    poll(2). Count the delivery numbers in the same time. Return 1 if the check
+    fails.
+    """
+    from . import capture as capture_mod, inspect
+
+    def number() -> int:
+        dest = capture_mod.capture(node, "check of the message order", resume=True)
+        try:
+            return max(p["ipc_seq"] for p in inspect.Capture(cfg, dest).processes()
+                       if p["name"] == "vfs")
+        finally:
+            shutil.rmtree(dest, ignore_errors=True)
+
+    node.push([cfg.guest_dir / "regress/poll_timeouts.c"], "/tmp")
+    node.run_checked("cd /tmp && cc -o poll_timeouts poll_timeouts.c")
+    before = number()
+    node.run_checked(f"/tmp/poll_timeouts {NOTIFY_POLLS}", timeout=60)
+    ratio = (number() - before) / NOTIFY_POLLS
+    ok = ratio <= MAX_NUMBERS_PER_POLL
+    log(f"{'PASS' if ok else 'FAIL'}  a notification has no place in the message "
+        f"order of VFS ({ratio:.2f} delivery numbers for each poll(2) with a "
+        f"time-out, at most {MAX_NUMBERS_PER_POLL})\n")
+    return not ok
 
 
 def _idle_poll(cfg: Config, node: Node, log) -> int:

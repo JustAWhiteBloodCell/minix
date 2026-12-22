@@ -466,6 +466,7 @@ for i in range(first, last + 1):
         "rts": int(p["p_rts_flags"]), "misc": int(p["p_misc_flags"]),
         "sendto": int(p["p_sendto_e"]), "getfrom": int(p["p_getfrom_e"]),
         "cr3": int(p["p_seg"]["p_cr3"]), "regs": regs,
+        "ipc_seq": int(p["p_ipc_seq"]),
     })
 print("MXHJSON" + json.dumps(out))
 """

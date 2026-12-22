@@ -58,14 +58,14 @@
 
 /* The time that a parked thread waits for its turn. Each delivery number
  * comes to a thread of VFS, thus the wait ends when the thread with the
- * earlier message takes its ticket. That thread can stop for a long time
- * when the CPU does not run it (for example a virtual CPU that the host
- * does not run): a short limit lets the later message go first, and VFS
- * then handles the messages of a driver in the wrong order. The limit is
- * a safety limit only: if a delivery number does not come, VFS writes a
- * message and continues.
+ * earlier message takes its ticket. That thread can stop for some seconds
+ * when its CPU does not run it: processes of a higher priority use the CPU, or
+ * the host does not run a virtual CPU. A short limit lets the later message go
+ * first, and VFS then handles the messages of a driver in the wrong order. The
+ * limit is a safety limit only: if a delivery number does not come, VFS writes
+ * a message and continues.
  */
-#define MSG_TURN_WAIT_S	1
+#define MSG_TURN_WAIT_S	30
 
 /* The most messages after the first message that is not done, for which VFS can
  * write that they are done. A call of a user process waits if there are more:
@@ -100,10 +100,12 @@ __CTASSERT(LOCK_SLOTS > NR_WTHREADS + 1);	/* the workers and the main thread */
  * has given the call to its worker.
  *
  * A call of a user process does not wait: its caller waits for the reply, thus
- * no earlier message can change the call. If all messages waited, one thread
- * that does not run for some time (for example because the host does not run
- * its virtual CPU) would stop all others. Each of them would park, and then
- * each message would wait for the unpark of the message before it.
+ * no earlier message can change the call. A notification does not wait and no
+ * message waits for it: it has no data, and only the main thread receives it.
+ * If all messages waited, one thread that does not run for some time (for
+ * example because the host does not run its virtual CPU) would stop all others.
+ * Each of them would park, and then each message would wait for the unpark of
+ * the message before it.
  *
  * VFS uses the delivery numbers with all bits of an unsigned int (msg_number()).
  * 'msg_first' is the first message that is not done. msg_dones[N % MSG_DONES]
@@ -136,6 +138,21 @@ static void park(void)
 
   if ((r = _ipc_park(NONE, NULL)) != OK && r != EALREADY && r != EINTR)
 	panic("VFS: park failed: %d", r);
+}
+
+static int msg_ordered(int status)
+{
+/* Return TRUE if the message with IPC status 'status' has a place in the order
+ * of the messages: it is not a notification. A notification that is the first
+ * message has the number of the message before it.
+ */
+  if (!is_ipc_notify(status))
+	return TRUE;
+  if (!msg_valid) {
+	msg_first = IPC_STATUS_SEQ(status) + 1;
+	msg_valid = TRUE;
+  }
+  return FALSE;
 }
 
 static unsigned msg_number(int status)
@@ -367,8 +384,14 @@ static void lock_take_msg(struct vthread *t, const message *msg, int status)
  * shared mode without a ticket starts only when the messages with a ticket
  * have started.
  */
-  unsigned ticket, n = msg_number(status);
+  unsigned ticket, n;
   int shared = (msg != NULL && worker_call_shared(msg));
+
+  if (!msg_ordered(status)) {
+	lock_take(t);
+	return;
+  }
+  n = msg_number(status);
 
   if (shared) {
 	msg_wait(t, n - MSG_WINDOW);
@@ -900,8 +923,11 @@ void thread_msg_handled(int status)
 /* SEF handled the message with IPC status 'status' in the receive of the
  * main thread: the next messages need not wait for it.
  */
-  unsigned n = msg_number(status);
+  unsigned n;
 
+  if (!msg_ordered(status))
+	return;
+  n = msg_number(status);
   msg_wait(&thread_main, n);
   msg_done(n);
 }

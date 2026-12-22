@@ -53,7 +53,7 @@ static int mini_send(struct proc *caller_ptr, endpoint_t dst_e, message
 static int mini_receive(struct proc *caller_ptr, endpoint_t src,
 	message *m_buff_usr, int flags);
 static int end_pagefault(struct proc *caller_ptr, struct proc *p);
-static void ipc_seq_add(struct proc *p, endpoint_t from);
+static void ipc_seq_add(struct proc *p, endpoint_t from, int call);
 static int mini_senda(struct proc *caller_ptr, asynmsg_t *table, size_t
 	size);
 static int deadlock(int function, register struct proc *caller,
@@ -1219,7 +1219,7 @@ static void fast_deliver(struct proc *caller, struct proc *t,
   t->p_delivermsg.m_source = caller->p_endpoint;
   t->p_misc_flags |= MF_DELIVERMSG;
   IPC_STATUS_ADD_CALL(t, call);
-  ipc_seq_add(t, t->p_getfrom_e);
+  ipc_seq_add(t, t->p_getfrom_e, call);
   t->p_misc_flags &= ~MF_REPLY_PEND;
   add_donation(&caller->p_call, caller, t, FALSE);
   RTS_UNSET(t, RTS_RECEIVING);
@@ -1897,7 +1897,7 @@ int mini_send(
 	call = (caller_ptr->p_misc_flags & MF_REPLY_PEND ? SENDREC
 		: (flags & NON_BLOCKING ? SENDNB : SEND));
 	IPC_STATUS_ADD_CALL(dst_ptr, call);
-	ipc_seq_add(dst_ptr, dst_ptr->p_getfrom_e);
+	ipc_seq_add(dst_ptr, dst_ptr->p_getfrom_e, call);
 
 	if (dst_ptr->p_misc_flags & MF_REPLY_PEND)
 		dst_ptr->p_misc_flags &= ~MF_REPLY_PEND;
@@ -2050,7 +2050,7 @@ static int mini_receive(struct proc * caller_ptr,
 	    caller_ptr->p_misc_flags |= MF_DELIVERMSG;
 
 	    IPC_STATUS_ADD_CALL(caller_ptr, NOTIFY);
-	    ipc_seq_add(caller_ptr, src_e);
+	    ipc_seq_add(caller_ptr, src_e, NOTIFY);
 	    DTK_PROBE(DTK_IPC_RECEIVE, caller_ptr, sender_e,
 		ipc_proc(caller_ptr)->p_endpoint,
 		caller_ptr->p_delivermsg.m_type, NOTIFY, 0);
@@ -2068,7 +2068,7 @@ static int mini_receive(struct proc * caller_ptr,
 
 	if (r == OK) {
             IPC_STATUS_ADD_CALL(caller_ptr, SENDA);
-            ipc_seq_add(caller_ptr, src_e);
+            ipc_seq_add(caller_ptr, src_e, SENDA);
             goto receive_done;
         }
     }
@@ -2095,7 +2095,7 @@ static int mini_receive(struct proc * caller_ptr,
 
 	    call = (sender->p_misc_flags & MF_REPLY_PEND ? SENDREC : SEND);
 	    IPC_STATUS_ADD_CALL(caller_ptr, call);
-	    ipc_seq_add(caller_ptr, src_e);
+	    ipc_seq_add(caller_ptr, src_e, call);
 
 	    /*
 	     * if the message is originally from the kernel on behalf of this
@@ -2162,12 +2162,17 @@ static int end_pagefault(struct proc *caller_ptr, struct proc *p)
 
 /*
  * Add the delivery number of a message to the IPC status of 'p' (see
- * IPC_STATUS_SEQ()). Only a receive from ANY by the leader or a thread of a
- * LEADER_IPC service gets a number: the threads receive on different CPUs,
- * and the service must handle the messages of one sender in the order in
- * which the kernel gave them.
+ * IPC_STATUS_SEQ()). 'call' is the IPC call that sent the message. Only a
+ * receive from ANY by the leader or a thread of a LEADER_IPC service gets a
+ * number: the threads receive on different CPUs, and the service must handle
+ * the messages of one sender in the order in which the kernel gave them.
+ *
+ * A notification has no place in this order, because it has no data: it gets
+ * the number of the message before it. Only the leader receives
+ * notifications. If they had a place, all later messages would wait until the
+ * CPU of the leader runs the leader.
  */
-static void ipc_seq_add(struct proc *p, endpoint_t from)
+static void ipc_seq_add(struct proc *p, endpoint_t from, int call)
 {
   struct proc *leader;
 
@@ -2177,7 +2182,8 @@ static void ipc_seq_add(struct proc *p, endpoint_t from)
   leader = priv_leader(p);
   /* In shared mode, more than one CPU can deliver at the same time. */
   p->p_reg.IPC_STATUS_REG |=
-	IPC_STATUS_SEQ_TO(__sync_add_and_fetch(&leader->p_ipc_seq, 1));
+	IPC_STATUS_SEQ_TO(__sync_add_and_fetch(&leader->p_ipc_seq,
+	    call != NOTIFY));
 }
 
 /*
@@ -2459,7 +2465,7 @@ static int mini_pool_receive(struct proc *caller_ptr, message *m_buff_usr)
   if (has_pending_asend(leader, ANY) != NULL_PRIV_ID &&
       try_async(leader, caller_ptr) == OK) {
 	IPC_STATUS_ADD_CALL(caller_ptr, SENDA);
-	ipc_seq_add(caller_ptr, ANY);
+	ipc_seq_add(caller_ptr, ANY, SENDA);
 	end_donation(caller_ptr);
 	return OK;
   }
@@ -2477,7 +2483,7 @@ static int mini_pool_receive(struct proc *caller_ptr, message *m_buff_usr)
 
 		call = (sender->p_misc_flags & MF_REPLY_PEND ? SENDREC : SEND);
 		IPC_STATUS_ADD_CALL(caller_ptr, call);
-		ipc_seq_add(caller_ptr, ANY);
+		ipc_seq_add(caller_ptr, ANY, call);
 		if (sender->p_misc_flags & MF_SENDING_FROM_KERNEL) {
 			IPC_STATUS_ADD_FLAGS(caller_ptr,
 			    IPC_FLG_MSG_FROM_KERNEL);
@@ -2601,7 +2607,7 @@ int mini_notify(
       dst_ptr->p_misc_flags |= MF_DELIVERMSG;
 
       IPC_STATUS_ADD_CALL(dst_ptr, NOTIFY);
-      ipc_seq_add(dst_ptr, dst_ptr->p_getfrom_e);
+      ipc_seq_add(dst_ptr, dst_ptr->p_getfrom_e, NOTIFY);
       end_donation(dst_ptr);
       RTS_UNSET(dst_ptr, RTS_RECEIVING);
 
@@ -2765,7 +2771,7 @@ int try_deliver_senda(struct proc *caller_ptr,
 		dst_ptr->p_delivermsg.m_source = caller_ptr->p_endpoint;
 		dst_ptr->p_misc_flags |= MF_DELIVERMSG;
 		IPC_STATUS_ADD_CALL(dst_ptr, SENDA);
-		ipc_seq_add(dst_ptr, dst_ptr->p_getfrom_e);
+		ipc_seq_add(dst_ptr, dst_ptr->p_getfrom_e, SENDA);
 		dst_ptr->p_misc_flags &= ~MF_REPLY_PEND;
 		end_donation(dst_ptr);
 		end_requests(caller_ptr, dst_ptr);

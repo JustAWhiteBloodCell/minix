@@ -233,6 +233,12 @@ The state on amd64: items 1, 3, 4, 8 and 9 are done.
   wait for the earlier messages: its caller waits for the reply, thus no
   earlier message can change the call. The later messages of drivers and
   services wait for it.
+  A notification has no place in the order: it has no data, and only the
+  leader receives it. If the later messages waited for a notification, they
+  would wait until the CPU of the leader runs the leader, also when other
+  CPUs are idle. A thread that waits for its turn keeps the order also when
+  the thread with the earlier message waits some seconds for its CPU
+  (`MSG_TURN_WAIT_S`; the regress check `vfs_late_thread`).
   A thread that waits for its turn spins only a short time, then parks:
   the thread with the earlier message can be on the same CPU, and it runs
   only when the CPU is free.

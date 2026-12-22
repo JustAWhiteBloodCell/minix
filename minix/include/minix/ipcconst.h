@@ -51,7 +51,8 @@
 
 /* The delivery number of a message for a service with LEADER_IPC (VFS): the
  * kernel counts the messages from ANY that it gives to the leader and to the
- * threads of its receive pool. The service handles them in this order. The
+ * threads of its receive pool. The service handles them in this order. A
+ * notification is not counted: it has the number of the message before it. The
  * number uses all other bits of the status: a service can continue with many
  * later messages while the thread with one message does not run.
  */
