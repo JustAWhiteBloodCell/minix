@@ -113,6 +113,22 @@ The library is the selection:
 can list and destroy virtual machines. Its other options need the state of a
 different process, and come later.
 
+### Separate from DRM and the drivers
+
+`libvmm` uses only the core of `libfbsdkpi`: locks, threads, `callout(9)`,
+`malloc(9)`, `uma(9)` and `kobj`. It does not use `liblinuxkpi`, `libdrmkpi`,
+the PCI bus or the character devices of the shim.
+
+* `libvmm` is in the `bhyve` process only. It is not in `i915` or in other
+  drivers, and they are not in `bhyve`. A fault in DRM does not stop a
+  virtual machine, and a fault in a virtual machine does not stop DRM.
+* `bhyve` links `libfbsdkpi` as a static library, thus it gets only the
+  object files that it uses.
+* The build of `bhyve` fails if it needs a symbol of `liblinuxkpi`,
+  `libdrmkpi` or of the PCI part of `libfbsdkpi`. This keeps the two apart.
+* The core of `libfbsdkpi` becomes its own library (`libfbsdkpi_core`) if
+  the static link does not keep them apart.
+
 ## The kernel
 
 ### VM and VCPU objects
@@ -282,13 +298,16 @@ Each step ends with a test in the harness, and is of use without the next one.
 | Step | Work | Test |
 |---|---|---|
 | 1 | Import `vmm`, `libvmmapi` and `bhyve`. Compile `libvmm` on `libfbsdkpi`, and count the symbols that are missing, as for ZFS | All files compile; a list of the missing symbols |
-| 2 | Kernel: AMD-V, the VCPU object, `SYS_VMRUN` with a guest of a few instructions in real mode | A regress check runs a guest that does `out` and `hlt`. Exits for the port and the halt |
-| 3 | VM: guest spaces with NPT, guest memory as a memory object | A guest in long mode writes all of its memory; `bhyve` reads the same data |
-| 4 | `libvmm` and `bhyve` with a serial console and virtio disks. `BHYVE_UEFI.fd` | A Linux guest starts to a shell on the serial console, with 1 and 4 VCPUs |
+| 2 | Kernel: the VCPU object and `SYS_VMRUN`, for AMD-V and VT-x, with a guest of a few instructions in real mode | A regress check runs a guest that does `out` and `hlt`: exits for the port and the halt. On a node (AMD-V) and on the NUC (VT-x) |
+| 3 | VM: guest spaces with NPT and EPT, guest memory as a memory object | A guest in long mode writes all of its memory; `bhyve` reads the same data. On a node and on the NUC |
+| 4 | `libvmm` and `bhyve` with a serial console and virtio disks. `BHYVE_UEFI.fd` | A Linux guest starts to a shell on the serial console, with 1 and 4 VCPUs, on a node and on the NUC |
 | 5 | Network and VNC | The guest gets an address and downloads a file; a VNC client sees the frame buffer |
-| 6 | VT-x: EPT in VM, the VMCS fields in the kernel | Step 4 on the NUC |
-| 7 | Timers in the kernel, posted interrupts | Latency of a timer in the guest; speed of a disk and a network in the guest |
-| 8 | The service `iommu` and pass-through | An emulated network adapter in the guest of a node; then a device of the NUC |
+| 6 | Timers in the kernel, posted interrupts | Latency of a timer in the guest; speed of a disk and a network in the guest |
+| 7 | The service `iommu` (AMD-Vi and VT-d) and pass-through | An emulated network adapter in the guest of a node; then a device of the NUC |
+
+AMD-V and VT-x come in the same steps. Each step is complete only when it
+passes on both. The node tests AMD-V on each change; the NUC tests VT-x at
+the end of each step.
 
 Step 1 does not depend on the others. Steps 2 and 3 touch the kernel and VM:
 agree with the agents that work there (`ipc-without-bkl.md`, `vm-threads.md`).
@@ -306,17 +325,20 @@ agree with the agents that work there (`ipc-without-bkl.md`, `vm-threads.md`).
 * A guest with much memory takes all of it from VM at the start (step 3). VM
   must refuse a guest that does not fit, and not stop other processes.
 * Speed: each exit that the kernel does not handle is a return to user mode.
-  Step 7 measures this before more exits go into the kernel.
+  Step 6 measures this before more exits go into the kernel.
 
 ## Decisions
 
+Selected by the owner of the project:
+
+* AMD-V and VT-x both, in the same steps.
+* `vmm` stays separate from DRM and the drivers (see "Separate from DRM and
+  the drivers").
+
 The owner of the project selects:
 
-1. **AMD-V or VT-x first.** Recommendation: AMD-V, because the harness can
-   test it on the build host and its VMCB is memory. VT-x follows for the NUC
-   and the T480.
-2. **Network of the guest.** Recommendation: a `tap` device in the `lwip`
+1. **Network of the guest.** Recommendation: a `tap` device in the `lwip`
    service, as FreeBSD has. `slirp` needs `libslirp` and GLib, and gives
    only NAT.
-3. **Who can run a virtual machine.** Recommendation: root and the members of
+2. **Who can run a virtual machine.** Recommendation: root and the members of
    the group `vmm` (the mode of `/dev/vmmctl`).
