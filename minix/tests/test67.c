@@ -24,7 +24,8 @@ void test_open_file_cloexec(void);
 void test_open_file_fork(void);
 void test_open_socket_cloexec(void);
 void test_open_socket_fork(void);
-void start_socket_server(int port);
+int open_server_socket(int port);
+void start_socket_server(int fd_sock);
 int start_socket_client(int port, int flag);
 
 void
@@ -165,17 +166,18 @@ start_socket_client(int port, int flag)
 }
 
 
-void
-start_socket_server(int port)
+int
+open_server_socket(int port)
 {
+/* Return a socket that listens on 'port'. The caller opens it before it forks
+ * the client: a client that connects before the port listens gets an error, and
+ * then the server waits for a connection that does not come.
+ */
 #if !defined(__minix)
 	int yes = 1;
 #endif
-	int fd_sock, fd_new;
+	int fd_sock;
 	struct sockaddr_in my_addr;
-	struct sockaddr_in other_addr;
-	socklen_t other_size;
-	char buf[1];
 
 	if ((fd_sock = socket(PF_INET, SOCK_STREAM, 0)) < 0) {
 		perror("Error getting socket\n");
@@ -212,7 +214,19 @@ start_socket_server(int port)
 		e(4);
 	}
 
+	return fd_sock;
+}
+
+void
+start_socket_server(int fd_sock)
+{
+	struct sockaddr_in other_addr;
+	socklen_t other_size;
+	int fd_new;
+	char buf[1];
+
 	/* Accept incoming connections */
+	other_size = sizeof(other_addr);
 	fd_new = accept(fd_sock, (struct sockaddr *) &other_addr, &other_size);
 
 	if (fd_new < 0) {
@@ -251,14 +265,17 @@ test_open_socket_cloexec()
  *                o
  */
 	pid_t pid_server, pid_client;
-	int result;
+	int fd_server, result;
+
+	fd_server = open_server_socket(CLOEXEC_PORT);
 
 	pid_server = fork();
 	if (pid_server < 0) e(1);
 	if (pid_server == 0) {
-		start_socket_server(CLOEXEC_PORT);
+		start_socket_server(fd_server);
 		return; /* Never reached */
 	}
+	close(fd_server);
 
 	pid_client = fork();
 	if (pid_client < 0) e(2);
@@ -337,14 +354,17 @@ test_open_socket_fork(void)
  *                o
  */
 	pid_t pid_server, pid_client;
-	int result;
+	int fd_server, result;
+
+	fd_server = open_server_socket(FORK_PORT);
 
 	pid_server = fork();
 	if (pid_server < 0) e(1);
 	if (pid_server == 0) {
-		start_socket_server(FORK_PORT);
+		start_socket_server(fd_server);
 		return; /* Never reached */
 	}
+	close(fd_server);
 
 	pid_client = fork();
 	if (pid_client < 0) e(2);
