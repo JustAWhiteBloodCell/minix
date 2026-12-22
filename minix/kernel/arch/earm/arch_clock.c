@@ -27,7 +27,6 @@
 
 static unsigned tsc_per_ms[CONFIG_MAX_CPUS];
 static unsigned tsc_per_tick[CONFIG_MAX_CPUS];
-static uint64_t tsc_per_state[CONFIG_MAX_CPUS][CPUSTATES];
 
 int init_local_timer(unsigned freq)
 {
@@ -84,14 +83,14 @@ void context_stop(struct proc * p)
 
 	tsc_delta = tsc - *__tsc_ctr_switch;
 
-	if (kbill_ipc[cpu]) {
-		kbill_ipc[cpu]->p_kipc_cycles += tsc_delta;
-		kbill_ipc[cpu] = NULL;
+	if (get_cpu_var(cpu, kbill_ipc)) {
+		get_cpu_var(cpu, kbill_ipc)->p_kipc_cycles += tsc_delta;
+		get_cpu_var(cpu, kbill_ipc) = NULL;
 	}
 
-	if (kbill_kcall[cpu]) {
-		kbill_kcall[cpu]->p_kcall_cycles += tsc_delta;
-		kbill_kcall[cpu] = NULL;
+	if (get_cpu_var(cpu, kbill_kcall)) {
+		get_cpu_var(cpu, kbill_kcall)->p_kcall_cycles += tsc_delta;
+		get_cpu_var(cpu, kbill_kcall) = NULL;
 	}
 
 	/*
@@ -155,7 +154,7 @@ void context_stop(struct proc * p)
 			counter = CP_INTR;
 	}
 
-	tsc_per_state[cpu][counter] += tsc_delta;
+	get_cpu_var(cpu, tsc_per_state[counter]) += tsc_delta;
 
 	*__tsc_ctr_switch = tsc;
 }
@@ -248,5 +247,6 @@ get_cpu_ticks(unsigned int cpu, uint64_t ticks[CPUSTATES])
 
 	/* TODO: make this inter-CPU safe! */
 	for (i = 0; i < CPUSTATES; i++)
-		ticks[i] = tsc_per_state[cpu][i] / tsc_per_tick[cpu];
+		ticks[i] = get_cpu_var(cpu, tsc_per_state[i]) /
+		    tsc_per_tick[cpu];
 }

@@ -1128,6 +1128,12 @@ void apic_send_ipi(unsigned vector, unsigned cpu, int type)
 		/* no need of sending an IPI */
 		return;
 
+	/*
+	 * The write of an x2APIC register is not a memory barrier: the IPI could
+	 * come before the other CPU sees the stores that it is about.
+	 */
+	__sync_synchronize();
+
 	/* The x2APIC mode has no delivery status: the write sends the IPI. */
 	while (!x2apic_mode && (lapic_read_icr1() & APIC_ICR_DELIVERY_PENDING))
 		arch_pause();

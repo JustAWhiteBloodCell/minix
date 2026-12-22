@@ -479,7 +479,7 @@ void switch_to_user(void)
 
 #ifdef CONFIG_SMP
 	if (ktr_mask & KTRC_LOCK)
-		read_tsc_64(&bkl_mark[cpuid][BKL_MARK_SWITCH]);
+		read_tsc_64(get_cpulocal_var_ptr(bkl_mark[BKL_MARK_SWITCH]));
 	if (bkl_is_shared() && !fast_exit_ok())
 		bkl_upgrade();
 again:
@@ -631,7 +631,7 @@ check_misc_flags:
 
 #ifdef CONFIG_SMP
 	if (ktr_mask & KTRC_LOCK)
-		read_tsc_64(&bkl_mark[cpuid][BKL_MARK_FINISH]);
+		read_tsc_64(get_cpulocal_var_ptr(bkl_mark[BKL_MARK_FINISH]));
 #endif
 	p = arch_finish_switch_to_user();
 	/* In shared mode another CPU can charge time to the process at the same
@@ -1469,7 +1469,7 @@ int do_ipc(reg_t r1, reg_t r2, reg_t r3)
   int call_nr = (int) r1;
 #ifdef CONFIG_SMP
   if (ktr_mask & KTRC_LOCK)
-	read_tsc_64(&bkl_mark[cpuid][BKL_MARK_CALL]);
+	read_tsc_64(get_cpulocal_var_ptr(bkl_mark[BKL_MARK_CALL]));
 #endif
 
   assert(!RTS_ISSET(caller_ptr, RTS_SLOT_FREE));
@@ -1477,7 +1477,7 @@ int do_ipc(reg_t r1, reg_t r2, reg_t r3)
   KTR(KTRC_CALL, KTR_EV_IPC, call_nr, caller_ptr->p_endpoint, (int) r2, 0);
 
   /* bill kernel time to this process. */
-  kbill_ipc[cpuid] = caller_ptr;
+  get_cpulocal_var(kbill_ipc) = caller_ptr;
 
 #ifdef CONFIG_SMP
   /* The IPC trap enters with the big kernel lock in shared mode. */

@@ -341,20 +341,25 @@ static void dump_bkl_usage(void)
 	printf("--- BKL usage ---\n");
 	for (cpu = 0; cpu < ncpus; cpu++) {
 		printf("cpu %3d kernel ticks 0x%x%08x bkl ticks 0x%x%08x succ %d tries %d\n", cpu,
-				ex64hi(kernel_ticks[cpu]),
-				ex64lo(kernel_ticks[cpu]),
-				ex64hi(bkl_ticks[cpu]),
-				ex64lo(bkl_ticks[cpu]),
-				bkl_succ[cpu], bkl_tries[cpu]);
+				ex64hi(get_cpu_var(cpu, kernel_ticks)),
+				ex64lo(get_cpu_var(cpu, kernel_ticks)),
+				ex64hi(get_cpu_var(cpu, bkl_ticks)),
+				ex64lo(get_cpu_var(cpu, bkl_ticks)),
+				get_cpu_var(cpu, bkl_succ),
+				get_cpu_var(cpu, bkl_tries));
 	}
 }
 
 static void reset_bkl_usage(void)
 {
-	memset(kernel_ticks, 0, sizeof(kernel_ticks));
-	memset(bkl_ticks, 0, sizeof(bkl_ticks));
-	memset(bkl_tries, 0, sizeof(bkl_tries));
-	memset(bkl_succ, 0, sizeof(bkl_succ));
+	unsigned cpu;
+
+	for (cpu = 0; cpu < CONFIG_MAX_CPUS; cpu++) {
+		get_cpu_var(cpu, kernel_ticks) = 0;
+		get_cpu_var(cpu, bkl_ticks) = 0;
+		get_cpu_var(cpu, bkl_tries) = 0;
+		get_cpu_var(cpu, bkl_succ) = 0;
+	}
 }
 #endif
 

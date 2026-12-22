@@ -4,6 +4,13 @@
 
 #ifndef __ASSEMBLY__
 
+/*
+ * The variables of each CPU start at a new pair of cache lines: the CPUs
+ * change them at each kernel entry, and the hardware can load the two lines
+ * of a pair together.
+ */
+#define CPULOCAL_ALIGN	128
+
 #ifdef CONFIG_SMP
 
 /* SMP */
@@ -15,8 +22,6 @@
 #define get_cpulocal_var(name)		get_cpu_var(cpuid, name)
 #define get_cpulocal_var_ptr(name)	get_cpu_var_ptr(cpuid, name)
 
-/* FIXME - padd the structure so that items in the array do not share cacheline
- * with other cpus */
 
 #else
 
@@ -86,7 +91,32 @@ extern struct __cpu_local_vars {
 	struct proc * fpu_owner; /* who owns the FPU of the local cpu */
 	char fpu_saved; /* the memory of fpu_owner has its FPU state (idle()) */
 
-} __cpu_local_vars CPULOCAL_ARRAY;
+/*
+ * Accounting of each kernel entry and exit. These values change at each trap,
+ * thus they must not be in a cache line that another CPU uses.
+ */
+	struct proc *kbill_kcall; /* the process that made the kernel call or */
+	struct proc *kbill_ipc; /* the IPC call: it pays for the kernel time */
+	u64_t tsc_per_state[MINIX_CPUSTATES]; /* cycles in each CP_ state */
+	u64_t kernel_ticks; /* cycles in the kernel */
+	u64_t kernel_unbilled; /* the part of them that the KERNEL process does
+				  not have yet (context_stop()) */
+	u64_t bkl_ticks; /* cycles of the waits for the big kernel lock */
+	unsigned bkl_tries; /* the waits for the lock, and how many of them */
+	unsigned bkl_succ; /* found the lock free */
+/*
+ * The time stamps of a hold of the big kernel lock (the KTR_EV_HOLD event):
+ * BKL_MARK_LOCK when the CPU takes the lock, BKL_MARK_CALL when do_ipc()
+ * starts, BKL_MARK_SWITCH when switch_to_user() starts, BKL_MARK_FINISH when
+ * it has prepared the process.
+ */
+#define BKL_MARK_LOCK	0
+#define BKL_MARK_SWITCH	1
+#define BKL_MARK_FINISH	2
+#define BKL_MARK_CALL	3
+	u64_t bkl_mark[4];
+
+} __aligned(CPULOCAL_ALIGN) __cpu_local_vars CPULOCAL_ARRAY;
 
 #endif /* __ASSEMBLY__ */
 

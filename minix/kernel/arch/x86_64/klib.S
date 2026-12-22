@@ -390,7 +390,8 @@ ENTRY(eoi_8259_slave)
  * void arch_spinlock_lock(atomic_t *lock);
  * Set the lock word (32 bits) to 1. If it was 1, read the word with pause
  * instructions until it is 0, then try again. The read does not lock the
- * bus, and the CPU tries again as soon as the lock is free.
+ * bus, and the CPU tries again as soon as the lock is free. The exchange is
+ * also a full memory barrier.
  */
 ENTRY(arch_spinlock_lock)
 2:	movl	$1, %ecx
@@ -401,16 +402,15 @@ ENTRY(arch_spinlock_lock)
 	cmpl	$0, (%rdi)
 	jne	3b
 	jmp	2b
-0:	mfence
-	ret
+0:	ret
 
 /*
  * void arch_spinlock_unlock(atomic_t *lock);
+ * The CPU does its stores in order, thus the next owner of the lock sees all
+ * changes of this owner. No fence is necessary.
  */
 ENTRY(arch_spinlock_unlock)
-	xorl	%ecx, %ecx
-	xchgl	%ecx, (%rdi)
-	mfence
+	movl	$0, (%rdi)
 	ret
 #endif /* CONFIG_SMP */
 

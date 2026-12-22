@@ -43,12 +43,6 @@ EXTERN vir_bytes minix_kerninfo_user;
 EXTERN struct proc *vmrequest;  /* first process on vmrequest queue */
 EXTERN unsigned lost_ticks;	/* clock ticks counted outside clock task */
 EXTERN char *ipc_call_names[IPCNO_HIGHEST+1]; /* human-readable call names */
-/* For each CPU, the process that made the kernel call or the IPC call of the
- * kernel entry: it pays for the kernel time.
- */
-EXTERN struct proc *kbill_kcall[CONFIG_MAX_CPUS];
-EXTERN struct proc *kbill_ipc[CONFIG_MAX_CPUS];
-
 /* Interrupt related variables. */
 EXTERN irq_hook_t irq_hooks[NR_IRQ_HOOKS];	/* hooks for general use */
 EXTERN int irq_actids[NR_IRQ_VECTORS];		/* IRQ ID bits active */
@@ -94,21 +88,6 @@ extern struct boot_image image[NR_BOOT_PROCS]; 	/* system image processes */
 EXTERN volatile int serial_debug_active;
 
 EXTERN struct cpu_info cpu_info[CONFIG_MAX_CPUS];
-
-/* BKL stats */
-EXTERN u64_t kernel_ticks[CONFIG_MAX_CPUS];
-EXTERN u64_t bkl_ticks[CONFIG_MAX_CPUS];
-EXTERN unsigned bkl_tries[CONFIG_MAX_CPUS];
-/* The time stamps of a hold of the big kernel lock (the KTR_EV_HOLD event):
- * BKL_MARK_LOCK when the CPU takes the lock, BKL_MARK_SWITCH when
- * switch_to_user() starts, BKL_MARK_FINISH when it has prepared the process.
- */
-#define BKL_MARK_LOCK	0
-#define BKL_MARK_SWITCH	1
-#define BKL_MARK_FINISH	2
-#define BKL_MARK_CALL	3
-EXTERN u64_t bkl_mark[CONFIG_MAX_CPUS][4];
-EXTERN unsigned bkl_succ[CONFIG_MAX_CPUS];
 
 /* Feature flags */
 EXTERN int minix_feature_flags;

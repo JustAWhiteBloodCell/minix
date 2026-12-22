@@ -39,7 +39,6 @@ static irq_hook_t pic_timer_hook;		/* interrupt handler hook */
 static unsigned tsc_per_ms[CONFIG_MAX_CPUS];
 static unsigned tsc_per_tick[CONFIG_MAX_CPUS];
 static u64_t tick_tsc;		/* the TSC at the last tick of the boot CPU */
-static uint64_t tsc_per_state[CONFIG_MAX_CPUS][CPUSTATES];
 
 /*===========================================================================*
  *				init_8235A_timer			     *
@@ -474,6 +473,34 @@ static void charge_quantum(struct proc *payer, u64_t cycles, int shared)
 	    now));
 }
 
+/*
+ * Add 'cycles' to the CPU time of the process, and update its CPU average.
+ * Doing this at each entry and exit, and not in the clock handler, offers two
+ * advantages: the time in the kernel counts, and a process that has a lot of
+ * short-lasting activity gets its CPU time also if it never runs when a clock
+ * tick comes. 'per_tick' is the number of cycles in a clock tick, or 0 if it
+ * is not known yet.
+ */
+static void charge_cycles(struct proc *p, u64_t cycles, unsigned per_tick)
+{
+	p->p_cycles += cycles;
+	p->p_tick_cycles += cycles;
+	/* The clock is not exact, thus this is a loop. Most times it does not
+	 * run, or it runs one time.
+	 */
+	while (per_tick > 0 && p->p_tick_cycles >= per_tick) {
+		p->p_tick_cycles -= per_tick;
+
+		/*
+		 * The process has spent roughly a whole clock tick worth of
+		 * CPU cycles.  Update its per-process CPU utilization counter.
+		 * Some of the cycles may actually have been spent in a
+		 * previous second, but that is not a problem.
+		 */
+		cpuavg_increment(&p->p_cpuavg, kclockinfo.uptime, system_hz);
+	}
+}
+
 static void context_stop_mode(struct proc * p, int shared);
 
 void context_stop(struct proc * p)
@@ -500,7 +527,7 @@ static void context_stop_mode(struct proc * p, int shared)
 {
 	u64_t tsc, tsc_delta;
 	u64_t * __tsc_ctr_switch = get_cpulocal_var_ptr(tsc_ctr_switch);
-	unsigned int cpu, tpt, counter;
+	unsigned int cpu, counter;
 	struct proc *kbill;
 #ifdef CONFIG_SMP
 	int must_bkl_unlock = 0;
@@ -516,12 +543,8 @@ static void context_stop_mode(struct proc * p, int shared)
 	 * for IDLE we must not hold the lock
 	 */
 	if (p == proc_addr(KERNEL)) {
-		u64_t tmp;
-
 		read_tsc_64(&tsc);
-		tmp = tsc - *__tsc_ctr_switch;
-		kernel_ticks[cpu] = kernel_ticks[cpu] + tmp;
-		p->p_cycles = p->p_cycles + tmp;
+		get_cpu_var(cpu, kernel_ticks) += tsc - *__tsc_ctr_switch;
 		must_bkl_unlock = 1;
 	} else {
 		u64_t bkl_tsc;
@@ -540,17 +563,15 @@ static void context_stop_mode(struct proc * p, int shared)
 
 		read_tsc_64(&tsc);
 
-		bkl_ticks[cpu] = bkl_ticks[cpu] + tsc - bkl_tsc;
-		bkl_mark[cpu][BKL_MARK_LOCK] = tsc;
-		bkl_mark[cpu][BKL_MARK_SWITCH] = 0;
-		bkl_mark[cpu][BKL_MARK_FINISH] = 0;
-		bkl_mark[cpu][BKL_MARK_CALL] = 0;
+		get_cpu_var(cpu, bkl_ticks) += tsc - bkl_tsc;
+		get_cpu_var(cpu, bkl_mark[BKL_MARK_LOCK]) = tsc;
+		get_cpu_var(cpu, bkl_mark[BKL_MARK_SWITCH]) = 0;
+		get_cpu_var(cpu, bkl_mark[BKL_MARK_FINISH]) = 0;
+		get_cpu_var(cpu, bkl_mark[BKL_MARK_CALL]) = 0;
 		KTR(KTRC_LOCK, KTR_EV_LOCK, (int) (tsc - bkl_tsc), p->p_endpoint,
 			0, 0);
-		bkl_tries[cpu]++;
-		bkl_succ[cpu] += !(!(succ == 0));
-
-		p->p_cycles = p->p_cycles + tsc - *__tsc_ctr_switch;
+		get_cpu_var(cpu, bkl_tries)++;
+		get_cpu_var(cpu, bkl_succ) += !(!(succ == 0));
 
 #ifdef CONFIG_SMP
 		/*
@@ -569,49 +590,43 @@ static void context_stop_mode(struct proc * p, int shared)
 	}
 #else
 	read_tsc_64(&tsc);
-	p->p_cycles = p->p_cycles + tsc - *__tsc_ctr_switch;
 	cpu = 0;
 #endif
 
 	tsc_delta = tsc - *__tsc_ctr_switch;
 
 	/* The process for which the kernel did a kernel call or an IPC call. */
-	kbill = kbill_kcall[cpu] ? kbill_kcall[cpu] : kbill_ipc[cpu];
+	kbill = get_cpu_var(cpu, kbill_kcall);
+	if (kbill == NULL)
+		kbill = get_cpu_var(cpu, kbill_ipc);
 
-	if (kbill_ipc[cpu]) {
-		kbill_ipc[cpu]->p_kipc_cycles += tsc_delta;
-		kbill_ipc[cpu] = NULL;
+	if (get_cpu_var(cpu, kbill_ipc)) {
+		get_cpu_var(cpu, kbill_ipc)->p_kipc_cycles += tsc_delta;
+		get_cpu_var(cpu, kbill_ipc) = NULL;
 	}
 
-	if (kbill_kcall[cpu]) {
-		kbill_kcall[cpu]->p_kcall_cycles += tsc_delta;
-		kbill_kcall[cpu] = NULL;
+	if (get_cpu_var(cpu, kbill_kcall)) {
+		get_cpu_var(cpu, kbill_kcall)->p_kcall_cycles += tsc_delta;
+		get_cpu_var(cpu, kbill_kcall) = NULL;
 	}
 
+#ifdef CONFIG_SMP
 	/*
-	 * Perform CPU average accounting here, rather than in the generic
-	 * clock handler.  Doing it here offers two advantages: 1) we can
-	 * account for time spent in the kernel, and 2) we properly account for
-	 * CPU time spent by a process that has a lot of short-lasting activity
-	 * such that it spends serious CPU time but never actually runs when a
-	 * clock tick triggers.  Note that clock speed inaccuracy requires that
-	 * the code below is a loop, but the loop will in by far most cases not
-	 * be executed more than once, and often be skipped at all.
+	 * All CPUs use the KERNEL process. In shared mode of the big kernel
+	 * lock, a CPU keeps its kernel cycles in a variable of its own. It
+	 * gives them to the process the next time that it has exclusive mode:
+	 * at the latest at the next clock tick of this CPU.
 	 */
-	tpt = tsc_per_tick[cpu];
-
-	p->p_tick_cycles += tsc_delta;
-	while (tpt > 0 && p->p_tick_cycles >= tpt) {
-		p->p_tick_cycles -= tpt;
-
-		/*
-		 * The process has spent roughly a whole clock tick worth of
-		 * CPU cycles.  Update its per-process CPU utilization counter.
-		 * Some of the cycles may actually have been spent in a
-		 * previous second, but that is not a problem.
-		 */
-		cpuavg_increment(&p->p_cpuavg, kclockinfo.uptime, system_hz);
-	}
+	if (must_bkl_unlock) {
+		get_cpu_var(cpu, kernel_unbilled) += tsc_delta;
+		if (!bkl_is_shared()) {
+			charge_cycles(p, get_cpu_var(cpu, kernel_unbilled),
+			    tsc_per_tick[cpu]);
+			get_cpu_var(cpu, kernel_unbilled) = 0;
+		}
+	} else
+#endif
+		charge_cycles(p, tsc_delta, tsc_per_tick[cpu]);
 
 	/*
 	 * deduct the just consumed cpu cycles from the cpu time left for this
@@ -655,13 +670,13 @@ static void context_stop_mode(struct proc * p, int shared)
 #endif
 	}
 
-	tsc_per_state[cpu][counter] += tsc_delta;
+	get_cpu_var(cpu, tsc_per_state[counter]) += tsc_delta;
 
 	*__tsc_ctr_switch = tsc;
 
 #ifdef CONFIG_SMP
 	if(must_bkl_unlock) {
-		u64_t *m = bkl_mark[cpu];
+		u64_t *m = get_cpu_var(cpu, bkl_mark);
 
 		if (m[BKL_MARK_SWITCH] != 0 && m[BKL_MARK_FINISH] != 0 &&
 		    m[BKL_MARK_CALL] != 0)
@@ -788,5 +803,6 @@ get_cpu_ticks(unsigned int cpu, uint64_t ticks[CPUSTATES])
 
 	/* TODO: make this inter-CPU safe! */
 	for (i = 0; i < CPUSTATES; i++)
-		ticks[i] = tsc_per_state[cpu][i] / tsc_per_tick[cpu];
+		ticks[i] = get_cpu_var(cpu, tsc_per_state[i]) /
+		    tsc_per_tick[cpu];
 }

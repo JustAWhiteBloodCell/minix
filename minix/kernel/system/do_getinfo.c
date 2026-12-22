@@ -200,10 +200,11 @@ int do_getinfo(struct proc * caller, message * m_ptr)
 	if (cpu >= ncpus)
 		return EINVAL;
 #endif
-	bkl.mb_kernel_cycles = kernel_ticks[cpu];
-	bkl.mb_wait_cycles = bkl_ticks[cpu];
-	bkl.mb_acquires = bkl_tries[cpu];
-	bkl.mb_contended = bkl_tries[cpu] - bkl_succ[cpu];
+	bkl.mb_kernel_cycles = get_cpu_var(cpu, kernel_ticks);
+	bkl.mb_wait_cycles = get_cpu_var(cpu, bkl_ticks);
+	bkl.mb_acquires = get_cpu_var(cpu, bkl_tries);
+	bkl.mb_contended = get_cpu_var(cpu, bkl_tries) -
+	    get_cpu_var(cpu, bkl_succ);
 	length = sizeof(bkl);
 	src_vir = (vir_bytes)&bkl;
 	break;
