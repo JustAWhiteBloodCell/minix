@@ -182,6 +182,7 @@ start_services(RC_STRINGLIST *list)
 {
 	RC_STRING *svc;
 	RC_SERVICE state = rc_service_state(applet);
+	pid_t pid;
 
 	if (!list || !(state & (RC_SERVICE_INACTIVE | RC_SERVICE_WASINACTIVE | RC_SERVICE_STARTING | RC_SERVICE_STARTED)))
 		return;
@@ -193,7 +194,10 @@ start_services(RC_STRINGLIST *list)
 			rc_service_schedule_start(applet, svc->value);
 			ewarn("WARNING: %s will start when %s has started", svc->value, applet);
 		} else {
-			service_start(svc->value);
+			/* The restart is complete when these services run. */
+			pid = service_start(svc->value);
+			if (pid > 0 && !rc_conf_yesno("rc_parallel"))
+				rc_waitpid(pid);
 		}
 	}
 }

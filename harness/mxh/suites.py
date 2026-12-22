@@ -721,6 +721,9 @@ REGRESS_CHECKS = [
     ("a mount through a link to a block device keeps the name of the "
      "link in the mount table (the lookup of VFS wrote into the name)",
      "true", "sh mount_symlink.sh"),
+    ("the restart of a service ends after the services that need it are "
+     "started again (sshd after a restart of the network)",
+     "true", "sh rc_restart.sh"),
     ("mount with only a mount point or only a device takes the rest from "
      "/etc/fstab, also for a file system with the option noauto",
      "true", "sh mount_fstab.sh"),
