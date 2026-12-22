@@ -43,7 +43,7 @@ it are complete, if it does not need them.
 | Time without IPC: a shared time page (`amd64.md`, D11) | Done | Fast `clock_gettime()` for Qt and GLib event loops |
 | PCID (`amd64.md`, D10) | Design done, with SMP | Fewer TLB flushes on each IPC |
 | Thread park in the kernel (`kernel-threads.md`) | Done: `_lwp_park` and `_lwp_unpark` do not call PM; a thread that unparks and parks gives its CPU to the other thread | A responsive desktop: PM is not in the path of each request of i915 |
-| Services with threads on all CPUs (`service-threads.md`) | In work: the receive pool of the kernel (stage 1), the pool threads on the CPUs of the clients (2) and the pool workers of the i915 shim (3) done; next: VFS (4), VM (5) | Graphics and file I/O on all CPUs |
+| Services with threads on all CPUs (`service-threads.md`) | In work: the receive pool of the kernel (stage 1), the pool threads on the CPUs of the clients (2) and the pool workers of the i915 shim (3) done; next: VFS (4), VM (5, `vm-threads.md`) | Graphics and file I/O on all CPUs |
 | SMP without the big kernel lock | Not started; after the SMP port of amd64 | Kernel calls and IPC on all CPUs at the same time |
 | Direct switch and IPC fast path (`amd64.md`, D12) | Done: reply-wait call and no implicit FPU in services (calls to PM 15 % and to VFS 42 % faster); a direct switch gives no gain (measured) | Fast IPC for all servers |
 | Concurrent calls to PM (`amd64.md`, D13) | Design done | No short call waits behind fork or exec |

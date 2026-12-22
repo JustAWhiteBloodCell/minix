@@ -1,0 +1,242 @@
+# VM with threads: design
+
+This document tells how VM (the memory manager) handles requests on more than
+one CPU at the same time. It is stage 5 of `service-threads.md` and step 10 of
+`lock-removal.md`. The threads of VFS (`minix/servers/vfs/threads.c`) are the
+example. `pm-threads.md` is the design for PM, which is the largest caller of
+VM.
+
+Work item: the design. The code has one VM thread.
+
+## Goal
+
+* A page fault, or a call to VM, runs on the CPU of the caller, if that CPU
+  has a free thread of VM. VM has no fixed CPU.
+* Requests for different address spaces run at the same time.
+* A single request does not become slower than 10 %.
+
+## Terms
+
+| Term | Meaning |
+|---|---|
+| Space | An address space: the `vmproc` of a process that is not a thread, its regions and its page table (`vm_space()`). |
+| Cycle | One `fork(2)`, `_exit(2)` of the child and `waitpid(2)` in the parent. |
+| Leader | The first slot of VM. Its endpoint is the endpoint of VM. |
+
+## Measurements
+
+`pmbench fork` with a process of 178 pages, QEMU with KVM, 4 CPUs. The host
+also did other work, thus the values change by 20 % between runs. The values
+are medians, in microseconds.
+
+The time of a cycle for each process:
+
+| Processes | Without the changes of "Work in a cycle" | With them |
+|---|---|---|
+| 1 | 246 | 128 |
+| 4 | 796 | 621 |
+| 8 | 1814 | 1334 |
+
+The CPU time of the services for each cycle (user mode, IPC and kernel
+calls):
+
+| Service | Without, 1 process | With, 1 process | Without, 4 processes | With, 4 processes |
+|---|---|---|---|---|
+| VM | 125 | 75 | 113 | 79 |
+| PM | 44 | 34 | 43 | 41 |
+| SCHED | 71 | 8 | 33 | 11 |
+
+### Work in a cycle
+
+VM gets three requests of PM (`VM_FORK`, `VM_WILLEXIT`, `VM_EXIT`) and three
+page faults in each cycle, and makes 11 kernel calls. These rules keep the
+work small:
+
+* A CPU saves the state of its FPU before it becomes idle (`fpu_saved`). Then
+  `SYS_FORK` and `SYS_SCHEDULE` do not stop a different CPU with an IPI. One
+  such stop is 20 to 60 us. The `apic` suite counts the stops, and the check
+  `fork_fpu` compares the FPU state.
+* `pt_writemap()` writes one page with one walk of the page table.
+* A region knows which part of its slots has pages (`used_lo`, `used_end`). A
+  stack has 1024 slots and a few pages.
+
+The time that stays is approximately 0.3 us for each page of the process: a
+`phys_region` for each page of the child, two page table entries, and the free
+of all this at the exit.
+
+### Why threads in VM alone do not help a fork
+
+With 4 processes, the system ends a cycle each 155 us. PM (41 us), VM (79 us)
+and SCHED (11 us) use 131 us of this time, one after the other: PM has one
+thread, and it waits for the replies of VM and SCHED. Thus VM gets at most one
+request of PM at a time.
+
+* Threads in VM alone let page faults, `mmap(2)`, `munmap(2)`, `brk(2)` and
+  the memory requests of VFS run at the same time as a request of PM.
+* `fork(2)` scales only when PM also does not hold its lock while it waits
+  for VM (step 6 of `pm-threads.md`). Then PM (41 us) becomes the limit: 4
+  processes end a cycle in approximately 165 us each, not 621 us.
+
+Thus the two designs must come together. The order of the steps below gives a
+gain for page faults first.
+
+## Threads
+
+* **The pool.** VM has one receive pool (`POOLRECV`, `service-threads.md`)
+  with 2 threads for each CPU, and at least 4. The kernel sends a page fault
+  from the CPU of the process (`mini_send()` in `pagefault()`), thus
+  `pool_pick()` gives it to the thread of VM on that CPU.
+* **The leader.** It does SEF, the notifications, `SIGKMEM` (the memory
+  requests of the kernel, `do_memory()`) and the requests of RS. It takes the
+  same locks as the pool.
+* **The start of a thread.** PM cannot make a thread of VM with
+  `VM_THREAD` in the usual way: `SYS_FORK` needs a parent that waits in a
+  receive, and VM is the caller. `SYS_FORK` gets a case for a caller that
+  makes a thread of itself (`PFF_THREAD` with its own endpoint). PM gives the
+  slot numbers (`PM_THREAD_CREATE`, without a wait), as for VFS. VM starts its
+  threads after the boot processes run.
+* **Memory.** A thread of VM must not have a page fault. The stacks and the
+  state of the threads are static memory, and VM has all its pages before a
+  thread starts. The page table of VM has one lock (`_brk()`,
+  `vm_allocpages()`).
+* **IPC.** VM gets the privilege flag `LEADER_IPC`, as VFS has. The replies,
+  the asynchronous messages and the kernel calls of a thread then come from
+  the endpoint of VM. The kernel compares with `VM_PROC_NR` in many places
+  (`exception.c`, `proc.c`, `do_vmctl.c`, `do_copy.c`): each one must accept a
+  thread of VM.
+* **Live update.** RS cannot do a live update of a service with threads. VM
+  loses its live update. The suites that do a live update of VM must skip it.
+
+## Locks
+
+| Order | Lock | Protects | Kind |
+|---|---|---|---|
+| 1 | VM lock, shared or exclusive mode | All state. Exclusive mode is for the calls that are not in the list of shared calls. | The two-mode ticket lock of VFS |
+| 2 | Space lock, one for each `vmproc` that is a space | Regions, page table, `vm_flags`, counters of the space | Lock that parks |
+| 3 | Object lock | Memory objects (`memobj.c`), references to files (`fdref.c`), the queue of requests to VFS (`vfs.c`) | Lock that parks, one for each file |
+| 4 | Cache lock | The hash tables and the LRU list of `cache.c` | Spin lock |
+| 5 | Slab lock | The slabs of `slaballoc.c`, and `malloc` | Spin lock |
+| 6 | Page lock | `free_pages_bitmap`, the page cache and the reserve of `alloc.c` | Spin lock |
+
+Rules:
+
+* A thread that holds a spin lock makes no kernel call and no IPC, and does
+  not park.
+* A request locks one space. Two spaces (`VM_REMAP`, the revoke of a memory
+  object, a live update) need exclusive mode. `VM_FORK` locks only the
+  parent: no other request can name the child before PM gets the reply.
+* The reference count of a `phys_block` is an atomic counter. The list of its
+  regions (`firstregion`, `next_ph_list`) goes: only the count uses it. A page
+  with a count of 1 that is in a locked space is private to this thread,
+  because a new reference needs a space, an object or the cache that has the
+  page. The last reference frees the block.
+* Each thread has a magazine of free pages and of free `phys_region` objects.
+  It takes the page lock and the slab lock once for 32 pages or objects.
+* These become the state of one thread: `inhibited[]`, `fault_end`,
+  `alloc_user`, and the static buffers of `do_info()` and `pf_errstr()`.
+
+### The grace period of freed pages
+
+`limbo[]` lets a freed page go when a kernel call that started after the free
+ends (`alloc.c`). The count `kernel_call_count` of libsys does not show this
+when two threads make calls: a call of thread A that started before the free
+of thread B can end after it. Thus each thread has its own limbo list and its
+own count. Only the kernel calls of a thread end the grace period of the pages
+that it freed.
+
+## The order of the messages of PM
+
+PM sends `VM_WILLEXIT`, waits for the reply, does `SYS_CLEAR`, and sends
+`VM_EXIT` for each process. After the reply to `VM_WILLEXIT`, no thread of VM
+can make a kernel call for the process that needs it to exist.
+
+* `VM_WILLEXIT` takes the space lock, then sets `VMF_EXITING`. The lock waits
+  for the requests of the space that are in progress. A page fault that waits
+  for VFS does not hold the lock: it looks at the flag when it continues
+  (`vm_is_ending()`).
+* A thread makes all kernel calls that need the process before it releases the
+  space lock. There is one exception: `FAULTREC` ends a page fault in the trap
+  of the next receive, after the release. PM can do `VM_WILLEXIT` and
+  `SYS_CLEAR` between the two. `FAULTREC` then gives an error for the page
+  fault (`EDEADSRCDST`), and VM accepts this error if `vm_is_ending()` is true
+  for the endpoint. The generation in the endpoint prevents an effect on a new
+  process in the slot. In all other cases the error is a panic.
+* The same applies to the reply to a call of a process that a signal ends:
+  the reply can fail with `EDEADSRCDST`.
+* `VM_EXIT` takes the space lock, then frees the space. PM uses the slot again
+  only after the reply.
+* Two threads of PM can send requests for two different processes at the same
+  time. VM has no order between them. A `VM_FORK` of a process and its
+  `VM_WILLEXIT` cannot come together: PM handles a call of the parent to its
+  end before it lets the parent exit. `pm-threads.md` must keep this rule in
+  its step 6.
+
+## A stopped space
+
+`pt_inhibit()` stops the space before a change of a page table entry that is
+present, and `pt_inhibit_clear()` ends the stop before the next receive. With
+threads, a thread ends its stops before it releases the space lock.
+`VMCTL_VMINHIBIT_TRY` does not stop a process that waits for VM. The process
+waits until the thread that has its request replies, and only this thread
+replies. Thus the rule stays correct.
+
+A fork changes the page table entries of the parent, and the child gets a copy.
+A second thread of the parent process can run at that time on a different CPU.
+This is the same with one thread of VM, and the stop of the space protects it.
+
+## Requests to VFS
+
+VM has one active request to VFS (`vfs.c`), and VFS must see the requests in
+the order in which VM made them (a write-back before the close of the
+descriptor). The queue and this rule stay, with the object lock. A callback
+runs in the thread that receives the reply, and takes the space lock itself.
+VM never waits for VFS while it holds a lock: VFS sends requests to VM and
+waits for them.
+
+## Shared calls
+
+| Request | Locks | Note |
+|---|---|---|
+| Page fault on anonymous memory, or on a file page in the cache | Space; cache for a file page | The most frequent request |
+| Page fault that needs VFS | Space, object | The space lock is free while VFS works |
+| `VM_FORK`, `VM_EXEC_NEWMEM` | Space | Exclusive mode if a region is a memory object |
+| `VM_WILLEXIT`, `VM_EXIT` | Space | As for `VM_FORK` |
+| `VM_BRK`, `VM_MMAP` without a file, `VM_MUNMAP` | Space | |
+| `VM_GETRUSAGE`, `VM_INFO` | Space | `VM_INFO` copies out: the target must have its pages before the copy |
+| `VM_MAPCACHEPAGE`, `VM_SETCACHEPAGE` | Space, cache | File systems |
+| All others | Exclusive mode | RS calls, memory objects, DMA, live update |
+
+If memory is low, VM takes pages from the cache (`cache_freepages()`). A thread
+in shared mode that finds no free page changes to exclusive mode and starts the
+request again. A request must thus not change state before it has its pages, or
+it must be correct to do it twice.
+
+## Steps
+
+Each step passes the `smoke`, `threads`, `regress`, `dtrace` and `posix` suites
+with 4 CPUs, and has its own commit. Each lock has a check that fails without
+it.
+
+| Step | Work | Check |
+|---|---|---|
+| 1 | The state of a request goes into one structure for each thread. The list of regions of a `phys_block` goes. VM still has one thread. | The suites; `pmbench` gives the same times |
+| 2 | Kernel: a thread of VM can do all that VM can do; `SYS_FORK` of a thread by its own process. | A regress check with a test service that makes a thread of itself |
+| 3 | The threads, the pool and the VM lock, in exclusive mode only. | `vm_exit_fault.c`: processes end at all points of their page faults, on all CPUs. It fails if `FAULTREC` does not accept the end of a process. |
+| 4 | The page lock, the slab lock, the magazines and a limbo list for each thread. | `vm_parallel_fault.c` (`lock-removal.md`): 4 processes write their patterns; the free pages come back |
+| 5 | The space locks, and shared mode for page faults without VFS. | 4 processes that touch new memory take at most 2 times as long as 1 process |
+| 6 | Shared mode for `VM_FORK`, `VM_WILLEXIT`, `VM_EXIT`, `VM_BRK` and `VM_MUNMAP`. | `vm_fork_fault.c` (`lock-removal.md`): a thread forks while a second thread writes to its pages |
+| 7 | The object locks and the cache lock: page faults and `mmap(2)` of files in shared mode. | `vm_cache_race.c` (`lock-removal.md`) |
+| 8 | With step 6 of `pm-threads.md`: PM does not hold its lock while it waits for VM. | `pmbench fork 4` takes at most 2 times as long as `pmbench fork 1` |
+
+Step 3 alone makes VM slower by the cost of the lock, and gives the page faults
+of each CPU to a thread on that CPU. If step 3 makes a compile slower than 5 %,
+steps 3 to 5 go to `master` together.
+
+## Open items
+
+* A child gets page table entries for all pages of its parent. A child that
+  does `execve(2)` uses few of them. If VM leaves the entries of file pages
+  out, the child has a page fault for each such page that it uses. Measure
+  this against `pmbench exec` before the change.
+* SCHED has one thread and does 11 us for each cycle. It becomes the next
+  limit after PM.

@@ -9,6 +9,7 @@ Other design notes that apply:
 
 * `service-threads.md`: the receive pool, the threads of VFS, the VFS lock
   and the message order (`IPC_STATUS_SEQ()`, `msg_turn()`).
+* `vm-threads.md`: the design of VM with threads (step 10).
 * `kernel-threads.md`: the slots of threads, the park in the kernel, the
   stop of an address space (`RTS_VMINHIBIT`).
 * `amd64.md`: D6 and D7 (the VM direct map), D10 (PCID), D12 (the cost of
