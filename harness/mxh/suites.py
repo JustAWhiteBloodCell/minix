@@ -815,6 +815,9 @@ REGRESS_CHECKS = [
     ("a socket driver can exit at the same time as processes with open "
      "sockets (VFS stopped the wait of a thread that had its reply)",
      "cc -O2 -o uds_exit uds_exit.c", "sh uds_exit.sh exits"),
+    ("dhcpcd listens on a new socket after the service uds starts again, and "
+     "does not use the CPU all the time (accept failed with EIO forever)",
+     "cc -o dhcpcd_socket dhcpcd_socket.c", "sh dhcpcd_socket.sh"),
     ("IPC affinity moves at most one user process to the CPU of a server",
      "cc -o ipc_guest ipc_guest.c", "./ipc_guest"),
     ("Ctrl+C stops the command of an interactive sh",

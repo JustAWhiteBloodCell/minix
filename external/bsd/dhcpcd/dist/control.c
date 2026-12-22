@@ -153,6 +153,48 @@ control_handle_data(void *arg)
 	}
 }
 
+/* Close the listening sockets. */
+static void
+control_unlisten(struct dhcpcd_ctx *ctx)
+{
+
+	if (ctx->control_fd != -1) {
+		eloop_event_delete(ctx->eloop, ctx->control_fd);
+		close(ctx->control_fd);
+		ctx->control_fd = -1;
+	}
+	if (ctx->control_unpriv_fd != -1) {
+		eloop_event_delete(ctx->eloop, ctx->control_unpriv_fd);
+		close(ctx->control_unpriv_fd);
+		ctx->control_unpriv_fd = -1;
+	}
+}
+
+/* Make the listening sockets of the master mode again. Try each second until
+ * it succeeds. */
+static void
+control_relisten(void *arg)
+{
+	struct dhcpcd_ctx *ctx = arg;
+
+	if (control_start(ctx, NULL) == -1)
+		eloop_timeout_add_sec(ctx->eloop, 1, control_relisten, ctx);
+}
+
+/* On MINIX, a service serves the local sockets. When it stops, its sockets
+ * fail with EIO forever, and they are always ready for select(2). Without new
+ * sockets, the event loop runs all the time. */
+static void
+control_accept_failed(struct dhcpcd_ctx *ctx)
+{
+
+	if (errno != EIO)
+		return;
+	control_unlisten(ctx);
+	if (ctx->options & DHCPCD_MASTER)
+		eloop_timeout_add_sec(ctx->eloop, 1, control_relisten, ctx);
+}
+
 static void
 control_handle1(struct dhcpcd_ctx *ctx, int lfd, unsigned int fd_flags)
 {
@@ -162,8 +204,10 @@ control_handle1(struct dhcpcd_ctx *ctx, int lfd, unsigned int fd_flags)
 	int fd, flags;
 
 	len = sizeof(run);
-	if ((fd = accept(lfd, (struct sockaddr *)&run, &len)) == -1)
+	if ((fd = accept(lfd, (struct sockaddr *)&run, &len)) == -1) {
+		control_accept_failed(ctx);
 		return;
+	}
 	if ((flags = fcntl(fd, F_GETFD, 0)) == -1 ||
 	    fcntl(fd, F_SETFD, flags | FD_CLOEXEC) == -1)
 	{
@@ -282,6 +326,7 @@ control_stop(struct dhcpcd_ctx *ctx)
 	int retval = 0;
 	struct fd_list *l;
 
+	eloop_timeout_delete(ctx->eloop, control_relisten, ctx);
 	if (ctx->options & DHCPCD_FORKED)
 		goto freeit;
 

@@ -28,6 +28,10 @@
  * the service does not run. After the last round, a socket pair must pass
  * data.
  *
+ * uds stops when all its sockets are closed. When a daemon (for example
+ * dhcpcd) has a socket open, RS kills uds after 2 to 3 seconds. Thus the
+ * number of rounds has a limit in time too (ROUND_TIME).
+ *
  * Usage: uds_exit [calls | exits]
  */
 #include <sys/socket.h>
@@ -38,11 +42,13 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 
 #define PROCS	6
 #define PAIRS	20
 #define ROUNDS	12
+#define ROUND_TIME 12	/* start no new round after this time (seconds) */
 #define TIME_LIMIT 60	/* seconds */
 
 /* Make and close socket pairs until a signal ends the process. */
@@ -128,19 +134,23 @@ start_uds(void)
 int
 main(int argc, char **argv)
 {
-	int exits, n, i, fd[2];
+	int exits, n, i, rounds = 0, fd[2];
+	time_t start;
 	char c = 0;
 
 	(void) alarm(TIME_LIMIT);
 	for (exits = 0; exits < 2; exits++) {
 		if (argc > 1 && strcmp(argv[1], exits ? "exits" : "calls") != 0)
 			continue;
-		for (n = 0; n < ROUNDS; n++) {
+		start = time(NULL);
+		for (n = 0; n < ROUNDS && time(NULL) - start < ROUND_TIME;
+		    n++) {
 			round_of(exits, n);
 			if (!start_uds()) {
 				printf("FAIL: round %d: uds did not start\n", n);
 				return 1;
 			}
+			rounds++;
 		}
 	}
 	for (i = 0; i < 50 && socketpair(AF_LOCAL, SOCK_STREAM, 0, fd) != 0; i++)
@@ -150,6 +160,6 @@ main(int argc, char **argv)
 		printf("FAIL: a socket pair does not pass data\n");
 		return 1;
 	}
-	printf("ok: VFS runs after each exit of uds\n");
+	printf("ok: VFS runs after each exit of uds (%d)\n", rounds);
 	return 0;
 }
