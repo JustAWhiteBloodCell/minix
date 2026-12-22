@@ -142,7 +142,7 @@ remove_sub(unsigned int slot)
 	nsubs--;
 
 	/* Adjust affected processes' event subscriber indexes to match. */
-	for (rmp = &mproc[0]; rmp < &mproc[NR_PROCS]; rmp++) {
+	FOR_EACH_PROC(rmp) {
 		if ((rmp->mp_flags & (IN_USE | EVENT_CALL)) !=
 		    (IN_USE | EVENT_CALL))
 			continue;

@@ -86,7 +86,7 @@ do_thread_create(void)
 
 	/* PM may not fail after vm_thread(): VM has called sys_fork(). */
 	rmc = &mproc[slot];
-	procs_in_use++;
+	slot_use(slot);
 	*rmc = *leader;
 	/* A thread of a system process is a system process: the kernel gives
 	 * it a copy of the privileges of the process (see vm_thread()).
@@ -312,7 +312,7 @@ thread_done(struct mproc *rmp)
 	/* A fork or a thread of this thread that waits for VFS gets no reply:
 	 * the slot can be in use by another process when VFS replies.
 	 */
-	for (tmp = &mproc[0]; tmp < &mproc[NR_PROCS]; tmp++) {
+	FOR_EACH_PROC(tmp) {
 		if ((tmp->mp_flags & (IN_USE | VFS_CALL)) == (IN_USE | VFS_CALL)
 		    && tmp->mp_creator == rmp - mproc)
 			tmp->mp_flags |= NEW_PARENT;
@@ -320,7 +320,7 @@ thread_done(struct mproc *rmp)
 
 	rmp->mp_pid = 0;
 	rmp->mp_flags = 0;
-	procs_in_use--;
+	slot_free((int) (rmp - mproc));
 
 	if (leader->mp_threads > 0)
 		return;
@@ -367,7 +367,7 @@ group_exit(struct mproc *rmp, int exit_status, int dump_core)
 		leader->mp_flags |= PROC_STOPPED;
 	}
 
-	for (tmp = &mproc[0]; tmp < &mproc[NR_PROCS]; tmp++) {
+	FOR_EACH_PROC(tmp) {
 		if ((tmp->mp_flags & (IN_USE | THREAD)) == (IN_USE | THREAD) &&
 		    tmp->mp_leader == leader - mproc)
 			thread_end(tmp);

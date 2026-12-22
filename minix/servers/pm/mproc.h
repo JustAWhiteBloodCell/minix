@@ -112,6 +112,13 @@ EXTERN struct mproc {
   int mp_magic;			/* sanity check, MP_MAGIC */
 } mproc[NR_PROCS];
 
+/* All slots in use, in the order of their numbers. The loop can free the slot of
+ * 'rmp', and 'rmp' is NULL at its end. Slots in use are a small part of the
+ * table: a loop that reads all slots makes each signal and each exit slow.
+ */
+#define FOR_EACH_PROC(rmp) \
+	for ((rmp) = proc_next(NULL); (rmp) != NULL; (rmp) = proc_next(rmp))
+
 /* Flag values */
 #define IN_USE		0x00001	/* set when 'mproc' slot in use */
 #define WAITING		0x00002	/* set by WAIT4 system call */

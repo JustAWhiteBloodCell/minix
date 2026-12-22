@@ -241,7 +241,7 @@ void exec_restart(struct mproc *rmp, int result, vir_bytes pc, vir_bytes sp,
 			reply(rmp-mproc, result);
 			return;
 		}
-		for (tmp = &mproc[0]; tmp < &mproc[NR_PROCS]; tmp++) {
+		FOR_EACH_PROC(tmp) {
 			if ((tmp->mp_flags & (IN_USE | THREAD)) ==
 			    (IN_USE | THREAD) && tmp->mp_leader == leader - mproc)
 				thread_end(tmp);

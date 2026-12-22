@@ -333,15 +333,13 @@ sigwait_take(struct mproc *rmp, int signo)
   if ((rmp->mp_flags & SIGWAITING) && sigismember(&rmp->mp_sigwait, signo)) {
 	wmp = rmp;
   } else if (rmp == leader) {
-	for (wmp = &mproc[0]; wmp < &mproc[NR_PROCS]; wmp++) {
+	FOR_EACH_PROC(wmp) {
 		if ((wmp->mp_flags & (IN_USE | THREAD | SIGWAITING)) ==
 		    (IN_USE | THREAD | SIGWAITING) &&
 		    wmp->mp_leader == leader - mproc &&
 		    sigismember(&wmp->mp_sigwait, signo))
 			break;
 	}
-	if (wmp == &mproc[NR_PROCS])
-		wmp = NULL;
   }
   if (wmp == NULL)
 	return FALSE;
@@ -366,7 +364,7 @@ sig_thread(struct mproc *rmp, int signo)
 
   if (rmp->mp_threads == 0)
 	return rmp;
-  for (tmp = &mproc[0]; tmp < &mproc[NR_PROCS]; tmp++) {
+  FOR_EACH_PROC(tmp) {
 	if ((tmp->mp_flags & (IN_USE | THREAD | EXITING | THREAD_END)) ==
 	    (IN_USE | THREAD) && tmp->mp_leader == rmp - mproc &&
 	    !sigismember(&tmp->mp_sigmask, signo))
@@ -473,10 +471,10 @@ int do_srv_kill(void)
 	leader = &mproc[leader->mp_leader];
 
   /* A process group is in one session only: one process tells which. */
-  for (rmp = &mproc[0]; rmp < &mproc[NR_PROCS]; rmp++)
+  FOR_EACH_PROC(rmp)
 	if ((rmp->mp_flags & IN_USE) && rmp->mp_procgrp == -pid)
 		break;
-  if (rmp == &mproc[NR_PROCS])
+  if (rmp == NULL)
 	return ESRCH;
   if (rmp->mp_session != session)
 	return EPERM;
@@ -1023,8 +1021,7 @@ int ksig;			/* non-zero means signal comes from kernel  */
    */
   count = 0;
   error_code = ESRCH;
-  for (rmp = &mproc[NR_PROCS-1]; rmp >= &mproc[0]; rmp--) {
-	if (!(rmp->mp_flags & IN_USE)) continue;
+  for (rmp = proc_prev(NULL); rmp != NULL; rmp = proc_prev(rmp)) {
 
 	/* A signal for a process goes to the leader of the process. */
 	if (rmp->mp_flags & THREAD) continue;
@@ -1427,7 +1424,7 @@ orphaned_procgrp(struct mproc *rmp)
  */
   struct mproc *xp, *pp;
 
-  for (xp = &mproc[0]; xp < &mproc[NR_PROCS]; xp++) {
+  FOR_EACH_PROC(xp) {
 	if ((xp->mp_flags & (IN_USE | THREAD | ZOMBIE | TRACE_ZOMBIE)) !=
 	    IN_USE || xp->mp_procgrp != rmp->mp_procgrp)
 		continue;
@@ -1450,7 +1447,7 @@ job_discard(struct mproc *leader, int signo)
  */
   struct mproc *rmp;
 
-  for (rmp = &mproc[0]; rmp < &mproc[NR_PROCS]; rmp++) {
+  FOR_EACH_PROC(rmp) {
 	if (!(rmp->mp_flags & IN_USE) || (rmp != leader &&
 	    (!(rmp->mp_flags & THREAD) || &mproc[rmp->mp_leader] != leader)))
 		continue;
@@ -1475,7 +1472,7 @@ job_stop(struct mproc *leader, int signo)
   if (leader->mp_flags & JOB_STOPPED)
 	return;
 
-  for (rmp = &mproc[0]; rmp < &mproc[NR_PROCS]; rmp++) {
+  FOR_EACH_PROC(rmp) {
 	if (!(rmp->mp_flags & IN_USE) || (rmp != leader &&
 	    (!(rmp->mp_flags & THREAD) || &mproc[rmp->mp_leader] != leader)))
 		continue;
@@ -1509,7 +1506,7 @@ job_continue(struct mproc *leader)
 	return;
   leader->mp_flags &= ~(JOB_STOPPED | JOB_REPORT);
 
-  for (rmp = &mproc[0]; rmp < &mproc[NR_PROCS]; rmp++) {
+  FOR_EACH_PROC(rmp) {
 	if (!(rmp->mp_flags & IN_USE) || (rmp != leader &&
 	    (!(rmp->mp_flags & THREAD) || &mproc[rmp->mp_leader] != leader)))
 		continue;
@@ -1519,7 +1516,7 @@ job_continue(struct mproc *leader)
 	if ((r = sys_trace(T_RESUME, rmp->mp_endpoint, 0L, (long *) 0)) != OK)
 		panic("job_continue: sys_trace failed: %d", r);
   }
-  for (rmp = &mproc[0]; rmp < &mproc[NR_PROCS]; rmp++) {
+  FOR_EACH_PROC(rmp) {
 	if (!(rmp->mp_flags & IN_USE) || (rmp != leader &&
 	    (!(rmp->mp_flags & THREAD) || &mproc[rmp->mp_leader] != leader)))
 		continue;

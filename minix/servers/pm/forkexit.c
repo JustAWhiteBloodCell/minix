@@ -105,7 +105,7 @@ do_fork(void)
   rmp = group_leader(mp);
   rmc = &mproc[next_child];
   /* Set up the child and its memory map; copy its 'mproc' slot from parent. */
-  procs_in_use++;
+  slot_use(next_child);
   *rmc = *rmp;			/* copy parent's process slot to child's */
   rmc->mp_tpgid = 0;		/* the child is not a session leader */
   rmc->mp_sigact = mpsigact[next_child];	/* restore mp_sigact ptr */
@@ -218,7 +218,7 @@ do_srv_fork(void)
 
   rmc = &mproc[next_child];
   /* Set up the child and its memory map; copy its 'mproc' slot from parent. */
-  procs_in_use++;
+  slot_use(next_child);
   *rmc = *rmp;			/* copy parent's process slot to child's */
   rmc->mp_tpgid = 0;		/* the child is not a session leader */
   rmc->mp_sigact = mpsigact[next_child];	/* restore mp_sigact ptr */
@@ -433,7 +433,7 @@ exit_proc(
 	zombify(rmp);
 
   /* If the process has children, disinherit them.  INIT is the new parent. */
-  for (rmp = &mproc[0]; rmp < &mproc[NR_PROCS]; rmp++) {
+  FOR_EACH_PROC(rmp) {
 	if (!(rmp->mp_flags & IN_USE)) continue;
 	if (rmp->mp_tracer == proc_nr) {
 		/* This child's tracer died. Do something sensible. */
@@ -586,7 +586,7 @@ do_wait4(void)
    *	pidarg  < -1 means wait for any child whose process group = -pidarg
    */
   children = 0;
-  for (rp = &mproc[0]; rp < &mproc[NR_PROCS]; rp++) {
+  FOR_EACH_PROC(rp) {
 	if ((rp->mp_flags & (IN_USE | TOLD_PARENT | THREAD)) != IN_USE)
 		continue;
 	if (rp->mp_parent != parent_p && rp->mp_tracer != parent_p) continue;
@@ -789,7 +789,7 @@ find_waiter(struct mproc *parent, struct mproc *child)
 	return parent;
 
   parent_p = (int) (parent - mproc);
-  for (rmp = &mproc[0]; rmp < &mproc[NR_PROCS]; rmp++) {
+  FOR_EACH_PROC(rmp) {
 	if ((rmp->mp_flags & (IN_USE | THREAD)) == (IN_USE | THREAD) &&
 	    rmp->mp_leader == parent_p && wait_test(rmp, child))
 		return rmp;
@@ -937,7 +937,7 @@ cleanup(
   rmp->mp_flags = 0;
   rmp->mp_child_utime = 0;
   rmp->mp_child_stime = 0;
-  procs_in_use--;
+  slot_free((int) (rmp - mproc));
 }
 
 

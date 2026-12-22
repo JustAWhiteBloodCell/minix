@@ -248,7 +248,7 @@ set_procgrp(struct mproc *leader, pid_t session, pid_t procgrp)
  */
   struct mproc *rmp;
 
-  for (rmp = &mproc[0]; rmp < &mproc[NR_PROCS]; rmp++) {
+  FOR_EACH_PROC(rmp) {
 	if (!(rmp->mp_flags & IN_USE))
 		continue;
 	if (rmp == leader || ((rmp->mp_flags & THREAD) &&
@@ -271,7 +271,7 @@ share_ids(struct mproc *rmp)
   struct mproc *leader, *tmp;
 
   leader = group_leader(rmp);
-  for (tmp = &mproc[0]; tmp < &mproc[NR_PROCS]; tmp++) {
+  FOR_EACH_PROC(tmp) {
 	if (tmp == rmp || !(tmp->mp_flags & IN_USE))
 		continue;
 	if (tmp != leader && !((tmp->mp_flags & THREAD) &&
@@ -332,11 +332,11 @@ do_setpgid(void)
    * process in the session.
    */
   if (pgid != target->mp_pid) {
-	for (rmp = &mproc[0]; rmp < &mproc[NR_PROCS]; rmp++)
+	FOR_EACH_PROC(rmp)
 		if ((rmp->mp_flags & IN_USE) && rmp->mp_procgrp == pgid &&
 		    rmp->mp_session == caller->mp_session)
 			break;
-	if (rmp == &mproc[NR_PROCS])
+	if (rmp == NULL)
 		return(EPERM);
   }
 

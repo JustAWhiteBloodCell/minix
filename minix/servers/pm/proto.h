@@ -130,6 +130,10 @@ void trace_stop(struct mproc *rmp, int signo);
 /* utility.c */
 pid_t get_free_pid(void);
 char *find_param(const char *key);
+void slot_use(int slot);
+void slot_free(int slot);
+struct mproc *proc_next(const struct mproc *rmp);
+struct mproc *proc_prev(const struct mproc *rmp);
 struct mproc *find_proc(pid_t lpid);
 int nice_to_priority(int nice, unsigned *new_q);
 int pm_isokendpt(int ep, int *proc);

@@ -400,7 +400,7 @@ static int sef_cb_init_fresh(int UNUSED(type), sef_init_info_t *UNUSED(info))
   procs_in_use = 0;				/* start populating table */
   for (ip = &image[0]; ip < &image[NR_BOOT_PROCS]; ip++) {
   	if (ip->proc_nr >= 0) {			/* task have negative nrs */
-  		procs_in_use += 1;		/* found user process */
+		slot_use(ip->proc_nr);		/* found user process */
 
 		/* Set process details found in the image table. */
 		rmp = &mproc[ip->proc_nr];

@@ -16,6 +16,7 @@
 #include <minix/callnr.h>
 #include <minix/com.h>
 #include <minix/endpoint.h>
+#include <assert.h>
 #include <fcntl.h>
 #include <signal.h>		/* needed only because mproc.h needs it */
 #include "mproc.h"
@@ -27,6 +28,61 @@
 #include "kernel/config.h"
 #include "kernel/type.h"
 #include "kernel/proc.h"
+
+/* A bit for each slot in use: finds these slots without a read of 'mproc'. */
+static bitchunk_t slots_used[BITMAP_CHUNKS(NR_PROCS)];
+
+/*===========================================================================*
+ *				slot_use, slot_free			     *
+ *===========================================================================*/
+void slot_use(int slot)
+{
+/* Slot 'slot' of 'mproc' gets a process or a thread. */
+  assert(!GET_BIT(slots_used, slot));
+  SET_BIT(slots_used, slot);
+  procs_in_use++;
+}
+
+void slot_free(int slot)
+{
+/* The process or the thread of slot 'slot' is gone. */
+  assert(GET_BIT(slots_used, slot));
+  UNSET_BIT(slots_used, slot);
+  procs_in_use--;
+}
+
+/*===========================================================================*
+ *				proc_next, proc_prev			     *
+ *===========================================================================*/
+struct mproc *proc_next(const struct mproc *rmp)
+{
+/* Return the slot in use after 'rmp', or the first one if 'rmp' is NULL. Return
+ * NULL if there is none.
+ */
+  int slot = (rmp == NULL) ? 0 : (int) (rmp - mproc) + 1;
+  bitchunk_t bits;
+
+  while (slot < NR_PROCS) {
+	bits = MAP_CHUNK(slots_used, slot) >> CHUNK_OFFSET(slot);
+	if (bits != 0)
+		return &mproc[slot + __builtin_ctz(bits)];
+	slot += BITCHUNK_BITS - CHUNK_OFFSET(slot);
+  }
+  return NULL;
+}
+
+struct mproc *proc_prev(const struct mproc *rmp)
+{
+/* Return the slot in use before 'rmp', or the last one if 'rmp' is NULL. Return
+ * NULL if there is none.
+ */
+  int slot = (rmp == NULL) ? NR_PROCS : (int) (rmp - mproc);
+
+  while (--slot >= 0)
+	if (GET_BIT(slots_used, slot))
+		return &mproc[slot];
+  return NULL;
+}
 
 /*===========================================================================*
  *				get_free_pid				     *
@@ -41,7 +97,7 @@ pid_t get_free_pid()
   do {
 	t = 0;
 	next_pid = (next_pid < NR_PIDS ? next_pid + 1 : INIT_PID + 1);
-	for (rmp = &mproc[0]; rmp < &mproc[NR_PROCS]; rmp++)
+	FOR_EACH_PROC(rmp)
 		if (rmp->mp_pid == next_pid || rmp->mp_procgrp == next_pid ||
 		    rmp->mp_session == next_pid) {
 			t = 1;
@@ -79,7 +135,7 @@ pid_t lpid;
 {
   register struct mproc *rmp;
 
-  for (rmp = &mproc[0]; rmp < &mproc[NR_PROCS]; rmp++)
+  FOR_EACH_PROC(rmp)
 	if ((rmp->mp_flags & IN_USE) && rmp->mp_pid == lpid)
 		return(rmp);
 
