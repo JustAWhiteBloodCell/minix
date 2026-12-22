@@ -148,7 +148,10 @@ main(void)
 	type("jobs; echo TTIN-$((1+1))\n");
 	check("a background read stops the job", "Stopped");
 	check("the shell reads after the stop", "TTIN-2");
-	type("kill -KILL %1; wait; echo KILLED-$((1+1))\n");
+	/* "wait" does not wait for a job that is stopped, and "exit" does not end
+	 * a shell with a stopped job. "wait -f" waits for the end of the job.
+	 */
+	type("kill -KILL %1; wait -f %1; echo KILLED-$((1+1))\n");
 	check("kill ends the stopped job", "KILLED-2");
 
 	type("exit\n");
