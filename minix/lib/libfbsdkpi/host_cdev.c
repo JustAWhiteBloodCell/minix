@@ -163,6 +163,10 @@ host_cdev_selwake(int minor)
 	wake_leader();
 }
 
+/*
+ * The errors of FreeBSD are positive, and those of MINIX services negative:
+ * -EFAULT is here the EFAULT of the FreeBSD part.
+ */
 static int
 host_copy_grant(int endpt, int grant, unsigned long off, void *buf,
     unsigned long len, int to)
@@ -175,7 +179,7 @@ host_copy_grant(int endpt, int grant, unsigned long off, void *buf,
 		r = sys_safecopyto(endpt, grant, off, (vir_bytes)buf, len);
 	else
 		r = sys_safecopyfrom(endpt, grant, off, (vir_bytes)buf, len);
-	return r == OK ? 0 : EFAULT;
+	return r == OK ? 0 : -EFAULT;
 }
 
 static int
@@ -190,7 +194,7 @@ host_copy_user(int user, unsigned long addr, void *buf,
 		r = sys_datacopy(SELF, (vir_bytes)buf, user, addr, len);
 	else
 		r = sys_datacopy(user, addr, SELF, (vir_bytes)buf, len);
-	return r == OK ? 0 : EFAULT;
+	return r == OK ? 0 : -EFAULT;
 }
 
 /* Make a request and put it on the busy list. */
