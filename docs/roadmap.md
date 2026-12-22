@@ -183,6 +183,22 @@ These parts are not complete:
    (`ls /dev/vnd0s1`). A read of the directory `/dev` does not find them,
    thus `lsblk` does not show them until a lookup.
 
+## Open items of SMP
+
+These issues occur with four CPUs (`mxh up --cpus 4`). With two CPUs the
+checks pass.
+
+1. The receive pool check (`harness/guest/threads/pool_drv.c`) starts two
+   pool threads. SCHED puts them on the CPUs with the fewest user
+   processes, and with four CPUs these are not the CPUs of the two
+   clients. Then the requests go to threads on other CPUs, and when the
+   two threads are busy, the leader takes a request. The check fails
+   ("the leader did the request"). The check must start a thread on each
+   CPU of a client.
+2. Subtest 1 of `test79` (JOB_FORK) gets `EINTR` from `wait(2)` and stops
+   after too many errors. Then the test does not end. The cause is not
+   known.
+
 ## Hardware crypto acceleration
 
 OpenSSL selects its code for each CPU at run time (`OPENSSL_ia32cap`). The
