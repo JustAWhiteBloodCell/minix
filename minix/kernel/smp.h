@@ -69,8 +69,9 @@ void smp_schedule_stop_proc(struct proc * p);
 void smp_schedule_vminhibit(struct proc * p);
 /* make the CPU of p, a process that is not runnable, leave p */
 void smp_schedule_leave(struct proc * p);
-/* stop the process and for saving its full context */
-void smp_schedule_stop_proc_save_ctx(struct proc * p);
+/* stop the process for the kernel and save its full context (cpu_stop()) */
+void smp_schedule_cpu_stop(struct proc * p);
+void smp_schedule_cpu_go(struct proc * p);
 
 void arch_send_smp_schedule_ipi(unsigned cpu);
 void arch_smp_halt_cpu(void);

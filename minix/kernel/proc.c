@@ -750,11 +750,8 @@ void leave_cpu_fpu(struct proc *p)
 		save_local_fpu(p, FALSE /*retain*/);
 		release_fpu(p);
 	} else {
-		int stopped = RTS_ISSET(p, RTS_PROC_STOP);
-
-		smp_schedule_stop_proc_save_ctx(p);
-		if (!stopped)
-			RTS_UNSET(p, RTS_PROC_STOP);
+		smp_schedule_cpu_stop(p);
+		smp_schedule_cpu_go(p);
 	}
 }
 

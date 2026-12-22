@@ -743,7 +743,7 @@ void kernel_call_resume(struct proc *caller)
 int sched_proc(struct proc *p, int priority, int quantum, int cpu, int niced)
 {
 #ifdef CONFIG_SMP
-	int stopped, moving;
+	int moving;
 #endif
 
 	/* Make sure the values given are within the allowed range.*/
@@ -775,15 +775,11 @@ int sched_proc(struct proc *p, int priority, int quantum, int cpu, int niced)
 	 * to be the current process). Thus no decision below comes before this
 	 * point.
 	 */
-	stopped = RTS_ISSET(p, RTS_PROC_STOP);
 	moving = cpu != -1 && (unsigned) cpu != p->p_cpu;
 	if (moving) {
-		if (p->p_cpu != cpuid)
-			smp_schedule_stop_proc_save_ctx(p);
-		else {
-			RTS_SET(p, RTS_PROC_STOP);
+		smp_schedule_cpu_stop(p);
+		if (p->p_cpu == cpuid)
 			leave_cpu_fpu(p);
-		}
 	}
 #endif
 
@@ -814,8 +810,8 @@ int sched_proc(struct proc *p, int priority, int quantum, int cpu, int niced)
 	/* Clear the scheduling bit and enqueue the process */
 	RTS_UNSET(p, RTS_NO_QUANTUM);
 #ifdef CONFIG_SMP
-	if (moving && !stopped)
-		RTS_UNSET(p, RTS_PROC_STOP);
+	if (moving)
+		smp_schedule_cpu_go(p);
 #endif
 
 	return OK;

@@ -90,8 +90,6 @@ void save_fpu(struct proc *pr)
 {
 #ifdef CONFIG_SMP
 	if (cpuid != pr->p_cpu) {
-		int stopped;
-
 		/*
 		 * The FPU state is in memory if the CPU of the process does
 		 * not have it. The other CPU changes its FPU owner only with
@@ -100,20 +98,9 @@ void save_fpu(struct proc *pr)
 		if (get_cpu_var(pr->p_cpu, fpu_owner) != pr)
 			return;
 
-		/* remember if the process was already stopped */
-		stopped = RTS_ISSET(pr, RTS_PROC_STOP);
-
-		/* stop the remote process and force its context to be saved */
-		smp_schedule_stop_proc_save_ctx(pr);
-
-		/*
-		 * If the process wasn't stopped let the process run again. The
-		 * process is kept block by the fact that the kernel cannot run
-		 * on its cpu
-		 */
-		if (!stopped)
-			RTS_UNSET(pr, RTS_PROC_STOP);
-
+		/* Make the CPU of the process save the FPU state. */
+		smp_schedule_cpu_stop(pr);
+		smp_schedule_cpu_go(pr);
 		return;
 	}
 #endif

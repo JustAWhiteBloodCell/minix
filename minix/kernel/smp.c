@@ -372,14 +372,29 @@ void smp_schedule_vminhibit(struct proc * p)
 	assert(RTS_ISSET(p, RTS_VMINHIBIT));
 }
 
-void smp_schedule_stop_proc_save_ctx(struct proc * p)
+/*
+ * Stop p, and make its CPU leave p and save the FPU state of p: then the
+ * kernel can move p to a different CPU or use its FPU state. The flag is
+ * RTS_CPU_STOP, not RTS_PROC_STOP: PM stops and starts processes with
+ * RTS_PROC_STOP (SYS_RUNCTL), and smp_schedule_sync() releases the big
+ * kernel lock while it waits, thus PM can start p in that time. Stops can
+ * overlap for the same reason: a second CPU can stop p while the first one
+ * waits. Each stop has a smp_schedule_cpu_go(), and the last one starts p.
+ */
+void smp_schedule_cpu_stop(struct proc * p)
 {
-	/*
-	 * stop the processes and force the complete context of the process to
-	 * be saved (i.e. including FPU state and such)
-	 */
-	smp_schedule_sync(p, SCHED_IPI_STOP_PROC | SCHED_IPI_SAVE_CTX);
-	assert(RTS_ISSET(p, RTS_PROC_STOP));
+	if (p->p_cpu_stops++ == 0)
+		RTS_SET(p, RTS_CPU_STOP);
+	if (p->p_cpu != cpuid)
+		smp_schedule_sync(p, SCHED_IPI_SAVE_CTX);
+	assert(RTS_ISSET(p, RTS_CPU_STOP));
+}
+
+void smp_schedule_cpu_go(struct proc * p)
+{
+	assert(p->p_cpu_stops > 0);
+	if (--p->p_cpu_stops == 0)
+		RTS_UNSET(p, RTS_CPU_STOP);
 }
 
 

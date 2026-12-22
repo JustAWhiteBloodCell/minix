@@ -37,6 +37,7 @@ struct proc {
   proc_nr_t p_nr;		/* number of this process (for fast access) */
   struct priv *p_priv;		/* system privileges structure */
   volatile u32_t p_rts_flags;	/* process is runnable only if zero */
+  u32_t p_cpu_stops;		/* stops with RTS_CPU_STOP (cpu_stop()) */
   volatile u32_t p_misc_flags;	/* flags that do not suspend the process */
 
   char p_priority;		/* current process priority */
@@ -205,6 +206,8 @@ struct proc {
 				   queue again */
 #define RTS_BOOTINHIBIT	0x10000	/* not ready until VM has made it */
 #define RTS_PARKED	0x20000	/* thread waits in the PARK call */
+#define RTS_CPU_STOP	0x40000	/* the kernel moves the process to a different
+				   CPU or saves its FPU state (cpu_stop()) */
 
 /* A process is runnable iff p_rts_flags == 0. */
 #define rts_f_is_runnable(flg)	((flg) == 0)

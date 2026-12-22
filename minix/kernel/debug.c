@@ -158,6 +158,7 @@ rtsflagstr(const u32_t flags)
 	FLAG(RTS_NO_QUANTUM);
 	FLAG(RTS_BOOTINHIBIT);
 	FLAG(RTS_PARKED);
+	FLAG(RTS_CPU_STOP);
 
 	return str;
 }

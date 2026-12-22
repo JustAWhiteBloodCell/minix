@@ -1029,6 +1029,9 @@ REGRESS_CHECKS = [
      "cc -o prio_donate prio_donate.c", "./prio_donate read"),
     ("the time of a server counts against the quantum of its caller",
      "cc -o prio_charge prio_charge.c", "./prio_charge"),
+    ("PM stops and starts processes for signals while the scheduler moves "
+     "them between CPUs (a move released the stop of PM)",
+     "cc -o sig_move sig_move.c", "./sig_move 15"),
     ("a sleep or time-out of 1 ms ends in a few ms",
      "cc -o sleep_resolution sleep_resolution.c", "./sleep_resolution"),
     ("a process that runs less than one tick at a time gets the ticks",
@@ -1119,6 +1122,15 @@ UFS_CHECKS = [
 # background and kill it after a time.
 GUEST_CHECK_SECONDS = 20
 UFS_CHECK_SECONDS = 120
+
+# Races that a check of REGRESS_CHECKS finds only now and then: the same
+# programs for minutes.
+STRESS_CHECKS = [
+    ("PM stops and starts processes for signals while the scheduler moves "
+     "them between CPUs, for 4 minutes",
+     "cc -o sig_move sig_move.c", "./sig_move 240"),
+]
+STRESS_CHECK_SECONDS = 300
 
 
 def _run_guest_check(node: Node, directory: str, command: str,
@@ -3198,6 +3210,8 @@ SUITES = {
     "regress": "Build and run the regression checks of harness/guest/regress.",
     "posix": "Run the MINIX test programs in /usr/tests/minix-posix (about 30 minutes).",
     "kyua": "Run the NetBSD ATF tests with kyua in /usr/tests (hours).",
+    "stress": "Run the stress checks of harness/guest/regress: races that the regress "
+              "suite finds only now and then (5 minutes, 2 CPUs or more).",
     "ufs": "Run the checks of the UFS tools and the UFS file server in harness/guest/ufs "
            "(amd64).",
     "dtrace": "Run the DTrace checks of harness/guest/dtrace.",
@@ -3709,6 +3723,9 @@ def run_tests(cfg: Config, node: Node, suite: str, only: str | None,
             status = _guest_checks(cfg, node, log, "threads", THREAD_CHECKS)
         elif suite == "regress":
             status = _guest_checks(cfg, node, log, "regress", REGRESS_CHECKS)
+        elif suite == "stress":
+            status = _guest_checks(cfg, node, log, "regress", STRESS_CHECKS,
+                                   STRESS_CHECK_SECONDS)
         elif suite == "ufs":
             status = _guest_checks(cfg, node, log, "ufs", UFS_CHECKS,
                                    UFS_CHECK_SECONDS)
