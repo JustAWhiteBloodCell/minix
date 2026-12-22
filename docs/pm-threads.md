@@ -119,6 +119,9 @@ error of PM.
   reply, then does `SYS_CLEAR`, then sends `VM_EXIT`. VM uses this order: after
   `VM_WILLEXIT`, it does not end a page fault or a call of the process. No
   other thread of PM can do one of these steps for the process in between.
+* PM gets the reply to `VM_FORK` (or to the call that makes a thread) before
+  it sends `VM_WILLEXIT` for the parent. If PM releases its lock during such a
+  call, an exit of the parent waits until the call has its reply.
 * PM can wait for VM, SCHED and the kernel while it has the lock, because they
   do not wait for PM. PM does not wait for VFS, for RS or for a driver while it
   has the lock: they call PM. `reboot(2)` calls the clock driver
