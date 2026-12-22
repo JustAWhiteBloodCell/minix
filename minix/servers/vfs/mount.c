@@ -293,8 +293,7 @@ char mount_label[LABEL_MAX] )
   lock_bsf();
 
   /* Fill in root node's fields */
-  root_node->v_fs_e = res.fs_e;
-  root_node->v_inode_nr = res.inode_nr;
+  set_vnode_inode(root_node, res.fs_e, res.inode_nr);
   root_node->v_mode = res.fmode;
   root_node->v_uid = res.uid;
   root_node->v_gid = res.gid;

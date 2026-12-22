@@ -128,6 +128,12 @@ int common_open(char path[PATH_MAX], int oflags, mode_t omode, int for_exec)
 	}
 
 	if (vmp != NULL) unlock_vmnt(vmp);
+
+	/* The open of a regular file or a directory changes only the vnode,
+	 * the filp and the file descriptor table. */
+	if (!S_ISDIR(vp->v_mode) &&
+	    (!S_ISREG(vp->v_mode) || (oflags & O_TRUNC)))
+		(void) thread_exclusive();
   }
 
   /* /dev/fd/N: no driver; the open duplicates descriptor N. */
@@ -291,8 +297,9 @@ int common_open(char path[PATH_MAX], int oflags, mode_t omode, int for_exec)
   if (r != OK) {
 	if (r != SUSPEND) {
 		fp->fp_fdt->fd_filp[fd] = NULL;
-		filp->filp_count = 0;
 		filp->filp_vno = NULL;
+		__sync_synchronize();
+		filp->filp_count = 0;	/* another open can use the filp */
 		put_vnode(vp);
 	}
   } else {
@@ -484,8 +491,7 @@ static struct vnode *new_node(struct lookup *resolve, int oflags, mode_t bits)
 	/* Store results and mark vnode in use */
 
 	kqueue_vnode(dirp, NOTE_WRITE);
-	vp->v_fs_e = res.fs_e;
-	vp->v_inode_nr = res.inode_nr;
+	set_vnode_inode(vp, res.fs_e, res.inode_nr);
 	vp->v_mode = res.fmode;
 	vp->v_size = res.fsize;
 	vp->v_uid = res.uid;

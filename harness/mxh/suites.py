@@ -797,6 +797,9 @@ REGRESS_CHECKS = [
     ("calls to VFS that run at the same time on several CPUs keep the open "
      "files, their counts and the locks of the vnodes correct",
      "cc -O2 -o vfs_shared vfs_shared.c -lpthread", "./vfs_shared"),
+    ("lookups that run at the same time on several CPUs keep the vnodes, the "
+     "file sizes and the references of the file system correct",
+     "cc -O2 -o vfs_names vfs_names.c", "./vfs_names"),
     ("a file system can call VFS while threads of VFS wait for its reply "
      "(the kernel gave the call to a thread that waited for the reply)",
      "cc -O2 -o vfs_callback vfs_callback.c", "./vfs_callback"),

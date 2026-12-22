@@ -14,9 +14,9 @@
  * - Shared mode: other threads in shared mode run VFS code at the same time,
  *   on other CPUs. No thread is in exclusive mode. A thread in shared mode
  *   changes only its own state, the objects that it has locked (a process, a
- *   file descriptor table, a vnode, a filp), and counters with atomic
- *   operations. It can read all state that only threads in exclusive mode
- *   change.
+ *   file descriptor table, a vnode, a filp), counters with atomic
+ *   operations, and tables between busy_enter() and busy_leave(). It can read
+ *   all state that only threads in exclusive mode change.
  *
  * The calls that can run in shared mode are in worker_call_shared(). Such a
  * call changes to exclusive mode (thread_exclusive()) before it does work
@@ -154,6 +154,8 @@ int thread_is_shared(void);
 int thread_exclusive(void);
 int thread_leave(void);
 void thread_enter(int shared);
+void busy_enter(volatile int *busy);
+void busy_leave(volatile int *busy);
 thread_t thread_id(void);
 struct reply_slot *thread_reply_slot(void);
 

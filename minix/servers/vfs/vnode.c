@@ -4,6 +4,7 @@
  *  get_vnode - increase counter and get details of an inode
  *  get_free_vnode - get a pointer to a free vnode obj
  *  find_vnode - find a vnode according to the FS endpoint and the inode num.
+ *  use_vnode - get the vnode of a file that a lookup found
  *  dup_vnode - duplicate vnode (i.e. increase counter)
  *  put_vnode - drop vnode (i.e. decrease counter)
  */
@@ -14,6 +15,28 @@
 #include "file.h"
 #include <minix/vfsif.h>
 #include <assert.h>
+#include <sys/stat.h>
+
+/* The vnode table: the buckets, the reference counts, and the choice of a free
+ * vnode. Threads in shared mode (threads.h) use it between
+ * busy_enter(&table_busy) and busy_leave(&table_busy).
+ */
+static volatile int table_busy;
+
+/* The vnodes by file system and inode number. A vnode stays in its bucket after
+ * its last put, until get_free_vnode() gives it to another file.
+ */
+#define VNODE_BUCKETS	256
+#define BUCKET(fs_e, ino) \
+	(((unsigned) (ino) ^ (unsigned) (fs_e) * 31) % VNODE_BUCKETS)
+static struct vnode *buckets[VNODE_BUCKETS];
+static int free_hint;			/* where the search for a free vnode starts */
+
+/* The time of the vnode table is the count of last puts. For each bucket,
+ * 'put_time' has the time of the last one. See use_vnode().
+ */
+static unsigned table_time;
+static unsigned put_time[VNODE_BUCKETS];
 
 /* Is vnode pointer reasonable? */
 #if NDEBUG
@@ -85,25 +108,55 @@ struct vnode *
 get_free_vnode(void)
 {
 /* Find a free vnode slot in the vnode table (it's not actually allocated) */
-  struct vnode *vp;
+  struct vnode *vp, **vpp;
+  int i;
 
-  for (vp = &vnode[0]; vp < &vnode[NR_VNODES]; ++vp) {
-	if (vp->v_ref_count == 0 && !is_vnode_locked(vp)) {
-		vp->v_uid  = -1;
-		vp->v_gid  = -1;
-		vp->v_sdev = NO_DEV;
-		vp->v_mapfs_e = NONE;
-		vp->v_mapfs_count = 0;
-		vp->v_mapinode_nr = 0;
-		vp->v_revive = FALSE;
-		return(vp);
+  for (i = 0; i < NR_VNODES; i++) {
+	vp = &vnode[(free_hint + i) % NR_VNODES];
+	if (vp->v_ref_count != 0 || is_vnode_locked(vp))
+		continue;
+	/* A thread that releases the lock has 't_busy' until the end. */
+	__sync_synchronize();
+	if (vp->v_lock.t_busy)
+		continue;
+	free_hint = (int) (vp - vnode) + 1;
+
+	if (vp->v_hashed) {
+		vpp = &buckets[BUCKET(vp->v_fs_e, vp->v_inode_nr)];
+		while (*vpp != vp)
+			vpp = &(*vpp)->v_hash_next;
+		*vpp = vp->v_hash_next;
+		vp->v_hashed = FALSE;
 	}
+	vp->v_uid  = -1;
+	vp->v_gid  = -1;
+	vp->v_sdev = NO_DEV;
+	vp->v_mapfs_e = NONE;
+	vp->v_mapfs_count = 0;
+	vp->v_mapinode_nr = 0;
+	vp->v_revive = FALSE;
+	return(vp);
   }
 
   err_code = ENFILE;
   return(NULL);
 }
 
+/*===========================================================================*
+ *				set_vnode_inode				     *
+ *===========================================================================*/
+void set_vnode_inode(struct vnode *vp, endpoint_t fs_e, ino_t ino)
+{
+/* Give the vnode from get_free_vnode() to a file. */
+  struct vnode **vpp = &buckets[BUCKET(fs_e, ino)];
+
+  assert(!vp->v_hashed);
+  vp->v_fs_e = fs_e;
+  vp->v_inode_nr = ino;
+  vp->v_hash_next = *vpp;
+  vp->v_hashed = TRUE;
+  *vpp = vp;
+}
 
 /*===========================================================================*
  *				find_vnode				     *
@@ -118,7 +171,7 @@ struct vnode *find_vnode(int fs_e, ino_t ino)
  */
   struct vnode *vp;
 
-  for (vp = &vnode[0]; vp < &vnode[NR_VNODES]; ++vp)
+  for (vp = buckets[BUCKET(fs_e, ino)]; vp != NULL; vp = vp->v_hash_next)
 	if ((vp->v_ref_count > 0 || vp->v_revive) &&
 	    vp->v_inode_nr == ino && vp->v_fs_e == fs_e)
 		return(vp);
@@ -153,6 +206,7 @@ void init_vnodes(void)
 	vp->v_fs_count = 0;
 	vp->v_mapfs_count = 0;
 	vp->v_revive = FALSE;
+	vp->v_hashed = FALSE;
 	tll_init(&vp->v_lock);
   }
 }
@@ -237,7 +291,128 @@ void dup_vnode(struct vnode *vp)
  * referred inode's counter.
  */
   ASSERTVP(vp);
+  busy_enter(&table_busy);
   vp->v_ref_count++;
+  busy_leave(&table_busy);
+}
+
+/*===========================================================================*
+ *				vnode_time				     *
+ *===========================================================================*/
+unsigned vnode_time(void)
+{
+/* Give the time of the vnode table, for use_vnode(). */
+  unsigned time;
+
+  busy_enter(&table_busy);
+  time = table_time;
+  busy_leave(&table_busy);
+  return(time);
+}
+
+/*===========================================================================*
+ *				use_vnode				     *
+ *===========================================================================*/
+struct vnode *use_vnode(const struct node_details *res, tll_access_t locktype,
+	unsigned time, int *locked)
+{
+/* A lookup found the file 'res', and the file system counted a reference for
+ * it. 'time' is the time of the vnode table before the lookup. Give the vnode
+ * of the file with one more reference and with a lock of type 'locktype'.
+ * 'locked' is FALSE if the thread had a lock on the vnode before. If there is
+ * no free vnode, return NULL with the error in 'err_code'.
+ *
+ * Another thread can open, change and close the file between the reply of the
+ * file system and this call. The attributes in 'res' are then old. A last put
+ * in the same bucket after 'time' shows that this is possible.
+ */
+  struct vnode *vp;
+  struct vmnt *vmp;
+  struct stat st;
+  tll_access_t first_lock;
+  int bucket, old;
+
+  *locked = TRUE;
+  /* A thread that waits for a last put of the vnode must not get a read-only
+   * lock before the put is done.
+   */
+  first_lock = (locktype == VNODE_READ) ? VNODE_OPCL : locktype;
+
+  busy_enter(&table_busy);
+  vp = find_vnode(res->fs_e, res->inode_nr);
+  if (vp != NULL && thread_is_shared()) {
+	if (vp->v_ref_count > 0 && tll_trylock(&vp->v_lock, locktype)) {
+		vp->v_ref_count++;
+		vp->v_fs_count++;
+		busy_leave(&table_busy);
+		return(vp);
+	}
+	busy_leave(&table_busy);
+	(void) thread_exclusive();
+	vp = find_vnode(res->fs_e, res->inode_nr);
+  }
+
+  if (vp != NULL) {
+	*locked = (lock_vnode(vp, first_lock) != EBUSY);
+
+	/* The last put of the vnode can be done when the thread gets the
+	 * lock. */
+	if (vp->v_ref_count == 0) {
+		/* The lookup increased the count of the file system before,
+		 * thus the file system has one reference after the put. The
+		 * other data is valid, because the vnode had a pending lock:
+		 * get_free_vnode() did not give it to another file.
+		 * put_vnode() removed the mapping of a named pipe (the mapped
+		 * FS freed its node), so an open maps the vnode again. */
+		assert(vp->v_mapfs_e == NONE);
+		vp->v_fs_count = 1;
+		vp->v_revive = FALSE;
+	} else {
+		vp->v_fs_count++;	/* We got a reference from the FS */
+	}
+	vp->v_ref_count++;
+	if (*locked && first_lock != locktype)
+		tll_downgrade(&vp->v_lock);
+	return(vp);
+  }
+
+  if ((vp = get_free_vnode()) == NULL) {
+	busy_leave(&table_busy);
+	(void) req_putnode(res->fs_e, res->inode_nr, 1);
+	err_code = ENFILE;
+	return(NULL);
+  }
+  if (!tll_trylock(&vp->v_lock, first_lock))
+	panic("use_vnode: a free vnode has a lock");
+
+  if ((vmp = find_vmnt(res->fs_e)) == NULL)
+	panic("use_vnode: vmnt not found");
+
+  set_vnode_inode(vp, res->fs_e, res->inode_nr);
+  vp->v_mode = res->fmode;
+  vp->v_size = res->fsize;
+  vp->v_uid = res->uid;
+  vp->v_gid = res->gid;
+  vp->v_sdev = res->dev;
+  vp->v_vmnt = vmp;
+  vp->v_dev = vmp->m_dev;
+  vp->v_fs_count = 1;
+  vp->v_ref_count = 1;
+
+  bucket = BUCKET(res->fs_e, res->inode_nr);
+  old = (int) (put_time[bucket] - time) > 0;
+  busy_leave(&table_busy);
+
+  /* The lock keeps other threads away from the vnode in the meantime. */
+  if (old && req_getstat(vp->v_fs_e, vp->v_inode_nr, &st) == OK) {
+	vp->v_mode = st.st_mode;
+	vp->v_size = st.st_size;
+	vp->v_uid = st.st_uid;
+	vp->v_gid = st.st_gid;
+  }
+  if (first_lock != locktype)
+	tll_downgrade(&vp->v_lock);
+  return(vp);
 }
 
 
@@ -258,20 +433,33 @@ void put_vnode(struct vnode *vp)
 
   ASSERTVP(vp);
 
+  /* If other references stay, only the count changes. */
+  busy_enter(&table_busy);
+  if (vp->v_ref_count > 1 && vp->v_fs_count <= 256) {
+	vp->v_ref_count--;
+	busy_leave(&table_busy);
+	return;
+  }
+  busy_leave(&table_busy);
+
   /* Lock vnode. It's quite possible this thread already has a lock on this
    * vnode. That's no problem, because the reference counter will not decrease
    * to zero in that case. However, if the counter does decrease to zero *and*
    * is already locked, we have a consistency problem somewhere. */
   lock_vp = lock_vnode(vp, VNODE_OPCL);
 
+  /* use_vnode() does not take a reference while this thread has the lock. */
+  busy_enter(&table_busy);
   if (vp->v_ref_count > 1) {
 	/* Decrease counter */
 	vp->v_ref_count--;
+	busy_leave(&table_busy);
 	if (vp->v_fs_count > 256)
 		vnode_clean_refs(vp);
 	if (lock_vp != EBUSY) unlock_vnode(vp);
 	return;
   }
+  busy_leave(&table_busy);
 
   /* If we already had a lock, there is a consistency problem */
   assert(lock_vp != EBUSY);
@@ -303,12 +491,15 @@ void put_vnode(struct vnode *vp)
   vp->v_mapfs_e = NONE;
   vp->v_mapinode_nr = 0;
 
+  busy_enter(&table_busy);
   vp->v_fs_count = 0;
   vp->v_ref_count = 0;
   vp->v_mapfs_count = 0;
+  put_time[BUCKET(vp->v_fs_e, vp->v_inode_nr)] = ++table_time;
 
   /* Threads that found the vnode before the put wait for its lock. */
   vp->v_revive = tll_haspendinglock(&vp->v_lock);
+  busy_leave(&table_busy);
 
   unlock_vnode(vp);
 }
@@ -319,13 +510,14 @@ void put_vnode(struct vnode *vp)
  *===========================================================================*/
 void vnode_clean_refs(struct vnode *vp)
 {
-/* Tell the underlying FS to drop all reference but one. */
+/* Tell the underlying FS to drop all references but one. */
+  int count;
 
   if (vp == NULL) return;
-  if (vp->v_fs_count <= 1) return;	/* Nothing to do */
-
-  /* Drop all references except one */
-  req_putnode(vp->v_fs_e, vp->v_inode_nr, vp->v_fs_count - 1);
-  vp->v_fs_count = 1;
+  busy_enter(&table_busy);
+  if ((count = vp->v_fs_count - 1) > 0)
+	vp->v_fs_count = 1;
+  busy_leave(&table_busy);
+  if (count > 0)
+	req_putnode(vp->v_fs_e, vp->v_inode_nr, count);
 }
-

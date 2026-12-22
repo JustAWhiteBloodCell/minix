@@ -130,10 +130,9 @@ cdev_clone(int fd, dev_t dev, devminor_t new_minor)
 	unlock_vnode(opened);
 	put_vnode(opened);
 
-	vp->v_fs_e = res.fs_e;
+	set_vnode_inode(vp, res.fs_e, res.inode_nr);
 	vp->v_vmnt = NULL;
 	vp->v_dev = NO_DEV;
-	vp->v_inode_nr = res.inode_nr;
 	vp->v_mode = res.fmode;
 	vp->v_sdev = dev;
 	vp->v_fs_count = 1;

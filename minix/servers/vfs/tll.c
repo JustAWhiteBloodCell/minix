@@ -6,10 +6,10 @@
 #include "threads.h"
 #include <assert.h>
 
-/* The rounds that a thread in shared mode waits for the change of a lock by
- * another thread (tll_enter()).
+/* The rounds that tll_trylock() waits for the change of a lock by another
+ * thread.
  */
-#define TLL_SPINS	500
+#define TRY_SPINS	100
 
 /* A thread in shared mode (threads.h) changes a lock only while it has
  * 't_busy', and only if no thread waits or must wait for the lock. In all
@@ -19,37 +19,12 @@
 static int tll_append(tll_t *tllp, tll_access_t locktype);
 static int tll_grant(tll_t *tllp, tll_access_t locktype);
 
-static void tll_enter(tll_t *tllp)
-{
-/* Start a change of the lock. The thread that has 't_busy' can stop to run: a
- * thread that waits too long takes exclusive mode, which waits for the end of
- * the change without a spin.
- */
-  int i;
-
-  if (!thread_is_shared())
-	return;
-  for (i = 0; i < TLL_SPINS; i++) {
-	if (!tllp->t_busy && __sync_lock_test_and_set(&tllp->t_busy, 1) == 0)
-		return;
-	cpu_pause();
-  }
-  (void) thread_exclusive();
-}
-
-static void tll_leave(tll_t *tllp)
-{
-/* End a change of the lock. */
-  if (thread_is_shared())
-	__sync_lock_release(&tllp->t_busy);
-}
-
 static void tll_exclusive(tll_t *tllp)
 {
 /* Take exclusive mode during a change of the lock. The state of the lock can
  * be different after this call.
  */
-  tll_leave(tllp);
+  busy_leave(&tllp->t_busy);
   (void) thread_exclusive();
 }
 
@@ -129,7 +104,7 @@ void tll_downgrade(tll_t *tllp)
   assert(tllp != NULL);
   assert(tllp->t_owner == self);
 
-  tll_enter(tllp);
+  busy_enter(&tllp->t_busy);
   if (tll_haspendinglock(tllp))
 	tll_exclusive(tllp);
 
@@ -157,7 +132,7 @@ void tll_downgrade(tll_t *tllp)
 
   if (tllp->t_current != TLL_WRITE && tllp->t_current != TLL_READSER)
 	assert(tllp->t_owner == NULL);
-  tll_leave(tllp);
+  busy_leave(&tllp->t_busy);
 }
 
 void tll_init(tll_t *tllp)
@@ -194,15 +169,40 @@ int tll_lock(tll_t *tllp, tll_access_t locktype)
  */
   int r;
 
-  tll_enter(tllp);
+  busy_enter(&tllp->t_busy);
   if ((r = tll_grant(tllp, locktype)) == SUSPEND && thread_is_shared()) {
 	tll_exclusive(tllp);
 	r = tll_grant(tllp, locktype);
   }
   if (r == SUSPEND)
 	return tll_append(tllp, locktype);
-  tll_leave(tllp);
+  busy_leave(&tllp->t_busy);
   return(r);
+}
+
+int tll_trylock(tll_t *tllp, tll_access_t locktype)
+{
+/* Lock three-level-lock tll with type locktype if that is possible at once,
+ * without a change of the mode of the thread. Return TRUE if the thread has
+ * the lock. A read-only lock is not possible together with a read-serialized
+ * lock: the thread that has the latter can be about to upgrade it.
+ */
+  int i, r;
+
+  if (thread_is_shared()) {
+	for (i = 0; __sync_lock_test_and_set(&tllp->t_busy, 1) != 0; i++) {
+		if (i == TRY_SPINS)
+			return(FALSE);
+		cpu_pause();
+	}
+  }
+  if (tll_haspendinglock(tllp) || tllp->t_status != TLL_DFLT ||
+      (tllp->t_current != TLL_NONE && tllp->t_current != TLL_READ))
+	r = EBUSY;
+  else
+	r = tll_grant(tllp, locktype);
+  busy_leave(&tllp->t_busy);
+  return(r == OK);
 }
 
 static int tll_grant(tll_t *tllp, tll_access_t locktype)
@@ -306,7 +306,7 @@ int tll_unlock(tll_t *tllp)
   assert(self != NULL);
   assert(tllp != NULL);
 
-  tll_enter(tllp);
+  busy_enter(&tllp->t_busy);
   if (tll_haspendinglock(tllp) || tllp->t_status != TLL_DFLT)
 	tll_exclusive(tllp);
 
@@ -375,7 +375,7 @@ int tll_unlock(tll_t *tllp)
 	worker_signal(tllp->t_owner);
   }
 
-  tll_leave(tllp);
+  busy_leave(&tllp->t_busy);
   return(OK);
 }
 
@@ -388,7 +388,7 @@ void tll_upgrade(tll_t *tllp)
   assert(tllp->t_owner == self);
   assert(tllp->t_current != TLL_READ); /* i.e., read-serialized or write-only*/
   if (tllp->t_current == TLL_WRITE) return;	/* Nothing to do */
-  tll_enter(tllp);
+  busy_enter(&tllp->t_busy);
   if (tllp->t_readonly != 0)
 	tll_exclusive(tllp);
   if (tllp->t_readonly != 0) {		/* Wait for readers to leave */
@@ -400,5 +400,5 @@ void tll_upgrade(tll_t *tllp)
 	assert(tllp->t_readonly == 0);
   }
   tllp->t_current = TLL_WRITE;
-  tll_leave(tllp);
+  busy_leave(&tllp->t_busy);
 }

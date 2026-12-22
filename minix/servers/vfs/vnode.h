@@ -22,6 +22,8 @@ EXTERN struct vnode {
   tll_t v_lock;			/* three-level-lock */
   int v_revive;			/* the count is 0, but threads that found the
 				 * vnode before put_vnode() use it again */
+  struct vnode *v_hash_next;	/* next vnode in the bucket (vnode.c) */
+  int v_hashed;			/* the vnode is in a bucket */
 } vnode[NR_VNODES];
 
 /* vnode lock types mapping */

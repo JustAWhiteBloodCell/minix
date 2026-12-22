@@ -157,6 +157,10 @@ int worker_call_shared(const message *m_ptr)
   case VFS_FCNTL:
   case VFS_GETDENTS:
   case VFS_RLIMIT:
+  case VFS_OPEN:
+  case VFS_STAT:
+  case VFS_LSTAT:
+  case VFS_ACCESS:
 	return TRUE;
   default:
 	return FALSE;

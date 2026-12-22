@@ -26,34 +26,7 @@
 /* The grant table of libsys has one lock for the threads in shared mode
  * (threads.h). The table can become larger under the lock.
  */
-#define GRANT_SPINS	500
 static volatile int grant_busy;
-
-/*===========================================================================*
- *				grant_enter, grant_leave		     *
- *===========================================================================*/
-static void grant_enter(void)
-{
-/* Start a change of the grant table. As in tll_enter(), a thread that waits
- * too long takes exclusive mode.
- */
-  int i;
-
-  if (!thread_is_shared())
-	return;
-  for (i = 0; i < GRANT_SPINS; i++) {
-	if (!grant_busy && __sync_lock_test_and_set(&grant_busy, 1) == 0)
-		return;
-	cpu_pause();
-  }
-  (void) thread_exclusive();
-}
-
-static void grant_leave(void)
-{
-  if (thread_is_shared())
-	__sync_lock_release(&grant_busy);
-}
 
 /*===========================================================================*
  *				req_grant_*, req_revoke			     *
@@ -63,9 +36,9 @@ static cp_grant_id_t req_grant_magic(endpoint_t who_to, endpoint_t who_from,
 {
   cp_grant_id_t g;
 
-  grant_enter();
+  busy_enter(&grant_busy);
   g = cpf_grant_magic(who_to, who_from, addr, bytes, access);
-  grant_leave();
+  busy_leave(&grant_busy);
   return(g);
 }
 
@@ -74,9 +47,9 @@ static cp_grant_id_t req_grant_direct(endpoint_t who_to, vir_bytes addr,
 {
   cp_grant_id_t g;
 
-  grant_enter();
+  busy_enter(&grant_busy);
   g = cpf_grant_direct(who_to, addr, bytes, access);
-  grant_leave();
+  busy_leave(&grant_busy);
   return(g);
 }
 
@@ -84,9 +57,9 @@ static int req_revoke(cp_grant_id_t grant)
 {
   int r;
 
-  grant_enter();
+  busy_enter(&grant_busy);
   r = cpf_revoke(grant);
-  grant_leave();
+  busy_leave(&grant_busy);
   return(r);
 }
 
@@ -1159,6 +1132,31 @@ int req_slink(
 	}
 
 	return r;
+}
+
+/*===========================================================================*
+ *				req_getstat	       			     *
+ *===========================================================================*/
+int req_getstat(endpoint_t fs_e, ino_t inode_nr, struct stat *buf)
+{
+/* Get the attributes of a file for VFS itself. */
+  cp_grant_id_t grant_id;
+  int r;
+  message m;
+
+  memset(buf, 0, sizeof(*buf));
+  grant_id = req_grant_direct(fs_e, (vir_bytes) buf, sizeof(*buf), CPF_WRITE);
+  if (grant_id < 0)
+	panic("req_getstat: cpf_grant_direct failed");
+
+  m.m_type = REQ_STAT;
+  m.m_vfs_fs_stat.inode = inode_nr;
+  m.m_vfs_fs_stat.grant = grant_id;
+
+  r = fs_sendrec(fs_e, &m);
+  req_revoke(grant_id);
+
+  return(r);
 }
 
 /*===========================================================================*

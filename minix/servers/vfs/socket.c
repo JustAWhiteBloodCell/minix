@@ -144,8 +144,7 @@ make_sock_fd(dev_t dev, int flags)
 	}
 
 	/* Fill in the objects, and link them together. */
-	vp->v_fs_e = res.fs_e;
-	vp->v_inode_nr = res.inode_nr;
+	set_vnode_inode(vp, res.fs_e, res.inode_nr);
 	vp->v_mode = res.fmode;
 	vp->v_sdev = dev;
 	vp->v_fs_count = 1;

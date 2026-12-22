@@ -17,6 +17,8 @@ struct fproc;
 struct timespec;
 struct vmnt;
 struct vnode;
+struct node_details;
+struct stat;
 struct lookup;
 struct worker_thread;
 struct job;
@@ -268,6 +270,7 @@ int req_rename(endpoint_t fs_e, ino_t old_dir, char *old_name, ino_t new_dir,
 int req_rmdir(endpoint_t fs_e, ino_t inode_nr, char *lastc);
 int req_slink(endpoint_t fs_e, ino_t inode_nr, char *lastc, endpoint_t proc_e,
 	vir_bytes path_addr, size_t path_length, uid_t uid, gid_t gid);
+int req_getstat(endpoint_t fs_e, ino_t inode_nr, struct stat *buf);
 int req_stat(endpoint_t fs_e, ino_t inode_nr, endpoint_t proc_e, vir_bytes buf);
 int req_sync(endpoint_t fs_e);
 int req_unlink(endpoint_t fs_e, ino_t inode_nr, char *lastc);
@@ -359,6 +362,7 @@ int tll_haspendinglock(tll_t *tllp);
 void tll_init(tll_t *tllp);
 int tll_islocked(tll_t *tllp);
 int tll_lock(tll_t *tllp, tll_access_t locktype);
+int tll_trylock(tll_t *tllp, tll_access_t locktype);
 int tll_locked_by_me(tll_t *tllp);
 void tll_lockstat(tll_t *tllp);
 int tll_unlock(tll_t *tllp);
@@ -395,6 +399,10 @@ void check_vnode_locks(void);
 void check_vnode_locks_by_me(struct fproc *rfp);
 struct vnode *get_free_vnode(void);
 struct vnode *find_vnode(int fs_e, ino_t inode);
+void set_vnode_inode(struct vnode *vp, endpoint_t fs_e, ino_t ino);
+unsigned vnode_time(void);
+struct vnode *use_vnode(const struct node_details *res, tll_access_t locktype,
+	unsigned time, int *locked);
 void init_vnodes(void);
 int is_vnode_locked(struct vnode *vp);
 int lock_vnode(struct vnode *vp, tll_access_t locktype);

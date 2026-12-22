@@ -138,6 +138,11 @@ int get_fd(struct fproc *rfp, int start, mode_t bits, int *k, struct filp **fpt)
   for (f = &filp[0]; f < &filp[NR_FILPS]; f++) {
 	assert(f->filp_count >= 0);
 	if (f->filp_count == 0 && mutex_trylock(&f->filp_lock) == 0) {
+		/* Another open can have used the filp before the lock. */
+		if (f->filp_count != 0) {
+			(void) mutex_unlock(&f->filp_lock);
+			continue;
+		}
 		f->filp_mode = bits;
 		f->filp_pos = 0;
 		f->filp_selectors = 0;
@@ -608,8 +613,7 @@ static int copyfd_newcdev(struct fproc *rfp, devmajor_t major,
 	return(r);
   }
 
-  vp->v_fs_e = res.fs_e;
-  vp->v_inode_nr = res.inode_nr;
+  set_vnode_inode(vp, res.fs_e, res.inode_nr);
   vp->v_mode = res.fmode;
   vp->v_sdev = dev;
   vp->v_fs_count = 1;

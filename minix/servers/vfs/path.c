@@ -55,85 +55,32 @@ struct vnode *
 advance(struct vnode *dirp, struct lookup *resolve, struct fproc *rfp)
 {
 /* Resolve a path name starting at dirp to a vnode. */
-  int r;
-  int do_downgrade = 1;
-  struct vnode *new_vp, *vp;
-  struct vmnt *vmp;
+  int r, locked;
+  unsigned time;
+  struct vnode *vp;
   struct node_details res = {0,0,0,0,0,0,0};
-  tll_access_t initial_locktype;
 
   assert(dirp);
   assert(resolve->l_vnode_lock != TLL_NONE);
   assert(resolve->l_vmnt_lock != TLL_NONE);
 
-  if (resolve->l_vnode_lock == VNODE_READ)
-	initial_locktype = VNODE_OPCL;
-  else
-	initial_locktype = resolve->l_vnode_lock;
-
-  /* Get a free vnode and lock it */
-  if ((new_vp = get_free_vnode()) == NULL) return(NULL);
-  lock_vnode(new_vp, initial_locktype);
-
   /* Lookup vnode belonging to the file. */
+  time = vnode_time();
   if ((r = lookup(dirp, resolve, &res, rfp)) != OK) {
 	err_code = r;
-	unlock_vnode(new_vp);
 	return(NULL);
   }
 
-  /* Check whether we already have a vnode for that file */
-  if ((vp = find_vnode(res.fs_e, res.inode_nr)) != NULL) {
-	unlock_vnode(new_vp);	/* Don't need this anymore */
-	do_downgrade = (lock_vnode(vp, initial_locktype) != EBUSY);
-
-	/* Unfortunately, by the time we get the lock, another thread might've
-	 * rid of the vnode (e.g., find_vnode found the vnode while a
-	 * req_putnode was being processed). */
-	if (vp->v_ref_count == 0) { /* vnode vanished! */
-		/* As the lookup before increased the usage counters in the FS,
-		 * we can simply set the usage counters to 1 and proceed as
-		 * normal, because the putnode resulted in a use count of 1 in
-		 * the FS. Other data is still valid, because the vnode was
-		 * marked as pending lock, so get_free_vnode hasn't
-		 * reinitialized the vnode yet. put_vnode() removed the
-		 * mapping of a named pipe (the mapped FS freed its node), so
-		 * an open maps the vnode again. */
-		assert(vp->v_mapfs_e == NONE);
-		vp->v_fs_count = 1;
-		vp->v_revive = FALSE;
-	} else {
-		vp->v_fs_count++;	/* We got a reference from the FS */
+  if ((vp = use_vnode(&res, resolve->l_vnode_lock, time, &locked)) == NULL) {
+	if (*(resolve->l_vmp) != NULL) {
+		unlock_vmnt(*(resolve->l_vmp));
+		*(resolve->l_vmp) = NULL;
 	}
-
-  } else {
-	/* Vnode not found, fill in the free vnode's fields */
-
-	new_vp->v_fs_e = res.fs_e;
-	new_vp->v_inode_nr = res.inode_nr;
-	new_vp->v_mode = res.fmode;
-	new_vp->v_size = res.fsize;
-	new_vp->v_uid = res.uid;
-	new_vp->v_gid = res.gid;
-	new_vp->v_sdev = res.dev;
-
-	if( (vmp = find_vmnt(new_vp->v_fs_e)) == NULL)
-		  panic("advance: vmnt not found");
-
-	new_vp->v_vmnt = vmp;
-	new_vp->v_dev = vmp->m_dev;
-	new_vp->v_fs_count = 1;
-
-	vp = new_vp;
+	return(NULL);
   }
 
-  dup_vnode(vp);
-  if (do_downgrade) {
-	/* Only downgrade a lock if we managed to lock it in the first place */
+  if (locked) {
 	*(resolve->l_vnode) = vp;
-
-	if (initial_locktype != resolve->l_vnode_lock)
-		tll_downgrade(&vp->v_lock);
 
 #if LOCK_DEBUG
 	if (resolve->l_vnode_lock == VNODE_READ)
@@ -446,8 +393,9 @@ lookup(struct vnode *start_node, struct lookup *resolve, node_details_t *result_
 
   symloop = 0;	/* Number of symlinks seen so far */
 
-  /* Lock vmnt */
-  if (resolve->l_vmnt_lock == VMNT_READ)
+  /* Lock vmnt. Threads in shared mode do lookups on one file system at the same
+   * time; use_vnode() handles a change of the file in the meantime. */
+  if (resolve->l_vmnt_lock == VMNT_READ && !thread_is_shared())
 	mnt_lock_type = VMNT_WRITE;
   else
 	mnt_lock_type = resolve->l_vmnt_lock;

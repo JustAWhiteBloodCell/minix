@@ -114,9 +114,8 @@ static int create_pipe(int fil_des[2], int flags)
   }
 
   /* Fill in vnode */
-  vp->v_fs_e = res.fs_e;
+  set_vnode_inode(vp, res.fs_e, res.inode_nr);
   vp->v_mapfs_e = res.fs_e;
-  vp->v_inode_nr = res.inode_nr;
   vp->v_mapinode_nr = res.inode_nr;
   vp->v_mode = res.fmode;
   vp->v_fs_count = 1;

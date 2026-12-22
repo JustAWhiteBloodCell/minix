@@ -40,6 +40,11 @@
  */
 #define LOCK_SPINS	2000
 
+/* The rounds that a thread in shared mode waits for the flag of a short change
+ * by another thread (busy_enter()).
+ */
+#define BUSY_SPINS	500
+
 /* The slots of the threads that wait for the VFS lock: more than the
  * threads of VFS.
  */
@@ -364,6 +369,37 @@ int thread_exclusive(void)
   shared_leave(t);
   lock_take(t);
   return TRUE;
+}
+
+/*===========================================================================*
+ *				busy_enter, busy_leave			     *
+ *===========================================================================*/
+void busy_enter(volatile int *busy)
+{
+/* Start a short change of state that threads in shared mode have in common.
+ * 'busy' is the flag of this state. Between this call and busy_leave(), a
+ * thread must not wait and must not change its mode. The thread that has the
+ * flag can stop to run: a thread that waits too long takes exclusive mode,
+ * which waits for the end of the change without a spin. In exclusive mode no
+ * thread has a flag.
+ */
+  int i;
+
+  if (!thread_is_shared())
+	return;
+  for (i = 0; i < BUSY_SPINS; i++) {
+	if (!*busy && __sync_lock_test_and_set(busy, 1) == 0)
+		return;
+	cpu_pause();
+  }
+  (void) thread_exclusive();
+}
+
+void busy_leave(volatile int *busy)
+{
+/* End the change of state of busy_enter(). */
+  if (thread_is_shared())
+	__sync_lock_release(busy);
 }
 
 /*===========================================================================*
@@ -869,6 +905,14 @@ int thread_is_shared(void)
 int thread_exclusive(void)
 {
   return FALSE;
+}
+
+void busy_enter(volatile int *UNUSED(busy))
+{
+}
+
+void busy_leave(volatile int *UNUSED(busy))
+{
 }
 
 void thread_acquire(int UNUSED(status))
