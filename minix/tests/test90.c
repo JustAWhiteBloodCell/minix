@@ -3949,8 +3949,8 @@ sub90y(int type)
 	if (unlink(SOCK_PATH_B) != 0) e(0);
 
 	/*
-	 * If the socket pending acceptance is closed, the listening socket
-	 * should pretend as though the connection was never there.
+	 * If the socket pending acceptance is closed, the connection should
+	 * still be accepted, and the result should be an end-of-file condition.
 	 */
 	if ((fd2 = socket(AF_UNIX, type, 0)) < 0) e(0);
 
@@ -3965,6 +3965,20 @@ sub90y(int type)
 
 	if (close(fd2) != 0) e(0);
 
+	if (select(fd + 1, &fds, NULL, NULL, &tv) != 1) e(0);
+	if (!FD_ISSET(fd, &fds)) e(0);
+
+	len = sizeof(sunB);
+	if ((fd3 = accept(fd, (struct sockaddr *)&sunB, &len)) < 0) e(0);
+	check_addr(&sunB, len, NULL);
+
+	if (recv(fd3, buf, sizeof(buf), 0) != 0) e(0);
+
+	if (send(fd3, "X", 1, MSG_NOSIGNAL) != -1) e(0);
+	if (errno != EPIPE) e(0);
+
+	if (close(fd3) != 0) e(0);
+
 	if (select(fd + 1, &fds, NULL, NULL, &tv) != 0) e(0);
 	if (FD_ISSET(fd, &fds)) e(0);
 
@@ -3974,7 +3988,8 @@ sub90y(int type)
 
 	/*
 	 * Try the same thing, but now with the connection sandwiched between
-	 * two different pending connections, which should be left intact.
+	 * two different pending connections.  All three should be accepted in
+	 * the order of the connect calls, with the data that was sent.
 	 */
 	if ((fd2 = socket(AF_UNIX, type, 0)) < 0) e(0);
 
@@ -4009,6 +4024,21 @@ sub90y(int type)
 	FD_SET(fd, &fds);
 	tv.tv_sec = 0;
 	tv.tv_usec = 0;
+	if (select(fd + 1, &fds, NULL, NULL, &tv) != 1) e(0);
+	if (!FD_ISSET(fd, &fds)) e(0);
+
+	len = sizeof(sunB);
+	if ((fd3 = accept(fd, (struct sockaddr *)&sunB, &len)) < 0) e(0);
+
+	if (recv(fd3, buf, sizeof(buf), 0) != 1) e(0);
+	if (buf[0] != 'B') e(0);
+
+	if (recv(fd3, buf, sizeof(buf), 0) != 0) e(0);
+
+	if (close(fd3) != 0) e(0);
+
+	FD_ZERO(&fds);
+	FD_SET(fd, &fds);
 	if (select(fd + 1, &fds, NULL, NULL, &tv) != 1) e(0);
 	if (!FD_ISSET(fd, &fds)) e(0);
 

@@ -113,7 +113,10 @@ struct uds_fd {
  * when the listening socket is closed.  If LOCAL_CONNWAIT is set, socket A
  * stays in the connecting state until it is accepted through accept(2).
  * Importantly, in both cases, it is socket A, and (in the first case) *not*
- * socket B, that is on the queue of the listening socket!
+ * socket B, that is on the queue of the listening socket!  There is one
+ * exception: if socket A is closed before the accept(2), socket B takes its
+ * place on the queue, in the disconnected state.  accept(2) then returns socket
+ * B, and the server gets the data that the client sent and then EOF.
  *
  * Connected peers (uds_conn) are always symmetric: if one socket is connected
  * to another socket, that other socket is connected to it.  Any socket that is
@@ -123,7 +126,9 @@ struct uds_fd {
  * queue. From the above story it should now be clear that for connection-type
  * sockets, only listening sockets may have sockets on its queue, and while
  * connecting sockets are always on a listening socket's queue, connected
- * sockets may or may not be.  Sockets in other states never are.
+ * sockets may or may not be.  A disconnected socket is on the queue only if it
+ * waits for accept(2) after the close of its peer.  Sockets in other states
+ * never are.
  *
  * UNIX domain sockets are generally reusable.  This means that the listening
  * state is the only final state; all other socket states allow the socket to

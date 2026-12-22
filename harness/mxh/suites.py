@@ -1046,6 +1046,8 @@ REGRESS_CHECKS = [
     ("a call that changes a directory and a lookup of the directory do not "
      "wait for each other",
      "cc -o vfs_dirlock vfs_dirlock.c", "./vfs_dirlock"),
+    ("accept(2) returns a connection that the client closed",
+     "cc -o uds_early_close uds_early_close.c", "./uds_early_close"),
     ("a thread of a system service has the privileges of the service",
      "cc -static -D_MINIX_SYSTEM=1 -o svc_thread_srv svc_thread_srv.c "
      "-lsys -lpthread", "sh svc_thread.sh"),

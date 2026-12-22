@@ -402,9 +402,21 @@ uds_clear_queue(struct udssock * uds, struct udssock * except)
 		dprintf(("UDS: clear_queue removes %d\n", uds_get_id(link)));
 
 		assert(uds_get_type(link) == SOCK_DGRAM ||
-		    uds_is_connecting(link) || uds_is_connected(link));
+		    uds_is_connecting(link) || uds_is_connected(link) ||
+		    uds_is_disconnected(link));
 
 		uds_del_queue(uds, link);
+
+		/*
+		 * The client closed its socket already, and this is the socket
+		 * for accept(2), see uds_close().  No process has it: free it.
+		 */
+		if (uds_get_type(link) != SOCK_DGRAM &&
+		    uds_is_disconnected(link)) {
+			sockevent_raise(&link->uds_sock, SEV_CLOSE);
+
+			continue;
+		}
 
 		/*
 		 * Generate an error only if the socket was not linked to
@@ -933,9 +945,21 @@ uds_accept(struct sock * sock, struct sockaddr * addr, socklen_t * addr_len,
 	 * Depending on the LOCAL_CONNWAIT setting at the time of connect(2),
 	 * the socket may be connecting or connected.  In the latter case, its
 	 * attached socket is the socket we will return now.  Otherwise we have
-	 * to attach a socket first.
+	 * to attach a socket first.  If the client closed its socket after the
+	 * connect, the socket on the queue is the one to return, see
+	 * uds_close().  It has no peer, and thus the address has no path.
 	 */
-	assert(uds_is_connecting(link) || uds_is_connected(link));
+	assert(uds_is_connecting(link) || uds_is_connected(link) ||
+	    uds_is_disconnected(link));
+
+	if (uds_is_disconnected(link)) {
+		uds_del_queue(uds, link);
+
+		uds_make_addr(NULL, 0, addr, addr_len);
+
+		*newsockp = NULL;
+		return uds_get_id(link);
+	}
 
 	if (uds_is_connecting(link)) {
 		/*
@@ -1229,6 +1253,7 @@ static int
 uds_close(struct sock * sock, int force __unused)
 {
 	struct udssock *uds = (struct udssock *)sock;
+	struct udssock *link, *conn;
 
 	dprintf(("UDS: close(%d)\n", uds_get_id(uds)));
 
@@ -1249,16 +1274,25 @@ uds_close(struct sock * sock, int force __unused)
 	} else if (uds_has_link(uds)) {
 		/*
 		 * This socket is connecting or connected while the other side
-		 * has not been accepted yet.  Remove the socket from the
-		 * listening socket's queue, and if it was connected, get rid
-		 * of its peer socket altogether.
+		 * has not been accepted yet.  If it was connected, its peer
+		 * socket takes its place on the queue of the listening socket:
+		 * accept(2) must return the connection, so that the server can
+		 * read the data that the client sent and then the end of file.
 		 */
-		assert(uds_is_listening(uds->uds_link));
+		link = uds->uds_link;
+		assert(uds_is_listening(link));
 
-		uds_del_queue(uds->uds_link, uds);
+		if (uds_is_connected(uds)) {
+			conn = uds->uds_conn;
 
-		if (uds_is_connected(uds))
-			uds_disconnect(uds, TRUE /*was_linked*/);
+			uds_disconnect(uds, FALSE /*was_linked*/);
+
+			TAILQ_INSERT_BEFORE(uds, conn, uds_next);
+			conn->uds_link = link;
+			link->uds_queued++;
+		}
+
+		uds_del_queue(link, uds);
 	} else if (uds_is_connected(uds)) {
 		/*
 		 * Decouple the peer socket from this socket, and possibly wake
