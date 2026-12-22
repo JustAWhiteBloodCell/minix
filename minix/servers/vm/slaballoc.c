@@ -25,6 +25,7 @@
 #include "proto.h"
 #include "util.h"
 #include "sanitycheck.h"
+#include "vmthread.h"
 
 #define SLABSIZES (SLAB_MAXSIZE - SLAB_MINSIZE + 1)
 
@@ -77,6 +78,9 @@
 #define USEELEMENTS (1+(VM_PAGE_SIZE/MINSIZE/8))
 
 static int pages = 0;
+
+/* The lock of all slabs. A thread takes it before the lock of the pages. */
+static struct vm_spin slab_lock;
 
 typedef u8_t element_t;
 #define BITS_FULL (~(element_t)0)
@@ -256,7 +260,7 @@ static int nojunkwarning = 0;
 /*===========================================================================*
  *				void *slaballoc				     *
  *===========================================================================*/
-void *slaballoc(int bytes)
+static void *do_slaballoc(int bytes)
 {
 	int i;
 	int count = 0;
@@ -338,6 +342,16 @@ void *slaballoc(int bytes)
 	return ret;
 }
 
+void *slaballoc(int bytes)
+{
+	void *mem;
+
+	vm_spin_lock(&slab_lock);
+	mem = do_slaballoc(bytes);
+	vm_spin_unlock(&slab_lock);
+	return mem;
+}
+
 /*===========================================================================*
  *				int objstats				     *
  *===========================================================================*/
@@ -403,7 +417,7 @@ static inline int objstats(void *mem, int bytes,
 /*===========================================================================*
  *				void *slabfree				     *
  *===========================================================================*/
-void slabfree(void *mem, int bytes)
+static void do_slabfree(void *mem, int bytes)
 {
 	int i;
 	struct slabheader *s;
@@ -455,6 +469,13 @@ void slabfree(void *mem, int bytes)
 	SLABSANITYCHECK(SCL_FUNCTIONS);
 
 	return;
+}
+
+void slabfree(void *mem, int bytes)
+{
+	vm_spin_lock(&slab_lock);
+	do_slabfree(mem, bytes);
+	vm_spin_unlock(&slab_lock);
 }
 
 #if MEMPROTECT

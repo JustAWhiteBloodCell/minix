@@ -80,7 +80,7 @@ static void pf_cont(struct vmproc *vmp, message *m, void *arg, void *statearg);
 endpoint_t pagefault_end_take(void)
 {
 /* Return the process whose page fault ends with the next receive, and
- * forget it.
+ * forget it. VM with one thread calls this.
  */
 	struct vm_thread *vt = vm_self();
 	endpoint_t ep = vt->vt_fault_end;
@@ -95,16 +95,6 @@ static void pagefault_end(endpoint_t ep)
 	struct vm_thread *vt = vm_self();
 	int s;
 
-	if (vm_threaded()) {
-		/* The process can run as soon as its page fault ends, and
-		 * a different thread can then change its page table (see
-		 * pt_inhibit()): end the page fault with the VM lock.
-		 */
-		pt_inhibit_clear();
-		if ((s = sys_vmctl(ep, VMCTL_CLEAR_PAGEFAULT, 0)) != OK)
-			panic("do_pagefaults: sys_vmctl failed: %d", s);
-		return;
-	}
 	if (vt->vt_fault_end != NONE && (s = sys_vmctl(vt->vt_fault_end,
 	    VMCTL_CLEAR_PAGEFAULT, 0)) != OK)
 		panic("do_pagefaults: sys_vmctl failed: %d", s);
@@ -277,6 +267,61 @@ static void handle_memory_final(struct hm_state *state, int result)
 		/* fail fast if anyone tries to access this state again */
 		memset(state, 0, sizeof(*state));
 	}
+}
+
+/*===========================================================================*
+ *				pagefault_shared			     *
+ *===========================================================================*/
+int pagefault_shared(const message *m)
+{
+/* Handle a page fault of a user process on anonymous memory, at the same time
+ * as other threads. The caller does not have the VM lock. Return FALSE if the
+ * page fault needs exclusive mode: nothing has changed then, or the caller can
+ * do the same again.
+ */
+	const vir_bytes addr = m->m_krn_vm_pagefault.addr;
+	const int wr = PFERR_WRITE(m->m_krn_vm_pagefault.flags);
+	const endpoint_t ep = m->m_source;
+	struct phys_region *pr;
+	struct vir_region *region;
+	struct vmproc *vmp;
+	vir_bytes offset;
+	int p, io = 0, done = FALSE;
+
+	vm_lock_shared();
+	if (vm_isokendpt(ep, &p) != OK || vm_is_ending(ep) ||
+	    !vm_is_user(&vmproc[p]) || !alloc_shared_ok())
+		goto unlock;
+	vmp = vm_space(&vmproc[p]);
+	if (!vm_space_trylock(vmp))
+		goto unlock;
+
+	/* A page of a file can need the cache or VFS. A bad access makes a
+	 * signal.
+	 */
+	region = map_lookup(vmp, addr, NULL);
+	if (region != NULL && region->def_memtype == &mem_type_anon &&
+	    !(region->flags & (VR_NOACCESS | VR_PHYS64K | VR_LOWER16MB |
+	    VR_LOWER1MB | VR_LOWER4GB)) &&
+	    (!wr || (region->flags & VR_WRITABLE))) {
+		offset = addr - region->vaddr;
+		pr = physblock_get(region, offset - offset % VM_PAGE_SIZE);
+		if (pr == NULL || (pr->memtype == &mem_type_anon &&
+		    pr->ph->phys != MAP_NONE)) {
+			alloc_set_user(TRUE);
+			if (map_pf(vmp, region, offset, wr, NULL, NULL, 0,
+			    &io) == OK) {
+				vmp->vm_minor_page_fault++;
+				pagefault_end(ep);
+				done = TRUE;
+			}
+			pt_inhibit_clear();
+		}
+	}
+	vm_space_unlock(vmp);
+unlock:
+	vm_unlock_shared();
+	return done;
 }
 
 /*===========================================================================*

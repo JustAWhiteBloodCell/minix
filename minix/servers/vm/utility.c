@@ -540,7 +540,8 @@ void adjust_proc_refs()
  * their TLBs (EALREADY). VM marks the process VMF_NOSTOP: the next changes
  * in the request need no kernel call, and pt_inhibit_clear() makes no
  * VMCTL_VMINHIBIT_CLEAR for it. The process waits for VM until VM replies
- * or clears its page fault at the end of the request.
+ * or clears its page fault at the end of the request. A thread of VM ends a page
+ * fault after it releases its locks: the process then does not wait for VM.
  */
 void pt_inhibit(struct vmproc *vmp)
 {
@@ -550,7 +551,8 @@ void pt_inhibit(struct vmproc *vmp)
 	if (vmp->vm_flags & VMF_INHIBITED)
 		return;
 	assert(vt->vt_ninhibited < NR_PROCS);
-	if (!(vmp->vm_flags & VMF_THREAD) && vmp->vm_threads == 0)
+	if (!(vmp->vm_flags & VMF_THREAD) && vmp->vm_threads == 0 &&
+	    !vm_fault_ends(vmp->vm_endpoint))
 		r = sys_vmctl(vmp->vm_endpoint, VMCTL_VMINHIBIT_TRY, 0);
 	else
 		r = sys_vmctl(vmp->vm_endpoint, VMCTL_VMINHIBIT_SET, 0);

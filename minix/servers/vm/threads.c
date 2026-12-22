@@ -7,8 +7,12 @@
  * option, VM has one thread, and RS can do a live update of VM.
  *
  * A thread holds the VM lock while it handles a message, and releases it before
- * it receives. The lock is a ticket lock: the threads get it in the order in
- * which they ask for it. A thread that waits for a long time parks.
+ * it receives. In exclusive mode the thread is alone. In shared mode other
+ * threads in shared mode run too: pagefault_shared() uses it, with the lock of
+ * the space of the process (vm_space_trylock()) and the spin locks of the pages
+ * (alloc.c) and of the slabs (slaballoc.c). The VM lock is a ticket lock: the
+ * threads get it in the order in which they ask for it. A thread that waits for
+ * a long time parks.
  *
  * A thread of VM must not have a page fault, thus its stack and its state are
  * static memory.
@@ -59,36 +63,69 @@ static struct lock_slot {
 	struct vm_thread *volatile ls_thread;	/* the thread that parks */
 } lock_slots[LOCK_SLOTS];
 static volatile unsigned lock_next = 1;		/* the next ticket */
-static volatile unsigned lock_serving = 1;	/* the ticket with the lock */
+/* The ticket that can enter in shared mode, and in exclusive mode. A thread in
+ * shared mode lets the next ticket enter in shared mode at once, and in
+ * exclusive mode when it leaves.
+ */
+static volatile unsigned lock_shared = 1;
+static volatile unsigned lock_excl = 1;
 
 /*===========================================================================*
- *				vm_lock					     *
+ *				lock_wait				     *
  *===========================================================================*/
-void vm_lock(void)
+static unsigned lock_wait(volatile unsigned *serving)
 {
+/* Take a ticket and wait until '*serving' has it. Return the ticket. */
 	unsigned ticket = __sync_fetch_and_add(&lock_next, 1);
 	struct lock_slot *ls;
 	int i, r;
 
-	for (i = 0; i < LOCK_SPINS && lock_serving != ticket; i++)
-		__asm__ __volatile__("pause");
-	if (lock_serving != ticket) {
-		/* vm_unlock() changes lock_serving and then reads the slot.
-		 * This thread writes the slot and then reads lock_serving:
-		 * one of the two sees the change of the other.
+	for (i = 0; i < LOCK_SPINS && *serving != ticket; i++)
+		VM_CPU_RELAX();
+	if (*serving != ticket) {
+		/* The thread that lets the ticket enter changes '*serving' and
+		 * then reads the slot. This thread writes the slot and then
+		 * reads '*serving': one of the two sees the change of the
+		 * other.
 		 */
 		ls = &lock_slots[ticket % LOCK_SLOTS];
 		ls->ls_thread = vm_self();
 		__sync_synchronize();
 		ls->ls_ticket = ticket;
 		__sync_synchronize();
-		while (lock_serving != ticket) {
+		while (*serving != ticket) {
 			r = _ipc_park(NONE, NULL);
 			if (r != OK && r != EALREADY && r != EINTR)
 				panic("VM: park failed: %d", r);
 		}
 	}
 	__sync_synchronize();
+	return ticket;
+}
+
+/*===========================================================================*
+ *				lock_wake				     *
+ *===========================================================================*/
+static void lock_wake(unsigned ticket)
+{
+/* Wake the thread with this ticket if it parks. It tests the lock again, thus an
+ * unpark for the other mode has no effect. An unpark can also come to a thread
+ * that does not park: a receive that it ends starts again.
+ */
+	struct lock_slot *ls = &lock_slots[ticket % LOCK_SLOTS];
+
+	__sync_synchronize();
+	if (ls->ls_ticket == ticket)
+		(void) _ipc_unpark(ls->ls_thread->vt_lid, NULL);
+}
+
+/*===========================================================================*
+ *				vm_lock					     *
+ *===========================================================================*/
+void vm_lock(void)
+{
+	(void) lock_wait(&lock_excl);
+	alloc_limbo_stamp();
 }
 
 /*===========================================================================*
@@ -96,18 +133,66 @@ void vm_lock(void)
  *===========================================================================*/
 void vm_unlock(void)
 {
-/* Give the lock to the thread with the next ticket. An unpark can come to a
- * thread that does not park: a wait for the lock tests lock_serving again, and
- * a receive that it ends starts again.
- */
-	unsigned next = lock_serving + 1;
-	struct lock_slot *ls = &lock_slots[next % LOCK_SLOTS];
+	unsigned next = lock_excl + 1, excl;
 
 	__sync_synchronize();
-	lock_serving = next;
-	__sync_synchronize();
-	if (ls->ls_ticket == next)
-		(void) _ipc_unpark(ls->ls_thread->vt_lid, NULL);
+	lock_shared = next;
+	/* The next thread can enter and leave in shared mode before this
+	 * addition, and then it adds 1 too.
+	 */
+	excl = __sync_add_and_fetch(&lock_excl, 1);
+	lock_wake(next);
+	if (excl != next)
+		lock_wake(excl);
+}
+
+/*===========================================================================*
+ *				vm_lock_shared				     *
+ *===========================================================================*/
+void vm_lock_shared(void)
+{
+	unsigned ticket = lock_wait(&lock_shared);
+
+	vm_self()->vt_shared = TRUE;
+	lock_shared = ticket + 1;
+	lock_wake(ticket + 1);
+}
+
+/*===========================================================================*
+ *				vm_unlock_shared			     *
+ *===========================================================================*/
+void vm_unlock_shared(void)
+{
+	vm_self()->vt_shared = FALSE;
+	lock_wake(__sync_add_and_fetch(&lock_excl, 1));
+}
+
+/*===========================================================================*
+ *				vm_space_trylock			     *
+ *===========================================================================*/
+int vm_space_trylock(struct vmproc *vmp)
+{
+/* Lock the regions and the page table of a space, in shared mode. Return FALSE
+ * if a different thread keeps the lock for a long time: the caller then handles
+ * its request in exclusive mode, which waits without a spin.
+ */
+	int i;
+
+	for (i = 0; i < LOCK_SPINS; i++) {
+		if (!vmp->vm_busy &&
+		    !__sync_lock_test_and_set(&vmp->vm_busy, 1))
+			return TRUE;
+		VM_CPU_RELAX();
+	}
+	return FALSE;
+}
+
+/*===========================================================================*
+ *				vm_space_unlock				     *
+ *===========================================================================*/
+void vm_space_unlock(struct vmproc *vmp)
+{
+	__sync_lock_release(&vmp->vm_busy);
 }
 
 /*===========================================================================*
@@ -174,7 +259,8 @@ void vm_threads_init(void)
 {
 	env_parse("vm_threads", "d", 0, &threads_wanted, 0, VM_THREADS_MAX);
 	if (_minix_ipcvecs.park == NULL || _minix_ipcvecs.unpark == NULL ||
-	    _minix_ipcvecs.pool_receive == NULL)
+	    _minix_ipcvecs.pool_receive == NULL ||
+	    _minix_ipcvecs.faultrec == NULL)
 		threads_wanted = 0;
 }
 
@@ -199,6 +285,10 @@ void vm_threads_start(void)
 /* The kernel has no park and pool calls for these architectures. */
 void vm_lock(void) { }
 void vm_unlock(void) { }
+void vm_lock_shared(void) { panic("VM: no shared mode"); }
+void vm_unlock_shared(void) { }
+int vm_space_trylock(struct vmproc *vmp) { return FALSE; }
+void vm_space_unlock(struct vmproc *vmp) { }
 void vm_threads_init(void) { }
 void vm_threads_start(void) { }
 void vm_thread_made(endpoint_t ep) { panic("VM: thread %d", ep); }

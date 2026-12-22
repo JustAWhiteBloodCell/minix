@@ -57,6 +57,7 @@ static void free_pages(phys_clicks pageno, int pages);
 static void free_pages_now(phys_clicks pageno, int pages);
 static int limbo_wait(void);
 static phys_clicks alloc_pages(int pages, int flags, phys_clicks limit);
+static phys_clicks take_pages(int pages, int flags, phys_clicks limit);
 
 /* The grace period of freed pages. The kernel copies to a process through
  * the page table of the process in memory, on any CPU (see
@@ -74,6 +75,11 @@ static phys_clicks alloc_pages(int pages, int flags, phys_clicks limit);
  * at the free (kernel_call_count, libsys). alloc_limbo_release() makes
  * free the entries that a later kernel call ended. limbo_wait() makes a
  * kernel call to make free all entries when VM needs the pages at once.
+ *
+ * This rule is about one thread: a kernel call of a different thread in shared
+ * mode can start before the free and end after it. Thus a page that a thread
+ * frees in shared mode gets its count when the next thread enters exclusive
+ * mode (alloc_limbo_stamp()). At that time no other thread is in a kernel call.
  */
 #define LIMBO_MAX	1024
 static struct {
@@ -83,6 +89,17 @@ static struct {
 } limbo[LIMBO_MAX];
 static int limbo_count;		/* entries in limbo[] */
 static int limbo_pages;		/* pages in limbo[] */
+static int limbo_shared;	/* entries at the end of limbo[] with no count */
+
+/* The lock of the free pages and of the limbo list. */
+static struct vm_spin page_lock;
+
+/* The free pages and the free limbo entries that VM must have before a thread
+ * handles a page fault in shared mode, because in this mode it cannot wait for
+ * pages. A page fault uses at most a page, 2 slabs and 3 page tables, and frees
+ * less.
+ */
+#define SHARED_PAGES	(8 * VM_THREADS_MAX)
 
 /* Memory reserve. User processes cannot allocate the last free pages, so
  * that system processes (servers and drivers) get the memory for their page
@@ -335,7 +352,7 @@ phys_clicks alloc_mem_below(phys_clicks clicks, u32_t memflags,
 		mem = NO_MEM;	/* only system processes use the reserve */
 	else
 		mem = alloc_pages(clicks, memflags, limit);
-  } while(mem == NO_MEM &&
+  } while(mem == NO_MEM && !vm_self()->vt_shared &&
       (limbo_wait() > 0 || cache_freepages(clicks) > 0));
 
   if(mem == NO_MEM)
@@ -487,7 +504,24 @@ static phys_clicks findbit(int low, int startscan, int pages, int memflags,
  *===========================================================================*/
 static phys_clicks alloc_pages(int pages, int memflags, phys_clicks limit)
 {
-/* Allocate 'pages' pages below page 'limit' and below the limit of the
+	phys_clicks mem;
+
+	vm_spin_lock(&page_lock);
+	mem = take_pages(pages, memflags, limit);
+	vm_spin_unlock(&page_lock);
+
+	if(mem != NO_MEM && (memflags & PAF_CLEAR))
+		phys_clear((phys_bytes) CLICK_SIZE*mem, VM_PAGE_SIZE*pages);
+
+	return mem;
+}
+
+/*===========================================================================*
+ *				take_pages				     *
+ *===========================================================================*/
+static phys_clicks take_pages(int pages, int memflags, phys_clicks limit)
+{
+/* Take 'pages' pages below page 'limit' and below the limit of the
  * PAF_LOWER* flags.
  */
 	phys_clicks boundary16 = 16 * 1024 * 1024 / VM_PAGE_SIZE;
@@ -546,9 +580,6 @@ static phys_clicks alloc_pages(int pages, int memflags, phys_clicks limit)
 	}
 	free_page_count -= pages;
 
-	if(memflags & PAF_CLEAR)
-		phys_clear((phys_bytes) CLICK_SIZE*mem, VM_PAGE_SIZE*pages);
-
 	return mem;
 }
 
@@ -558,13 +589,45 @@ static phys_clicks alloc_pages(int pages, int memflags, phys_clicks limit)
 static void free_pages(phys_clicks pageno, int npages)
 {
 /* Put the pages in the limbo list (see the grace period above). */
-	if (limbo_count == LIMBO_MAX)
+	int shared = vm_self()->vt_shared;
+
+	vm_spin_lock(&page_lock);
+	if (limbo_count == LIMBO_MAX) {
+		assert(!shared);	/* see alloc_shared_ok() */
 		limbo_wait();
+	}
 	limbo[limbo_count].base = pageno;
 	limbo[limbo_count].pages = npages;
 	limbo[limbo_count].calls = kernel_call_count;
 	limbo_count++;
 	limbo_pages += npages;
+	if (shared)
+		limbo_shared++;
+	vm_spin_unlock(&page_lock);
+}
+
+/*===========================================================================*
+ *				alloc_limbo_stamp			     *
+ *===========================================================================*/
+void alloc_limbo_stamp(void)
+{
+/* A thread has entered exclusive mode: give the pages that threads freed in
+ * shared mode their kernel call count.
+ */
+	for (; limbo_shared > 0; limbo_shared--)
+		limbo[limbo_count - limbo_shared].calls = kernel_call_count;
+}
+
+/*===========================================================================*
+ *				alloc_shared_ok				     *
+ *===========================================================================*/
+int alloc_shared_ok(void)
+{
+/* Tell if there are sufficient pages for a page fault in shared mode. All
+ * threads can ask at the same time, before one of them takes a page.
+ */
+	return free_page_count >= reserve_pages + SHARED_PAGES &&
+	    limbo_count <= LIMBO_MAX - SHARED_PAGES;
 }
 
 /*===========================================================================*

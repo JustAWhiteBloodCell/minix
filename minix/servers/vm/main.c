@@ -141,19 +141,29 @@ static void receive_one(message *m_ptr, int *status)
  *===========================================================================*/
 static int receive_pool(message *m_ptr, int *status)
 {
-/* VM has threads: receive a message without the VM lock. Return FALSE if VM
- * has nothing to do for it.
+/* VM has threads: receive a message without the VM lock. Handle the page faults
+ * that need only shared mode. Return FALSE if VM has nothing to do for the
+ * message.
  */
-  int r, leader = (vm_self() == &vm_thread_main);
+  struct vm_thread *vt = vm_self();
+  int r, leader = (vt == &vm_thread_main);
 
   vm_unlock();
   do {
-	/* An unpark that comes late ends the receive of a thread. */
-	if (leader)
+	if (vt->vt_fault_end != NONE) {
+		r = _ipc_faultrec(vt->vt_fault_end, m_ptr, status);
+		vt->vt_fault_end = NONE;
+		if (r == EDEADSRCDST)	/* a signal ended the process */
+			r = EINTR;
+	} else if (leader)
 		r = ipc_receive(ANY, m_ptr, status);
 	else
 		r = _ipc_pool_receive(ANY, m_ptr, status);
-  } while (r == EINTR);
+	/* An unpark that comes late ends the receive of a thread. */
+  } while (r == EINTR || (r == OK && m_ptr->m_type == VM_PAGEFAULT &&
+      !is_ipc_notify(*status) &&
+      IPC_STATUS_FLAGS_TEST(*status, IPC_FLG_MSG_FROM_KERNEL) &&
+      pagefault_shared(m_ptr)));
   if (r != OK)
 	panic("VM: receive failed: %d", r);
   vm_lock();

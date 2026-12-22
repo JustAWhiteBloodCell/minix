@@ -17,13 +17,16 @@
  */
 struct vm_thread {
 	endpoint_t	vt_lid;		/* the endpoint of the thread */
+	int		vt_shared;	/* it has the VM lock in shared mode */
 
 	/* The process whose page fault the thread handled, or NONE. VM
 	 * lets it run again in the trap of its next receive (FAULTREC,
 	 * see main.c): this saves the kernel call VMCTL_CLEAR_PAGEFAULT.
-	 * Only VM without a pool uses it.
+	 * The thread has no lock at that time. Thus a different thread that
+	 * changes the page table of the process looks at this field
+	 * (vm_fault_ends()): the process can run at any time.
 	 */
-	endpoint_t	vt_fault_end;
+	volatile endpoint_t vt_fault_end;
 
 	/* The spaces that the thread stopped (pt_inhibit()). */
 	struct vmproc	*vt_inhibited[NR_PROCS];
@@ -62,11 +65,65 @@ static inline int vm_threaded(void)
 	return vm_nthreads > 0;
 }
 
+#if defined(__x86_64__)
+#define VM_CPU_RELAX()	__asm__ __volatile__("pause")
+#else
+#define VM_CPU_RELAX()	do { } while (0)
+#endif
+
+/* A spin lock that protects state of VM from the other threads in shared mode.
+ * A thread in exclusive mode is alone and does not take it. A thread that has a
+ * spin lock makes no kernel call and does not park.
+ */
+struct vm_spin {
+	volatile int	sl_held;
+};
+
+static inline void vm_spin_lock(struct vm_spin *sl)
+{
+	if (!vm_self()->vt_shared)
+		return;
+	while (__sync_lock_test_and_set(&sl->sl_held, 1))
+		while (sl->sl_held)
+			VM_CPU_RELAX();
+}
+
+static inline void vm_spin_unlock(struct vm_spin *sl)
+{
+	if (vm_self()->vt_shared)
+		__sync_lock_release(&sl->sl_held);
+}
+
+/* Change a counter that threads in shared mode change together, and return its
+ * new value. A thread in exclusive mode is alone: it does not pay for an atomic
+ * instruction, which fork(2) would do for each page.
+ */
+#define VM_COUNT_ADD(var, n)						\
+	(vm_self()->vt_shared ? __sync_add_and_fetch(&(var), (n)) :	\
+	    ((var) += (n)))
+
+/* Tell if a thread lets process 'ep' run again after its page fault. */
+static inline int vm_fault_ends(endpoint_t ep)
+{
+	int i;
+
+	if (!vm_threaded())
+		return FALSE;
+	for (i = 0; i < vm_nthreads; i++)
+		if (vm_thread_pool[i].vt_fault_end == ep)
+			return TRUE;
+	return vm_thread_main.vt_fault_end == ep;
+}
+
 void vm_threads_init(void);
 void vm_threads_start(void);
 void vm_thread_made(endpoint_t ep);
 void vm_lock(void);
 void vm_unlock(void);
+void vm_lock_shared(void);
+void vm_unlock_shared(void);
+int vm_space_trylock(struct vmproc *vmp);
+void vm_space_unlock(struct vmproc *vmp);
 
 void vm_loop(void);
 

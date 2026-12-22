@@ -41,6 +41,8 @@ int usedpages_add_f(phys_bytes phys, phys_bytes len, const char *file, int
 	line);
 void free_mem(phys_clicks base, phys_clicks clicks);
 void alloc_limbo_release(void);
+void alloc_limbo_stamp(void);
+int alloc_shared_ok(void);
 void phys_clear(phys_bytes addr, phys_bytes len);
 void phys_copy_vm(phys_bytes src, phys_bytes dst, phys_bytes len);
 void mem_add_total_pages(int pages);
@@ -113,6 +115,7 @@ void memobj_exit(endpoint_t ep);
 
 /* pagefaults.c */
 void do_pagefaults(message *m);
+int pagefault_shared(const message *m);
 endpoint_t pagefault_end_take(void);
 void do_memory(void);
 char *pf_errstr(u32_t err);

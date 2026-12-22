@@ -24,6 +24,7 @@ struct vmproc {
 	int vm_slot;		/* process table slot */
 	int vm_leader;		/* VMF_THREAD: slot that owns the address space */
 	int vm_threads;		/* number of VMF_THREAD slots that use this one */
+	volatile int vm_busy;	/* lock of the space (vm_space_trylock()) */
 #if VMSTATS
 	int vm_bytecopies;
 #endif

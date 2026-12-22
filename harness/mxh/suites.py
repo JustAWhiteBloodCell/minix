@@ -895,6 +895,8 @@ REGRESS_CHECKS = [
      "cc -o fault_kill fault_kill.c", "./fault_kill 12"),
     ("processes end at all points of their page faults, and VM frees their pages",
      "cc -o vm_exit_fault vm_exit_fault.c", "./vm_exit_fault 12"),
+    ("page faults of 4 processes give each its own pages",
+     "cc -O2 -o vm_parallel_fault vm_parallel_fault.c", "./vm_parallel_fault 32"),
     ("mmap of a file on a file system without a device (builtin peek)",
      "cc -o peek peek.c", "./peek"),
     ("the dynamic linker calls C code with an aligned stack (lazy binding)",
@@ -1843,13 +1845,16 @@ def _capture_vfsbench(cfg: Config, node: Node, tool: str, op: str, procs: int = 
 
 VM_THREADS = 4
 VM_THREADS_SECONDS = 15  # each of the two programs
+VM_PARALLEL_MB = 32     # memory that each process of vm_parallel_fault uses
+VM_PARALLEL_RATIO = 2.3 # time of 4 processes against 1 process, at most
 VM_LEADER_SECONDS = 3.0  # CPU time of the first thread of VM, at most
 
 
 def _vm_threads(cfg: Config, node: Node, log) -> int:
     """Check VM with threads (boot option vm_threads, docs/vm-threads.md).
 
-    Start the node again with vm_threads=4. Processes then have page faults and
+    Start the node again with vm_threads=4, and with ipc_fast=1: then the kernel
+    parts of a page fault run on all CPUs too. Processes have page faults and
     end at all points of them, on all CPUs. The threads must do the work: "ps"
     gives the CPU time of the first thread of VM only, and that thread must stay
     idle. RS must refuse a live update of VM, because VM has more than one slot.
@@ -1865,7 +1870,7 @@ def _vm_threads(cfg: Config, node: Node, log) -> int:
         log(f"{'PASS' if ok else 'FAIL'}  {title} ({detail})\n")
 
     node.machine.stop()
-    node.set_boot_opts(opts + [f"vm_threads={VM_THREADS}"])
+    node.set_boot_opts(opts + [f"vm_threads={VM_THREADS}", "ipc_fast=1"])
     try:
         node.start()
         node.push([cfg.guest_dir / "regress"], "/usr/tmp")
@@ -1876,6 +1881,12 @@ def _vm_threads(cfg: Config, node: Node, log) -> int:
                 VM_THREADS_SECONDS + 60)
             check(f"VM with threads: {name}", result.status == 0,
                   result.output.strip()[-200:])
+        result = _run_guest_check(
+            node, "/usr/tmp/regress",
+            "cc -O2 -o vm_parallel_fault vm_parallel_fault.c && "
+            f"./vm_parallel_fault {VM_PARALLEL_MB} {VM_PARALLEL_RATIO}", 120)
+        check("page faults of 4 processes run at the same time", result.status == 0,
+              result.output.strip()[-300:])
         out = node.run_checked("ps -axo time,comm | grep '(vm)'").output.split()[0]
         minutes, seconds = out.split(":")
         used = 60 * int(minutes) + float(seconds)

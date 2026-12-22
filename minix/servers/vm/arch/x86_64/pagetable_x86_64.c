@@ -42,6 +42,7 @@
 #include "util.h"
 #include "vm.h"
 #include "sanitycheck.h"
+#include "vmthread.h"
 
 #if CLICK_SIZE != VM_PAGE_SIZE
 #error CLICK_SIZE must be page size.
@@ -179,7 +180,7 @@ void *vm_allocpages(phys_bytes *phys, int reason, int pages)
 		return NULL;
 	}
 	*phys = CLICK2ABS(newpage);
-	vm_self_pages += pages;
+	(void) VM_COUNT_ADD(vm_self_pages, pages);
 	return DMAP(*phys);
 }
 
@@ -197,7 +198,7 @@ void vm_freepages(vir_bytes vir, int pages)
 		return;
 	}
 	free_mem(ABS2CLICK(DMAP_PHYS(vir)), pages);
-	vm_self_pages -= pages;
+	(void) VM_COUNT_ADD(vm_self_pages, -pages);
 }
 
 void *vm_mappages(phys_bytes p, int pages)

@@ -28,6 +28,7 @@
 #include "region.h"
 #include "sanitycheck.h"
 #include "memlist.h"
+#include "vmthread.h"
 
 struct	phys_block *pb_new(phys_bytes phys)
 {
@@ -64,7 +65,7 @@ USE(newphysr,
 	newphysr->offset = offset;
 	newphysr->ph = newpb;
 	newphysr->parent = parent;);
-	newpb->refcount++;
+	(void) VM_COUNT_ADD(newpb->refcount, 1);
 }
 
 struct	phys_region *pb_reference(struct phys_block *newpb,
@@ -93,13 +94,13 @@ struct	phys_region *pb_reference(struct phys_block *newpb,
 void pb_unreferenced(struct vir_region *region, struct phys_region *pr, int rm)
 {
 	struct phys_block *pb;
+	u32_t count;
 
 	pb = pr->ph;
 	assert(pb->refcount > 0);
-	USE(pb, pb->refcount--;);
-/*	assert(pb->refcount >= 0); */ /* always true */
+	USE(pb, count = VM_COUNT_ADD(pb->refcount, -1););
 
-	if(pb->refcount == 0) {
+	if(count == 0) {
 		int r;
 		if((r = pr->memtype->ev_unreference(pr)) != OK)
 			panic("unref failed, %d", r);
