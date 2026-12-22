@@ -5,8 +5,9 @@
  * server and two clients.
  *
  * Server: pool_drv server OUT. The leader makes POOL_THREADS threads that
- * receive with POOLRECV and reply with POOLSENDNB. The leader receives
- * with RECEIVE; it answers a request too, but marks the reply.
+ * receive with POOLRECV and reply with POOLSENDNB, or, for each second
+ * SENDREC request, reply and receive with one POOLREPLYREC. The leader
+ * receives with RECEIVE; it answers a request too, but marks the reply.
  *
  * Client: pool_drv client OUT LABEL. It sends ROUNDS requests with SENDREC
  * and ROUNDS requests with SENDA to the server LABEL, and checks each
@@ -22,6 +23,11 @@
  * only messages to its own endpoint. Each request goes to the leader, and
  * the leader gives it to a worker thread and takes the reply back: two
  * hand-offs for each request (the i915 service).
+ *
+ * POOLREPLYREC must send as the leader, as POOLSENDNB does. If the message has
+ * the endpoint of the thread, a client in SENDREC does not wait for it and
+ * the call fails with ENOTREADY; VFS, which receives from ANY, gets a reply
+ * from an endpoint that is not a file server (the ufs service).
  */
 #include <minix/drivers.h>
 #include <minix/ds.h>
@@ -71,21 +77,32 @@ pool_thread(void *arg)
 {
 	struct lwpctl *lc;
 	message m;
-	int r, st, tries;
+	int r, st, tries, have = FALSE, n = 0;
 
 	(void)arg;
 	if (_lwp_ctl(LWPCTL_FEATURE_CURCPU, &lc) != 0)
 		lc = NULL;
 	for (;;) {
-		if ((r = _ipc_pool_receive(ANY, &m, &st)) != OK) {
+		if (!have && (r = _ipc_pool_receive(ANY, &m, &st)) != OK) {
 			fail("POOLRECV gave %d\n", r);
 			return NULL;
 		}
+		have = FALSE;
 		if (m.m_type != PT_REQ)
 			continue;
 		m.m_type = PT_REPLY;
 		m.m_u32.data[0] = _lwp_self();
 		m.m_u32.data[1] = lc != NULL ? lc->lc_curcpu : -1;
+		if (IPC_STATUS_CALL(st) == SENDREC && n++ % 2 == 0) {
+			if ((r = _ipc_pool_replyrec(m.m_source, &m, &st)) ==
+			    OK) {
+				have = TRUE;
+				continue;
+			}
+			if (r == EINTR)
+				continue;	/* the reply is sent */
+			fail("POOLREPLYREC to %d gave %d\n", m.m_source, r);
+		}
 		/* After SENDA, the client can still be on its way to the
 		 * receive: then the send is not ready yet.
 		 */

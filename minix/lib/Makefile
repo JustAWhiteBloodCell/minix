@@ -40,6 +40,11 @@ SUBDIR+=	libvboxfs
 SUBDIR+=	libvirtio
 .endif
 
+# The shim of the FreeBSD VFS is for amd64 only.
+.if (${MACHINE_ARCH} == "x86_64")
+SUBDIR+=	libfbsdvfs
+.endif
+
 # The VMware backdoor code of these libraries is 32-bit assembly.
 .if (${MACHINE_ARCH} == "i386")
 SUBDIR+=	libhgfs

@@ -1,8 +1,7 @@
 /*
- * The data of the VM system and the VFS that LinuxKPI refers to. The direct
- * map of the shim does not use dmaplimit (machine/vmparam.h). The kernel
- * VM object has no pages; the vnode operations of notyet.c use the vnode
- * operation descriptions.
+ * The data of the VM system that LinuxKPI refers to. The direct map of the
+ * shim does not use dmaplimit (machine/vmparam.h). The kernel VM object has
+ * no pages.
  *
  * Each object type has pager methods (pagertab), because LinuxKPI calls
  * them (for example vm_pager_page_unswapped() when a fault handler moves
@@ -14,7 +13,6 @@
 #include <sys/lock.h>
 #include <sys/rwlock.h>
 #include <sys/pctrie.h>
-#include <sys/vnode.h>
 
 #include <vm/vm.h>
 #include <vm/vm_object.h>
@@ -50,11 +48,4 @@ const struct pagerops *pagertab[16] = {
 	[OBJT_DEAD] = &nostore_pager_ops,
 	[OBJT_SG] = &nostore_pager_ops,
 	[OBJT_MGTDEVICE] = &nostore_pager_ops,
-};
-
-struct vnodeop_desc vop_stat_desc = {
-	.vdesc_name = __DECONST(char *, "vop_stat")
-};
-struct vnodeop_desc vop_unlock_desc = {
-	.vdesc_name = __DECONST(char *, "vop_unlock")
 };

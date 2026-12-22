@@ -66,6 +66,7 @@
 ./usr/lib/libexecinfo_g.a                               minix-debug     debuglib
 ./usr/lib/libexpat_g.a                                  minix-debug     debuglib
 ./usr/lib/libfbsdkpi_g.a                                minix-debug     debuglib
+./usr/lib/libfbsdvfs_g.a                                minix-debug     debuglib
 ./usr/lib/libfetch_g.a                                  minix-debug     debuglib
 ./usr/lib/libfl_g.a                                     minix-debug     debuglib
 ./usr/lib/libform_g.a                                   minix-debug     debuglib
@@ -188,15 +189,23 @@
 ./usr/libdata/debug/sbin/blacklistctl.debug             minix-debug     debug
 ./usr/libdata/debug/sbin/blacklistd.debug               minix-debug     debug
 ./usr/libdata/debug/sbin/chown.debug                    minix-debug     debug
+./usr/libdata/debug/sbin/clri.debug                     minix-debug     debug
 ./usr/libdata/debug/sbin/dhclient.debug                 minix-debug     debug
 ./usr/libdata/debug/sbin/dhcpcd.debug                   minix-debug     debug
+./usr/libdata/debug/sbin/dumpfs.debug                   minix-debug     debug
+./usr/libdata/debug/sbin/ffsinfo.debug                  minix-debug     debug
 ./usr/libdata/debug/sbin/fsck.debug                     minix-debug     debug
 ./usr/libdata/debug/sbin/fsck_ext2fs.debug              minix-debug     debug
+./usr/libdata/debug/sbin/fsck_ffs.debug                 minix-debug     debug
 ./usr/libdata/debug/sbin/fsck_mfs.debug                 minix-debug     debug
+./usr/libdata/debug/sbin/fsdb.debug                     minix-debug     debug
+./usr/libdata/debug/sbin/fsirand.debug                  minix-debug     debug
+./usr/libdata/debug/sbin/growfs.debug                   minix-debug     debug
 ./usr/libdata/debug/sbin/ifconfig.debug                 minix-debug     debug
 ./usr/libdata/debug/sbin/init.debug                     minix-debug     debug
 ./usr/libdata/debug/sbin/minix-service.debug            minix-debug     debug
 ./usr/libdata/debug/sbin/mknod.debug                    minix-debug     debug
+./usr/libdata/debug/sbin/newfs.debug                    minix-debug     debug
 ./usr/libdata/debug/sbin/newfs_ext2fs.debug             minix-debug     debug
 ./usr/libdata/debug/sbin/newfs_msdos.debug              minix-debug     debug
 ./usr/libdata/debug/sbin/newfs_udf.debug                minix-debug     debug
@@ -215,6 +224,7 @@
 ./usr/libdata/debug/sbin/start-stop-daemon.debug        minix-debug     debug
 ./usr/libdata/debug/sbin/supervise-daemon.debug         minix-debug     debug
 ./usr/libdata/debug/sbin/sysctl.debug                   minix-debug     debug
+./usr/libdata/debug/sbin/tunefs.debug                   minix-debug     debug
 ./usr/libdata/debug/service                             minix-debug
 ./usr/libdata/debug/service/devman.debug                minix-debug     debug
 ./usr/libdata/debug/service/ds.debug                    minix-debug     debug
@@ -244,6 +254,7 @@
 ./usr/libdata/debug/service/sched.debug                 minix-debug     debug
 ./usr/libdata/debug/service/tty.debug                   minix-debug     debug
 ./usr/libdata/debug/service/uds.debug                   minix-debug     debug
+./usr/libdata/debug/service/ufs.debug                   minix-debug     debug
 ./usr/libdata/debug/service/usb_hub.debug               minix-debug     debug
 ./usr/libdata/debug/service/usb_storage.debug           minix-debug     debug
 ./usr/libdata/debug/service/vfs.debug                   minix-debug     debug

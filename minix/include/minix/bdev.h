@@ -4,6 +4,15 @@
 /* Common API. */
 extern void bdev_driver(dev_t dev, char *label);
 
+/*
+ * A process that uses the synchronous API from more than one thread gives the
+ * library functions that take and release a lock, before the first other call.
+ * The library holds the lock while it uses its tables and the grants of the
+ * process, and releases it while it waits for a driver. If the process makes
+ * grants itself, it takes the same lock.
+ */
+extern void bdev_set_lock(void (*lock)(void), void (*unlock)(void));
+
 /* Synchronous API. */
 extern int bdev_open(dev_t dev, int access);
 extern int bdev_close(dev_t dev);

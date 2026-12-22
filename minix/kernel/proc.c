@@ -959,13 +959,14 @@ static int do_sync_ipc(struct proc * caller_ptr, /* who made the call */
 	result = mini_pool_receive(caller_ptr, m_ptr);
 	break;
   case POOLREPLYREC:
-	/* The reply of a pool thread and the receive of its next request,
-	 * in one kernel call. If the send fails, the call does not receive.
-	 * The receive returns no error that the send can return (EINTR).
+	/* The reply of a pool thread, as its leader (POOLSENDNB), and the
+	 * receive of its next request, in one kernel call. If the send fails,
+	 * the call does not receive. The receive returns no error that the send can return (EINTR).
 	 */
 	caller_ptr->p_misc_flags &= ~MF_REPLY_PEND;
 	IPC_STATUS_CLEAR(caller_ptr);
-	result = mini_send(caller_ptr, src_dst_e, m_ptr, NON_BLOCKING);
+	result = mini_send(caller_ptr, src_dst_e, m_ptr,
+	    NON_BLOCKING | FROM_POOL);
 	if (result == OK)
 		result = mini_pool_receive(caller_ptr, m_ptr);
 	break;
@@ -1296,7 +1297,7 @@ static int fast_poolreplyrec(struct proc *t, endpoint_t dst_e, message *m_ptr,
       t->p_park_flags != 0 || !fast_may_send(t, POOLREPLYREC, dst_e, &dst_p))
 	return FALSE;
   dst = proc_addr(dst_p);
-  src = ipc_proc(t);
+  src = leader;
   if (priv_leader(dst) != dst || dst == leader || dst == t)
 	return FALSE;
 

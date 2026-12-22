@@ -73,6 +73,7 @@ char *argv[];
 		case FSVERSION_MFS2:
 		case FSVERSION_MFS3: type = MINIX_FS_TYPE; break;
 		case FSVERSION_EXT2: type = "ext2"; break;
+		case FSVERSION_UFS: type = "ufs"; break;
 		case FSVERSION_ISO9660: type = "isofs"; break;
 	}
   }

@@ -3,9 +3,11 @@
  * part uses (see fbsdkpi_host.h). This file uses the headers of MINIX-CS.
  */
 #include <sys/stat.h>
+#include <sys/time.h>
 
 #include <errno.h>
 #include <fcntl.h>
+#include <lwp.h>
 #include <pthread.h>
 #include <sched.h>
 #include <stdint.h>
@@ -148,15 +150,24 @@ fbsdkpi_host_cpu_unlock(void)
 	pthread_mutex_unlock(&cpu_lock);
 }
 
+/*
+ * nanosleep(2) is a call to VFS. A file server cannot use it: all threads of
+ * VFS can wait for the server. A park with a time limit is a kernel call.
+ */
 void
 fbsdkpi_host_sleep_ns(long long ns)
 {
-	struct timespec ts;
+	struct timespec now, end, len;
 
-	ts.tv_sec = ns / 1000000000LL;
-	ts.tv_nsec = ns % 1000000000LL;
-	while (nanosleep(&ts, &ts) != 0 && errno == EINTR)
-		;
+	len.tv_sec = ns / 1000000000LL;
+	len.tv_nsec = ns % 1000000000LL;
+	clock_gettime(CLOCK_MONOTONIC, &end);
+	timespecadd(&end, &len, &end);
+	do {
+		(void)_lwp_park(CLOCK_MONOTONIC, TIMER_ABSTIME, &end, 0, NULL,
+		    NULL);
+		clock_gettime(CLOCK_MONOTONIC, &now);
+	} while (timespeccmp(&now, &end, <));
 }
 
 unsigned long

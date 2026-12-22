@@ -12,6 +12,10 @@
  * malloc(9) gives a block of at most one page at a multiple of a power of
  * two at least as large as the block. Thus an item that is at least as
  * large as its alignment is aligned.
+ *
+ * A zone with UMA_ZONE_SMR frees an item after the read sections that can
+ * see the item (smr.c). A zone with UMA_ZONE_PCPU gives items with one
+ * element, for the virtual CPU (machine/pcpu_aux.h).
  */
 #include <sys/param.h>
 #include <sys/systm.h>
@@ -19,6 +23,7 @@
 #include <sys/lock.h>
 #include <sys/malloc.h>
 #include <sys/mutex.h>
+#include <sys/smr.h>
 
 #include <vm/vm.h>
 #include <vm/uma.h>
@@ -40,6 +45,7 @@ struct uma_zone {
 	struct mtx	 uz_lock;
 	int		 uz_cur;	/* the number of allocated items */
 	int		 uz_max;	/* the limit of uz_cur, or 0 */
+	smr_t		 uz_smr;	/* of a zone with UMA_ZONE_SMR */
 };
 
 static unsigned int cache_align_mask = CACHE_LINE_SIZE - 1;
@@ -50,9 +56,6 @@ zone_create(const char *name, size_t size, uma_ctor ctor, uma_dtor dtor,
 {
 	uma_zone_t zone;
 
-	if (flags & (UMA_ZONE_PCPU | UMA_ZONE_SMR))
-		panic("uma_zcreate: zone \"%s\": flags %#x are not available",
-		    name, flags);
 	if ((size_t)align >= PAGE_SIZE)
 		panic("uma_zcreate: zone \"%s\": alignment %d", name,
 		    align + 1);
@@ -65,6 +68,8 @@ zone_create(const char *name, size_t size, uma_ctor ctor, uma_dtor dtor,
 	zone->uz_init = uminit;
 	zone->uz_fini = fini;
 	zone->uz_flags = flags;
+	if (flags & UMA_ZONE_SMR)
+		zone->uz_smr = smr_create(name, 0, 0);
 	mtx_init(&zone->uz_lock, name, NULL, MTX_DEF);
 	return (zone);
 }
@@ -100,6 +105,8 @@ uma_zdestroy(uma_zone_t zone)
 	if (zone->uz_cur != 0)
 		printf("uma_zdestroy: zone \"%s\" has %d items\n",
 		    zone->uz_name, zone->uz_cur);
+	if (zone->uz_flags & UMA_ZONE_SMR)
+		smr_destroy(zone->uz_smr);
 	mtx_destroy(&zone->uz_lock);
 	free(zone, M_UMA);
 }
@@ -201,6 +208,75 @@ uma_zfree_arg(uma_zone_t zone, void *item, void *udata)
 		zone->uz_dtor(item, zone->uz_size, udata);
 	item_release(zone, item);
 	zone_put(zone);
+}
+
+/*
+ * Zones with safe memory reclamation. uma_zone_set_smr() gives a zone the
+ * SMR context of a different zone.
+ */
+void
+uma_zone_set_smr(uma_zone_t zone, smr_t smr)
+{
+
+	zone->uz_smr = smr;
+}
+
+smr_t
+uma_zone_get_smr(uma_zone_t zone)
+{
+
+	return (zone->uz_smr);
+}
+
+void *
+uma_zalloc_smr(uma_zone_t zone, int flags)
+{
+
+	return (uma_zalloc_arg(zone, NULL, flags));
+}
+
+void
+uma_zfree_smr(uma_zone_t zone, void *item)
+{
+
+	if (item == NULL)
+		return;
+	smr_synchronize(zone->uz_smr);
+	uma_zfree_arg(zone, item, NULL);
+}
+
+/* Per-CPU zones: the zones that FreeBSD code uses, by the item size. */
+uma_zone_t pcpu_zone_4, pcpu_zone_8, pcpu_zone_16, pcpu_zone_32, pcpu_zone_64;
+
+static void
+pcpu_zones_init(void *arg __unused)
+{
+
+	pcpu_zone_4 = zone_create("pcpu-4", 4, NULL, NULL, NULL, NULL,
+	    UMA_ALIGN_PTR, UMA_ZONE_PCPU);
+	pcpu_zone_8 = zone_create("pcpu-8", 8, NULL, NULL, NULL, NULL,
+	    UMA_ALIGN_PTR, UMA_ZONE_PCPU);
+	pcpu_zone_16 = zone_create("pcpu-16", 16, NULL, NULL, NULL, NULL,
+	    UMA_ALIGN_PTR, UMA_ZONE_PCPU);
+	pcpu_zone_32 = zone_create("pcpu-32", 32, NULL, NULL, NULL, NULL,
+	    UMA_ALIGN_PTR, UMA_ZONE_PCPU);
+	pcpu_zone_64 = zone_create("pcpu-64", 64, NULL, NULL, NULL, NULL,
+	    UMA_ALIGN_PTR, UMA_ZONE_PCPU);
+}
+SYSINIT(pcpu_zones, SI_SUB_COUNTER, SI_ORDER_FIRST, pcpu_zones_init, NULL);
+
+void *
+uma_zalloc_pcpu_arg(uma_zone_t zone, void *udata, int flags)
+{
+
+	return (uma_zalloc_arg(zone, udata, flags));
+}
+
+void
+uma_zfree_pcpu_arg(uma_zone_t zone, void *item, void *udata)
+{
+
+	uma_zfree_arg(zone, item, udata);
 }
 
 /* The zones have no reserve: the memory of the process is the limit. */

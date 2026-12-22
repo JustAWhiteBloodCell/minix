@@ -158,13 +158,19 @@ int bdev_sendrec(dev_t dev, const message *m_orig)
   m = *m_orig;
   m.m_lbdev_lblockdriver_msg.id = NO_ID;
 
+  bdev_unlock();
   r = ipc_sendrec(endpt, &m);
+  bdev_lock();
 
   /* If communication failed, the driver has died. We assume it will be
    * restarted soon after, so we attempt recovery. Upon success, we let the
-   * caller reissue the synchronous request.
+   * caller reissue the synchronous request. If another thread recovered the
+   * driver in the meantime, there is nothing to recover.
    */
   if (r == EDEADSRCDST) {
+	if (bdev_driver_get(dev) != endpt)
+		return ERESTART;
+
 	if (!bdev_recover(dev, TRUE /*update_endpt*/))
 		return EDEADSRCDST;
 

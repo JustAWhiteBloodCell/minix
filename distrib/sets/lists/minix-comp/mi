@@ -1176,7 +1176,9 @@
 ./usr/include/fbsdkpi/drm-kmod/linuxkpi/gplv2/include/uapi/linux minix-comp
 ./usr/include/fbsdkpi/drm-kmod/linuxkpi/gplv2/include/uapi/linux/sync_file.h minix-comp
 ./usr/include/fbsdkpi/fbsdkpi.h                         minix-comp
+./usr/include/fbsdkpi/fbsdkpi_copy.h                    minix-comp
 ./usr/include/fbsdkpi/fbsdkpi_rename.h                  minix-comp
+./usr/include/fbsdkpi/fbsdvfs.h                         minix-comp
 ./usr/include/fbsdkpi/fs                                minix-comp
 ./usr/include/fbsdkpi/fs/pseudofs                       minix-comp
 ./usr/include/fbsdkpi/fs/pseudofs/pseudofs.h            minix-comp
@@ -3189,6 +3191,7 @@
 ./usr/lib/bc/libexecinfo.a                              minix-comp      bitcode
 ./usr/lib/bc/libexpat.a                                 minix-comp      bitcode
 ./usr/lib/bc/libfbsdkpi.a                               minix-comp      bitcode
+./usr/lib/bc/libfbsdvfs.a                               minix-comp      bitcode
 ./usr/lib/bc/libfetch.a                                 minix-comp      bitcode
 ./usr/lib/bc/libform.a                                  minix-comp      bitcode
 ./usr/lib/bc/libfsdriver.a                              minix-comp      bitcode
@@ -3353,6 +3356,8 @@
 ./usr/lib/libexpat_pic.a                                minix-comp
 ./usr/lib/libfbsdkpi.a                                  minix-comp
 ./usr/lib/libfbsdkpi_pic.a                              minix-comp
+./usr/lib/libfbsdvfs.a                                  minix-comp
+./usr/lib/libfbsdvfs_pic.a                              minix-comp
 ./usr/lib/libfetch.a                                    minix-comp
 ./usr/lib/libfetch_pic.a                                minix-comp
 ./usr/lib/libfl.a                                       minix-comp

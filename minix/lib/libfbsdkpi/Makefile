@@ -30,8 +30,9 @@ FBSD_IFS=	bus_if device_if pci_if pci_iov_if backlight_if pcib_if \
 		iicbus_if iicbb_if lkpi_iic_if
 # The FreeBSD part of the shim.
 SHIM_SRCS=	busdma.c callout.c cdev.c clock.c counter.c hostb.c kern.c \
-		lock.c machdep.c notyet.c pci.c proc.c rwsx.c sleepq.c stubs.c \
-		firmware.c pager.c thread.c uma.c vmdata.c vgapci.c vmpage.c
+		lock.c machdep.c notyet.c novfs.c pci.c proc.c rwsx.c \
+		sleepq.c stubs.c firmware.c pager.c smr.c thread.c uma.c \
+		vmdata.c vgapci.c vmpage.c
 # The host part. host_cdev.c, host_log.c and host_pci.c use libsys: only
 # system services use them.
 HOST_SRCS=	host.c host_cdev.c host_log.c host_mem.c host_page.c host_pci.c
@@ -88,7 +89,8 @@ INCSNAME_${FBSD:C,/,_,g}_amd64_include_atomic.h= atomic.h
 INCS+=		${FBSD}/amd64/include/vmparam.h
 INCSDIR_${FBSD:C,/,_,g}_amd64_include_vmparam.h= ${FBSDKPI_INCSDIR}/amd64/include
 INCSNAME_${FBSD:C,/,_,g}_amd64_include_vmparam.h= vmparam.h
-SHIM_INCS=	fbsdkpi.h fbsdkpi_rename.h machine/atomic.h machine/counter.h \
+SHIM_INCS=	fbsdkpi.h fbsdkpi_copy.h fbsdkpi_rename.h \
+		machine/atomic.h machine/counter.h \
 		machine/pcpu_aux.h machine/vmparam.h \
 		opt_bus.h \
 		opt_acpi.h opt_ddb.h opt_iommu.h opt_global.h opt_platform.h \
@@ -100,6 +102,9 @@ INCSNAME_include_${h:C,/,_,g}= ${h:T}
 .endfor
 INCS+=		${FBSD_IFS:=.h} ${VNODE_IF_HDRS}
 INCSDIR=	${FBSDKPI_INCSDIR}
+
+# The directories of .PATH have directories with these names.
+.NOPATH: machine x86
 
 machine:
 	rm -f ${.TARGET}
