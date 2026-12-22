@@ -14,6 +14,7 @@
 #include <machine/partition.h>
 #include "string.h"
 #include "direct_utils.h"
+#include "multiboot2.h"
 #include "serial.h"
 #include "glo.h"
 
@@ -86,20 +87,159 @@ int overlaps(multiboot_module_t *mod, int n, int cmp_mod)
 	return 0;
 }
 
-static void get_parameters(u32_t ebx, kinfo_t *cbi)
+#define BUF 1024
+static char cmdline[BUF];
+
+/*
+ * Get the command line, the module list and the memory map from the boot
+ * information of Multiboot 1.
+ */
+static void get_multiboot1(u32_t ebx, kinfo_t *cbi)
 {
 	multiboot_memory_map_t *mmap;
 	multiboot_info_t *mbi = &cbi->mbi;
+	char *p, *end;
+
+	memcpy((void *) mbi, PHYS_TO_VIR(ebx), sizeof(*mbi));
+
+	if (mbi->mi_flags & MULTIBOOT_INFO_HAS_CMDLINE)
+		strlcpy(cmdline, PHYS_TO_VIR(mbi->mi_cmdline), BUF);
+
+	assert(mbi->mi_flags & MULTIBOOT_INFO_HAS_MODS);
+	assert(mbi->mi_mods_count < MULTIBOOT_MAX_MODS);
+	memcpy(&cbi->module_list, PHYS_TO_VIR(mbi->mi_mods_addr),
+		mbi->mi_mods_count * sizeof(multiboot_module_t));
+
+	/* mem_map has a variable layout */
+	if(mbi->mi_flags & MULTIBOOT_INFO_HAS_MMAP) {
+		p = PHYS_TO_VIR(mbi->mmap_addr);
+		end = p + mbi->mmap_length;
+
+		for (; p < end; p += mmap->mm_size + sizeof(mmap->mm_size)) {
+			mmap = (multiboot_memory_map_t *) p;
+			if(mmap->mm_type != MULTIBOOT_MEMORY_AVAILABLE) continue;
+			add_memmap(cbi, mmap->mm_base_addr, mmap->mm_length);
+		}
+	} else {
+		assert(mbi->mi_flags & MULTIBOOT_INFO_HAS_MEMORY);
+		add_memmap(cbi, 0, mbi->mi_mem_lower*1024);
+		add_memmap(cbi, 0x100000, mbi->mi_mem_upper*1024);
+	}
+}
+
+/* Add the free memory of the memory map of Multiboot2. */
+static void get_multiboot2_mmap(struct multiboot2_tag_mmap *mmap, kinfo_t *cbi)
+{
+	struct multiboot2_mmap_entry *entry;
+	char *p = (char *) (mmap + 1), *end = (char *) mmap + mmap->tag.size;
+	u64_t start = 0, limit = 0;
+
+	/* A UEFI memory map has many entries, one for each use of the memory.
+	 * Join the entries that follow each other.
+	 */
+	for (; p < end; p += mmap->entry_size) {
+		entry = (struct multiboot2_mmap_entry *) p;
+		if (entry->type != MULTIBOOT_MEMORY_AVAILABLE)
+			continue;
+		if (entry->addr != limit) {
+			add_memmap(cbi, start, limit - start);
+			start = entry->addr;
+		}
+		limit = entry->addr + entry->len;
+	}
+	add_memmap(cbi, start, limit - start);
+}
+
+static void get_multiboot2_fb(struct multiboot2_tag_framebuffer *tag,
+	struct kinfo_fb *fb)
+{
+	if (tag->type != MULTIBOOT2_FB_TYPE_RGB ||
+	    (tag->bpp != 32 && tag->bpp != 24) ||
+	    tag->red_size != 8 || tag->green_size != 8 || tag->blue_size != 8)
+		return;
+
+	fb->addr = tag->addr;
+	fb->pitch = tag->pitch;
+	fb->width = tag->width;
+	fb->height = tag->height;
+	fb->bpp = tag->bpp;
+	fb->red_pos = tag->red_pos;
+	fb->green_pos = tag->green_pos;
+	fb->blue_pos = tag->blue_pos;
+}
+
+/*
+ * Get the same data from the boot information of Multiboot2, and also the
+ * RSDP of ACPI, the EFI system table and the frame buffer.
+ */
+static void get_multiboot2(u32_t ebx, kinfo_t *cbi)
+{
+	struct multiboot2_info *info = PHYS_TO_VIR(ebx);
+	struct multiboot2_tag *tag;
+	struct multiboot2_tag_module *mod;
+	multiboot_info_t *mbi = &cbi->mbi;
+	char *p = (char *) (info + 1), *end = (char *) info + info->total_size;
+	phys_bytes rsdp_end = 0;
+
+	for (; p < end; p += roundup(tag->size, MULTIBOOT2_TAG_ALIGN)) {
+		tag = (struct multiboot2_tag *) p;
+		if (tag->type == MULTIBOOT2_TAG_END)
+			break;
+
+		switch (tag->type) {
+		case MULTIBOOT2_TAG_CMDLINE:
+			strlcpy(cmdline,
+			    ((struct multiboot2_tag_string *) tag)->string, BUF);
+			break;
+		case MULTIBOOT2_TAG_MODULE:
+			mod = (struct multiboot2_tag_module *) tag;
+			assert(mbi->mi_mods_count < MULTIBOOT_MAX_MODS - 1);
+			cbi->module_list[mbi->mi_mods_count].mod_start =
+			    mod->mod_start;
+			cbi->module_list[mbi->mi_mods_count].mod_end =
+			    mod->mod_end;
+			mbi->mi_mods_count++;
+			mbi->mi_flags |= MULTIBOOT_INFO_HAS_MODS;
+			break;
+		case MULTIBOOT2_TAG_MMAP:
+			get_multiboot2_mmap((struct multiboot2_tag_mmap *) tag,
+			    cbi);
+			break;
+		case MULTIBOOT2_TAG_FRAMEBUFFER:
+			get_multiboot2_fb(
+			    (struct multiboot2_tag_framebuffer *) tag, &cbi->fb);
+			break;
+		case MULTIBOOT2_TAG_EFI64:
+			cbi->efi_systab =
+			    ((struct multiboot2_tag_efi64 *) tag)->pointer;
+			break;
+		case MULTIBOOT2_TAG_ACPI_OLD:
+			if (cbi->acpi_rsdp != 0)
+				break;	/* the new RSDP is better */
+			/* FALLTHROUGH */
+		case MULTIBOOT2_TAG_ACPI_NEW:
+			cbi->acpi_rsdp = ebx + ((char *) (tag + 1) -
+			    (char *) info);
+			rsdp_end = ebx + (p - (char *) info) + tag->size;
+			break;
+		}
+	}
+
+	/* The ACPI driver reads the RSDP later: this memory is not free. */
+	if (cbi->acpi_rsdp != 0)
+		cut_memmap(cbi, cbi->acpi_rsdp, rsdp_end);
+}
+
+static void get_parameters(u32_t magic, u32_t ebx, kinfo_t *cbi)
+{
+	multiboot_info_t *mbi = &cbi->mbi;
+	static char var[BUF];
+	static char value[BUF];
 	int var_i,value_i, m, k;
 	char *p;
 	extern char _kern_phys_base, _kern_vir_base, _kern_size;
 	phys_bytes kernbase = (phys_bytes) &_kern_phys_base,
 		kernsize = (phys_bytes) &_kern_size;
-#define BUF 1024
-	static char cmdline[BUF];
-
-	/* get our own copy of the multiboot info struct and module list */
-	memcpy((void *) mbi, PHYS_TO_VIR(ebx), sizeof(*mbi));
 
 	/* Set various bits of info for the higher-level kernel. */
 	cbi->mem_high_phys = 0;
@@ -114,30 +254,31 @@ static void get_parameters(u32_t ebx, kinfo_t *cbi)
 	cbi->do_serial_debug = 0;
 	cbi->serial_debug_baud = 115200;
 
-	/* parse boot command line */
-	if (mbi->mi_flags & MULTIBOOT_INFO_HAS_CMDLINE) {
-		static char var[BUF];
-		static char value[BUF];
+	/* get our own copy of the boot information */
+	cbi->mmap_size = 0;
+	if (magic == MULTIBOOT2_INFO_MAGIC)
+		get_multiboot2(ebx, cbi);
+	else
+		get_multiboot1(ebx, cbi);
 
-		/* Override values with cmdline argument */
-		strlcpy(cmdline, PHYS_TO_VIR(mbi->mi_cmdline), BUF);
-		p = cmdline;
-		while (*p) {
-			var_i = 0;
-			value_i = 0;
-			while (*p == ' ') p++;
-			if (!*p) break;
-			while (*p && *p != '=' && *p != ' ' && var_i < BUF - 1) 
-				var[var_i++] = *p++ ;
-			var[var_i] = 0;
-			if (*p++ != '=') continue; /* skip if not name=value */
-			while (*p && *p != ' ' && value_i < BUF - 1) 
-				value[value_i++] = *p++ ;
-			value[value_i] = 0;
-			
-			mb_set_param(cbi->param_buf, var, value, cbi);
-		}
+	/* parse boot command line: override values with its arguments */
+	p = cmdline;
+	while (*p) {
+		var_i = 0;
+		value_i = 0;
+		while (*p == ' ') p++;
+		if (!*p) break;
+		while (*p && *p != '=' && *p != ' ' && var_i < BUF - 1) 
+			var[var_i++] = *p++ ;
+		var[var_i] = 0;
+		if (*p++ != '=') continue; /* skip if not name=value */
+		while (*p && *p != ' ' && value_i < BUF - 1) 
+			value[value_i++] = *p++ ;
+		value[value_i] = 0;
+		
+		mb_set_param(cbi->param_buf, var, value, cbi);
 	}
+
 
         /* let higher levels know what we are booting on */
         mb_set_param(cbi->param_buf, ARCHVARNAME, (char *)get_board_arch_name(BOARD_ID_INTEL), cbi);
@@ -152,29 +293,7 @@ static void get_parameters(u32_t ebx, kinfo_t *cbi)
 
 	cbi->kernel_allocated_bytes = (phys_bytes) &_kern_size;
 
-	assert(mbi->mi_flags & MULTIBOOT_INFO_HAS_MODS);
-	assert(mbi->mi_mods_count < MULTIBOOT_MAX_MODS);
 	assert(mbi->mi_mods_count > 0);
-	memcpy(&cbi->module_list, PHYS_TO_VIR(mbi->mi_mods_addr),
-		mbi->mi_mods_count * sizeof(multiboot_module_t));
-	
-	memset(cbi->memmap, 0, sizeof(cbi->memmap));
-	/* mem_map has a variable layout */
-	if(mbi->mi_flags & MULTIBOOT_INFO_HAS_MMAP) {
-		cbi->mmap_size = 0;
-		char *p = PHYS_TO_VIR(mbi->mmap_addr);
-		char *end = p + mbi->mmap_length;
-
-		for (; p < end; p += mmap->mm_size + sizeof(mmap->mm_size)) {
-			mmap = (multiboot_memory_map_t *) p;
-			if(mmap->mm_type != MULTIBOOT_MEMORY_AVAILABLE) continue;
-			add_memmap(cbi, mmap->mm_base_addr, mmap->mm_length);
-		}
-	} else {
-		assert(mbi->mi_flags & MULTIBOOT_INFO_HAS_MEMORY);
-		add_memmap(cbi, 0, mbi->mi_mem_lower*1024);
-		add_memmap(cbi, 0x100000, mbi->mi_mem_upper*1024);
-	}
 
 	/* Sanity check: the kernel nor any of the modules may overlap
 	 * with each other. Pretend the kernel is an extra module for a
@@ -205,7 +324,7 @@ static void get_parameters(u32_t ebx, kinfo_t *cbi)
 
 kinfo_t *pre_init(u32_t magic, u32_t ebx)
 {
-	assert(magic == MULTIBOOT_INFO_MAGIC);
+	assert(magic == MULTIBOOT_INFO_MAGIC || magic == MULTIBOOT2_INFO_MAGIC);
 
 	/* The kernel may use memory of the free list. */
 	kernel_may_alloc = 1;
@@ -213,7 +332,7 @@ kinfo_t *pre_init(u32_t magic, u32_t ebx)
 	/* Get our own copy boot params pointed to by ebx.
 	 * Here we find out whether we should do serial output.
 	 */
-	get_parameters(ebx, &boot_kinfo);
+	get_parameters(magic, ebx, &boot_kinfo);
 
 	/* Done, return boot info so it can be passed to kmain(). */
 	return &boot_kinfo;

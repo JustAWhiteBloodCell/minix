@@ -15,6 +15,7 @@
 #include <machine/vm.h>
 #include <machine/asm.h>
 #include <machine/multiboot.h>
+#include "multiboot2.h"
 #include "archconst.h"
 #include "arch_proto.h"
 
@@ -58,6 +59,34 @@ multiboot_height:
 	.long MULTIBOOT_CONSOLE_LINES
 multiboot_depth:
 	.long 0
+
+/*
+ * The header for Multiboot2, for a computer with UEFI. The loader selects a
+ * graphics mode with 32 bits for each pixel, if there is one: UEFI has no
+ * text mode.
+ */
+	.balign 8
+multiboot2_header:
+	.long MULTIBOOT2_HEADER_MAGIC
+	.long MULTIBOOT2_ARCH_I386
+	.long multiboot2_header_end - multiboot2_header
+	.long -(MULTIBOOT2_HEADER_MAGIC + MULTIBOOT2_ARCH_I386 + (multiboot2_header_end - multiboot2_header))
+	.balign 8
+	.short MULTIBOOT2_HEADER_TAG_ALIGN
+	.short 0
+	.long 8
+	.balign 8
+	.short MULTIBOOT2_HEADER_TAG_FB
+	.short MULTIBOOT2_HEADER_OPTIONAL
+	.long 20
+	.long 0			/* no preferred width and height */
+	.long 0
+	.long 32
+	.balign 8
+	.short MULTIBOOT2_HEADER_TAG_END
+	.short 0
+	.long 8
+multiboot2_header_end:
 
 multiboot_init:
 	cli

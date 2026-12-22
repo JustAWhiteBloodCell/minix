@@ -7,8 +7,11 @@ ENTRY(MINIX)
  * code (.boot) runs at its physical address. All other code runs at the
  * kernel base in the top 2 GB: virtual address = physical address +
  * _kern_offset.
+ *
+ * The image is at 16 MB, as Linux: a UEFI firmware can keep memory below 16 MB
+ * for itself (OVMF keeps 8 to 9 MB).
  */
-_kern_phys_base = 0x00400000;
+_kern_phys_base = 0x01000000;
 _kern_offset = 0xFFFFFFFF80000000;
 
 SECTIONS

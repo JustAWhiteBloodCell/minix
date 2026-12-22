@@ -10,13 +10,28 @@
 
 #ifdef _MINIX_SYSTEM
 /* This is used to obtain system information through SYS_GETINFO. */
-#define MAXMEMMAP 40
+#define MAXMEMMAP NR_MEMS
+
+/* The frame buffer that the boot loader selected. addr is 0 if there is none.
+ * A pixel has bpp bits. Each color has 8 bits, at the given bit position.
+ */
+struct kinfo_fb {
+	phys_bytes	addr;
+	u32_t		pitch;		/* bytes of a line */
+	u32_t		width, height;	/* pixels */
+	u8_t		bpp;
+	u8_t		red_pos, green_pos, blue_pos;
+};
+
 typedef struct kinfo {
         /* Straight multiboot-provided info */
         multiboot_info_t        mbi;
         multiboot_module_t      module_list[MULTIBOOT_MAX_MODS];
         multiboot_memory_map_t  memmap[MAXMEMMAP]; /* free mem list */
         phys_bytes              mem_high_phys;
+        phys_bytes              acpi_rsdp; /* 0: look for it in the BIOS */
+        phys_bytes              efi_systab; /* 0: the firmware is a BIOS */
+        struct kinfo_fb         fb;
         int                     mmap_size;
 
         /* Multiboot-derived */

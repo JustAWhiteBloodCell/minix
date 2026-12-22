@@ -14,6 +14,10 @@
  * (word) addresses for simplicity and assume there is no wrapping.  The
  * assembly support functions translate the word addresses to byte addresses
  * and the scrolling function worries about wrapping.
+ *
+ * A computer with UEFI has no VGA text mode. There, the video memory is
+ * normal memory in the same format, and fbcons.c draws it on the frame buffer.
+ * The origin and the cursor are then only the variables c_org and c_cur.
  */
 
 #include <minix/drivers.h>
@@ -27,7 +31,10 @@
 #include <minix/com.h>
 #include <minix/sys_config.h>
 #include <minix/vm.h>
+#include <machine/multiboot.h>
+#include <minix/param.h>
 #include "tty.h"
+#include "fbcons.h"
 
 /* Set this to 1 if you want console output duplicated on the first
  * serial line.
@@ -48,6 +55,11 @@ static int vid_port;		/* I/O port for accessing 6845 */
 static int wrap;		/* hardware can wrap? */
 static int softscroll;		/* 1 = software scrolling, 0 = hardware */
 static int beeping;		/* speaker is beeping? */
+static enum {
+  SCREEN_VGA,			/* VGA text mode */
+  SCREEN_FB,			/* text on the frame buffer */
+  SCREEN_NONE			/* no screen: keep the text in memory */
+} screen_type;
 static long disable_beep = -1;	/* do not use speaker if set to 1 */
 static unsigned font_lines;	/* font lines per character */
 static unsigned scr_width;	/* # characters on a line */
@@ -132,6 +144,7 @@ static void flush(console_t *cons);
 static void parse_escape(console_t *cons, int c);
 static void scroll_screen(console_t *cons, int dir);
 static void set_6845(int reg, unsigned val);
+static void update_screen(void);
 static void stop_beep(int arg);
 static void cons_org0(void);
 static void disable_console(void);
@@ -225,6 +238,7 @@ int try;
   } while ((count = tp->tty_outleft) != 0 && !tp->tty_inhibited);
 
   flush(cons);			/* transfer anything buffered to the screen */
+  update_screen();
 
   /* Reply to the writer if all output is finished or if an error occurred. */
   if (tp->tty_outleft == 0 || result != OK) {
@@ -250,6 +264,7 @@ int c;				/* character to be echoed */
 
   out_char(cons, c);
   flush(cons);
+  update_screen();
 }
 
 /*===========================================================================*
@@ -744,11 +759,29 @@ unsigned val;			/* 16-bit value to set it to */
  * Registers 14-15 tell the 6845 where to put the cursor
  */
   pvb_pair_t char_out[4];
+
+  if (screen_type != SCREEN_VGA) return;	/* see update_screen() */
+
   pv_set(char_out[0], vid_port + INDEX, reg);	/* set index register */
   pv_set(char_out[1], vid_port + DATA, (val>>8) & BYTE);    /* high byte */
   pv_set(char_out[2], vid_port + INDEX, reg + 1);	    /* again */
   pv_set(char_out[3], vid_port + DATA, val&BYTE);	    /* low byte */
   sys_voutb(char_out, 4);			/* do actual output */
+}
+
+/*===========================================================================*
+ *				update_screen				     *
+ *===========================================================================*/
+static void update_screen(void)
+{
+/* Show the current console on the frame buffer. A VGA shows its video memory
+ * by itself. While a program has the video device open, the screen belongs to
+ * that program.
+ */
+  if (screen_type != SCREEN_FB || curcons == NULL || disabled_vc != -1) return;
+
+  fbcons_update(console_memory + curcons->c_org,
+	(int) curcons->c_cur - (int) curcons->c_org);
 }
 
 #if 0
@@ -909,6 +942,75 @@ static void stop_beep(int arg __unused)
 }
 
 /*===========================================================================*
+ *				vga_init				     *
+ *===========================================================================*/
+static void vga_init(void)
+{
+/* Use the VGA text mode. The BIOS parameters describe the VDU. */
+  u16_t bios_columns, bios_crtbase, bios_fontlines;
+  u8_t bios_rows;
+
+  /* FIXME: How about error checking? What to do on failure??? */
+  sys_readbios(VDU_SCREEN_COLS_ADDR, &bios_columns, VDU_SCREEN_COLS_SIZE);
+  sys_readbios(VDU_CRT_BASE_ADDR, &bios_crtbase, VDU_CRT_BASE_SIZE);
+  sys_readbios(VDU_SCREEN_ROWS_ADDR, &bios_rows, VDU_SCREEN_ROWS_SIZE);
+  sys_readbios(VDU_FONTLINES_ADDR, &bios_fontlines, VDU_FONTLINES_SIZE);
+
+  screen_type = SCREEN_VGA;
+  vid_port = bios_crtbase;
+  scr_width = bios_columns;
+  font_lines = bios_fontlines;
+  scr_lines = bios_rows + 1;
+
+  vid_base = color ? COLOR_BASE : MONO_BASE;
+  vid_size = EGA_SIZE;
+  wrap = 0;
+
+  console_memory = vm_map_phys(SELF, (void *) vid_base, vid_size);
+  if (console_memory == MAP_FAILED)
+	panic("Console couldn't map video memory");
+
+  font_memory = vm_map_phys(SELF, (void *) GA_VIDEO_ADDRESS, GA_FONT_SIZE);
+  if (font_memory == MAP_FAILED)
+	panic("Console couldn't map font memory");
+}
+
+/*===========================================================================*
+ *				memory_init				     *
+ *===========================================================================*/
+static int memory_init(void)
+{
+/* On a computer with UEFI, keep the text in normal memory and show it on the
+ * frame buffer. If there is no frame buffer, a program can still use the
+ * console. Return FALSE on a computer with a BIOS.
+ */
+  static struct kinfo kinfo;
+
+  if (sys_getkinfo(&kinfo) != OK || kinfo.efi_systab == 0) return FALSE;
+
+  if (fbcons_init(&kinfo.fb, &scr_width, &scr_lines)) {
+	screen_type = SCREEN_FB;
+  } else {
+	screen_type = SCREEN_NONE;
+	scr_width = MULTIBOOT_CONSOLE_COLS;
+	scr_lines = MULTIBOOT_CONSOLE_LINES;
+  }
+  vid_port = C_6845;		/* a screen with colors */
+  font_lines = 16;
+  wrap = 0;
+
+  /* Two screens for each console, so that a scroll is a new origin. The size
+   * must be a power of two (vid_mask).
+   */
+  vid_size = EGA_SIZE;
+  while (vid_size < NR_CONS * 2 * scr_width * scr_lines * sizeof(u16_t))
+	vid_size *= 2;
+  if ((console_memory = calloc(1, vid_size)) == NULL)
+	panic("no memory for the text of the consoles");
+  return TRUE;
+}
+
+/*===========================================================================*
  *				scr_init				     *
  *===========================================================================*/
 void scr_init(tp)
@@ -916,10 +1018,7 @@ tty_t *tp;
 {
 /* Initialize the screen driver. */
   console_t *cons;
-  u16_t bios_columns, bios_crtbase, bios_fontlines;
-  u8_t bios_rows;
   int line;
-  int s;
   static int vdu_initialized = 0;
   static unsigned page_size;
 
@@ -936,43 +1035,9 @@ tty_t *tp;
   tp->tty_echo = cons_echo;
   tp->tty_ioctl = cons_ioctl;
 
-  /* Get the BIOS parameters that describe the VDU. */
   if (! vdu_initialized++) {
-
-	/* FIXME: How about error checking? What to do on failure??? */
-  	s=sys_readbios(VDU_SCREEN_COLS_ADDR, &bios_columns,
-		VDU_SCREEN_COLS_SIZE);
-  	s=sys_readbios(VDU_CRT_BASE_ADDR, &bios_crtbase,
-		VDU_CRT_BASE_SIZE);
-  	s=sys_readbios( VDU_SCREEN_ROWS_ADDR, &bios_rows,
-		VDU_SCREEN_ROWS_SIZE);
-  	s=sys_readbios(VDU_FONTLINES_ADDR, &bios_fontlines,
-		VDU_FONTLINES_SIZE);
-
-  	vid_port = bios_crtbase;
-  	scr_width = bios_columns;
-  	font_lines = bios_fontlines;
-	scr_lines = bios_rows+1;
-
-  	if (color) {
-		vid_base = COLOR_BASE;
-		vid_size = COLOR_SIZE;
-  	} else {
-		vid_base = MONO_BASE;
-		vid_size = MONO_SIZE;
-  	}
-	vid_size = EGA_SIZE;
-	wrap = 0;
-
-	console_memory = vm_map_phys(SELF, (void *) vid_base, vid_size);
-
-	if(console_memory == MAP_FAILED) 
-  		panic("Console couldn't map video memory");
-
-	font_memory = vm_map_phys(SELF, (void *)GA_VIDEO_ADDRESS, GA_FONT_SIZE);
-
-	if(font_memory == MAP_FAILED) 
-  		panic("Console couldn't map font memory");
+	if (!memory_init())
+		vga_init();
 
   	vid_size >>= 1;		/* word count */
   	vid_mask = vid_size - 1;
@@ -1088,6 +1153,10 @@ static void reenable_console()
 	softscroll = disabled_sm;
 	select_console(disabled_vc);
 	disabled_vc = -1;
+
+	/* The program that had the screen left its picture on it. */
+	if (screen_type == SCREEN_FB) fbcons_invalidate();
+	update_screen();
 }
 
 /*===========================================================================*
@@ -1106,6 +1175,7 @@ void select_console(int cons_line)
 
   UPDATE_CURSOR(curcons, curcons->c_cur);
   UPDATE_ORIGIN(curcons, curcons->c_org);
+  update_screen();
 }
 
 /*===========================================================================*
@@ -1134,6 +1204,18 @@ int con_loadfont(endpoint_t endpt, cp_grant_id_t grant)
 	{ GA_GRAPHICS_INDEX, 0x05, 0x10 },
 	{ GA_GRAPHICS_INDEX, 0x06,    0 },
   };
+
+  if (screen_type != SCREEN_VGA) {
+	static u8_t new_font[GA_FONT_SIZE];
+
+	r = sys_safecopyfrom(endpt, grant, 0, (vir_bytes) new_font,
+		sizeof(new_font));
+	if (r == OK && screen_type == SCREEN_FB) {
+		fbcons_loadfont(new_font);
+		update_screen();
+	}
+	return r;
+  }
 
   seq2[6].value= color ? 0x0E : 0x0A;
 

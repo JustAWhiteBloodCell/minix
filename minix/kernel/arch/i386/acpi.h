@@ -10,7 +10,9 @@ struct acpi_rsdp {
 	char	oemid[6];
 	u8_t	revision;
 	u32_t	rsdt_addr;
+	/* These fields are there if the revision is 2 or more. */
 	u32_t	length;
+	u64_t	xsdt_addr;
 }; 
 
 #define ACPI_SDT_SIGNATURE_LEN	4

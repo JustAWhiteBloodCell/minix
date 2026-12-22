@@ -95,7 +95,7 @@
  * namely low mem below 1M, 1M-16M, and mem after 16M. More chunks are needed
  * for DOS MINIX.
 */
-#define NR_MEMS            16
+#define NR_MEMS           128
 
 /* A click number (phys_clicks) has 32 bits. Convert it to phys_bytes before
  * the shift, so that addresses above 4 GB are correct on 64-bit systems.

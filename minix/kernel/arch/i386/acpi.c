@@ -28,13 +28,17 @@ static acpi_read_t read_func;
 #define AMI_S5_PACKAGE_OP_OFFSET (4)
 #define AMI_S5_PACKET_LENGTH_OFFSET (5)
 
+/* The table of the addresses of all tables: an RSDT with addresses of 32 bits,
+ * or an XSDT with addresses of 64 bits, which are not aligned.
+ */
 static struct acpi_rsdt {
 	struct acpi_sdt_header	hdr;
-	u32_t			data[MAX_RSDT];
+	u8_t			data[MAX_RSDT * sizeof(u64_t)];
 } rsdt;
-	
+
 static struct {
 	char	signature [ACPI_SDT_SIGNATURE_LEN + 1];
+	phys_bytes addr;
 	size_t	length;
 } sdt_trans[MAX_RSDT];
 
@@ -142,7 +146,7 @@ phys_bytes acpi_get_table_base(const char * name)
 	for(i = 0; i < sdt_count; i++) {
 		if (strncmp(name, sdt_trans[i].signature,
 					ACPI_SDT_SIGNATURE_LEN) == 0)
-			return (phys_bytes) rsdt.data[i];
+			return sdt_trans[i].addr;
 	}
 
 	return (phys_bytes) NULL;
@@ -220,6 +224,14 @@ static int acpi_rsdp_test(void * buff)
 static int get_acpi_rsdp(void)
 {
 	u16_t ebda;
+
+	/* The boot loader gives the address on a computer with UEFI. */
+	if (kinfo.acpi_rsdp != 0) {
+		machine.acpi_rsdp = kinfo.acpi_rsdp;
+		acpi_phys_copy(machine.acpi_rsdp, &acpi_rsdp, sizeof(acpi_rsdp));
+		return acpi_rsdp_test(&acpi_rsdp);
+	}
+
 	/*
 	 * Read 40:0Eh - to find the starting address of the EBDA.
 	 */
@@ -399,6 +411,9 @@ exit:
 
 void acpi_init(void)
 {
+	phys_bytes addr;
+	const char *name;
+	size_t entry;
 	int s, i;
 	read_func = acpi_phys_copy;
 
@@ -407,17 +422,35 @@ void acpi_init(void)
 		return;
 	}
 	
-	s = acpi_read_sdt_at(acpi_rsdp.rsdt_addr, (struct acpi_sdt_header *) &rsdt,
-			sizeof(struct acpi_rsdt), ACPI_SDT_SIGNATURE(RSDT));
+	/* A firmware with ACPI 2.0 can have only the XSDT. */
+	if (acpi_rsdp.rsdt_addr == 0 && acpi_rsdp.revision >= 2) {
+		addr = (phys_bytes) acpi_rsdp.xsdt_addr;
+		name = ACPI_SDT_SIGNATURE(XSDT);
+		entry = sizeof(u64_t);
+	} else {
+		addr = acpi_rsdp.rsdt_addr;
+		name = ACPI_SDT_SIGNATURE(RSDT);
+		entry = sizeof(u32_t);
+	}
+	s = acpi_read_sdt_at(addr, (struct acpi_sdt_header *) &rsdt,
+			sizeof(struct acpi_rsdt), name);
+	if (s < 0)
+		return;
 
-	sdt_count = (s - sizeof(struct acpi_sdt_header)) / sizeof(u32_t);
+	sdt_count = (s - sizeof(struct acpi_sdt_header)) / entry;
+	if (sdt_count > MAX_RSDT)
+		sdt_count = MAX_RSDT;
 
 	for (i = 0; i < sdt_count; i++) {
 		struct acpi_sdt_header hdr;
+		u64_t table = 0;
 		int j;
-		if (read_func(rsdt.data[i], &hdr, sizeof(struct acpi_sdt_header))) {
-			printf("ERROR acpi cannot read header at 0x%x\n",
-								rsdt.data[i]);
+
+		memcpy(&table, &rsdt.data[i * entry], entry);
+		sdt_trans[i].addr = (phys_bytes) table;
+		if (read_func(sdt_trans[i].addr, &hdr, sizeof(struct acpi_sdt_header))) {
+			printf("ERROR acpi cannot read header at 0x%lx\n",
+						(unsigned long) sdt_trans[i].addr);
 			return;
 		}
 

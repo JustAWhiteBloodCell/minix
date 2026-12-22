@@ -3,6 +3,7 @@
 .include <bsd.own.mk>
 
 HERE=${.CURDIR}/arch/i386
+.include "${HERE}/Makefile.fbcons"
 .PATH:  ${HERE}
 
 SRCS +=	console.c keyboard.c rs232.c
