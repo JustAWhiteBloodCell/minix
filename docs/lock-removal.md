@@ -99,7 +99,7 @@ processes on CPU 1 waits for a kernel call of VM on CPU 0.
 | Run flags and other flags of a slot (`p_rts_flags`, `p_misc_flags`) | `proc.h`, `RTS_SET()`, `RTS_UNSET()` | Any CPU. `RTS_SET()` and `RTS_UNSET()` also call `dequeue()` and `enqueue()`. |
 | The run queues of each CPU (`run_q_head`, `run_q_tail`) | `cpulocals.h`; `enqueue()`, `enqueue_head()`, `dequeue()`, `pick_proc()` in `proc.c` | Any CPU: `enqueue()` uses the queue of `p->p_cpu`, not of the current CPU |
 | The IPC state of a slot: `p_caller_q`, `p_q_link`, `p_sendmsg`, `p_delivermsg`, `p_getfrom_e`, `p_sendto_e` | `mini_send()`, `mini_receive()`, `mini_pool_receive()`, `try_async()`, `try_one()` in `proc.c` | The sender and the receiver, on any CPU |
-| The receive pool and the reply waits of a leader: `p_pool_waiting`, `p_reply_waiting` | `pool_add()`, `pool_pick()`, `rwait_add()`, `rwait_pick()` in `proc.c` | All threads of the service and all senders |
+| The receive pool of each CPU and the reply waits of a leader: `pool_waiting`, `p_reply_waiting` | `pool_add()`, `pool_pick()`, `rwait_add()`, `rwait_pick()` in `proc.c` | All threads of the service and all senders |
 | The delivery number of a leader (`p_ipc_seq`) | `ipc_seq_add()` in `proc.c` | Each thread that receives from `ANY` for the leader |
 | Priority donations | `donate()`, `end_donation()`, `group_donations()` in `proc.c` | The caller and the server; `group_donations()` walks all threads of VFS |
 | IPC affinity: `cpu_guest[]`, `cpu_guest_call[]`, `p_cpu` of a guest | `follow_server()`, `park_follow()`, `return_home()`, `cpu_has_other_user()` in `proc.c` | Any CPU. `cpu_has_other_user()` reads the run queue of another CPU. |

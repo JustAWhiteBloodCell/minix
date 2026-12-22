@@ -2,8 +2,8 @@
 
 This document gives the design of an IPC fast path that does not hold the
 big kernel lock (BKL) exclusively. It is step 12 of `lock-removal.md` in a
-smaller form: only the common message hand-offs leave the BKL. All other
-kernel paths stay as they are.
+smaller form: only the common message hand-offs and the copies between
+processes leave the BKL. All other kernel paths use it as before.
 
 ## The problem
 
@@ -29,10 +29,10 @@ kernel in 35 %.
 |---|---|
 | Exclusive mode | The BKL as it is: one CPU in the kernel. |
 | Shared mode | A CPU in the kernel together with other CPUs in shared mode. No CPU is in exclusive mode at the same time. |
-| Fast path | The code that runs in shared mode: a message hand-off between processes on the CPU of the caller. |
+| Fast path | The code that runs in shared mode: a message hand-off between processes on the CPU of the caller, or a copy between processes. |
 | Slow path | All other kernel code. It runs in exclusive mode. |
 | Bail out | The fast path stops before it changes state, changes to exclusive mode, and runs the slow path from the start. |
-| `p_lock` | A spin lock in each process slot. Only the fast path takes it. |
+| Owner | The CPU that can change a process slot in shared mode: the CPU `p_cpu` of the process. |
 
 ## The design
 
@@ -67,16 +67,15 @@ this CPU to a destination on this CPU, or a `SENDREC` to a service whose
 receive pool has a thread that waits. For other calls the entry takes
 exclusive mode, because the change from shared mode to exclusive mode costs
 time. `do_ipc()` then tests if the fast path can do the call. If it cannot,
-the CPU changes from shared mode to exclusive mode and runs the slow path. The change is safe because the fast
-path changes no state before it decides.
+the CPU changes from shared mode to exclusive mode and runs the slow path. The
+change is safe because the fast path changes no state before it decides.
 
 The fast path does these calls in their common form:
 
 | Call | Common form |
 |---|---|
-| `SENDREC` | The destination (or a thread of its receive pool, or a thread that waits for the reply) waits in a receive that accepts the message. The caller then waits for the reply. |
-| `REPLYREC`, `POOLREPLYREC` | The process that gets the reply waits for it. Then the caller receives its next message, or waits for one. |
-| `POOLRECV` | A message for the thread or for its leader waits, or the thread waits. |
+| `SENDREC` | The destination, or a thread of its receive pool, waits in a receive that accepts the message. The caller then waits for the reply. |
+| `POOLREPLYREC` | The process that gets the reply waits for it. The caller then waits for its next message. |
 
 The fast path bails out in each of these cases:
 
@@ -92,26 +91,40 @@ The fast path bails out in each of these cases:
   flags of the hand-off.
 * A request donation (`p_requests`) ends.
 * The copy of the message from the caller fails.
-* A `p_lock` is not free (see section 3).
+* The threads of the pool that wait are all on other CPUs (see section 3).
 
-### 3. The process locks
+### 3. Each CPU changes only its own processes
 
-A fast path takes the `p_lock` of each process that it reads or changes:
-the caller, the destination, the leader of the destination, and the thread
-of the pool. It takes them in the order of the slot numbers. A lock that it
-must take out of order, it takes with a try-lock; if the try-lock fails,
-the fast path bails out. Thus two fast paths cannot wait for each other in
-a cycle.
+The fast path takes no lock other than the BKL in shared mode. In shared mode
+a CPU changes only these objects:
 
-The slow path takes no `p_lock`. It does not need one: in exclusive mode no
-fast path runs.
+* A process slot whose `p_cpu` is this CPU (the owner). `p_cpu` changes only
+  in exclusive mode, thus two CPUs cannot be the owner of a slot at the same
+  time.
+* The variables of this CPU (`cpulocals.h`): the run queue, the list of the
+  pool threads that wait on this CPU (`pool_waiting`), and the accounting.
+* These fields of other slots, with atomic operations: `p_ipc_seq` of the
+  leader of VFS, and `p_cpu_time_left` of the process that pays for the time
+  (section 7).
 
-The `p_lock` protects these fields: `p_rts_flags`, `p_misc_flags`,
-`p_delivermsg`, `p_delivermsg_vir`, `p_sendmsg`, `p_getfrom_e`,
-`p_sendto_e`, the IPC status, `p_caller_q`, `p_q_link`, the pool lists
-(`p_pool_waiting`, `p_reply_waiting` of the leader), `p_ipc_seq` (of the
-leader), `p_donations`, `p_donors` (of the leader or of the process) and
-`p_call`.
+The fast path can read the other slots. The fields that it reads there change
+only in exclusive mode, or an old value does no harm.
+
+Objects that all CPUs write are expensive also without a lock, because the
+cache line moves between the CPUs. Thus the process slots and the variables of
+each CPU start on their own cache lines.
+
+#### The receive pool
+
+Each CPU has a list of the pool threads that wait on it, of all services. A
+call takes a thread from the list of the CPU of the caller. If there is none,
+the slow path takes a waiting thread of a different CPU and moves it to the
+CPU of the caller (`pool_follow()`): the caller waits for the reply, thus its
+CPU is free. The thread then waits on that CPU for the next call. Thus the
+threads of a service are not tied to CPUs, and a service that has a waiting
+thread for each CPU gets one on each CPU that makes calls. Each thread must
+wait with `POOLRECV` while it is idle: a thread that waits for something else
+takes no call.
 
 ### 4. Donations of priority
 
@@ -122,6 +135,11 @@ the counter `p_donors` of the server, and no priority. The fast path does
 these donations. It bails out if a donation would change the priority of a
 process (`set_priority()`, `group_donations()`): these change the run queues
 of other CPUs and scan the privilege table.
+
+`p_donors` of a service counts only the donations with a higher priority than
+the base priority of the service (`count_donations()`): only these can change
+a priority. Thus a call of a normal user process to VFS does not write the
+slot of the leader of VFS.
 
 ### 5. The run queues
 
@@ -142,49 +160,57 @@ table this CPU uses.
 
 ### 7. Time accounting
 
-`context_stop()` runs in shared mode for the IPC traps. It changes the
-counters of the current process and of its CPU. The process that pays for
-the time (`charged_proc()`) can be a process that is not on this CPU: the
-fast path subtracts from its `p_cpu_time_left` with an atomic operation.
-`charged_proc()` reads the donations without their locks; a read during a
-change can charge the wrong donor for one entry. The kernel accepts this.
-`kbill_ipc` and `kbill_kcall` become variables of each CPU.
+`context_stop()` runs in shared mode for the entries of the fast path. It
+changes the counters of the current process and of its CPU. The process that
+pays for the time (`charged_proc()`) can be a process that is not on this CPU:
+the fast path subtracts from its `p_cpu_time_left` with an atomic operation.
+`charged_proc()` reads the donations without a lock; a read during a change can
+charge the wrong donor for one entry. The kernel accepts this.
 
-### 8. What does not change
+All CPUs use the slot of the KERNEL process for the time in the kernel. In
+shared mode a CPU keeps this time in its own variable (`kernel_unbilled`), and
+adds it to the slot at its next exit in exclusive mode.
 
-* Kernel calls (`SYS_*`), interrupts, exceptions, page faults, `SENDA`,
+### 8. Copies between processes
+
+`SYS_VIRCOPY`, `SYS_SAFECOPYFROM` and `SYS_SAFECOPYTO` run in shared mode
+(`kernel_call_shared()`). A copy reads the process table and the page tables,
+and writes only the memory of a process. A copy that does not succeed starts
+again from the beginning in exclusive mode: for example, only exclusive mode
+can ask VM to handle a page fault, send a signal or print a message. To do a
+copy two times is safe.
+
+VM changes page tables in user mode, without the BKL. Before VM uses a page
+again, it makes a kernel call or sends a message, and these use exclusive
+mode: thus they wait until no copy uses the page. For this reason the kernel
+calls of VM never use shared mode.
+
+`SYS_VSAFECOPY` uses exclusive mode, because its vector is too large for the
+kernel stack.
+
+### 9. What does not change
+
+* The other kernel calls (`SYS_*`), interrupts, exceptions, page faults, `SENDA`,
   `NOTIFY`, `PARK`, `UNPARK` and all IPC cases that are not in section 2
   use exclusive mode.
 * IPC affinity (`follow_server()`, `return_home()`): the fast path handles
   only the case where the server is on the CPU of the caller. Then
   `follow_server()` does nothing.
-* The order of the messages of one driver (`ipc_seq_add()`): the leader
-  lock protects `p_ipc_seq`.
+* The order of the messages of one driver (`ipc_seq_add()`): the change of
+  `p_ipc_seq` is atomic.
 
 ## Tests
 
-* A race check in `harness/guest/regress`: 8 processes on 4 CPUs send
-  numbered messages to a pool service and to each other with `SENDREC`.
-  FAIL for a lost, doubled or changed message, or a message out of order
-  from one sender.
+* `harness/guest/regress/ipc_shared.c`: 8 processes make calls and copies at
+  the same time, and check that each reply and each copy is their own. The
+  `apic` suite runs it with `ipc_fast=1`, and checks with the event trace that
+  the calls and the copies run in shared mode and that each idle worker of VFS
+  waits for requests.
 * The suites `smoke`, `regress`, `threads`, `posix`, `apic`, `net`,
   `dtrace`.
-* A build option `LOCK_TEST_BREAK_PLOCK` that does not take the `p_lock`.
-  The race check must fail with it.
-* `vfsbench lseek` with 1 and 4 processes, and the `HOLD` events.
-
-## Order of work
-
-1. The big-reader lock: all users take exclusive mode. No change of
-   behavior. Measure the cost of the lock.
-2. `p_lock`, `kbill_*` for each CPU, atomic `p_cpu_time_left`.
-3. Shared mode for the IPC trap entry, the decision in `do_ipc()`, and the
-   change to exclusive mode. The fast path is empty: each call changes to
-   exclusive mode. All suites must pass.
-4. The fast path for `POOLREPLYREC`, `REPLYREC` and `POOLRECV`.
-5. The fast path for `SENDREC`.
-6. The exit to user mode in shared mode.
-7. Measurements and the race check with `LOCK_TEST_BREAK_PLOCK`.
+* `harness/guest/tools/poolbench.sh`: the calls to a service that does
+  nothing else, with 1 to 8 clients. It measures only the kernel.
+  `vfsbench` measures the calls to VFS.
 
 ## Measurements
 
