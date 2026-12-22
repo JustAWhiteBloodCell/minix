@@ -201,6 +201,33 @@ same host for all values.
 | `fstat` | 4, 4 | 20.2 to 20.7 | 21.9 to 22.2 |
 
 With exclusive mode only, the times are the same as with the spin lock
-(the big-reader lock costs no measurable time). The fast path makes each
-call slower, also on one CPU, where each call finds its destination on its
-CPU. The cause is not known yet.
+(the big-reader lock costs no measurable time). The values of the fast path
+in the table are from a kernel in which the fast path refused each
+`SENDREC` to VFS: VFS always has asynchronous requests to other processes
+(the reads of getty), and the fast path refused a destination with
+requests. Each call to VFS then paid for the fast path and for the slow
+path. The fast path refuses only a destination with a request to the
+caller (`fast_has_request()`), and the `apic` check "the IPC fast path does
+the SENDREC calls to VFS" counts the `FAST` events of the event trace.
+
+With the `HOLD` events (1 CPU, `lseek`), the fast path that does the call
+still holds the lock longer than the slow path: `do_ipc()` takes 0.37 us
+against 0.23 us. The measurements of this part were made on a host with a
+high load; they must be made again on a host without load.
+
+## Open items
+
+With `ipc_fast=1`, these checks fail (they pass without the fast path):
+
+1. regress: "the time of a server counts against the quantum of its
+   caller" and "a file system runs with the priority of a reader of high
+   priority". The donations and the time accounting of the fast path do
+   not give the same result as the slow path.
+2. regress: "IPC affinity moves at most one user process to the CPU of a
+   server" (0 of 221 samples on the CPU of PM) and "the scheduler moves
+   busy processes to idle CPUs".
+3. regress on 4 CPUs: "a select reply from a socket driver does not stop
+   VFS while a different select call is starting" and "calls to VFS of
+   processes on all CPUs take at most 4 times as long as in one process".
+
+The fast path stays off by default until these checks pass with it.

@@ -37,6 +37,8 @@
 #define KTR_EV_KCALL	14	/* call number, caller */
 #define KTR_EV_HOLD	15	/* hold cycles, cycles to do_ipc(), cycles of
 				 * do_ipc(), cycles to pick and prepare */
+#define KTR_EV_FAST	16	/* call, 1 if the fast path did the call, 0 if
+				 * the slow path does it */
 
 #define KTR_ENTRIES	1024	/* entries of each ring: a power of 2 */
 

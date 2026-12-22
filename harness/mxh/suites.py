@@ -1640,6 +1640,7 @@ def _apic(cfg: Config, node: Node, log) -> int:
         log(f"{'PASS' if ok else 'FAIL'}  PCI IRQ {irq} is level triggered "
             f"({'level' if entry['level'] else 'edge'})\n")
     failures += _watchdog_nmis(node, log)
+    failures += _ipc_fast_path(cfg, node, log)
     failures += _idle_poll(cfg, node, log)
     failures += _tick_wrap(cfg, node, log)
     failures += _prio_donate_one_cpu(cfg, node, log)
@@ -1686,6 +1687,56 @@ def _watchdog_nmis(node: Node, log) -> int:
     log(f"{'PASS' if ok else 'FAIL'}  the NMI watchdog runs ({nmis} NMIs in "
         f"{WATCHDOG_BUSY_SECONDS} s of busy CPUs, at least {MIN_WATCHDOG_NMIS}; "
         f"the node {'runs' if alive else 'does not answer'})\n")
+    return not ok
+
+
+# The check of the IPC fast path: the lseek calls of vfsbench, the seconds
+# after its start at which the capture reads the event trace, and the least
+# part of its SENDREC calls that the fast path must do.
+FAST_PATH_CALLS = 3000000
+FAST_PATH_WAIT = 3
+MIN_FAST_PATH_RATIO = 0.8
+
+
+def _ipc_fast_path(cfg: Config, node: Node, log) -> int:
+    """Check that the IPC fast path (boot option ipc_fast=1) does SENDREC
+    calls to VFS.
+
+    VFS always has asynchronous requests to other processes (for example
+    the reads of getty from the terminal). The fast path once refused a
+    SENDREC to a process with such requests, thus it did no call to VFS,
+    and each call paid for the fast path and the slow path. Start the node
+    again with ipc_fast=1 and the event trace of the calls, run lseek calls,
+    and count the KTR_EV_FAST events of SENDREC in a capture. Then start the
+    node again with its boot options. Return the number of failures.
+    """
+    from . import capture as capture_mod, inspect, ktrace
+
+    opts, mask = node.boot_opts(), node.ktrace()
+    tool = _guest_tool(cfg, node, "vfsbench")
+    sendrec = next(n for n, name in ktrace.IPC_CALLS.items() if name == "SENDREC")
+    dest = None
+    node.machine.stop()
+    node.set_boot_opts(opts + ["ipc_fast=1"])
+    node.set_ktrace(ktrace.CLASSES["call"])
+    try:
+        node.start()
+        node.run_checked(f"({tool} lseek 1 {FAST_PATH_CALLS} >/dev/null 2>&1 &) ; "
+                         f"sleep {FAST_PATH_WAIT}", timeout=120)
+        dest = capture_mod.capture(node, "check of the IPC fast path", resume=True)
+        events, _ = inspect.Capture(cfg, dest).ktrace()
+    finally:
+        if dest is not None:
+            shutil.rmtree(dest, ignore_errors=True)
+        node.machine.stop()
+        node.set_boot_opts(opts)
+        node.set_ktrace(mask)
+        node.start()
+    fast = [e.b for e in events if e.kind == "FAST" and e.a == sendrec]
+    ratio = sum(fast) / len(fast) if fast else 0.0
+    ok = bool(fast) and ratio >= MIN_FAST_PATH_RATIO
+    log(f"{'PASS' if ok else 'FAIL'}  the IPC fast path does the SENDREC calls to VFS "
+        f"({sum(fast)} of {len(fast)}, at least {MIN_FAST_PATH_RATIO:.0%})\n")
     return not ok
 
 
