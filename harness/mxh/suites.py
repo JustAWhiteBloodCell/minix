@@ -822,6 +822,10 @@ REGRESS_CHECKS = [
     ("VFS keeps the order of its messages when a thread of VFS waits some "
      "seconds for its CPU",
      "cc -O2 -o vfs_late_thread vfs_late_thread.c", "./vfs_late_thread"),
+    ("a thread makes threads while the main thread of the process is in a "
+     "call of VFS (the new thread got the call of the main thread)",
+     "cc -O2 -o vfs_thread_call vfs_thread_call.c -lpthread",
+     "./vfs_thread_call"),
     ("calls to VFS that run at the same time on several CPUs keep the open "
      "files, their counts and the locks of the vnodes correct",
      "cc -O2 -o vfs_shared vfs_shared.c -lpthread", "./vfs_shared"),

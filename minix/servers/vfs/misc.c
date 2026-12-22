@@ -857,6 +857,11 @@ void pm_thread(endpoint_t leader_e, endpoint_t thread_e, pid_t pid)
   tp->fp_flags = FP_THREAD;
   tp->fp_sigcount = 0;		/* PM starts at 0 for the slot too */
   tp->fp_blocked_on = FP_BLOCKED_ON_NONE;
+
+  /* The thread has no call, but the leader can have one: a different thread
+   * of the process can make this thread.
+   */
+  tp->fp_func = NULL;
   tp->fp_worker = NULL;
 
   if (tp->fp_rd) dup_vnode(tp->fp_rd);
