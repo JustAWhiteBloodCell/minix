@@ -8,7 +8,8 @@
  * locks of the vnodes and of the buffers protect the data.
  *
  * VFS knows a file by its inode number. Each reference of VFS to a file is a
- * reference (v_usecount) of its vnode, thus the vnode stays in memory.
+ * reference (v_usecount) of its vnode, thus the vnode stays in memory. The
+ * table of the held files gives the vnode for the number.
  */
 #include <sys/param.h>
 #include <sys/systm.h>
@@ -111,11 +112,148 @@ fbsdvfs_pool_start(int n)
 			panic("fbsdvfs_pool_start: no thread: %d", error);
 }
 
+/*
+ * The held files: the files to which VFS has references. VFS_VGET(9) cannot
+ * replace this table: ZFS refuses files without a name, which can be open,
+ * and the directories in ".zfs".
+ */
+#define HELD_BUCKETS	1024		/* a power of 2 */
+
+struct held {
+	LIST_ENTRY(held)	link;
+	unsigned long long	ino;
+	struct vnode		*vp;
+	u_int			count;	/* the references of VFS */
+};
+
+static struct held_bucket {
+	struct mtx		lock;
+	LIST_HEAD(, held)	files;
+} held_table[HELD_BUCKETS];
+
+static void
+held_init(void *arg __unused)
+{
+	int i;
+
+	for (i = 0; i < HELD_BUCKETS; i++) {
+		mtx_init(&held_table[i].lock, "held files", NULL, MTX_DEF);
+		LIST_INIT(&held_table[i].files);
+	}
+}
+SYSINIT(fbsdvfs_held, SI_SUB_VFS, SI_ORDER_FIRST, held_init, NULL);
+
+static struct held_bucket *
+held_bucket(unsigned long long ino)
+{
+
+	return (&held_table[ino & (HELD_BUCKETS - 1)]);
+}
+
+static struct held *
+held_find(struct held_bucket *hb, unsigned long long ino)
+{
+	struct held *h;
+
+	mtx_assert(&hb->lock, MA_OWNED);
+	LIST_FOREACH(h, &hb->files, link)
+		if (h->ino == ino)
+			break;
+	return (h);
+}
+
+/*
+ * Give the caller's reference of a vnode to VFS.
+ */
+static void
+srv_hold(struct vnode *vp, unsigned long long ino)
+{
+	struct held_bucket *hb = held_bucket(ino);
+	struct held *h, *new;
+	struct vnode *old = NULL;
+	u_int i, n = 0;
+
+	new = malloc(sizeof(*new), M_FBSDVFS, M_WAITOK);
+	mtx_lock(&hb->lock);
+	if ((h = held_find(hb, ino)) == NULL) {
+		h = new;
+		new = NULL;
+		h->ino = ino;
+		h->vp = vp;
+		h->count = 0;
+		LIST_INSERT_HEAD(&hb->files, h, link);
+	} else if (h->vp != vp) {
+		/*
+		 * A rollback of a ZFS dataset removed the held file, and a
+		 * new file has its number. VFS cannot see the difference:
+		 * its references go to the new file.
+		 */
+		old = h->vp;
+		n = h->count;
+		for (i = 0; i < n; i++)
+			vref(vp);
+		h->vp = vp;
+	}
+	h->count++;
+	mtx_unlock(&hb->lock);
+	for (i = 0; i < n; i++)
+		vrele(old);
+	free(new, M_FBSDVFS);
+}
+
+/* Get the vnode of a file with a new reference, or NULL. */
+static struct vnode *
+srv_ref(unsigned long long ino)
+{
+	struct held_bucket *hb = held_bucket(ino);
+	struct held *h;
+	struct vnode *vp = NULL;
+
+	mtx_lock(&hb->lock);
+	if ((h = held_find(hb, ino)) != NULL) {
+		vp = h->vp;
+		vref(vp);
+	}
+	mtx_unlock(&hb->lock);
+	return (vp);
+}
+
+/* Drop all the references of VFS. Return the number of files. */
+static int
+srv_drop_all(void)
+{
+	struct held_bucket *hb;
+	struct held *h;
+	int n = 0;
+
+	for (hb = held_table; hb < &held_table[HELD_BUCKETS]; hb++)
+		for (;;) {
+			mtx_lock(&hb->lock);
+			if ((h = LIST_FIRST(&hb->files)) != NULL)
+				LIST_REMOVE(h, link);
+			mtx_unlock(&hb->lock);
+			if (h == NULL)
+				break;
+			while (h->count-- > 0)
+				vrele(h->vp);
+			free(h, M_FBSDVFS);
+			n++;
+		}
+	return (n);
+}
+
 static int
 srv_vget(unsigned long long ino, int lkflags, struct vnode **vpp)
 {
+	int error;
 
-	return (VFS_VGET(srv_mount, ino, lkflags, vpp));
+	if ((*vpp = srv_ref(ino)) == NULL)
+		return (EINVAL);
+	if ((error = vn_lock(*vpp, lkflags)) != 0) {
+		vrele(*vpp);
+		*vpp = NULL;
+	}
+	return (error);
 }
 
 static int
@@ -179,6 +317,7 @@ fbsdvfs_mount(const char *fstype, const char *dev, const char *on, int rdonly,
 	struct vfsconf *vfsp;
 	struct mount *mp;
 	struct vnode *rootvp;
+	const char *from;
 	char *msg;
 	int error, len;
 
@@ -186,13 +325,14 @@ fbsdvfs_mount(const char *fstype, const char *dev, const char *on, int rdonly,
 		return (EBUSY);
 	if ((vfsp = vfs_byname(fstype)) == NULL)
 		return (ENODEV);
-	if ((error = disk_init(dev)) != 0)
+	if (dev != NULL && (error = disk_init(dev)) != 0)
 		return (error);
+	from = dev != NULL ? dev : on;
 
 	opts = malloc(sizeof(*opts), M_MOUNT, M_WAITOK);
 	TAILQ_INIT(opts);
 	bzero(errmsg, sizeof(errmsg));
-	opt_add(opts, "from", __DECONST(char *, dev), strlen(dev) + 1);
+	opt_add(opts, "from", __DECONST(char *, from), strlen(from) + 1);
 	opt_add(opts, "errmsg", errmsg, sizeof(errmsg));
 	if (rdonly)
 		opt_add(opts, "ro", NULL, 0);
@@ -218,7 +358,8 @@ fbsdvfs_mount(const char *fstype, const char *dev, const char *on, int rdonly,
 	}
 	if ((error = srv_attr(rootvp, root)) != 0)
 		panic("fbsdvfs_mount: no attributes of the root: %d", error);
-	VOP_UNLOCK(rootvp);		/* VFS has the reference */
+	VOP_UNLOCK(rootvp);
+	srv_hold(rootvp, root->ino);
 
 	mp->mnt_opt = mp->mnt_optnew;
 	mp->mnt_optnew = NULL;
@@ -245,21 +386,17 @@ fbsdvfs_unmount(void)
 {
 	struct thread *td = srv_enter();
 	struct mount *mp = srv_mount;
-	struct vnode *rootvp;
 	int error;
 
 	if (mp == NULL)
 		return (EINVAL);
-	/* The reference of VFS to the root directory. */
-	if ((error = VFS_ROOT(mp, LK_EXCLUSIVE, &rootvp)) != 0)
-		return (error);
-	vunref(rootvp);
-	vput(rootvp);
+	/* VFS has a reference to the root directory only. */
+	if (srv_drop_all() > 1)
+		printf("%s: files are in use at the unmount\n",
+		    mp->mnt_stat.f_mntonname);
 	vfs_ref(mp);
 	error = dounmount(mp, 0, td);
 	if (error == EBUSY) {
-		printf("%s: files are in use at the unmount\n",
-		    mp->mnt_stat.f_mntonname);
 		vfs_ref(mp);
 		error = dounmount(mp, MNT_FORCE, td);
 	}
@@ -331,7 +468,8 @@ fbsdvfs_sync(void)
 	curthread_pflags_restore(save);
 	vn_finished_write(mp);
 	if (error == 0)
-		error = fbsdvfs_host_disk_flush();
+		error = fbsdvfs_disk_vnode == NULL ? 0 :
+		    fbsdvfs_host_disk_flush();
 	if (error != 0)
 		printf("%s: sync: error %d\n", mp->mnt_stat.f_mntonname,
 		    error);
@@ -423,9 +561,9 @@ fbsdvfs_lookup(unsigned long long dir, const char *name,
 		srv_put2(dvp, vp);
 		return (error);
 	}
-	/* The caller gets the reference of vp. */
 	if (vp != dvp)
 		VOP_UNLOCK(vp);
+	srv_hold(vp, attr->ino);
 	vput(dvp);
 	return (0);
 }
@@ -433,21 +571,27 @@ fbsdvfs_lookup(unsigned long long dir, const char *name,
 int
 fbsdvfs_put(unsigned long long ino, unsigned int count, unsigned int *left)
 {
+	struct held_bucket *hb = held_bucket(ino);
+	struct held *h;
 	struct vnode *vp;
 
 	srv_enter();
-	vfs_hash_ref(srv_mount, ino, curthread, &vp, NULL, NULL);
-	if (vp == NULL)
-		return (EINVAL);
-	/* The reference of vfs_hash_ref() is the last one that goes. */
-	if ((u_int)vrefcnt(vp) <= count) {
-		vrele(vp);
+	mtx_lock(&hb->lock);
+	if ((h = held_find(hb, ino)) == NULL || h->count < count) {
+		mtx_unlock(&hb->lock);
 		return (EINVAL);
 	}
-	*left = vrefcnt(vp) - 1 - count;
+	vp = h->vp;
+	h->count -= count;
+	*left = h->count;
+	if (h->count == 0)
+		LIST_REMOVE(h, link);
+	else
+		h = NULL;
+	mtx_unlock(&hb->lock);
+	free(h, M_FBSDVFS);
 	while (count-- > 0)
 		vrele(vp);
-	vrele(vp);
 	return (0);
 }
 
@@ -551,9 +695,10 @@ again:
 	error2 = VOP_VPUT_PAIR(dvp, &vp, false);
 	if (error == 0)
 		error = error2;
-	if (error == 0 && attr != NULL)
-		VOP_UNLOCK(vp);		/* VFS has the reference */
-	else
+	if (error == 0 && attr != NULL) {
+		VOP_UNLOCK(vp);
+		srv_hold(vp, attr->ino);
+	} else
 		vput(vp);
 out_write:
 	vn_finished_write(mp);
@@ -611,8 +756,7 @@ again:
 	bwillwrite();
 	if ((error = vn_start_write(NULL, &mp, V_WAIT)) != 0)
 		return (error);
-	vfs_hash_ref(mp, ino, curthread, &vp, NULL, NULL);
-	if (vp == NULL) {
+	if ((vp = srv_ref(ino)) == NULL) {
 		error = EINVAL;
 		goto out;
 	}
@@ -1032,8 +1176,7 @@ fbsdvfs_zero(unsigned long long ino, long long start, long long end)
 
 	srv_enter();
 	bwillwrite();
-	vfs_hash_ref(srv_mount, ino, curthread, &vp, NULL, NULL);
-	if (vp == NULL)
+	if ((vp = srv_ref(ino)) == NULL)
 		return (EINVAL);
 	vn_lock(vp, LK_SHARED | LK_RETRY);
 	error = VOP_GETATTR(vp, &va, curthread->td_ucred);

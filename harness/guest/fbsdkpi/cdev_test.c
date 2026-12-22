@@ -9,6 +9,10 @@
  *     one page);
  *   - ioctl(2) with data in, data out, and copyout(9) to an address in
  *     the data (the user process);
+ *   - copyinstr(9) reads a string of the user process: also a string that
+ *     ends at the end of the last page, one in two pages, and one that is too
+ *     long. A copyinstr() that uses the address in the driver itself stops
+ *     the driver with SIGSEGV;
  *   - a read that does not wait (O_NONBLOCK) gives EAGAIN;
  *   - select(2) waits until another process writes;
  *   - a signal interrupts a read that waits (VFS cancels the request, and
@@ -19,6 +23,7 @@
 #include <sys/ioctl.h>
 #include <lwp.h>
 #include <sys/lwpctl.h>
+#include <sys/mman.h>
 #include <sys/sysctl.h>
 #include <sys/select.h>
 #include <sys/wait.h>
@@ -125,6 +130,60 @@ check_ioctl(int fd)
 	if (ioctl(fd, _IO('f', 99)) != -1 || errno != ENOTTY)
 		FAIL("an unknown ioctl does not give ENOTTY: %s",
 		    strerror(errno));
+}
+
+static void
+check_str(int fd, const char *what, const char *addr, size_t max, int error,
+    size_t done)
+{
+	struct fbt_str s;
+
+	memset(&s, 0, sizeof(s));
+	s.str = addr;
+	s.max = max;
+	if (ioctl(fd, FBT_STR, &s) != 0) {
+		FAIL("FBT_STR, %s: %s", what, strerror(errno));
+		return;
+	}
+	if (s.error != error)
+		FAIL("copyinstr, %s: error %d, not %d", what, s.error, error);
+	if (error == EFAULT)
+		return;
+	if (s.done != done)
+		FAIL("copyinstr, %s: length %zu, not %zu", what, s.done, done);
+	if (error == 0 && strncmp(s.text, addr, sizeof(s.text) - 1) != 0)
+		FAIL("copyinstr, %s: gives \"%s\"", what, s.text);
+}
+
+static void
+check_copyinstr(int fd)
+{
+	size_t page = sysconf(_SC_PAGESIZE);
+	char *p;
+
+	p = mmap(NULL, 3 * page, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE,
+	    -1, 0);
+	if (p == MAP_FAILED) {
+		FAIL("mmap: %s", strerror(errno));
+		return;
+	}
+	memset(p, 'x', 2 * page);
+	if (munmap(p + 2 * page, page) != 0)
+		FAIL("munmap: %s", strerror(errno));
+
+	strcpy(p, "hello");
+	check_str(fd, "a short string", p, 1024, 0, 6);
+	check_str(fd, "a string that fits exactly", p, 6, 0, 6);
+	check_str(fd, "a string that is too long", p, 5, ENAMETOOLONG, 5);
+	strcpy(p + page - 3, "two pages");
+	check_str(fd, "a string in two pages", p + page - 3, 1024, 0, 10);
+	strcpy(p + 2 * page - 5, "last");
+	check_str(fd, "a string at the end of the memory", p + 2 * page - 5,
+	    1024, 0, 5);
+	p[2 * page - 1] = 'x';
+	check_str(fd, "a string without an end", p + 2 * page - 5, 1024,
+	    EFAULT, 0);
+	munmap(p, 2 * page);
 }
 
 /*
@@ -313,6 +372,7 @@ main(void)
 	fd2 = dev_open(O_RDWR);
 	check_private(fd1, fd2);
 	check_rw(fd1, fd2);
+	check_copyinstr(fd1);
 	check_ioctl(fd1);
 	check_pool(fd1);
 	check_cpu(fd1);

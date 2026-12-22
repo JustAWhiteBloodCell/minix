@@ -86,6 +86,13 @@ void	fbsdkpi_cdev_ioctl_hook(int (*fn)(const struct fileops *ops,
 	    void *f_data, unsigned long cmd, void *data));
 
 /*
+ * Set the function that gives the thread of a request the credential of the
+ * process 'user' (an endpoint). After the request, the thread calls it with
+ * -1. Without it, the driver runs each request with the same privileges.
+ */
+void	fbsdkpi_cdev_cred(void (*set)(int user));
+
+/*
  * Run the character driver of the process: VFS sends the requests of the
  * devices (make_dev(9)) to the process. The calling thread receives the
  * messages of the process; call it after the start of SEF. It does not
@@ -110,5 +117,17 @@ int	fbsdkpi_tty_fb(unsigned long long addr, unsigned int pitch,
  * frame buffer dirty. The driver sets it before fbsdkpi_tty_fb().
  */
 extern void	(*fbsdkpi_tty_drawn)(void);
+
+/*
+ * The parts of fbsdkpi_cdev_task(), for a process that has a message loop of
+ * its own (libfbsdvfs). One thread, the leader, calls all of them:
+ * fbsdkpi_cdev_service() before the first message, fbsdkpi_cdev_message() with
+ * each message ('msg' is a message of MINIX-CS) that is not for a different
+ * part of the process, and fbsdkpi_cdev_work() before it waits for a message.
+ * When there is work, a notification of the process itself wakes the leader.
+ */
+void	fbsdkpi_cdev_service(void);
+void	fbsdkpi_cdev_message(const void *msg, int status);
+void	fbsdkpi_cdev_work(void);
 
 #endif /* !_FBSDKPI_H_ */

@@ -42,6 +42,8 @@ struct fbsdvfs_buf {
 extern struct ucred fbsdvfs_root_cred;
 void	fbsdvfs_thread_init(void);
 struct ucred *fbsdvfs_crget(uid_t uid, gid_t gid);
+/* A flag of cr_flags: the credential has only the privileges of its user. */
+#define	FBSDVFS_CRED_USER	0x80000000
 
 /* namecache.c: the vnode of the disk of the mount, for namei(9). */
 extern struct vnode *fbsdvfs_disk_vnode;

@@ -138,6 +138,25 @@ cdev_vnode(struct cdev *dev)
 	return (&__containerof(dev, struct cdev_store, dev)->vnode);
 }
 
+/*
+ * The vnode of a device has only a reference count, and goes with its device.
+ * vref() and vrele() of a program with libfbsdvfs are for the vnodes of a file
+ * system: they call the operations of the vnode, which this one does not have.
+ */
+static void
+cdev_vnode_ref(struct vnode *vp)
+{
+
+	refcount_acquire(&vp->v_usecount);
+}
+
+static void
+cdev_vnode_rele(struct vnode *vp)
+{
+
+	refcount_release(&vp->v_usecount);
+}
+
 void
 dev_lock(void)
 {
@@ -959,7 +978,7 @@ _fdrop(struct file *fp, struct thread *td)
 	cdevpriv_drop(fp);
 	td->td_fpop = fpop;
 	if (vp != NULL) {
-		vrele(vp);
+		cdev_vnode_rele(vp);
 		dev_rel(vp->v_rdev);
 	}
 	free(fp, M_CDEVFILE);
@@ -1261,7 +1280,7 @@ cdev_do_open(struct fbsdkpi_cdev_req *req, struct thread *td)
 	fp->f_flag = fflags;
 	fp->f_ops = &badfileops;
 	fp->f_vnode = cdev_vnode(dev);
-	vref(fp->f_vnode);
+	cdev_vnode_ref(fp->f_vnode);
 
 	dsw = dev->si_devsw;
 	dev_lock();
@@ -1288,7 +1307,7 @@ cdev_do_open(struct fbsdkpi_cdev_req *req, struct thread *td)
 		dev_lock();
 		dev->si_usecount--;
 		dev_unlock();
-		vrele(fp->f_vnode);
+		cdev_vnode_rele(fp->f_vnode);
 		free(fp, M_CDEVFILE);
 		dev_rel(dev);
 		return (-error);
@@ -1459,26 +1478,23 @@ cdev_do_mmap(struct fbsdkpi_cdev_req *req, struct thread *td, struct file *fp)
 	return (-error);
 }
 
+/* The function that sets the credential of the thread, or NULL. */
+static void (*cdev_cred)(int user);
+
+void
+fbsdkpi_cdev_cred(void (*set)(int user))
+{
+
+	cdev_cred = set;
+}
+
+/* Do a request for the file or the device of a minor. */
 static long
-cdev_run(struct fbsdkpi_cdev_req *req, struct thread *td)
+cdev_run_file(struct fbsdkpi_cdev_req *req, struct thread *td)
 {
 	struct file *fp;
 	long r;
 
-	if (req->type == FBSDKPI_CDEV_VMFAULT) {
-		fbsdkpi_page_fault(req->minor, req->pos,
-		    (req->flags & FBSDKPI_CDEV_FWRITE) != 0);
-		return (0);
-	}
-	if (req->type == FBSDKPI_CDEV_VMUNMAP) {
-		fbsdkpi_page_unmapped(req->minor);
-		return (0);
-	}
-	if (req->type == FBSDKPI_CDEV_TTYDRAW) {
-		if (fbsdkpi_tty_drawn != NULL)
-			fbsdkpi_tty_drawn();
-		return (0);
-	}
 	if (req->type == FBSDKPI_CDEV_OPEN)
 		return (cdev_do_open(req, td));
 	if (req->type == FBSDKPI_CDEV_CLOSE) {
@@ -1500,6 +1516,35 @@ cdev_run(struct fbsdkpi_cdev_req *req, struct thread *td)
 	cdev_user_req = NULL;
 	td->td_fpop = NULL;
 	(void)fdrop(fp, td);
+	return (r);
+}
+
+static long
+cdev_run(struct fbsdkpi_cdev_req *req, struct thread *td)
+{
+	long r;
+
+	if (req->type == FBSDKPI_CDEV_VMFAULT) {
+		fbsdkpi_page_fault(req->minor, req->pos,
+		    (req->flags & FBSDKPI_CDEV_FWRITE) != 0);
+		return (0);
+	}
+	if (req->type == FBSDKPI_CDEV_VMUNMAP) {
+		fbsdkpi_page_unmapped(req->minor);
+		return (0);
+	}
+	if (req->type == FBSDKPI_CDEV_TTYDRAW) {
+		if (fbsdkpi_tty_drawn != NULL)
+			fbsdkpi_tty_drawn();
+		return (0);
+	}
+	/* The close of the last file has no user. */
+	if (cdev_cred != NULL && req->type != FBSDKPI_CDEV_CLOSE) {
+		cdev_cred(req->user);
+		r = cdev_run_file(req, td);
+		cdev_cred(-1);
+	} else
+		r = cdev_run_file(req, td);
 	return (r);
 }
 

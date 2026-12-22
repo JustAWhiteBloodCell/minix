@@ -86,6 +86,9 @@ fbsdkpi_thread_link(struct thread *td)
 
 	proc0_init();
 	td->td_proc = &proc0;
+	/* libfbsdvfs sets them; they are NULL in the other programs. */
+	td->td_ucred = proc0.p_ucred;
+	td->td_limit = proc0.p_limit;
 	td->td_tid = atomic_fetchadd_int(&next_tid, 1);
 	TD_SET_STATE(td, TDS_RUNNING);
 	mtx_lock(&proc0.p_mtx);

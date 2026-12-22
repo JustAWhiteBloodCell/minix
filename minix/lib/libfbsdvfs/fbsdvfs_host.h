@@ -107,7 +107,8 @@ void	 fbsdvfs_pool_start(int n);
 /*
  * Mount the file system of type 'fstype' on the disk. 'dev' names the
  * disk and 'on' the mount point in messages. The attributes are of the
- * root directory; VFS has one reference to it.
+ * root directory; VFS has one reference to it. If 'dev' is NULL, the file
+ * system uses no disk of libfbsdvfs, and 'on' is also the source of the mount.
  */
 int	 fbsdvfs_mount(const char *fstype, const char *dev, const char *on,
 	    int rdonly, struct fbsdvfs_attr *root);

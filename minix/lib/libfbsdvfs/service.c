@@ -33,6 +33,7 @@
 #define POOL_THREADS	17
 
 static const char *fs_type;		/* the type of the file system */
+static int fs_named;			/* the source of a mount is a name */
 static dev_t fs_dev;
 static int mounted;
 static volatile int running;
@@ -97,6 +98,18 @@ attr_node(const struct fbsdvfs_attr *attr, struct fsdriver_node *node)
 /*
  * The requests (struct fsdriver).
  */
+static void
+mount_done(dev_t dev, const struct fbsdvfs_attr *attr,
+    struct fsdriver_node *root, unsigned int *res_flags)
+{
+
+	fs_dev = dev;
+	mapcache_mount(dev);
+	attr_node(attr, root);
+	mounted = TRUE;
+	*res_flags = RES_THREADED | RES_64BIT;
+}
+
 static int
 fs_mount(dev_t dev, unsigned int flags, struct fsdriver_node *root,
     unsigned int *res_flags)
@@ -105,19 +118,34 @@ fs_mount(dev_t dev, unsigned int flags, struct fsdriver_node *root,
 	char name[32];
 	int error, r, rdonly = (flags & REQ_RDONLY) != 0;
 
+	if (fs_named)
+		return EINVAL;
 	if ((r = service_disk_open(dev, !rdonly)) != OK)
 		return r;
-	fs_dev = dev;
 	snprintf(name, sizeof(name), "disk %u/%u", major(dev), minor(dev));
 	error = fbsdvfs_mount(fs_type, name, name, rdonly, &attr);
 	if (error != 0) {
 		service_disk_close();
 		return service_error(error);
 	}
-	mapcache_mount(dev);
-	attr_node(&attr, root);
-	mounted = TRUE;
-	*res_flags = RES_THREADED | RES_64BIT;
+	mount_done(dev, &attr, root, res_flags);
+	return OK;
+}
+
+static int
+fs_mount_source(const char *source, dev_t dev, unsigned int flags,
+    struct fsdriver_node *root, unsigned int *res_flags)
+{
+	struct fbsdvfs_attr attr;
+	int error;
+
+	if (!fs_named)
+		return ENOTBLK;
+	error = fbsdvfs_mount(fs_type, NULL, source,
+	    (flags & REQ_RDONLY) != 0, &attr);
+	if (error != 0)
+		return service_error(error);
+	mount_done(dev, &attr, root, res_flags);
 	return OK;
 }
 
@@ -130,7 +158,8 @@ fs_unmount(void)
 	mapcache_unmount();
 	if ((error = fbsdvfs_unmount()) != 0)
 		printf("%s: the unmount gives error %d\n", fs_type, error);
-	service_disk_close();
+	if (!fs_named)
+		service_disk_close();
 	free(mountpts);
 	mountpts = NULL;
 	nmountpts = 0;
@@ -534,6 +563,7 @@ fs_sync(void)
 
 static const struct fsdriver fs_table = {
 	.fdr_mount	= fs_mount,
+	.fdr_mount_source = fs_mount_source,
 	.fdr_unmount	= fs_unmount,
 	.fdr_lookup	= fs_lookup,
 	.fdr_putnode	= fs_putnode,
@@ -665,7 +695,8 @@ leader_message(message *m, int status)
 	message out;
 
 	if (!is_request(m, status)) {
-		(void)sef_handle_message(m, status);
+		if (!sef_handle_message(m, status) && fs_named)
+			fbsdkpi_cdev_message(m, status);
 		return;
 	}
 	if (is_mount_request(m))
@@ -710,23 +741,26 @@ fbsdvfs_signal(int signo)
 	sef_cancel();
 }
 
-void
-fbsdvfs_service(const char *fstype)
+static void
+service_run(void)
 {
 	message m;
 	int r, status;
 
-	fs_type = fstype;
 	leader_ep = sef_self();
 	running = TRUE;
 	service_disk_init();
 	service_random_init();
 	fbsdkpi_log_kernel();
 	fbsdkpi_init();
+	if (fs_named)
+		fbsdkpi_cdev_service();
 	fbsdvfs_pool_start(POOL_THREADS);
 
 	while (running || mounted) {
 		leader_queue();
+		if (fs_named)
+			fbsdkpi_cdev_work();
 		if (!running && !mounted)
 			break;
 		if ((r = sef_receive_status(ANY, &m, &status)) != OK) {
@@ -736,4 +770,21 @@ fbsdvfs_service(const char *fstype)
 		}
 		leader_message(&m, status);
 	}
+}
+
+void
+fbsdvfs_service(const char *fstype)
+{
+
+	fs_type = fstype;
+	service_run();
+}
+
+void
+fbsdvfs_service_named(const char *fstype)
+{
+
+	fs_type = fstype;
+	fs_named = TRUE;
+	service_run();
 }
