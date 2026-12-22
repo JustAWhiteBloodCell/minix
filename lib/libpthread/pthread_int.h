@@ -138,6 +138,7 @@ struct	__pthread_st {
 	struct lwpctl 	*pt_lwpctl;	/* Kernel/user comms area */
 	volatile int	pt_blocking;	/* Blocking in userspace */
 	volatile int	pt_rwlocked;	/* Handed rwlock successfully */
+	int		pt_rdlocks;	/* Read locks that the thread has */
 	volatile int	pt_signalled;	/* Received pthread_cond_signal() */
 	volatile int	pt_mutexwait;	/* Waiting to acquire mutex */
 	void * volatile pt_mutexnext;	/* Next thread in chain */

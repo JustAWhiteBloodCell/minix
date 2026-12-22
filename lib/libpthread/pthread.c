@@ -305,6 +305,7 @@ pthread__initthread(pthread_t t)
 	t->pt_early = NULL;
 	t->pt_lwpctl = &pthread__dummy_lwpctl;
 	t->pt_blocking = 0;
+	t->pt_rdlocks = 0;
 	t->pt_droplock = NULL;
 
 	memcpy(&t->pt_lockops, pthread__lock_ops, sizeof(t->pt_lockops));

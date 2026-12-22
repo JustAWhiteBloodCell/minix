@@ -144,6 +144,33 @@ pthread__rwlock_spin(uintptr_t owner)
 	return 1;
 }
 
+/*
+ * The number of read locks that the thread has. A thread that has a read lock
+ * can take the same lock again (POSIX), also when a writer waits: the writer
+ * waits for the first lock, thus the thread must not wait for the writer. The
+ * thread does not know which locks it has, only their number.
+ *
+ * During pthread__init(), libc takes the lock of the environment, and the main
+ * thread has no thread structure (self is NULL). It is then the only thread.
+ */
+static void
+pthread__rwlock_count(pthread_t self, int change)
+{
+
+	if (self != NULL && (change > 0 || self->pt_rdlocks != 0))
+		self->pt_rdlocks += change;
+}
+
+/* The bits of the owner field that keep the thread from a read lock. */
+static uintptr_t
+pthread__rwlock_rdmask(pthread_t self)
+{
+
+	if (self != NULL && self->pt_rdlocks != 0)
+		return RW_WRITE_LOCKED;
+	return RW_WRITE_LOCKED | RW_WRITE_WANTED;
+}
+
 static int
 pthread__rwlock_rdlock(pthread_rwlock_t *ptr, const struct timespec *ts)
 {
@@ -157,15 +184,18 @@ pthread__rwlock_rdlock(pthread_rwlock_t *ptr, const struct timespec *ts)
 		return EINVAL;
 #endif
 
+	self = pthread__self();
+
 	for (owner = (uintptr_t)ptr->ptr_owner;; owner = next) {
 		/*
 		 * Read the lock owner field.  If the need-to-wait
 		 * indicator is clear, then try to acquire the lock.
 		 */
-		if ((owner & (RW_WRITE_LOCKED | RW_WRITE_WANTED)) == 0) {
+		if ((owner & pthread__rwlock_rdmask(self)) == 0) {
 			next = rw_cas(ptr, owner, owner + RW_READ_INCR);
 			if (owner == next) {
 				/* Got it! */
+				pthread__rwlock_count(self, 1);
 #ifndef PTHREAD__ATOMIC_IS_MEMBAR
 				membar_enter();
 #endif
@@ -179,7 +209,6 @@ pthread__rwlock_rdlock(pthread_rwlock_t *ptr, const struct timespec *ts)
 			continue;
 		}
 
-		self = pthread__self();
 		if ((owner & RW_THREAD) == (uintptr_t)self)
 			return EDEADLK;
 
@@ -220,6 +249,7 @@ pthread__rwlock_rdlock(pthread_rwlock_t *ptr, const struct timespec *ts)
 
 		/* Did we get the lock? */
 		if (self->pt_rwlocked == _RW_LOCKED) {
+			pthread__rwlock_count(self, 1);
 #ifndef PTHREAD__ATOMIC_IS_MEMBAR
 			membar_enter();
 #endif
@@ -238,6 +268,7 @@ int
 pthread_rwlock_tryrdlock(pthread_rwlock_t *ptr)
 {
 	uintptr_t owner, next;
+	pthread_t self;
 
 	if (__predict_false(__uselibcstub))
 		return __libc_rwlock_tryrdlock_stub(ptr);
@@ -252,12 +283,14 @@ pthread_rwlock_tryrdlock(pthread_rwlock_t *ptr)
 	 * writers; i.e. prefer writers to readers. This strategy is dictated
 	 * by SUSv3.
 	 */
+	self = pthread__self();
 	for (owner = (uintptr_t)ptr->ptr_owner;; owner = next) {
-		if ((owner & (RW_WRITE_LOCKED | RW_WRITE_WANTED)) != 0)
+		if ((owner & pthread__rwlock_rdmask(self)) != 0)
 			return EBUSY;
 		next = rw_cas(ptr, owner, owner + RW_READ_INCR);
 		if (owner == next) {
 			/* Got it! */
+			pthread__rwlock_count(self, 1);
 #ifndef PTHREAD__ATOMIC_IS_MEMBAR
 			membar_enter();
 #endif
@@ -459,9 +492,9 @@ pthread_rwlock_unlock(pthread_rwlock_t *ptr)
 	 * bits, we can use a subtract to clear them, which makes
 	 * the read-release and write-release path similar.
 	 */
+	self = pthread__self();
 	owner = (uintptr_t)ptr->ptr_owner;
 	if ((owner & RW_WRITE_LOCKED) != 0) {
-		self = pthread__self();
 		decr = (uintptr_t)self | RW_WRITE_LOCKED;
 		if ((owner & RW_THREAD) != (uintptr_t)self) {
 			return EPERM;
@@ -471,6 +504,7 @@ pthread_rwlock_unlock(pthread_rwlock_t *ptr)
 		if (owner == 0) {
 			return EPERM;
 		}
+		pthread__rwlock_count(self, -1);
 	}
 
 	for (;; owner = next) {
@@ -507,7 +541,6 @@ pthread_rwlock_unlock(pthread_rwlock_t *ptr)
 		 * Give the lock away.  SUSv3 dictates that we must give
 		 * preference to writers.
 		 */
-		self = pthread__self();
 		if ((thread = PTQ_FIRST(&ptr->ptr_wblocked)) != NULL) {
 			new = (uintptr_t)thread | RW_WRITE_LOCKED;
 

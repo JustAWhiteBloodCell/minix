@@ -434,6 +434,8 @@ THREAD_CHECKS = [
     ("TLS, static program", "cc -static -o tls-static tls.c", "./tls-static"),
     ("kernel threads, dynamic program", "cc -o lwp lwp.c", "./lwp"),
     ("kernel threads, static program", "cc -static -o lwp-static lwp.c", "./lwp-static"),
+    ("a thread that has a read lock takes it again while a writer waits",
+     "cc -o rwlock_recurse rwlock_recurse.c -lpthread", "./rwlock_recurse"),
     ("stack of the main thread, dynamic program", "cc -o stack stack.c", "./stack"),
     ("stack of the main thread, static program",
      "cc -static -o stack-static stack.c", "./stack-static"),
