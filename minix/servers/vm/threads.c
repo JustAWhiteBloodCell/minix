@@ -4,7 +4,7 @@
  * pool (POOLRECV, docs/service-threads.md): the kernel gives a page fault or a
  * request to the thread on the CPU of the process. The first thread of VM, the
  * leader, receives too; only the leader gets the notifications. Without the
- * option, VM has one thread, and RS can do a live update of VM.
+ * option, VM has one thread, and RS accepts a live update of VM.
  *
  * A thread holds the VM lock while it handles a message, and releases it before
  * it receives. In exclusive mode the thread is alone. In shared mode other

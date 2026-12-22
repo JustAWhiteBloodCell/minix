@@ -99,7 +99,7 @@ gain for page faults first.
   other call. VM starts its threads at the first `fork(2)` of a user process,
   one at a time.
 * **The boot option.** `vm_threads=N` starts N threads (at most 16). The
-  default is 0: VM then has one thread, and RS can do a live update of VM.
+  default is 0: VM then has one thread, and RS accepts a live update of VM.
 * **Memory.** A thread of VM must not have a page fault. The stacks and the
   state of the threads are static memory, and VM has all its pages before a
   thread starts. The page table of VM has one lock (`_brk()`,
@@ -278,5 +278,8 @@ steps 3 to 5 go to `master` together.
   does `execve(2)` uses few of them. If VM leaves the entries of file pages
   out, the child has a page fault for each such page that it uses. Measure
   this against `pmbench exec` before the change.
+* A live update of a service fails on amd64 in the transfer of the state, also for
+  `ds` and `pm`, and RS starts the old instance again. The threads of VM thus do
+  not remove a function that works.
 * SCHED has one thread and does 11 us for each cycle. It becomes the next
   limit after PM.

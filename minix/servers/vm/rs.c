@@ -251,18 +251,19 @@ static int rs_memctl_make_vm_instance(struct vmproc *new_vm_vmp)
 		return r;
 	}
 
-	/* Preallocate page tables for the entire address space for both
-	 * VM and the new VM instance.
+	/* Preallocate page tables for the memory of both VM and the new VM
+	 * instance: the heap and the mappings. The tables for the full address
+	 * space of amd64 do not fit in memory.
 	 */
 	flags = 0;
 	verify = FALSE;
 	r = pt_ptalloc_in_range(&this_vm_vmp->vm_pt,
-		VM_OWN_HEAPBASE, VM_DATATOP, flags, verify);
+		VM_OWN_HEAPBASE, VM_OWN_MMAPTOP, flags, verify);
 	if(r != OK) {
 		return r;
 	}
 	r = pt_ptalloc_in_range(&new_vm_vmp->vm_pt,
-		VM_OWN_HEAPBASE, VM_DATATOP, flags, verify);
+		VM_OWN_HEAPBASE, VM_OWN_MMAPTOP, flags, verify);
 	if(r != OK) {
 		return r;
 	}

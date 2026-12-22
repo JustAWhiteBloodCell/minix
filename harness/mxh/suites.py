@@ -1860,6 +1860,11 @@ def _vm_threads(cfg: Config, node: Node, log) -> int:
     idle. RS must refuse a live update of VM, because VM has more than one slot.
     Then start the node again with its boot options. Return the number of
     failures.
+
+    Before this, ask for a live update of VM without threads. It fails on amd64 (see
+    "Open items" in the document), and VM must then have its memory: a VM that made
+    page tables for the full address space of amd64 used all the memory, and all
+    processes got SIGSEGV.
     """
     opts = node.boot_opts()
     failures = 0
@@ -1868,6 +1873,18 @@ def _vm_threads(cfg: Config, node: Node, log) -> int:
         nonlocal failures
         failures += not ok
         log(f"{'PASS' if ok else 'FAIL'}  {title} ({detail})\n")
+
+    def free_pages() -> int:
+        return int(node.run_checked("cat /proc/meminfo").output.split()[2])
+
+    before = free_pages()
+    try:
+        node.run("minix-service update self -label vm", timeout=60)
+        after = free_pages()
+    except (HarnessError, TimeoutError):
+        after = 0
+    check("a live update of VM does not use all the memory", after > before / 2,
+          f"{before} free pages before, {after} after")
 
     node.machine.stop()
     node.set_boot_opts(opts + [f"vm_threads={VM_THREADS}", "ipc_fast=1"])
@@ -1892,7 +1909,7 @@ def _vm_threads(cfg: Config, node: Node, log) -> int:
         used = 60 * int(minutes) + float(seconds)
         check("the threads of VM do its work", used <= VM_LEADER_SECONDS,
               f"the first thread used {used} s, at most {VM_LEADER_SECONDS} s")
-        result = node.run("minix-service update /service/vm -label vm")
+        result = node.run("minix-service update self -label vm")
         check("RS refuses a live update of VM with threads", result.status == 78,
               f"status {result.status}, ENOSYS is 78")
     finally:
