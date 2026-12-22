@@ -172,27 +172,48 @@ virtio_blk_close(devminor_t minor)
 	return OK;
 }
 
+/*
+ * Prepare the physical ranges of (a part of) a request for the queue, and
+ * return their total size in 'size', which is at most the size of the part.
+ * If not all ranges of the part were mapped, end at a sector boundary.
+ */
 static int
-prepare_bufs(struct vumap_vir *vir, struct vumap_phys *phys, int cnt, int w)
+prepare_bufs(struct vumap_phys *phys, int *cnt, vir_bytes *size, int w)
 {
-	for (int i = 0; i < cnt ; i++) {
+	vir_bytes total = 0, excess, n;
+
+	for (int i = 0; i < *cnt; i++) {
 
 		/* So you gave us a byte aligned buffer? Good job! */
-		if (phys[i].vp_addr & 1) {
+		if ((phys[i].vp_addr | phys[i].vp_size) & 1) {
 			dprintf(("byte aligned %08lx", phys[i].vp_addr));
 			return EINVAL;
 		}
 
-		/* Check if the buffer is good */
-		if (phys[i].vp_size != vir[i].vv_size) {
-			dprintf(("Non-contig buf %08lx", phys[i].vp_addr));
-			return EINVAL;
-		}
+		total += phys[i].vp_size;
 
 		/* If write, the buffers only need to be read */
 		phys[i].vp_addr |= !w;
 	}
 
+	assert(total <= *size);
+
+	excess = total % VIRTIO_BLK_BLOCK_SIZE;
+	total -= excess;
+	if (total == 0) {
+		dprintf(("buffer too scattered"));
+		return EINVAL;
+	}
+
+	while (excess > 0) {
+		n = MIN(excess, phys[*cnt - 1].vp_size);
+		phys[*cnt - 1].vp_size -= n;
+		if (phys[*cnt - 1].vp_size == 0)
+			(*cnt)--;
+		excess -= n;
+	}
+
+	*size = total;
 	return OK;
 }
 
@@ -234,6 +255,73 @@ prepare_vir_vec(endpoint_t endpt, struct vumap_vir *vir, iovec_s_t *iv,
 	return OK;
 }
 
+/*
+ * Transfer the first part of a vector of buffers, from 'offset' in the first
+ * buffer, with one request. On return, 'size' is the size of the part: it is
+ * smaller than the size of the vector if there are too many physical ranges.
+ */
+static int
+transfer_part(thread_id_t tid, int write, u64_t sector, endpoint_t endpt,
+	      struct vumap_vir *vir, int cnt, vir_bytes offset,
+	      vir_bytes *size)
+{
+	/* Physical addresses of buffers, including header and trailer */
+	struct vumap_phys phys[NR_IOREQS + 2];
+	int access = write ? VUA_READ : VUA_WRITE;
+	int r, pcnt = NR_IOREQS;
+
+	/* Map vir to phys */
+	if ((r = sys_vumap(endpt, vir, cnt, offset, access,
+			   &phys[1], &pcnt)) != OK) {
+
+		dprintf(("Unable to map memory from %d (%d)", endpt, r));
+		return r;
+	}
+
+	/* Put the physical buffers into phys */
+	if ((r = prepare_bufs(&phys[1], &pcnt, size, write)) != OK)
+		return r;
+
+	/* Prepare the header */
+	memset(&hdrs_vir[tid], 0, sizeof(hdrs_vir[0]));
+
+	if (write)
+		hdrs_vir[tid].type = VIRTIO_BLK_T_OUT;
+	else
+		hdrs_vir[tid].type = VIRTIO_BLK_T_IN;
+
+	hdrs_vir[tid].ioprio = 0;
+	hdrs_vir[tid].sector = sector;
+
+	/* First the header */
+	phys[0].vp_addr = hdrs_phys + tid * sizeof(hdrs_vir[0]);
+	phys[0].vp_size = sizeof(hdrs_vir[0]);
+
+	/* Put the status at the end */
+	phys[pcnt + 1].vp_addr = status_phys + tid * sizeof(status_vir[0]);
+	phys[pcnt + 1].vp_size = sizeof(u8_t);
+
+	/* Status always needs write access */
+	phys[1 + pcnt].vp_addr |= 1;
+
+	/* Send addresses to queue */
+	virtio_to_queue(blk_dev, 0, phys, 2 + pcnt, &tid);
+
+	/* Wait for completion */
+	blockdriver_mt_sleep();
+
+	/* All was good */
+	if (mystatus(tid) == VIRTIO_BLK_S_OK)
+		return OK;
+
+	/* Error path */
+	dprintf(("ERROR status=%02x sector=%llu len=%lx cnt=%d op=%s t=%d",
+		 mystatus(tid), (unsigned long long)sector, *size, pcnt,
+		 write ? "write" : "read", tid));
+
+	return virtio_blk_status2error(mystatus(tid));
+}
+
 static ssize_t
 virtio_blk_transfer(devminor_t minor, int write, u64_t position,
 		    endpoint_t endpt, iovec_t *iovec, unsigned int cnt,
@@ -241,9 +329,6 @@ virtio_blk_transfer(devminor_t minor, int write, u64_t position,
 {
 	/* Need to translate vir to phys */
 	struct vumap_vir vir[NR_IOREQS];
-
-	/* Physical addresses of buffers, including header and trailer */
-	struct vumap_phys phys[NR_IOREQS + 2];
 
 	/* Which thread is doing the transfer? */
 	thread_id_t tid = blockdriver_mt_get_tid();
@@ -253,10 +338,11 @@ virtio_blk_transfer(devminor_t minor, int write, u64_t position,
 	struct device *dv;
 	u64_t sector;
 	u64_t end_part;
-	int r, pcnt = sizeof(phys) / sizeof(phys[0]);
+	struct vumap_vir *vp = vir;
+	vir_bytes done, chunk, offset;
+	int r;
 
 	iovec_s_t *iv = (iovec_s_t *)iovec;
-	int access = write ? VUA_READ : VUA_WRITE;
 
 	/* Make sure we don't touch this one anymore */
 	iovec = NULL;
@@ -322,56 +408,27 @@ virtio_blk_transfer(devminor_t minor, int write, u64_t position,
 		return EINVAL;
 	}
 
-	/* Map vir to phys */
-	if ((r = sys_vumap(endpt, vir, cnt, 0, access,
-			   &phys[1], &pcnt)) != OK) {
+	/* One request is enough, unless the memory is in more physical ranges
+	 * than the queue takes.
+	 */
+	offset = 0;
+	for (done = 0; done < size; done += chunk) {
+		chunk = size - done;
+		r = transfer_part(tid, write, sector, endpt, vp, cnt, offset,
+		    &chunk);
+		if (r != OK)
+			return r;
 
-		dprintf(("Unable to map memory from %d (%d)", endpt, r));
-		return r;
+		sector += chunk / VIRTIO_BLK_BLOCK_SIZE;
+		offset += chunk;
+		while (cnt > 0 && offset >= vp->vv_size) {
+			offset -= vp->vv_size;
+			vp++;
+			cnt--;
+		}
 	}
 
-	/* Prepare the header */
-	memset(&hdrs_vir[tid], 0, sizeof(hdrs_vir[0]));
-
-	if (write)
-		hdrs_vir[tid].type = VIRTIO_BLK_T_OUT;
-	else
-		hdrs_vir[tid].type = VIRTIO_BLK_T_IN;
-
-	hdrs_vir[tid].ioprio = 0;
-	hdrs_vir[tid].sector = sector;
-
-	/* First the header */
-	phys[0].vp_addr = hdrs_phys + tid * sizeof(hdrs_vir[0]);
-	phys[0].vp_size = sizeof(hdrs_vir[0]);
-
-	/* Put the physical buffers into phys */
-	if ((r = prepare_bufs(vir, &phys[1], pcnt, write)) != OK)
-		return r;
-
-	/* Put the status at the end */
-	phys[pcnt + 1].vp_addr = status_phys + tid * sizeof(status_vir[0]);
-	phys[pcnt + 1].vp_size = sizeof(u8_t);
-
-	/* Status always needs write access */
-	phys[1 + pcnt].vp_addr |= 1;
-
-	/* Send addresses to queue */
-	virtio_to_queue(blk_dev, 0, phys, 2 + pcnt, &tid);
-
-	/* Wait for completion */
-	blockdriver_mt_sleep();
-
-	/* All was good */
-	if (mystatus(tid) == VIRTIO_BLK_S_OK)
-		return size;
-
-	/* Error path */
-	dprintf(("ERROR status=%02x sector=%llu len=%lx cnt=%d op=%s t=%d",
-		 mystatus(tid), (unsigned long long)sector, size, pcnt,
-		 write ? "write" : "read", tid));
-
-	return virtio_blk_status2error(mystatus(tid));
+	return size;
 }
 
 static int
