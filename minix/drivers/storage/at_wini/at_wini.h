@@ -167,6 +167,7 @@
 #define   ATAPI_PACKETCMD       0xA0    /* packet command */
 #define   ATAPI_IDENTIFY        0xA1    /* identify drive */
 #define   SCSI_READ10           0x28    /* read from disk */
+#define   SCSI_READ_CAPACITY    0x25    /* size of the disc */
 #define   SCSI_SENSE            0x03    /* sense request */
 
 #define ATAPI_PACKETSIZE	12

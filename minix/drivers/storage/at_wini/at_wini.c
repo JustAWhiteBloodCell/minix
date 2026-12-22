@@ -1745,17 +1745,87 @@ static void w_geometry(devminor_t minor, struct part_geom *entry)
 }
 
 /*===========================================================================*
+ *				atapi_read_data				     *
+ *===========================================================================*/
+static int atapi_read_data(u8_t *packet, u8_t *data, size_t size)
+{
+/* Send a packet command that gives exactly 'size' bytes of data. */
+  int r;
+
+  if ((r = atapi_sendpacket(packet, size, 0)) == OK) {
+	if (atapi_intr_wait(0, size) != (int) size) {
+		r = ERR;
+	} else {
+		if ((r = sys_insw(w_wn->base_cmd + REG_DATA, SELF, data,
+		    size)) != OK)
+			panic("Call to sys_insw() failed: %d", r);
+		r = atapi_intr_wait(0, 0);
+	}
+  }
+  w_command = CMD_IDLE;
+  return(r);
+}
+
+/*===========================================================================*
+ *				sense_request				     *
+ *===========================================================================*/
+static void sense_request(void)
+{
+/* Get the cause of an error. This is also necessary to continue: after a
+ * reset and after a change of the disc, a drive can give an error to all
+ * commands until it has reported the change.
+ */
+  static u8_t sense[SENSE_PACKETSIZE], packet[ATAPI_PACKETSIZE];
+  int i;
+
+  memset(packet, 0, sizeof(packet));
+  packet[0] = SCSI_SENSE;
+  packet[4] = SENSE_PACKETSIZE;
+
+  if (atapi_read_data(packet, sense, sizeof(sense)) != OK) {
+	if (atapi_debug) printf("request sense command failed\n");
+	return;
+  }
+  if (atapi_debug) {
+	printf("sense data:");
+	for (i = 0; i < SENSE_PACKETSIZE; i++) printf(" %02x", sense[i]);
+	printf("\n");
+  }
+}
+
+/*===========================================================================*
  *				atapi_open				     *
  *===========================================================================*/
 static int atapi_open(void)
 {
-/* Should load and lock the device and obtain its size.  For now just set the
- * size of the device to something big.  What is really needed is a generic
- * SCSI layer that does all this stuff for ATAPI and SCSI devices (kjb). (XXX)
- * .."something big" is now the maximum size of the largest type of DVD.
+/* Get the size of the disc. A drive without a disc is not a device: return
+ * ENXIO.
  */
-  w_wn->part[0].dv_size = (u64_t)(8500L*1024) * 1024;
-  return(OK);
+  static u8_t packet[ATAPI_PACKETSIZE];
+  static u8_t data[8];	/* the last block and the block size, big-endian */
+  u32_t last, block_size;
+  int errors;
+
+  if (!(w_wn->state & INITIALIZED) && w_specify() != OK) return(EIO);
+
+  memset(packet, 0, sizeof(packet));
+  packet[0] = SCSI_READ_CAPACITY;
+
+  for (errors = 0; errors < max_errors; errors++) {
+	if (atapi_read_data(packet, data, sizeof(data)) != OK) {
+		sense_request();
+		continue;
+	}
+
+	last = (u32_t)data[0] << 24 | data[1] << 16 | data[2] << 8 | data[3];
+	block_size = (u32_t)data[4] << 24 | data[5] << 16 | data[6] << 8 |
+	    data[7];
+	if (block_size != CD_SECTOR_SIZE) return(ENXIO);
+	w_wn->part[0].dv_size = ((u64_t)last + 1) * CD_SECTOR_SIZE;
+	return(OK);
+  }
+
+  return(ENXIO);
 }
 
 /*===========================================================================*
@@ -1764,36 +1834,6 @@ static int atapi_open(void)
 static void atapi_close(void)
 {
 /* Should unlock the device.  For now do nothing.  (XXX) */
-}
-
-static void sense_request(void)
-{
-	int r, i;
-	static u8_t sense[100], packet[ATAPI_PACKETSIZE];
-
-	packet[0] = SCSI_SENSE;
-	packet[1] = 0;
-	packet[2] = 0;
-	packet[3] = 0;
-	packet[4] = SENSE_PACKETSIZE;
-	packet[5] = 0;
-	packet[7] = 0;
-	packet[8] = 0;
-	packet[9] = 0;
-	packet[10] = 0;
-	packet[11] = 0;
-
-	for(i = 0; i < SENSE_PACKETSIZE; i++) sense[i] = 0xff;
-	r = atapi_sendpacket(packet, SENSE_PACKETSIZE, 0);
-	if (r != OK) { printf("request sense command failed\n"); return; }
-	if (atapi_intr_wait(0, 0) <= 0) { printf("WARNING: request response failed\n"); }
-
-	if (sys_insw(w_wn->base_cmd + REG_DATA, SELF, (void *) sense, SENSE_PACKETSIZE) != OK)
-		printf("WARNING: sense reading failed\n");
-
-	printf("sense data:");
-	for(i = 0; i < SENSE_PACKETSIZE; i++) printf(" %02x", sense[i]);
-	printf("\n");
 }
 
 /*===========================================================================*
@@ -1977,7 +2017,7 @@ static int atapi_transfer(
 
 	if (r < 0) {
   err:		/* Don't retry if too many errors. */
-		if (atapi_debug) sense_request();
+		sense_request();
 		if (++errors == max_errors) {
 			w_command = CMD_IDLE;
 			if (atapi_debug) printf("giving up (%d)\n", errors);
