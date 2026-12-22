@@ -461,6 +461,10 @@ close_filp(struct filp * f, int may_suspend)
 
   r = OK;
 
+  /* The select calls on the filp end before an open can use it again. */
+  if (f->filp_count - 1 == 0 && f->filp_selectors > 0)
+	select_filp_close(f);
+
   if (f->filp_count - 1 == 0 && f->filp_kqueue != NULL) {
 	/* A kqueue has a vnode with no device. */
 	kqueue_close(f);

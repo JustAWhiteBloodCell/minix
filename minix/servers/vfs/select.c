@@ -872,6 +872,40 @@ void select_callback(struct filp *f, int status)
 }
 
 /*===========================================================================*
+ *				select_filp_close		             *
+ *===========================================================================*/
+void select_filp_close(struct filp *f)
+{
+/* The last file descriptor of filp 'f' closes, while select calls can still
+ * watch it: a different thread of the process can close a descriptor that a
+ * thread selects on. A select slot does not count as a user of the filp, so
+ * the filp becomes free and an open can use it again. Thus take the filp out
+ * of each select call now, and end the call with EBADF, as a new scan of its
+ * descriptors would. A kqueue drops the descriptor when it closes. This
+ * function MUST NOT block its calling thread.
+ */
+  int fd, slot, found;
+  struct selectentry *se;
+
+  for (slot = 0; slot < MAXSELECTS && f->filp_selectors > 0; slot++) {
+	se = &selecttab[slot];
+	if (se->requestor == NULL || se->kq != NULL) continue;
+
+	found = FALSE;
+	for (fd = 0; fd < se->nfds; fd++) {
+		if (se->filps[fd] != f) continue;
+		se->filps[fd] = NULL;
+		select_cancel_filp(f);
+		found = TRUE;
+	}
+	if (found) {
+		se->error = EBADF;
+		restart_proc(se);
+	}
+  }
+}
+
+/*===========================================================================*
  *				init_select  				     *
  *===========================================================================*/
 void init_select(void)

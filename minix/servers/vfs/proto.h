@@ -468,6 +468,7 @@ int do_select(void);
 void init_select(void);
 void select_callback(struct filp *, int ops);
 void select_forget(void);
+void select_filp_close(struct filp *f);
 void select_cdev_reply1(endpoint_t driver_e, devminor_t minor, int status);
 void select_cdev_reply2(endpoint_t driver_e, devminor_t minor, int status);
 void select_sdev_reply1(dev_t dev, int status);

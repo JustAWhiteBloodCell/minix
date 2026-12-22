@@ -1121,6 +1121,9 @@ REGRESS_CHECKS = [
     ("PM stops and starts processes for signals while the scheduler moves "
      "them between CPUs (a move released the stop of PM)",
      "cc -o sig_move sig_move.c", "./sig_move 15"),
+    ("select(2) ends with EBADF when a different thread closes the last "
+     "descriptor that it watches (a free filp stayed in the select slot)",
+     "cc -o select_close select_close.c -lpthread", "./select_close"),
     ("a sleep or time-out of 1 ms ends in a few ms",
      "cc -o sleep_resolution sleep_resolution.c", "./sleep_resolution"),
     ("a process that runs less than one tick at a time gets the ticks",
