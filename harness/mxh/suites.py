@@ -986,6 +986,8 @@ REGRESS_CHECKS = [
      "/tmp/regress/fifo_reopen"),
     ("a named pipe opens for read and write (O_RDWR)",
      "cc -o fifo_rdwr fifo_rdwr.c", "./fifo_rdwr"),
+    ("the PATH of a login session has the sbin directories (login.conf)",
+     "cc -o login_path login_path.c -lutil", "./login_path"),
     ("execve of a directory, a FIFO or a device fails with EACCES",
      "cc -o exec_notreg exec_notreg.c", "./exec_notreg"),
     ("writable MAP_SHARED file mappings: coherence, msync and write-back",
@@ -1086,7 +1088,7 @@ DTRACE_CHECKS = [
      "sh dtrace.sh stacks"),
 ]
 
-# The checks of UFS (docs/ufs.md) use a vnd disk.
+# The checks of UFS (docs/ufs.md) use a vnd disk, and ramdisk.sh the RAM disk.
 UFS_CHECKS = [
     ("newfs, dumpfs, tunefs, growfs and fsck_ffs work on a disk (the size "
      "of the disk comes from the ioctls of libblockdriver)",
@@ -1097,6 +1099,8 @@ UFS_CHECKS = [
     ("the same operations on UFS1", "true", "sh fs.sh 1"),
     ("8 processes use one UFS file system at the same time; fsck_ffs finds "
      "no error", "cc -o ufs_stress ufs_stress.c", "sh stress.sh"),
+    ("UFS on the RAM disk; \"ramdisk SIZE\" uses /dev/md0",
+     "true", "sh ramdisk.sh"),
 ]
 
 # A check that deadlocks must not stop the guest agent: run the program in the

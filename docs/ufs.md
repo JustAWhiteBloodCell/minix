@@ -16,6 +16,12 @@ Make a file system on a partition, mount it, and check it after the unmount:
 
 `mount` finds the type of the file system if you do not give `-t`.
 
+To try UFS without a disk, use the RAM disk `/dev/md0`. This makes one of
+64 MB, and `ramdisk 0` gives the memory back after the unmount:
+
+    ramdisk 65536
+    newfs /dev/md0
+
 | Program | Use |
 |---|---|
 | `newfs` | Makes a file system: UFS2, or UFS1 with `-O 1`. `-L` sets the label. |

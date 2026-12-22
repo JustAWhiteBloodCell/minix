@@ -9,7 +9,8 @@
 # harness/guest/tools and the regression programs of harness/guest/regress
 # with the cross compiler and the sysroot of the last amd64 SMP build, as
 # static programs. They go to OVERLAY/root/kit. Give OVERLAY to
-# "mxh build netboot --overlay". STATE is the state directory (default:
+# "mxh build netboot --overlay". The check of UFS on the RAM disk
+# (harness/guest/ufs/ramdisk.sh) is a script and goes there too. STATE is the state directory (default:
 # .mxh of this checkout). A program that does not compile is skipped
 # (system services and programs with more than one source file).
 set -e
@@ -30,5 +31,6 @@ do
 	else	skipped="$skipped $n"
 	fi
 done
+cp "$top/harness/guest/ufs/ramdisk.sh" "$kit/ufs_ramdisk.sh"
 echo "hwkit: $ok programs in $kit"
 echo "hwkit: not compiled:$skipped"

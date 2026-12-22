@@ -130,6 +130,7 @@
 ./etc/init.d/update                                     minix-base
 ./etc/kyua                                              minix-tests     kyua
 ./etc/local.d                                           minix-base
+./etc/login.conf                                        minix-base
 ./etc/man.conf                                          minix-base
 ./etc/master.passwd                                     minix-base
 ./etc/mk.conf                                           minix-base

@@ -97,6 +97,7 @@ UTMPGRP= utmp
 BIN1+=	\
 	\
 	gettytab \
+	login.conf \
 	man.conf \
 	\
 	passwd.conf \

@@ -8,7 +8,7 @@
 #define _PATH_SYSTEM_CONF_DIR "/etc/system.conf.d"
 #define _PATH_SYSTEM_CONF_PKG_DIR       "/usr/pkg/etc/system.conf.d"
 
-#define _PATH_RAMDISK	"/dev/ram"
+#define _PATH_RAMDISK	"/dev/md0"
 
 #define _PATH_DRIVERS	"/service"
 

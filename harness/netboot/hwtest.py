@@ -6,8 +6,8 @@ Usage: hwtest.py HOST KEY
 HOST runs a network boot with the overlay of hwkit.sh (the programs in
 /root/kit, and the public half of KEY in /root/.ssh/authorized_keys).
 The script runs each check of REGRESS_CHECKS whose program is one C file
-in the kit, with a time limit of 120 s, and writes a line for each
-failure. Then it writes the time of getpid, lseek and fstat (vfsbench)
+in the kit, and the scripts of SCRIPT_CHECKS, with a time limit of 120 s
+each, and writes a line for each failure. Then it writes the time of getpid, lseek and fstat (vfsbench)
 for 1, 4 and 8 processes. The checks that need a disk, the C compiler or
 a shell script of the harness are not run.
 """
@@ -20,6 +20,10 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 from mxh.suites import REGRESS_CHECKS  # noqa: E402
 
 TIME_LIMIT = 120
+# (title, script in the kit). A script must not write to a disk of the computer.
+SCRIPT_CHECKS = [
+    ("UFS on the RAM disk /dev/md0", "ufs_ramdisk.sh"),
+]
 SINGLE_FILE = re.compile(r"cc (?:-\S+ )*-o (\S+) \1\.c(?: -l\S+)*")
 
 
@@ -34,11 +38,19 @@ def main() -> int:
     kit = subprocess.run(ssh + ["ls /root/kit"], capture_output=True, text=True,
                          check=True).stdout.split()
     passed = failed = not_run = 0
+    checks = []     # (title, name, command)
     for title, compile_cmd, run_cmd in REGRESS_CHECKS:
         m = SINGLE_FILE.fullmatch(compile_cmd)
-        if not m or m.group(1) not in kit or not run_cmd.startswith("./"):
+        if m and m.group(1) in kit and run_cmd.startswith("./"):
+            checks.append((title, m.group(1), run_cmd))
+        else:
             not_run += 1
-            continue
+    for title, script in SCRIPT_CHECKS:
+        if script in kit:
+            checks.append((title, script, f"sh {script}"))
+        else:
+            not_run += 1
+    for title, name, run_cmd in checks:
         try:
             r = subprocess.run(ssh + [f"cd /root/kit && {run_cmd}"], capture_output=True,
                                text=True, timeout=TIME_LIMIT)
@@ -50,7 +62,7 @@ def main() -> int:
             passed += 1
         else:
             failed += 1
-            print(f"FAIL  {m.group(1)}: {title}")
+            print(f"FAIL  {name}: {title}")
             print("      " + out.strip().replace("\n", "\n      "))
     print(f"regress: {passed} passed, {failed} failed, {not_run} not run")
     for op in ("getpid", "lseek", "fstat"):
