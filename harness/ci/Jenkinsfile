@@ -1,0 +1,60 @@
+// The job "minix-cs" of the CI (see "CI" in harness/README.md).
+// It builds MINIX-CS for amd64 with SMP, makes the disk image and the USB
+// image with "mxh share", boots them, runs test suites on nodes, and keeps
+// the images as the artifacts of the build.
+// The parameters and the triggers are in harness/ci/jenkins.yaml.
+
+pipeline {
+    agent any
+    options {
+        disableConcurrentBuilds()
+        skipDefaultCheckout()
+        timestamps()
+        timeout(time: 8, unit: 'HOURS')
+    }
+    environment {
+        // The images of "mxh share" go into the workspace. The pipeline
+        // removes them after it archives them.
+        MXH_IMAGES = "${WORKSPACE}/images"
+    }
+    stages {
+        stage('Checkout') {
+            steps {
+                checkout scmGit(branches: [[name: params.REF ?: 'master']],
+                                userRemoteConfigs: scm.userRemoteConfigs)
+                script {
+                    def subject = sh(script: 'git log -1 --format="%h %s"', returnStdout: true).trim()
+                    currentBuild.description = "${params.REF ?: 'master'}${params.X11 ? ' +X11' : ''}: ${subject}"
+                }
+            }
+        }
+        stage('Build') {
+            steps {
+                sh "harness/bin/mxh build --arch amd64 --smp ${params.X11 ? '--x11' : ''}"
+            }
+        }
+        stage('Images') {
+            steps {
+                sh 'rm -rf "$MXH_IMAGES"'
+                sh 'harness/bin/mxh share qcow2 usb'
+            }
+        }
+        stage('Tests') {
+            when { expression { params.SUITES?.trim() } }
+            steps {
+                sh "harness/bin/mxh check --build latest-amd64-smp --suites ${params.SUITES.trim()}"
+            }
+        }
+    }
+    post {
+        always {
+            sh '''
+                cd "$MXH_IMAGES" 2>/dev/null || exit 0
+                find . -maxdepth 1 -type l -delete
+                sha256sum * > SHA256SUMS
+            '''
+            archiveArtifacts artifacts: 'images/*', allowEmptyArchive: true, fingerprint: false
+            sh 'rm -rf "$MXH_IMAGES"'
+        }
+    }
+}

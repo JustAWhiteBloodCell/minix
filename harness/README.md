@@ -1107,6 +1107,61 @@ saved address past the `hlt`.
 | `mxh/cache.py` | Build cache: build tools, compiler cache, source archives. |
 | `mxh/services.py` | Builds of only the kernel and the services. |
 | `mxh/turns.py` | Builds of all worktrees take turns. |
+| `ci/` | The CI server: `Jenkinsfile`, `jenkins.yaml`, `plugins.txt`, `setup.sh` (see "CI"). |
 | `build/Containerfile` | Build container. |
 | `build/tool-sources.txt` | Source files of the build tools (key of the tool cache). |
 | `tests/` | Host unit tests. |
+
+## 15. CI
+
+The CI is a Jenkins server on its own computer, the virtual machine `ci`
+(Debian 13). It builds MINIX-CS with the harness, boots the images, runs
+test suites, and keeps the images of each build for download.
+
+* Web page: `http://10.2.0.80:8080/`. The job is `minix-cs`.
+* Each new commit of `master` starts a build. Jenkins examines GitHub each
+  10 minutes. One build runs at a time.
+* To start a build, open the job and click "Build with Parameters":
+
+  | Parameter | Default | Meaning |
+  |---|---|---|
+  | `REF` | `master` | The branch, tag or commit to build |
+  | `X11` | off | Also build X11. The images then have X11 |
+  | `SUITES` | `smoke,regress` | The suites for `mxh check`. Empty: no tests |
+
+* A build does these steps: `mxh build --arch amd64 --smp`, then
+  `mxh share qcow2 usb` (make the two images and boot them), then
+  `mxh check` with the suites.
+* The artifacts of a build are the disk image (`.qcow2`), the USB image
+  (`-usb.img`) and `SHA256SUMS`. Their names have the date and the commit
+  (see "Images for people"). The page of a build has a link for each file.
+  The images of the last good build are always at
+  `http://10.2.0.80:8080/job/minix-cs/lastSuccessfulBuild/artifact/images/`.
+* Jenkins keeps the logs of 500 builds, and the images of the last 40.
+
+### Files and directories
+
+| Path | Contents |
+|---|---|
+| `harness/ci/Jenkinsfile` | The steps of the job. Jenkins reads it from `master` |
+| `harness/ci/jenkins.yaml` | The settings of Jenkins and of the job: parameters, triggers, access (Configuration as Code) |
+| `harness/ci/plugins.txt` | The Jenkins plugins |
+| `harness/ci/setup.sh` | Installs or updates the server |
+| `/mnt/ci/jenkins` on `ci` | `JENKINS_HOME`: the builds, the logs and the artifacts |
+| `/var/lib/minix-ci` on `ci` | The workspace (checkout and `.mxh`), the build cache. A local disk, because the build writes many small files |
+
+The web page cannot change the settings. To change them, change the files
+in `harness/ci`, push them, and run the setup script on `ci`:
+
+```
+ssh ci
+git clone https://github.com/JustAWhiteBloodCell/minix.git   # one time
+cd minix && git pull && harness/ci/setup.sh
+```
+
+The script installs the packages (Jenkins from `pkg.jenkins.io`, QEMU,
+Podman, OVMF, GRUB), the plugins, and the systemd settings of Jenkins. It
+starts Jenkins as the user that runs the script, with access to KVM. It is
+idempotent. Change of the `Jenkinsfile` only: push it, no setup is
+necessary.
+

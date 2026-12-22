@@ -1,0 +1,8 @@
+# The Jenkins plugins of the CI (harness/ci/setup.sh installs them).
+configuration-as-code
+job-dsl
+workflow-aggregator
+pipeline-stage-view
+git
+matrix-auth
+timestamper

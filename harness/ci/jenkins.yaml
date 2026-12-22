@@ -1,0 +1,72 @@
+# The settings of the Jenkins server of the CI (Configuration as Code).
+# harness/ci/setup.sh copies this file to $JENKINS_HOME/casc.yaml.
+# See "CI" in harness/README.md.
+jenkins:
+  systemMessage: >-
+    MINIX-CS CI. Open the job "minix-cs" and click "Build with Parameters".
+    The images of each build are its artifacts.
+  numExecutors: 1
+  mode: NORMAL
+  # No user accounts. All people on the network can see the builds and
+  # download the images. Nobody can change the settings in the web page:
+  # change this file and run harness/ci/setup.sh.
+  securityRealm: none
+  authorizationStrategy:
+    projectMatrix:
+      entries:
+        - group:
+            name: anonymous
+            permissions:
+              - Overall/Read
+              - Job/Read
+              - View/Read
+  globalNodeProperties:
+    - envVars:
+        env:
+          - key: MXH_GRUB_PC_DIR
+            value: /mnt/ci/grub/root/usr/lib/grub/i386-pc
+unclassified:
+  location:
+    url: http://10.2.0.80:8080/
+  timestamper:
+    allPipelines: true
+jobs:
+  - script: |
+      pipelineJob('minix-cs') {
+        description('Build MINIX-CS (amd64, SMP), make and boot the disk image and the USB image, and run test suites. The images are the artifacts of each build.')
+        parameters {
+          stringParam('REF', 'master', 'The branch, tag or commit to build.')
+          booleanParam('X11', false, 'Also build X11. The images then have X11.')
+          stringParam('SUITES', 'smoke,regress', 'The test suites to run on nodes, separated by commas. Empty: no tests.')
+        }
+        properties {
+          buildDiscarder {
+            strategy {
+              logRotator {
+                numToKeepStr('500')
+                daysToKeepStr('')
+                artifactNumToKeepStr('40')
+                artifactDaysToKeepStr('')
+              }
+            }
+          }
+          pipelineTriggers {
+            triggers {
+              // Build each new commit of master.
+              pollSCM { scmpoll_spec('H/10 * * * *') }
+            }
+          }
+        }
+        definition {
+          cpsScm {
+            scm {
+              git {
+                remote { url('https://github.com/JustAWhiteBloodCell/minix.git') }
+                branch('*/master')
+              }
+            }
+            scriptPath('harness/ci/Jenkinsfile')
+            lightweight(true)
+          }
+        }
+      }
