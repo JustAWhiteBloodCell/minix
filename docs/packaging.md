@@ -181,7 +181,7 @@ FreeBSD packages (binary) do not run on MINIX-CS.
 
 ## Faster builds
 
-The times of today, amd64 SMP with 16 jobs, on the build computer:
+The times of today, amd64 SMP with 16 jobs, on the development computer:
 
 | Build | Time |
 |---|---|
@@ -249,14 +249,15 @@ build computer later, Buildbot or Woodpecker can call the same commands.
 ### Triggers
 
 The timer starts `mxh ci` each 10 minutes. It asks GitHub for the last commit
-of `master` in the two repositories, and of nothing else.
+of `master` in the two repositories, and of nothing else. One job runs at a
+time. If more commits come during a build, the next build takes the last one.
 
 | Job | When | Work |
 |---|---|---|
-| `base` | One time each night, if `master` changed | Build with `mxh`, make the packages, keep the old ones that are equal |
-| `extra` | At night, when a recipe or the ABI changed | Build only these packages and those that depend on them |
+| `base` | When `master` changed | Build with `mxh`, make the packages, keep the old ones that are equal |
+| `extra` | When a recipe or the ABI changed, after `base` | Build only these packages and those that depend on them |
 | `test` | After each build | Install the packages on a new disk in QEMU, start it, update from the last published build, run the `smoke` suite |
-| `publish` | After `test` passes | Sign the catalogue and publish |
+| `publish` | One time each night | Sign and publish the last build that passed `test`, if it is new |
 
 `mxh ci run` starts the jobs at once, and `mxh ci status` shows the last ones.
 A job that fails publishes nothing: the last good release stays. It also opens
@@ -265,32 +266,70 @@ mail.
 
 ### The computer
 
-| Need | Value (estimate) |
+The CI has a computer of its own (decided). No development work and no other
+virtual machines run there. In this document it is the CI computer.
+
+| Need | Minimum | Better |
+|---|---|---|
+| CPU | amd64, 8 threads, VT-x or AMD-V on in the firmware | 16 threads or more |
+| Memory | 32 GB | 64 GB, for LLVM and Qt with many jobs |
+| Disk | 250 GB SSD | 500 GB NVMe |
+| Network | Connections out to GitHub and the sites of the source archives. No open port to the internet | SSH from the local network |
+| Operation | Always on, no sleep, starts again after a power failure | |
+
+These numbers are estimates, except for the size of a build. The disk has the
+objects (3 to 6 GB), the compiler cache (30 GB or less), the source archives,
+the work of the other packages (50 to 100 GB with Qt) and the last 14
+releases (a few GB).
+
+The operating system is a Linux with long support, for example Debian or
+Ubuntu LTS. The packages have the names of Debian:
+
+| Package | For |
 |---|---|
-| CPU | amd64 with KVM, 8 threads or more |
-| Memory | 32 GB (LLVM and Qt need much when they link) |
-| Disk | 200 GB SSD: objects 3 to 6 GB, compiler cache up to 30 GB, the work of the other packages, the last 14 releases |
-| Software | Linux, Podman, QEMU, `pkg` |
-| Operation | On at night, and no sleep |
+| `git`, `python3` (3.10 or later) | The harness |
+| `podman`, `uidmap` | The build container. The compilers are in the container |
+| `qemu-system-x86`, `qemu-utils`, `ovmf` | The test nodes, with BIOS and UEFI |
+| `virtiofsd` | Shared directories of the nodes |
+| `grub-common`, `grub-pc-bin`, `grub-efi-amd64-bin`, `xorriso`, `mtools` | The images with GRUB |
+| `zstd`, `openssl`, `gh` | Archives, the signature, the upload |
 
-Recommendation: start on the computer that has the builds and tests now. It
-has all of this, and the base needs little time: a build with a full cache
-takes 2 to 5 minutes. Move the CI to a computer of its own when the packages
-of Qt and LXQt come, or when it disturbs the other work. A setup script in
-the harness makes the move small.
+`pkg` for the host is not in Debian. The harness builds it in a second
+container, with a newer system than the build container (Ubuntu 18.04), whose
+libarchive is too old.
 
-On the shared computer:
+A script in the harness, `harness/ci/setup`, does the setup. It needs root one
+time: it makes the two accounts (`mxhci` for the builds, `mxhsign` for the
+signature), gives `mxhci` access to `/dev/kvm`, installs the systemd units and
+examines the needs of the table. A replacement computer uses the same script.
 
-* The CI has an account and a state directory of its own, thus also its own
-  nodes. It uses at most two nodes.
-* The base build takes a turn, as the builds of all worktrees do. The
-  directory of the turns is a part of the build cache now: it needs its own
-  setting, because the CI does not use the shared cache.
-* The CI has its own build tools and compiler cache. An object from a worktree
-  with changes must not get into a release.
-* The jobs run at night with a low priority. A job for other software takes a
-  turn for one package at a time and uses half of the CPUs, so a build of Qt
-  does not stop all other builds.
+### The first build
+
+The CI computer starts with an empty cache and builds all from the sources. Do
+not copy the compiler cache or the build tools from a development computer:
+they contain objects from worktrees with changes, and each release would
+depend on them.
+
+* This is one build. It takes 42 minutes with 16 threads on the development
+  computer, thus 1 to 2 hours with 8 threads (estimate).
+* The source archives and the X11 sources can come from a different computer,
+  because a checksum or a git commit proves their contents. This is only
+  faster, not necessary.
+* Later builds use the cache of the CI computer: 2 to 5 minutes for the base
+  on the development computer.
+* The cache then goes the other way: the CI publishes the build tools, and a
+  development computer can use them (see "Faster builds").
+
+One time each month, a build with an empty cache checks that the release does
+not depend on the cache. Its files must be equal to those of the usual build.
+
+### Before the computer is there
+
+These parts need no CI computer, and can be tested on the development
+computer: `mxh ci` with a repository in a directory, `pkg` for the host, the
+build of the packages, the test of an update in QEMU, and the signature with
+a test key. The script `setup` can be tested in a Linux virtual machine. Only
+the accounts, the true keys, the timer and the upload wait for the CI computer.
 
 ### Untrusted code
 
@@ -324,7 +363,7 @@ separate choices.
 |---|---|---|
 | GitHub Releases | None | 1000 files for each release, 2 GiB for each file, no limit on the total size or the traffic |
 | Cloudflare R2 | 10 GB free, then 0.0185 dollars for each GB and month for new customers from January 2027. Traffic is free | Needs an account and a payment method |
-| The build computer | None | The upload speed of the connection. It needs a public address and an open port, and must always be on |
+| The CI computer | None | The upload speed of the connection. It needs a public address and an open port, and must always be on |
 | A rented server | A monthly price | Needs updates and care |
 
 Recommendation: GitHub Releases of `minix-packages`. The CI uploads the files.
@@ -360,18 +399,22 @@ except on the USB image and in the harness.
   key is not on a computer that has a network, and signs nothing. All systems
   know both. If the daily key is lost or stolen, the second one signs an
   update that removes it.
-* **The daily key is on the build computer, in an account that only signs and
-  publishes.** `pkg repo` can call a program to sign (`signing_command`). It
-  gives this program only a checksum, thus the account of the builds never
-  sees the key. The program signs only a build that passed the tests.
-* **The same account has the token for the upload.** The token is for
-  releases and issues of `minix-packages` only, and has an end date. A stolen token cannot make a
-  valid catalogue.
-* An account does not protect a key from a person or an agent with root
-  access, and the groups `lxd` and `docker` give root access. The accounts
-  that do daily work must not have it. If this is not possible, the key goes
-  on a hardware token or a different computer; `signing_command` can use
-  `ssh`.
+* **The daily key is on the CI computer, in the account `mxhsign`.** This
+  account only signs and publishes. `pkg repo` can call a program to sign
+  (`signing_command`). It gives this program only a checksum, thus the
+  account of the builds never sees the key. The program signs only a build
+  that passed the tests.
+* **`mxhsign` also has the token for the upload.** The token is for releases
+  and issues of `minix-packages` only, and has an end date. A person with a
+  stolen token cannot make a valid catalogue.
+* **The key is made on the CI computer** and never leaves it. A copy is not
+  necessary: if the computer breaks, the second key signs the change to a new
+  daily key.
+* Separate accounts protect the key only if the other accounts cannot become
+  root. `mxhci` and the accounts that agents use are not in the groups `sudo`,
+  `lxd` and `docker`. Only the owner has root access.
+* The development computer never has a release key. Its tests use a test key,
+  which no released system trusts.
 
 ## License
 
@@ -393,7 +436,8 @@ not an update of an installed MINIX-CS.
 
 ## Decisions
 
-Decided: the project runs its own CI, not GitHub Actions.
+Decided: the project runs its own CI, not GitHub Actions, on a computer that
+does only this.
 
 These choices are open, and belong to the owner of the project. Nothing that
 needs an account, a repository, a token or a key starts without a yes.
@@ -403,14 +447,12 @@ needs an account, a repository, a token or a key starts without a yes.
 | 1 | Does `pkg` replace the plan with sets and `pkgin`, with Debian as a later and separate system? | Yes |
 | 2 | Recipes for other software: pkgsrc or FreeBSD ports? | pkgsrc |
 | 3 | A second public repository, `minix-packages`? | Yes |
-| 4 | Which computer runs the CI? | The computer of the builds now, a computer of its own when Qt and LXQt come |
-| 5 | What runs the jobs? | `mxh ci` with a timer, no CI server |
-| 6 | Where do users download the packages? | GitHub Releases, no cost |
-| 7 | Who has the keys? | The daily key in a separate account of the build computer, the second key offline with the owner |
-| 8 | How often is there a release? | One channel, each night, only if the tests pass. A slower channel when there are other users |
+| 4 | What runs the jobs? | `mxh ci` with a timer, no CI server |
+| 5 | Where do users download the packages? | GitHub Releases, no cost |
+| 6 | Who has the keys? | The daily key in a separate account of the CI computer, the second key offline with the owner |
+| 7 | How often is there a release? | One channel, each night, only if the tests pass. A slower channel when there are other users |
 
-The setup of the CI needs root one time: two accounts, the systemd units, and
-the limits of the accounts.
+The setup of the CI computer needs root one time.
 
 ## Steps
 
@@ -423,7 +465,7 @@ Steps 1 to 5 need no decision except number 1, and no account.
 | 3 | Package names in the set lists, `mxh build packages` | Each file is in one package. A system from packages is equal to a system from sets |
 | 4 | Images and `minix-install` with packages | The `install` suite. `pkg check` finds no changed file |
 | 5 | `minix-update`, the interface number, the kernel in `/boot` | Updates between two builds with the same and with a new interface. A power failure during an update |
-| 6 | `mxh ci` with a local repository, then `minix-packages`, the signatures and the releases | A node updates from the published release. It refuses a changed package and a wrong key. The account of the builds cannot read the key. A commit on a different branch does not start a job |
+| 6 | `mxh ci` with a local repository on the development computer; then the CI computer, `minix-packages`, the signatures and the releases | A node updates from the published release. It refuses a changed package and a wrong key. The account of the builds cannot read the key. A commit on a different branch does not start a job |
 | 7 | `mxh build --prebuilt` | The image is equal to the image of a full build |
 | 8 | The `pkg` format for pkgsrc, then the first packages, then Qt and LXQt | A node installs `git` and clones a repository |
 
