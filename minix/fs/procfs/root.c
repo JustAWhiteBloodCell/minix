@@ -213,15 +213,19 @@ root_ipcvecs(void)
 static void
 root_mounts(void)
 {
-	struct statvfs buf[NR_MNTS];
+	struct statvfs *buf;
 	int i, count;
 
-	if ((count = getvfsstat(buf, sizeof(buf), ST_NOWAIT)) < 0)
+	if ((count = getvfsstat(NULL, 0, ST_NOWAIT)) <= 0)
 		return;
+	if ((buf = malloc(count * sizeof(*buf))) == NULL)
+		return;
+	count = getvfsstat(buf, count * sizeof(*buf), ST_NOWAIT);
 
 	for (i = 0; i < count; i++) {
 		buf_printf("%s on %s type %s (%s)\n", buf[i].f_mntfromname,
 		    buf[i].f_mntonname, buf[i].f_fstypename,
 		    (buf[i].f_flag & ST_RDONLY) ? "ro" : "rw");
 	}
+	free(buf);
 }

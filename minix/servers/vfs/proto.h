@@ -156,6 +156,7 @@ int do_getrusage(void);
 /* mount.c */
 int do_mount(void);
 int do_umount(void);
+void free_nonedev(dev_t dev);
 int is_nonedev(dev_t dev);
 void mount_pfs(void);
 int mount_fs(dev_t dev, char mount_dev[PATH_MAX], char mount_path[PATH_MAX],
@@ -238,7 +239,7 @@ int req_chown(endpoint_t fs_e, ino_t inode_nr, uid_t newuid, gid_t newgid,
 int req_create(endpoint_t fs_e, ino_t inode_nr, int omode, uid_t uid,
 	gid_t gid, char *path, node_details_t *res);
 int req_flush(endpoint_t fs_e, dev_t dev);
-int req_statvfs(endpoint_t fs_e, struct statvfs *buf);
+int req_statvfs(struct vmnt *vmp, struct statvfs *buf);
 int req_ftrunc(endpoint_t fs_e, ino_t inode_nr, off_t start, off_t end);
 int req_getdents(endpoint_t fs_e, ino_t inode_nr, off_t pos, vir_bytes buf,
 	size_t size, off_t *new_pos, int direct);
@@ -273,9 +274,9 @@ int req_slink(endpoint_t fs_e, ino_t inode_nr, char *lastc, endpoint_t proc_e,
 	vir_bytes path_addr, size_t path_length, uid_t uid, gid_t gid);
 int req_getstat(endpoint_t fs_e, ino_t inode_nr, struct stat *buf);
 int req_stat(endpoint_t fs_e, ino_t inode_nr, endpoint_t proc_e, vir_bytes buf);
-int req_sync(endpoint_t fs_e);
+int req_sync(struct vmnt *vmp);
 int req_unlink(endpoint_t fs_e, ino_t inode_nr, char *lastc);
-int req_unmount(endpoint_t fs_e);
+int req_unmount(struct vmnt *vmp);
 int req_utime(endpoint_t fs_e, ino_t inode_nr, struct timespec * actv,
 	struct timespec * modtv);
 int req_newdriver(endpoint_t fs_e, dev_t dev, char *label);
@@ -384,8 +385,14 @@ int sys_datacopy_wrapper(endpoint_t src, vir_bytes srcv, endpoint_t dst,
 void check_vmnt_locks(void);
 void check_vmnt_locks_by_me(struct fproc *rfp);
 void mark_vmnt_free(struct vmnt *vmp);
-struct vmnt *get_free_vmnt(void);
-struct vmnt *find_vmnt(endpoint_t fs_e);
+struct vmnt *get_free_vmnt(dev_t dev);
+struct vmnt *find_vmnt(endpoint_t fs_e, ino_t ino);
+struct vmnt *find_fs(endpoint_t fs_e);
+void use_vmnt(struct vmnt *vmp, endpoint_t fs_e);
+void set_vmnt_fs_flags(struct vmnt *vmp, unsigned int fs_flags);
+int vmnt_in_callback(endpoint_t fs_e);
+void vmnt_set_callback(endpoint_t fs_e, int callback);
+ino_t file_number(const struct vnode *vp);
 struct vmnt *get_locked_vmnt(struct fproc *rfp);
 void init_vmnts(void);
 int lock_vmnt(struct vmnt *vp, tll_access_t locktype);
@@ -401,7 +408,7 @@ struct cache_time {
   unsigned ct_name;		/* time of the names */
 };
 void init_cache(void);
-int cache_usable(endpoint_t fs_e);
+int cache_usable(endpoint_t fs_e, ino_t ino);
 int cache_stat(struct vnode *start, const char *path, int ret_symlink,
 	struct fproc *rfp, struct stat *st);
 int cache_get_attr(endpoint_t fs_e, ino_t ino, struct stat *st);

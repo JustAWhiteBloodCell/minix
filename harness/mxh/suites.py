@@ -737,6 +737,12 @@ REGRESS_CHECKS = [
      "cc -static -D_MINIX_SYSTEM=1 -o mount_source_fs mount_source_fs.c "
      "-lfsdriver -lsys && cc -o mount_source mount_source.c",
      "sh mount_source.sh"),
+    ("one file server has several mounts: files with equal inode numbers, "
+     "rename between mounts, nested, busy and many mounts, and the end of the "
+     "server (VFS found the mount only from the endpoint of the server)",
+     "cc -static -D_MINIX_SYSTEM=1 -o multi_mount_fs multi_mount_fs.c "
+     "-lfsdriver -lsys && cc -o multi_mount multi_mount.c",
+     "sh multi_mount.sh"),
     ("devfs shows a node only for a device that a driver serves, with its "
      "FreeBSD name: a node comes when the driver starts and goes when it "
      "stops (/dev had the ~550 nodes of MAKEDEV)",

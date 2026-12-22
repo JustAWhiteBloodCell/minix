@@ -20,6 +20,7 @@ static int sendmsg(struct vmnt *vmp, endpoint_t dst, struct worker_thread *wp)
   int r, transid;
 
   if(vmp) vmp->m_comm.c_cur_reqs++;	/* One more request awaiting a reply */
+  wp->w_vmnt = vmp;
   transid = wp->w_tid + VFS_TRANSID;
   wp->w_sendrec->m_type = TRNS_ADD_ID(wp->w_sendrec->m_type, transid);
   wp->w_task = dst;
@@ -138,10 +139,16 @@ int drv_sendrec(endpoint_t drv_e, message *reqmp)
  *===========================================================================*/
 int fs_sendrec(endpoint_t fs_e, message *reqmp)
 {
+/* Send a request to a file system and wait for the reply. All requests to a server
+ * go the same way at a time: the kernel can give the reply to an asynchronous
+ * request to a thread that waits in fs_sendrec_direct(). Thus a server with a
+ * complete mount gets also the request for its next mount directly: that mount
+ * has the flags of the server from the start (mount_fs()).
+ */
   struct vmnt *vmp;
   int r;
 
-  if ((vmp = find_vmnt(fs_e)) == NULL) {
+  if ((vmp = find_fs(fs_e)) == NULL) {
 	printf("Trying to talk to non-existent FS endpoint %d\n", fs_e);
 	return(EIO);
   }
@@ -152,12 +159,13 @@ int fs_sendrec(endpoint_t fs_e, message *reqmp)
    * come: the requests wait in the kernel. A file system with more threads replies
    * in any order: the kernel can give the reply to the correct thread of VFS only
    * if the thread that received the request replies (RES_DIRECT). Else the
-   * replies come with do_reply(). VFS knows this only after the mount. A file system that is also a driver (devman) ends
-   * the SENDREC calls to it when it announces itself during the mount: the
-   * request for the mount does not use SENDREC.
+   * replies come with do_reply(). VFS knows this only after the first mount. A
+   * file system that is also a driver (devman) ends the SENDREC calls to it when
+   * it announces itself during the mount: the request for the first mount does
+   * not use SENDREC.
    */
   if ((vmp->m_fs_flags & (RES_THREADED | RES_DIRECT)) != RES_THREADED &&
-      !(vmp->m_flags & VMNT_MOUNTING))
+      (!(vmp->m_flags & VMNT_MOUNTING) || (vmp->m_fs_flags & RES_MULTIMOUNT)))
 	return(fs_sendrec_direct(fs_e, reqmp));
 #endif
   (void) thread_exclusive();

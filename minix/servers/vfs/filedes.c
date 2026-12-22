@@ -595,7 +595,7 @@ static int copyfd_newcdev(struct fproc *rfp, devmajor_t major,
   dev = makedev(major, minor);
 
   /* Lock PFS and make the node, as make_sock_fd() does. */
-  if ((vmp = find_vmnt(PFS_PROC_NR)) == NULL)
+  if ((vmp = find_fs(PFS_PROC_NR)) == NULL)
 	panic("PFS gone");
   if ((r = lock_vmnt(vmp, VMNT_READ)) != OK)
 	return(r);

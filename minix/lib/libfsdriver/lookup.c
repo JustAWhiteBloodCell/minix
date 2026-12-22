@@ -239,7 +239,8 @@ fsdriver_lookup(const struct fsdriver * __restrict fdp,
 			 * crossing mount points.  As indicated, the root file
 			 * system is already covered by the check above.
 			 */
-			if (cur_node.fn_ino_nr == fsdriver_root) {
+			if (cur_node.fn_ino_nr ==
+			    fsdriver_mount_of(fdp, dir_ino_nr)->root) {
 				ptr = last;
 
 				r = ELEAVEMOUNT;

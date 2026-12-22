@@ -67,7 +67,7 @@ static int create_pipe(int fil_des[2], int flags)
   struct node_details res;
 
   /* Get a lock on PFS */
-  if ((vmp = find_vmnt(PFS_PROC_NR)) == NULL) panic("PFS gone");
+  if ((vmp = find_fs(PFS_PROC_NR)) == NULL) panic("PFS gone");
   if ((r = lock_vmnt(vmp, VMNT_READ)) != OK) return(r);
 
   /* See if a free vnode is available */
@@ -155,7 +155,7 @@ map_vnode(struct vnode *vp, endpoint_t map_to_fs_e)
 
   if(vp->v_mapfs_e != NONE) return(OK);	/* Already mapped; nothing to do. */
 
-  if ((vmp = find_vmnt(map_to_fs_e)) == NULL)
+  if ((vmp = find_fs(map_to_fs_e)) == NULL)
 	panic("Can't map to unknown endpoint");
   if ((r = lock_vmnt(vmp, VMNT_WRITE)) != OK) {
 	if (r == EBUSY)

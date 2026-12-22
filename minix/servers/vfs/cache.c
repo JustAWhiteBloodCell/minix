@@ -100,10 +100,10 @@ void init_cache(void)
 /*===========================================================================*
  *				cache_usable				     *
  *===========================================================================*/
-int cache_usable(endpoint_t fs_e)
+int cache_usable(endpoint_t fs_e, ino_t ino)
 {
-/* Does the file system permit VFS to keep its names and attributes? */
-  struct vmnt *vmp = find_vmnt(fs_e);
+/* Does the file system of the inode permit VFS to keep its names and attributes? */
+  struct vmnt *vmp = find_vmnt(fs_e, ino);
 
   return(vmp != NULL && (vmp->m_fs_flags & RES_CACHE));
 }
@@ -200,7 +200,7 @@ static struct vnode *mounted_root(endpoint_t fs_e, ino_t ino)
 /* Give the root of the file system that is mounted on the inode, or NULL. */
   struct vmnt *vmp;
 
-  for (vmp = &vmnt[0]; vmp < &vmnt[NR_MNTS]; vmp++)
+  for (vmp = &vmnt[0]; vmp < vmnt_end; vmp++)
 	if (vmp->m_dev != NO_DEV && vmp->m_mounted_on != NULL &&
 	    vmp->m_mounted_on->v_inode_nr == ino &&
 	    vmp->m_mounted_on->v_fs_e == fs_e)

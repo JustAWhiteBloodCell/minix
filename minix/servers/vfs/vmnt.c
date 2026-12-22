@@ -4,8 +4,12 @@
 
 #include "fs.h"
 #include "vmnt.h"
+#include "vnode.h"
 #include <assert.h>
 #include <string.h>
+
+/* For each process slot, a mount of the file server in it, or NULL. */
+static struct vmnt *fs_mount[NR_PROCS];
 
 static int is_vmnt_locked(struct vmnt *vmp);
 static void clear_vmnt(struct vmnt *vmp);
@@ -64,10 +68,53 @@ check_vmnt_locks(void)
  *===========================================================================*/
 void mark_vmnt_free(struct vmnt *vmp)
 {
+  struct vmnt *vp;
+  endpoint_t fs_e = vmp->m_fs_e;
+
   ASSERTVMP(vmp);
 
   vmp->m_fs_e = NONE;
   vmp->m_dev = NO_DEV;
+  while (vmnt_end > &vmnt[0] && vmnt_end[-1].m_dev == NO_DEV)
+	vmnt_end--;
+
+  /* The file server can have other mounts. Prefer one that is complete: its
+   * m_fs_flags are valid. */
+  if (fs_e == NONE || fs_mount[_ENDPOINT_P(fs_e)] != vmp) return;
+  fs_mount[_ENDPOINT_P(fs_e)] = NULL;
+  for (vp = &vmnt[0]; vp < vmnt_end; vp++) {
+	if (vp->m_fs_e != fs_e) continue;
+	fs_mount[_ENDPOINT_P(fs_e)] = vp;
+	if (!(vp->m_flags & VMNT_MOUNTING)) break;
+  }
+}
+
+/*===========================================================================*
+ *                             use_vmnt					     *
+ *===========================================================================*/
+void use_vmnt(struct vmnt *vmp, endpoint_t fs_e)
+{
+/* The vmnt belongs to the file server 'fs_e'. */
+  struct vmnt **first = &fs_mount[_ENDPOINT_P(fs_e)];
+
+  ASSERTVMP(vmp);
+
+  vmp->m_fs_e = fs_e;
+  if (*first == NULL || (*first)->m_fs_e != fs_e)
+	*first = vmp;
+}
+
+/*===========================================================================*
+ *                             set_vmnt_fs_flags			     *
+ *===========================================================================*/
+void set_vmnt_fs_flags(struct vmnt *vmp, unsigned int fs_flags)
+{
+/* The file server has done the mount and gave its flags. find_vmnt() looks at
+ * the flags of the mount in 'fs_mount'. A different mount there can still be
+ * without flags.
+ */
+  vmp->m_fs_flags = fs_flags;
+  fs_mount[_ENDPOINT_P(vmp->m_fs_e)] = vmp;
 }
 
 /*===========================================================================*
@@ -81,6 +128,7 @@ static void clear_vmnt(struct vmnt *vmp)
   vmp->m_fs_e = NONE;
   vmp->m_dev = NO_DEV;
   vmp->m_flags = 0;
+  vmp->m_fs_flags = 0;
   vmp->m_mounted_on = NULL;
   vmp->m_root_node = NULL;
   vmp->m_label[0] = '\0';
@@ -92,13 +140,16 @@ static void clear_vmnt(struct vmnt *vmp)
 /*===========================================================================*
  *                             get_free_vmnt				     *
  *===========================================================================*/
-struct vmnt *get_free_vmnt(void)
+struct vmnt *get_free_vmnt(dev_t dev)
 {
+/* Take a free vmnt for the device. The caller can lock the vmnt without a wait. */
   struct vmnt *vmp;
 
   for (vmp = &vmnt[0]; vmp < &vmnt[NR_MNTS]; ++vmp) {
-	if (vmp->m_dev == NO_DEV) {
+	if (vmp->m_dev == NO_DEV && !is_vmnt_locked(vmp)) {
 		clear_vmnt(vmp);
+		vmp->m_dev = dev;
+		if (vmnt_end <= vmp) vmnt_end = vmp + 1;
 		return(vmp);
 	}
   }
@@ -109,16 +160,79 @@ struct vmnt *get_free_vmnt(void)
 /*===========================================================================*
  *                             find_vmnt				     *
  *===========================================================================*/
-struct vmnt *find_vmnt(endpoint_t fs_e)
+struct vmnt *find_vmnt(endpoint_t fs_e, ino_t ino)
 {
-/* Find the vmnt belonging to an FS with endpoint 'fs_e' iff it's in use */
-  struct vmnt *vp;
+/* Find the vmnt of the inode 'ino' of the file server 'fs_e'. The inode number
+ * matters only if the server has several mounts.
+ */
+  struct vmnt *vmp;
+  unsigned int number;
 
-  for (vp = &vmnt[0]; vp < &vmnt[NR_MNTS]; ++vp)
-	if (vp->m_fs_e == fs_e && vp->m_dev != NO_DEV)
-		return(vp);
+  if ((vmp = find_fs(fs_e)) == NULL || !(vmp->m_fs_flags & RES_MULTIMOUNT))
+	return(vmp);
 
-  return(NULL);
+  number = FS_INO_MOUNT(ino);
+  if (number < 1 || number > NR_MNTS) return(NULL);
+  vmp = &vmnt[number - 1];
+  return(vmp->m_fs_e == fs_e ? vmp : NULL);
+}
+
+/*===========================================================================*
+ *                             find_fs					     *
+ *===========================================================================*/
+struct vmnt *find_fs(endpoint_t fs_e)
+{
+/* Find a vmnt of the file server 'fs_e'. Return NULL if it has none. */
+  struct vmnt *vmp;
+  int slot = _ENDPOINT_P(fs_e);
+
+  if (slot < 0 || slot >= NR_PROCS) return(NULL);
+  vmp = fs_mount[slot];
+  return(vmp != NULL && vmp->m_fs_e == fs_e ? vmp : NULL);
+}
+
+/*===========================================================================*
+ *                             file_number				     *
+ *===========================================================================*/
+ino_t file_number(const struct vnode *vp)
+{
+/* Give the inode number as programs know it (st_ino, d_ino). */
+
+  return((vp->v_vmnt->m_fs_flags & RES_MULTIMOUNT) ?
+	FS_INO_NR(vp->v_inode_nr) : vp->v_inode_nr);
+}
+
+/*===========================================================================*
+ *                             vmnt_in_callback				     *
+ *===========================================================================*/
+int vmnt_in_callback(endpoint_t fs_e)
+{
+/* Does the file server make a call to VFS that is not complete? */
+  struct vmnt *vmp;
+
+  for (vmp = &vmnt[0]; vmp < vmnt_end; vmp++)
+	if (vmp->m_fs_e == fs_e && (vmp->m_flags & VMNT_CALLBACK))
+		return(TRUE);
+  return(FALSE);
+}
+
+/*===========================================================================*
+ *                             vmnt_set_callback			     *
+ *===========================================================================*/
+void vmnt_set_callback(endpoint_t fs_e, int callback)
+{
+/* A call of the file server starts or ends. */
+  struct vmnt *vmp;
+
+  for (vmp = &vmnt[0]; vmp < vmnt_end; vmp++) {
+	if (vmp->m_fs_e != fs_e) continue;
+	if (callback) {
+		vmp->m_flags |= VMNT_CALLBACK;
+		if (vmp->m_flags & VMNT_MOUNTING)
+			vmp->m_flags |= VMNT_FORCEROOTBSF;
+	} else
+		vmp->m_flags &= ~VMNT_CALLBACK;
+  }
 }
 
 /*===========================================================================*
@@ -133,6 +247,7 @@ void init_vmnts(void)
 	clear_vmnt(vmp);
 	tll_init(&vmp->m_lock);
   }
+  vmnt_end = &vmnt[0];
 }
 
 /*===========================================================================*
@@ -179,18 +294,29 @@ int lock_vmnt(struct vmnt *vmp, tll_access_t locktype)
  *===========================================================================*/
 void vmnt_unmap_by_endpt(endpoint_t proc_e)
 {
+/* The file server is gone. Free all of its mounts before the first
+ * put_vnode(): this can wait, and a mount point can be a file of the server.
+ */
   struct vmnt *vmp;
+  struct vnode *vnodes[2 * NR_MNTS];
+  int i, n = 0;
 
-  if ((vmp = find_vmnt(proc_e)) != NULL) {
+  if (find_fs(proc_e) == NULL) return;
+
+  while ((vmp = find_fs(proc_e)) != NULL) {
+	/* Else a mount or unmount is in progress, and it frees the device. */
+	if (vmp->m_flags & VMNT_CANSTAT) free_nonedev(vmp->m_dev);
 	mark_vmnt_free(vmp);
 	fs_cancel(vmp);
-	invalidate_filp_by_endpt(proc_e);
-	if (vmp->m_mounted_on) {
-		/* Only put mount point when it was actually used as mount
-		 * point. That is, the mount was succesful. */
-		put_vnode(vmp->m_mounted_on);
-	}
+	/* A mount that was not complete has no vnodes. */
+	if (vmp->m_mounted_on != NULL) vnodes[n++] = vmp->m_mounted_on;
+	if (vmp->m_root_node != NULL && (vmp->m_flags & VMNT_CANSTAT))
+		vnodes[n++] = vmp->m_root_node;
+	vmp->m_mounted_on = vmp->m_root_node = NULL;
   }
+  invalidate_filp_by_endpt(proc_e);
+  for (i = 0; i < n; i++)
+	put_vnode(vnodes[i]);
 }
 
 /*===========================================================================*

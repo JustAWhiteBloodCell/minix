@@ -144,7 +144,7 @@ int do_kqueue(void)
 	return(ENFILE);
 
   /* Make a PFS node for the kqueue, as make_sock_fd() does for a socket. */
-  if ((vmp = find_vmnt(PFS_PROC_NR)) == NULL)
+  if ((vmp = find_fs(PFS_PROC_NR)) == NULL)
 	panic("PFS gone");
   if ((r = lock_vmnt(vmp, VMNT_READ)) != OK)
 	return(r);

@@ -73,7 +73,7 @@ int do_link(void)
   }
 
   /* Check for links across devices. */
-  if (vp->v_fs_e != dirp->v_fs_e)
+  if (vp->v_vmnt != dirp->v_vmnt)
 	r = EXDEV;
   else
 	r = forbidden(fp, dirp, W_BIT | X_BIT);
@@ -295,7 +295,7 @@ int do_rename(void)
   }
 
   /* Both parent directories must be on the same device. */
-  if (old_dirp->v_fs_e != new_dirp->v_fs_e) r = EXDEV;
+  if (old_dirp->v_vmnt != new_dirp->v_vmnt) r = EXDEV;
 
   /* Parent dirs must be writable, searchable and on a writable device */
   if ((r1 = forbidden(fp, old_dirp, W_BIT|X_BIT)) != OK ||

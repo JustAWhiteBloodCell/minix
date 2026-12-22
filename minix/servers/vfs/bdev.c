@@ -259,7 +259,7 @@ bdev_up(devmajor_t maj)
 	}
 
 	/* Tell each affected mounted file system about the new endpoint. */
-	for (vmp = &vmnt[0]; vmp < &vmnt[NR_MNTS]; ++vmp) {
+	for (vmp = &vmnt[0]; vmp < vmnt_end; ++vmp) {
 		if (major(vmp->m_dev) != maj) continue;
 
 		/* Send the driver label to the mounted file system. */

@@ -80,9 +80,20 @@ extern int fsdriver_bpeek(const struct fsdriver * __restrict,
 extern int fsdriver_getname(endpoint_t endpt, cp_grant_id_t grant, size_t len,
 	char *name, size_t size, int not_empty);
 
-extern dev_t fsdriver_device;
-extern ino_t fsdriver_root;
+/* The state of a mount. Only the leader changes it, for REQ_READSUPER and
+ * REQ_UNMOUNT; 'vmcache' is also set by the threads.
+ */
+struct fsdriver_mount {
+	int used;
+	int vmcache;		/* have we used the VM cache? */
+	dev_t dev;
+	ino_t root;
+};
+
+extern struct fsdriver_mount fsdriver_mounts[];
 extern int fsdriver_mounted;
+extern struct fsdriver_mount *fsdriver_mount_of(
+	const struct fsdriver * __restrict fdp, ino_t ino_nr);
 extern int fsdriver_threaded;
 
 extern void fsdriver_threads_start(unsigned int n, void (*func)(void *));

@@ -1,6 +1,7 @@
 #ifndef __VFS_VMNT_H__
 #define __VFS_VMNT_H__
 
+#include <minix/vfsif.h>	/* FS_MAX_MOUNTS */
 #include "tll.h"
 #include "type.h"
 
@@ -19,6 +20,12 @@ EXTERN struct vmnt {
   char m_fstype[FSTYPE_MAX];	/* file system type */
   struct statvfs_cache m_stats;	/* cached file system statistics */
 } vmnt[NR_MNTS];
+
+/* All mounts are in the slots before this one. */
+EXTERN struct vmnt *vmnt_end;
+
+/* The number of the mount for its file server; see FS_INO(). */
+#define VMNT_NUMBER(vmp)	((unsigned int)((vmp) - &vmnt[0]) + 1)
 
 /* vmnt flags */
 #define VMNT_READONLY		01	/* Device mounted readonly */

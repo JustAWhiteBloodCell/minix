@@ -115,7 +115,7 @@ make_sock_fd(dev_t dev, int flags)
 	 * all.  As is, the README prescribes VMNT_READ, so that's what we use
 	 * here.  The code below largely copies the create_pipe() code anyway.
 	 */
-	if ((vmp = find_vmnt(PFS_PROC_NR)) == NULL)
+	if ((vmp = find_fs(PFS_PROC_NR)) == NULL)
 		panic("PFS gone");
 	if ((r = lock_vmnt(vmp, VMNT_READ)) != OK)
 		return r;

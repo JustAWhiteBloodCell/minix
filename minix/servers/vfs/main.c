@@ -214,17 +214,15 @@ static void handle_work(void (*func)(void))
 {
 /* Handle asynchronous device replies and new system calls. If the originating
  * endpoint is an FS endpoint, take extra care not to get in deadlock. */
-  struct vmnt *vmp = NULL;
   endpoint_t proc_e;
   int is_srv = FALSE;
 
   proc_e = m_in.m_source;
 
   if (fp->fp_flags & FP_SRV_PROC) {
-	vmp = find_vmnt(proc_e);
-	if (vmp != NULL) {
+	if (find_fs(proc_e) != NULL) {
 		/* A callback from an FS endpoint. Can do only one at once. */
-		if (vmp->m_flags & VMNT_CALLBACK) {
+		if (vmnt_in_callback(proc_e)) {
 			replycode(proc_e, EAGAIN);
 			return;
 		}
@@ -234,10 +232,7 @@ static void handle_work(void (*func)(void))
 			return;
 		}
 		/* A thread is available. Set callback flag. */
-		vmp->m_flags |= VMNT_CALLBACK;
-		if (vmp->m_flags & VMNT_MOUNTING) {
-			vmp->m_flags |= VMNT_FORCEROOTBSF;
-		}
+		vmnt_set_callback(proc_e, TRUE);
 	}
 
 	/* The request may use the worker threads for services. */
@@ -253,11 +248,6 @@ static void handle_work(void (*func)(void))
  *===========================================================================*/
 static void do_reply(struct worker_thread *wp)
 {
-  struct vmnt *vmp = NULL;
-
-  if(who_e != VM_PROC_NR && (vmp = find_vmnt(who_e)) == NULL)
-	panic("Couldn't find vmnt for endpoint %d", who_e);
-
   if (wp->w_task != who_e) {
 	printf("VFS: tid %d: expected %d to reply, not %d\n",
 		wp->w_tid, wp->w_task, who_e);
@@ -273,7 +263,8 @@ static void do_reply(struct worker_thread *wp)
   *wp->w_sendrec = m_in;
   wp->w_sendrec = NULL;
   wp->w_task = NONE;
-  if(vmp) vmp->m_comm.c_cur_reqs--; /* We've got our reply, make room for others */
+  if (wp->w_vmnt != NULL)	/* We've got our reply, make room for others */
+	wp->w_vmnt->m_comm.c_cur_reqs--;
   worker_signal(wp); /* Continue this thread */
 }
 
@@ -694,11 +685,8 @@ void thread_cleanup(void)
 #endif
 
   if (fp->fp_flags & FP_SRV_PROC) {
-	struct vmnt *vmp;
-
-	if ((vmp = find_vmnt(fp->fp_endpoint)) != NULL) {
-		vmp->m_flags &= ~VMNT_CALLBACK;
-	}
+	if (find_fs(fp->fp_endpoint) != NULL)
+		vmnt_set_callback(fp->fp_endpoint, FALSE);
   }
 }
 

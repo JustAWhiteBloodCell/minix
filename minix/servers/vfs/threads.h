@@ -173,6 +173,8 @@ struct worker_thread {
   message *w_sendrec;
   message *w_drv_sendrec;
   endpoint_t w_task;
+  struct vmnt *w_vmnt;		/* the mount of the request in 'w_sendrec', or
+				 * NULL for a request to VM */
   endpoint_t w_fs_task;		/* the file system that the worker calls with
 				 * SENDREC, or NONE */
   struct dmap *w_dmap;

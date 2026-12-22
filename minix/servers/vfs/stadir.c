@@ -207,7 +207,7 @@ int update_statvfs(struct vmnt *vmp, struct statvfs *buf)
 /* Get statistics from a file system, and cache part of the results. */
   int r;
 
-  if ((r = req_statvfs(vmp->m_fs_e, buf)) != OK)
+  if ((r = req_statvfs(vmp, buf)) != OK)
 	return r;
 
   vmp->m_stats.f_flag = buf->f_flag;
@@ -379,7 +379,7 @@ int do_getvfsstat(void)
 	 */
 	do_lock = !(flags & ST_NOWAIT);
 
-	for (vmp = &vmnt[0]; vmp < &vmnt[NR_MNTS]; vmp++) {
+	for (vmp = &vmnt[0]; vmp < vmnt_end; vmp++) {
 		/* If there is no more space, return the count so far. */
 		if (bufsize < sizeof(struct statvfs))
 			break;
@@ -411,7 +411,7 @@ int do_getvfsstat(void)
 	}
   } else {
 	/* Just report a file system count.  No need to lock, as above. */
-	for (vmp = &vmnt[0]; vmp < &vmnt[NR_MNTS]; vmp++) {
+	for (vmp = &vmnt[0]; vmp < vmnt_end; vmp++) {
 		if (vmp->m_dev != NO_DEV && (vmp->m_flags & VMNT_CANSTAT))
 			count++;
 	}

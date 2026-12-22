@@ -234,7 +234,7 @@ int req_create(
   struct cache_time time;
 //  struct vmnt *vmp;
 
-//  vmp = find_vmnt(fs_e);
+//  vmp = find_vmnt(fs_e, inode_nr);
 
   len = strlen(path) + 1;
   grant_id = req_grant_direct(fs_e, (vir_bytes) path, len, CPF_READ);
@@ -265,7 +265,7 @@ int req_create(
   res->gid	= m.m_fs_vfs_create.gid;
   res->dev	= NO_DEV;
 
-  if (cache_usable(fs_e))
+  if (cache_usable(fs_e, inode_nr))
 	cache_put_name(fs_e, inode_nr, path, len - 1, res, &time);
 
   return(OK);
@@ -291,8 +291,9 @@ int req_flush(endpoint_t fs_e, dev_t dev)
 /*===========================================================================*
  *				req_statvfs	    			     *
  *===========================================================================*/
-int req_statvfs(endpoint_t fs_e, struct statvfs *buf)
+int req_statvfs(struct vmnt *vmp, struct statvfs *buf)
 {
+  endpoint_t fs_e = vmp->m_fs_e;
   int r;
   cp_grant_id_t grant_id;
   message m;
@@ -305,6 +306,7 @@ int req_statvfs(endpoint_t fs_e, struct statvfs *buf)
   /* Fill in request message */
   m.m_type = REQ_STATVFS;
   m.m_vfs_fs_statvfs.grant = grant_id;
+  m.m_vfs_fs_statvfs.mount = VMNT_NUMBER(vmp);
 
   /* Send/rec request */
   r = fs_sendrec(fs_e, &m);
@@ -322,7 +324,7 @@ int req_ftrunc(endpoint_t fs_e, ino_t inode_nr, off_t start, off_t end)
   message m;
   struct vmnt *vmp;
 
-  vmp = find_vmnt(fs_e);
+  vmp = find_vmnt(fs_e, inode_nr);
 
   /* Fill in request message */
   m.m_type = REQ_FTRUNC;
@@ -360,7 +362,7 @@ static int req_getdents_actual(
   cp_grant_id_t grant_id;
   struct vmnt *vmp;
 
-  vmp = find_vmnt(fs_e);
+  vmp = find_vmnt(fs_e, inode_nr);
   assert(vmp != NULL);
 
   if (direct) {
@@ -502,7 +504,7 @@ int req_lookup(
   struct cache_time time;
   int i;
 
-//  vmp = find_vmnt(fs_e);
+//  vmp = find_vmnt(fs_e, inode_nr);
 
   grant_id = req_grant_direct(fs_e, (vir_bytes) resolve->l_path, PATH_MAX,
 			      CPF_READ | CPF_WRITE);
@@ -545,7 +547,7 @@ int req_lookup(
 	flags		&= ~PATH_GET_UCRED;
   }
 
-  if (resolve->l_keep_names && cache_usable(fs_e)) {
+  if (resolve->l_keep_names && cache_usable(fs_e, dir_ino)) {
 	grant_steps = req_grant_direct(fs_e, (vir_bytes) steps, sizeof(steps),
 				       CPF_WRITE);
 	if (grant_steps == GRANT_INVALID)
@@ -725,7 +727,7 @@ int req_newnode(
   int r;
   message m;
 
-//  vmp = find_vmnt(fs_e);
+//  vmp = find_vmnt(fs_e, inode_nr);
 
   /* Fill in request message */
   m.m_type = REQ_NEWNODE;
@@ -899,6 +901,7 @@ int req_readsuper(
   m.m_vfs_fs_readsuper.grant = grant_id;
   m.m_vfs_fs_readsuper.device = dev;
   m.m_vfs_fs_readsuper.path_len = len;
+  m.m_vfs_fs_readsuper.mount = VMNT_NUMBER(vmp);
 
   /* Send/rec request */
   r = fs_sendrec(fs_e, &m);
@@ -932,7 +935,7 @@ static int req_readwrite_actual(endpoint_t fs_e, ino_t inode_nr, off_t pos,
   cp_grant_id_t grant_id;
   message m;
 
-  vmp = find_vmnt(fs_e);
+  vmp = find_vmnt(fs_e, inode_nr);
 
   grant_id = req_grant_magic(fs_e, user_e, user_addr, num_of_bytes,
 			     (rw_flag==READING ? CPF_WRITE:CPF_READ) | cpflag);
@@ -1205,7 +1208,7 @@ int req_getstat(endpoint_t fs_e, ino_t inode_nr, struct stat *buf)
   struct cache_time time;
   int usable;
 
-  if ((usable = cache_usable(fs_e))) {
+  if ((usable = cache_usable(fs_e, inode_nr))) {
 	if (cache_get_attr(fs_e, inode_nr, buf)) return(OK);
 	cache_attr_time(fs_e, inode_nr, &time);
   }
@@ -1271,7 +1274,7 @@ int req_stat(endpoint_t fs_e, ino_t inode_nr, endpoint_t proc_e,
 	struct stat st;
 	int r;
 
-	if (cache_usable(fs_e)) {
+	if (cache_usable(fs_e, inode_nr)) {
 		if ((r = req_getstat(fs_e, inode_nr, &st)) != OK)
 			return r;
 		return sys_datacopy_wrapper(VFS_PROC_NR, (vir_bytes) &st,
@@ -1296,15 +1299,16 @@ int req_stat(endpoint_t fs_e, ino_t inode_nr, endpoint_t proc_e,
  *				req_sync	       			     *
  *===========================================================================*/
 int
-req_sync(endpoint_t fs_e)
+req_sync(struct vmnt *vmp)
 {
   message m;
 
   /* Fill in request message */
   m.m_type = REQ_SYNC;
+  m.m_vfs_fs_sync.mount = VMNT_NUMBER(vmp);
 
   /* Send/rec request */
-  return fs_sendrec(fs_e, &m);
+  return fs_sendrec(vmp->m_fs_e, &m);
 }
 
 
@@ -1344,15 +1348,16 @@ req_unlink(endpoint_t fs_e, ino_t inode_nr, char *lastc)
  *				req_unmount	    			     *
  *===========================================================================*/
 int
-req_unmount(endpoint_t fs_e)
+req_unmount(struct vmnt *vmp)
 {
   message m;
 
   /* Fill in request message */
   m.m_type = REQ_UNMOUNT;
+  m.m_vfs_fs_unmount.mount = VMNT_NUMBER(vmp);
 
   /* Send/rec request */
-  return fs_sendrec(fs_e, &m);
+  return fs_sendrec(vmp->m_fs_e, &m);
 }
 
 

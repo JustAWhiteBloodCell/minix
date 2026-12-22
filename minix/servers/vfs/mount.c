@@ -34,7 +34,6 @@ static int have_root = 0;
 static bitchunk_t nonedev[BITMAP_CHUNKS(NR_NONEDEVS)] = { 0 };
 
 #define alloc_nonedev(dev) SET_BIT(nonedev, minor(dev) - 1)
-#define free_nonedev(dev) UNSET_BIT(nonedev, minor(dev) - 1)
 
 static dev_t name_to_dev(int allow_mountpt, const char path[PATH_MAX]);
 static dev_t find_free_nonedev(void);
@@ -131,13 +130,10 @@ int do_mount(void)
   } else if (fetch_name(vname1, vname1_length, mount_dev) != OK)
 	return(err_code);
 
+  dev = NO_DEV;
   if (!nodev && !(srvflags & MS_SOURCE)) {
 	/* If 'name' is not for a block special file, return error. */
 	if ((dev = name_to_dev(FALSE /*allow_mountpt*/, mount_dev)) == NO_DEV)
-		return(err_code);
-  } else {
-	/* Find a free pseudo-device as substitute for an actual device. */
-	if ((dev = find_free_nonedev()) == NO_DEV)
 		return(err_code);
   }
 
@@ -148,9 +144,18 @@ int do_mount(void)
   if (type_len > sizeof(mount_type)) return(ENAMETOOLONG);
   if (fetch_name(type, type_len, mount_type) != OK) return(err_code);
 
+  /* Take a pseudo-device as substitute for an actual device. */
+  if (dev == NO_DEV) {
+	if ((dev = find_free_nonedev()) == NO_DEV)
+		return(err_code);
+	alloc_nonedev(dev);
+  }
+
   /* Do the actual job */
-  return mount_fs(dev, mount_dev, mount_path, fs_e, mflags, srvflags,
+  r = mount_fs(dev, mount_dev, mount_path, fs_e, mflags, srvflags,
 	mount_type, mount_label);
+  if (r != OK) free_nonedev(dev);
+  return(r);
 }
 
 
@@ -171,7 +176,7 @@ char mount_label[LABEL_MAX] )
   struct fproc *tfp, *rfp;
   struct dmap *dp;
   struct vnode *root_node, *vp = NULL;
-  struct vmnt *new_vmp, *parent_vmp;
+  struct vmnt *new_vmp, *parent_vmp, *first_vmp;
   char *name;
   struct node_details res;
   struct lookup resolve;
@@ -199,10 +204,13 @@ char mount_label[LABEL_MAX] )
   }
   if (found) {
 	return(EBUSY);
-  } else if ((new_vmp = get_free_vmnt()) == NULL) {
+  } else if ((new_vmp = get_free_vmnt(dev)) == NULL) {
 	return(ENOMEM);
   }
-  if ((r = lock_vmnt(new_vmp, VMNT_EXCL)) != OK) return(r);
+  if ((r = lock_vmnt(new_vmp, VMNT_EXCL)) != OK) {
+	mark_vmnt_free(new_vmp);
+	return(r);
+  }
 
   strlcpy(new_vmp->m_mount_path, mount_path, PATH_MAX);
   strlcpy(new_vmp->m_mount_dev, mount_dev, PATH_MAX);
@@ -237,6 +245,7 @@ char mount_label[LABEL_MAX] )
 			unlock_vnode(vp);
 			put_vnode(vp);
 		}
+		mark_vmnt_free(new_vmp);
 		unlock_vmnt(new_vmp);
 		return(r);
 	}
@@ -248,6 +257,7 @@ char mount_label[LABEL_MAX] )
 		unlock_vnode(vp);
 		put_vnode(vp);
 	}
+	mark_vmnt_free(new_vmp);
 	unlock_vmnt(new_vmp);
 	return(err_code);
   }
@@ -260,15 +270,42 @@ char mount_label[LABEL_MAX] )
 		put_vnode(vp);
 	}
 	unlock_vnode(root_node);
+	mark_vmnt_free(new_vmp);
 	unlock_vmnt(new_vmp);
 	return(EINVAL);
   }
   rfp = &fproc[slot];
   rfp->fp_flags |= FP_SRV_PROC;	/* File Servers are also services */
 
+  /* If the first mount of the FS is in progress, wait until it ends: VFS does not
+   * yet know how to send requests to the FS (fs_sendrec()).
+   */
+  while ((first_vmp = find_fs(fs_e)) != NULL &&
+      (first_vmp->m_flags & VMNT_MOUNTING)) {
+	if (lock_vmnt(first_vmp, VMNT_READ) == OK)
+		unlock_vmnt(first_vmp);
+  }
+
+  /* The next mount of an FS has the flags of the FS from the start. */
+  if (first_vmp != NULL) {
+	if (first_vmp->m_fs_flags & RES_MULTIMOUNT)
+		new_vmp->m_fs_flags = first_vmp->m_fs_flags;
+	else
+		r = EBUSY;	/* the FS can have only one mount */
+  }
+  if (r != OK) {
+	mark_vmnt_free(new_vmp);
+	unlock_vnode(root_node);
+	if (vp != NULL) {
+		unlock_vnode(vp);
+		put_vnode(vp);
+	}
+	unlock_vmnt(new_vmp);
+	return(r);
+  }
+
   /* Store some essential vmnt data first */
-  new_vmp->m_fs_e = fs_e;
-  new_vmp->m_dev = dev;
+  use_vmnt(new_vmp, fs_e);
   if (flags & MNT_RDONLY) new_vmp->m_flags |= VMNT_READONLY;
   else new_vmp->m_flags &= ~VMNT_READONLY;
 
@@ -292,12 +329,20 @@ char mount_label[LABEL_MAX] )
   r = req_readsuper(new_vmp, name, dev, req_flags, &res, &fs_flags);
   new_vmp->m_flags &= ~VMNT_MOUNTING;
 
-  new_vmp->m_fs_flags = fs_flags;
+  if (r == OK && (fs_flags & RES_MULTIMOUNT) &&
+      (FS_INO_MOUNT(res.inode_nr) != VMNT_NUMBER(new_vmp) ||
+      (fs_flags & (RES_THREADED | RES_DIRECT)) == RES_THREADED)) {
+	printf("VFS: %s gave a bad reply for mount %u\n", mount_label,
+		VMNT_NUMBER(new_vmp));
+	(void) req_unmount(new_vmp);
+	r = EINVAL;
+  }
+  if (r == OK) set_vmnt_fs_flags(new_vmp, fs_flags);
   cache_flush(fs_e);
 
   /* Fill the statvfs cache with initial values. */
-  if (r == OK)
-	r = update_statvfs(new_vmp, &statvfs_buf);
+  if (r == OK && (r = update_statvfs(new_vmp, &statvfs_buf)) != OK)
+	(void) req_unmount(new_vmp);
 
   if (r != OK) {
 	mark_vmnt_free(new_vmp);
@@ -340,7 +385,6 @@ char mount_label[LABEL_MAX] )
 	new_vmp->m_root_node = root_node;
 	new_vmp->m_mounted_on = NULL;
 	strlcpy(new_vmp->m_label, mount_label, LABEL_MAX);
-	if (is_nonedev(dev)) alloc_nonedev(dev);
 	update_bspec(dev, fs_e, 0 /* Don't send new driver endpoint */);
 
 	ROOT_DEV = dev;
@@ -374,11 +418,14 @@ char mount_label[LABEL_MAX] )
   /* If error, return the super block and both inodes; release the vmnt. */
   if (r != OK) {
 	unlock_vnode(vp);
+	new_vmp->m_flags &= ~VMNT_CANSTAT;
+	(void) req_unmount(new_vmp);
+	root_node->v_ref_count = 0;
+	root_node->v_fs_count = 0;
 	unlock_vnode(root_node);
 	mark_vmnt_free(new_vmp);
 	unlock_vmnt(new_vmp);
 	put_vnode(vp);
-	put_vnode(root_node);
 	unlock_bsf();
 	return(r);
   }
@@ -387,9 +434,6 @@ char mount_label[LABEL_MAX] )
   new_vmp->m_mounted_on = vp;
   new_vmp->m_root_node = root_node;
   strlcpy(new_vmp->m_label, mount_label, LABEL_MAX);
-
-  /* Allocate the pseudo device that was found, if not using a real device. */
-  if (is_nonedev(dev)) alloc_nonedev(dev);
 
   /* The new FS will handle block I/O requests for its device now. */
   if (!(new_vmp->m_flags & VMNT_FORCEROOTBSF))
@@ -423,14 +467,12 @@ void mount_pfs(void)
   if ((dev = find_free_nonedev()) == NO_DEV)
 	panic("VFS: no nonedev to initialize PFS");
 
-  if ((vmp = get_free_vmnt()) == NULL)
+  if ((vmp = get_free_vmnt(dev)) == NULL)
 	panic("VFS: no vmnt to initialize PFS");
 
   alloc_nonedev(dev);
 
-  vmp->m_dev = dev;
-  vmp->m_fs_e = PFS_PROC_NR;
-  vmp->m_fs_flags = 0;
+  use_vmnt(vmp, PFS_PROC_NR);
   strlcpy(vmp->m_label, "pfs", LABEL_MAX);
   strlcpy(vmp->m_mount_path, "pipe", PATH_MAX);
   strlcpy(vmp->m_mount_dev, "none", PATH_MAX);
@@ -440,7 +482,7 @@ void mount_pfs(void)
   if (r != OK)
 	printf("VFS: unable to mount PFS (%d)\n", r);
   else
-	vmp->m_fs_flags = fs_flags;
+	set_vmnt_fs_flags(vmp, fs_flags);
 }
 
 /*===========================================================================*
@@ -509,6 +551,12 @@ int unmount(
 
   if ((r = lock_vmnt(vmp, VMNT_EXCL)) != OK) return(r);
 
+  /* While this thread waited, a mount can fail or a different unmount can end. */
+  if (vmp->m_dev != dev) {
+	unlock_vmnt(vmp);
+	return(EINVAL);
+  }
+
   /* See if the mounted device is busy.  Only 1 vnode using it should be
    * open -- the root vnode -- and that inode only 1 time. */
   locks = count = 0;
@@ -543,12 +591,13 @@ int unmount(
 				 * unmount request */
 
   /* Tell FS to unmount */
-  if ((r = req_unmount(vmp->m_fs_e)) != OK)              /* Not recoverable. */
+  if ((r = req_unmount(vmp)) != OK)              /* Not recoverable. */
 	printf("VFS: ignoring failed umount attempt FS endpoint: %d (%d)\n",
 	       vmp->m_fs_e, r);
   cache_flush(vmp->m_fs_e);
 
-  if (is_nonedev(vmp->m_dev)) free_nonedev(vmp->m_dev);
+  /* If the FS ended in the meantime, the vmnt has no device now. */
+  free_nonedev(dev);
 
   if (label != NULL)
 	strlcpy(label, (vmp->m_flags & VMNT_KEEPFS) ? "" : vmp->m_label,
@@ -582,17 +631,17 @@ void unmount_all(int force)
  * so you have to pull off the loose bits repeatedly to get it all undone.
  */
 
-  int i;
+  int found;
   struct vmnt *vmp;
 
-  /* Now unmount the rest */
-  for (i = 0; i < NR_MNTS; i++) {
-	/* Unmount at least one. */
+  /* Now unmount the rest, until no unmount succeeds. */
+  do {
+	found = FALSE;
 	for (vmp = &vmnt[0]; vmp < &vmnt[NR_MNTS]; vmp++) {
-		if (vmp->m_dev != NO_DEV)
-			unmount(vmp->m_dev, NULL);
+		if (vmp->m_dev != NO_DEV && unmount(vmp->m_dev, NULL) == OK)
+			found = TRUE;
 	}
-  }
+  } while (found);
 
   if (!force) return;
 
@@ -665,6 +714,16 @@ int is_nonedev(dev_t dev)
 	minor(dev) > 0 && minor(dev) <= NR_NONEDEVS);
 }
 
+
+/*===========================================================================*
+ *                              free_nonedev				     *
+ *===========================================================================*/
+void free_nonedev(dev_t dev)
+{
+/* Give the pseudo device of a mount back. A real device needs nothing. */
+
+  if (is_nonedev(dev)) UNSET_BIT(nonedev, minor(dev) - 1);
+}
 
 /*===========================================================================*
  *                              find_free_nonedev			     *

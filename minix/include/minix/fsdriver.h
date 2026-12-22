@@ -63,6 +63,22 @@ struct fsdriver {
 	    unsigned int flags, struct fsdriver_node *root_node,
 	    unsigned int *res_flags);
 	void (*fdr_unmount)(void);
+	/*
+	 * The functions of a file server with several mounts. They replace the
+	 * functions above and 'fdr_statvfs' and 'fdr_sync'. 'mnt' is the number
+	 * of the mount. The server gives each inode number to libfsdriver as
+	 * FS_INO(mnt, ino) of <minix/vfsif.h> and gets it back like that; only
+	 * the numbers of fsdriver_dentry_add() are without the mount.
+	 * libfsdriver removes the mount from 'st_ino'. 'source' is "" if the
+	 * mount has no name (MS_SOURCE).
+	 * The server refuses a source that must not be mounted two times.
+	 */
+	int (*fdr_mmount)(unsigned int mnt, const char *source, dev_t dev,
+	    unsigned int flags, struct fsdriver_node *root_node,
+	    unsigned int *res_flags);
+	void (*fdr_munmount)(unsigned int mnt);
+	int (*fdr_mstatvfs)(unsigned int mnt, struct statvfs *buf);
+	void (*fdr_msync)(unsigned int mnt);
 	int (*fdr_lookup)(ino_t dir_nr, char *name, struct fsdriver_node *node,
 	    int *is_mountpt);
 	int (*fdr_newnode)(mode_t mode, uid_t uid, gid_t gid, dev_t dev,

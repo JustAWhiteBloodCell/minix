@@ -267,10 +267,14 @@ process itself). It is identified by its endpoint number ('fp_endpoint')
 and process id ('fp_pid'). Both are unique although in general the endpoint
 number is used throughout the system.
 A vmnt object is a mounted file system. It is created by mount(2) and destroyed
-by umount(2). It is identified by a device number ('m_dev') and FS endpoint
-number ('m_fs_e'); both are unique to each vmnt object. There is always a
-single process that handles a file system on a device and a device cannot
-be mounted twice.
+by umount(2). It is identified by a device number ('m_dev'), which is unique to
+each vmnt object: a device cannot be mounted twice. A single process handles the
+file system. Its FS endpoint number ('m_fs_e') is also unique, unless the FS has
+several mounts (RES_MULTIMOUNT). Such an FS puts the number of the vmnt
+(VMNT_NUMBER()) in the upper 16 bits of its inode numbers (FS_INO()). Thus
+find_vmnt() finds the vmnt from the endpoint and an inode number, and the vnodes
+of the mounts are different. file_number() gives the number for programs. Two
+vnodes are on the same file system if they have the same vmnt.
 A vnode object is the VFS representation of an open inode on the file
 system. A vnode object is created when a first process opens or creates the
 corresponding file and is destroyed when the last process, which has that

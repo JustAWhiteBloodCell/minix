@@ -209,7 +209,7 @@ int common_open(char path[PATH_MAX], int oflags, mode_t omode, int for_exec)
 			 * Otherwise we default to ROOT_FS.
 			 */
 			vp->v_bfs_e = ROOT_FS_E; /* By default */
-			for (vmp = &vmnt[0]; vmp < &vmnt[NR_MNTS]; ++vmp)
+			for (vmp = &vmnt[0]; vmp < vmnt_end; ++vmp)
 				if (vmp->m_dev == vp->v_sdev &&
 				    !(vmp->m_flags & VMNT_FORCEROOTBSF)) {
 					vp->v_bfs_e = vmp->m_fs_e;

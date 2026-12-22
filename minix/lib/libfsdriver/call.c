@@ -3,7 +3,6 @@
 #include <minix/ds.h>
 #include <sys/mman.h>
 
-static int fsdriver_vmcache;	/* have we used the VM cache? */
 
 /*
  * Process a READSUPER request from VFS.
@@ -18,20 +17,32 @@ fsdriver_readsuper(const struct fsdriver * __restrict fdp,
 	size_t name_len;
 	unsigned int flags, res_flags;
 	dev_t dev;
+	struct fsdriver_mount *mp;
+	unsigned int mnt;
 	int r;
 
+	mnt = m_in->m_vfs_fs_readsuper.mount;
 	dev = m_in->m_vfs_fs_readsuper.device;
 	name_grant = m_in->m_vfs_fs_readsuper.grant;
 	name_len = m_in->m_vfs_fs_readsuper.path_len;
 	flags = m_in->m_vfs_fs_readsuper.flags;
 
-	if (flags & REQ_SOURCE) {
+	if (fdp->fdr_mmount != NULL) {
+		if (mnt < 1 || mnt > FS_MAX_MOUNTS)
+			return EINVAL;
+		mp = &fsdriver_mounts[mnt];
+	} else
+		mp = &fsdriver_mounts[0];
+
+	if (fdp->fdr_mmount != NULL) {
+		/* This function does all mounts. */
+	} else if (flags & REQ_SOURCE) {
 		if (fdp->fdr_mount_source == NULL)
 			return ENOTBLK;
 	} else if (fdp->fdr_mount == NULL)
 		return ENOSYS;
 
-	if (fsdriver_mounted) {
+	if (mp->used) {
 		printf("fsdriver: attempt to mount multiple times\n");
 		return EBUSY;
 	}
@@ -43,7 +54,16 @@ fsdriver_readsuper(const struct fsdriver * __restrict fdp,
 
 	res_flags = RES_NOFLAGS;
 
-	if (flags & REQ_SOURCE)
+	if (fdp->fdr_mmount != NULL) {
+		if (!(flags & REQ_SOURCE)) {
+			if (fdp->fdr_driver != NULL)
+				fdp->fdr_driver(dev, name);
+			name[0] = '\0';
+		}
+		r = fdp->fdr_mmount(mnt, name, dev, flags, &root_node,
+		    &res_flags);
+		res_flags |= RES_MULTIMOUNT;
+	} else if (flags & REQ_SOURCE)
 		r = fdp->fdr_mount_source(name, dev, flags, &root_node,
 		    &res_flags);
 	else {
@@ -70,10 +90,11 @@ fsdriver_readsuper(const struct fsdriver * __restrict fdp,
 		m_out->m_fs_vfs_readsuper.flags = res_flags;
 
 		/* Update library-local state. */
-		fsdriver_mounted = TRUE;
-		fsdriver_device = dev;
-		fsdriver_root = root_node.fn_ino_nr;
-		fsdriver_vmcache = FALSE;
+		mp->used = TRUE;
+		mp->dev = dev;
+		mp->root = root_node.fn_ino_nr;
+		mp->vmcache = FALSE;
+		fsdriver_mounted++;
 	}
 
 	return r;
@@ -84,19 +105,29 @@ fsdriver_readsuper(const struct fsdriver * __restrict fdp,
  */
 int
 fsdriver_unmount(const struct fsdriver * __restrict fdp,
-	const message * __restrict __unused m_in,
+	const message * __restrict m_in,
 	message * __restrict __unused m_out)
 {
+	struct fsdriver_mount *mp = &fsdriver_mounts[0];
+	unsigned int mnt;
 
-	if (fdp->fdr_unmount != NULL)
+	if (fdp->fdr_mmount != NULL) {
+		mnt = m_in->m_vfs_fs_unmount.mount;
+		if (mnt < 1 || mnt > FS_MAX_MOUNTS || !fsdriver_mounts[mnt].used)
+			return EINVAL;
+		mp = &fsdriver_mounts[mnt];
+		if (fdp->fdr_munmount != NULL)
+			fdp->fdr_munmount(mnt);
+	} else if (fdp->fdr_unmount != NULL)
 		fdp->fdr_unmount();
 
 	/* If we used mmap emulation, clear any cached blocks from VM. */
-	if (fsdriver_vmcache)
-		vm_clear_cache(fsdriver_device);
+	if (mp->vmcache)
+		vm_clear_cache(mp->dev);
 
 	/* Update library-local state. */
-	fsdriver_mounted = FALSE;
+	mp->used = FALSE;
+	fsdriver_mounted--;
 
 	return OK;
 }
@@ -241,6 +272,7 @@ builtin_peek(const struct fsdriver * __restrict fdp, ino_t ino_nr,
 {
 	static u32_t flags = 0;	/* storage for the VMMC_ flags of all blocks */
 	static off_t dev_off = 0; /* fake device offset, see below */
+	struct fsdriver_mount *mp = fsdriver_mount_of(fdp, ino_nr);
 	struct fsdriver_data data;
 	char *buf;
 	ssize_t r;
@@ -267,11 +299,11 @@ builtin_peek(const struct fsdriver * __restrict fdp, ino_t ino_nr,
 		 * on assumptions in protocols elsewhere a bit dangerous, so we
 		 * use an ever-increasing device offset just to be safe.
 		 */
-		r = vm_set_cacheblock(buf, fsdriver_device, dev_off, ino_nr,
+		r = vm_set_cacheblock(buf, mp->dev, dev_off, ino_nr,
 		    pos, &flags, nbytes, VMSF_ONCE);
 
 		if (r == OK) {
-			fsdriver_vmcache = TRUE;
+			mp->vmcache = TRUE;
 
 			dev_off += nbytes;
 
@@ -304,7 +336,8 @@ fsdriver_peek(const struct fsdriver * __restrict fdp,
 		return EINVAL;
 
 	if (fdp->fdr_peek == NULL) {
-		if (major(fsdriver_device) != NONE_MAJOR)
+		if (major(fsdriver_mount_of(fdp, ino_nr)->dev) !=
+		    NONE_MAJOR)
 			return ENOSYS;
 
 		/*
@@ -774,10 +807,13 @@ fsdriver_stat(const struct fsdriver * __restrict fdp,
 		return ENOSYS;
 
 	memset(&buf, 0, sizeof(buf));
-	buf.st_dev = fsdriver_device;
+	buf.st_dev = fsdriver_mount_of(fdp, ino_nr)->dev;
 	buf.st_ino = ino_nr;
 
-	if ((r = fdp->fdr_stat(ino_nr, &buf)) == OK)
+	r = fdp->fdr_stat(ino_nr, &buf);
+	if (fdp->fdr_mmount != NULL)
+		buf.st_ino = FS_INO_NR(buf.st_ino);
+	if (r == OK)
 		r = sys_safecopyto(m_in->m_source, grant, 0, (vir_bytes)&buf,
 		    (phys_bytes)sizeof(buf));
 
@@ -882,12 +918,17 @@ fsdriver_statvfs(const struct fsdriver * __restrict fdp,
 	struct statvfs buf;
 	int r;
 
-	if (fdp->fdr_statvfs == NULL)
+	if (fdp->fdr_mmount != NULL ? fdp->fdr_mstatvfs == NULL :
+	    fdp->fdr_statvfs == NULL)
 		return ENOSYS;
 
 	memset(&buf, 0, sizeof(buf));
 
-	if ((r = fdp->fdr_statvfs(&buf)) != OK)
+	if (fdp->fdr_mmount != NULL)
+		r = fdp->fdr_mstatvfs(m_in->m_vfs_fs_statvfs.mount, &buf);
+	else
+		r = fdp->fdr_statvfs(&buf);
+	if (r != OK)
 		return r;
 
 	return sys_safecopyto(m_in->m_source, m_in->m_vfs_fs_statvfs.grant, 0,
@@ -899,11 +940,14 @@ fsdriver_statvfs(const struct fsdriver * __restrict fdp,
  */
 int
 fsdriver_sync(const struct fsdriver * __restrict fdp,
-	const message * __restrict __unused m_in,
+	const message * __restrict m_in,
 	message * __restrict __unused m_out)
 {
 
-	if (fdp->fdr_sync != NULL)
+	if (fdp->fdr_mmount != NULL) {
+		if (fdp->fdr_msync != NULL)
+			fdp->fdr_msync(m_in->m_vfs_fs_sync.mount);
+	} else if (fdp->fdr_sync != NULL)
 		fdp->fdr_sync();
 
 	return OK;

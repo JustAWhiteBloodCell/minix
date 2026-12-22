@@ -300,12 +300,12 @@ int do_sync(void)
   struct vmnt *vmp;
   int r = OK;
 
-  for (vmp = &vmnt[0]; vmp < &vmnt[NR_MNTS]; ++vmp) {
+  for (vmp = &vmnt[0]; vmp < vmnt_end; ++vmp) {
 	if ((r = lock_vmnt(vmp, VMNT_READ)) != OK)
 		break;
 	if (vmp->m_dev != NO_DEV && vmp->m_fs_e != NONE &&
 		 vmp->m_root_node != NULL) {
-		req_sync(vmp->m_fs_e);
+		req_sync(vmp);
 	}
 	unlock_vmnt(vmp);
   }
@@ -332,14 +332,14 @@ int do_fsync(void)
   dev = rfilp->filp_vno->v_dev;
   unlock_filp(rfilp);
 
-  for (vmp = &vmnt[0]; vmp < &vmnt[NR_MNTS]; ++vmp) {
+  for (vmp = &vmnt[0]; vmp < vmnt_end; ++vmp) {
 	if (vmp->m_dev != dev) continue;
 	if ((r = lock_vmnt(vmp, VMNT_READ)) != OK)
 		break;
 	if (vmp->m_dev != NO_DEV && vmp->m_dev == dev &&
 		vmp->m_fs_e != NONE && vmp->m_root_node != NULL) {
 
-		req_sync(vmp->m_fs_e);
+		req_sync(vmp);
 	}
 	unlock_vmnt(vmp);
   }
@@ -548,7 +548,7 @@ int do_vm_call(void)
 				    offset, length);
 			if (result == OK &&
 			    (job_m_in.VFS_VMCALL_FLAGS & VMVFS_POKE_SYNC))
-				result = req_sync(vp->v_fs_e);
+				result = req_sync(vp->v_vmnt);
 			break;
 		}
 		default:
@@ -628,7 +628,7 @@ pm_reboot(void)
 	/* Don't just free the proc right away, but let it finish what it was
 	 * doing first */
 	if (rfp != fp) lock_proc(rfp);
-	if (rfp->fp_endpoint != NONE && find_vmnt(rfp->fp_endpoint) == NULL) {
+	if (rfp->fp_endpoint != NONE && find_fs(rfp->fp_endpoint) == NULL) {
 		reboot_proc(rfp);
 	}
 	if (rfp != fp) unlock_proc(rfp);

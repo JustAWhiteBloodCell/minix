@@ -129,19 +129,21 @@ with more CPUs: with 1 CPU the proof works with 256 slots, with 4 CPUs
 
 ### 2. More than one mount for a file server
 
-VFS finds the mount point from the endpoint of the file server
-(`find_vmnt()`), and a vnode from the endpoint and the inode number
-(`find_vnode()`). Thus a server can have one mount. A pool has many datasets,
-and each one is a mount.
+A pool has many datasets, and each one is a mount of the same service. VFS and
+`libfsdriver` have this function:
 
+* The service has the `fdr_mmount`, `fdr_munmount`, `fdr_mstatvfs` and
+  `fdr_msync` functions (`<minix/fsdriver.h>`) in place of the functions for one
+  mount. VFS selects the number of each mount (1 to 256), and the functions get
+  it. The name of the dataset is the source of the mount (`MS_SOURCE`).
 * The service puts the number of the mount in the upper 16 bits of the inode
-  number that it gives to VFS. The object number of ZFS has at most 48 bits.
-  `find_vnode()` then needs no change. `st_ino` stays the object number.
-* The server tells VFS with a new flag (`RES_MULTIMOUNT`) that it uses this
-  format. `find_vmnt()` then gets the inode number also.
-* The requests without an inode number (`REQ_READSUPER`, `REQ_UNMOUNT`,
-  `REQ_STATVFS`, `REQ_SYNC`) get the number of the mount.
-* The mount table has 16 slots (`NR_MNTS`). Make it larger, at least 256.
+  number that it gives to VFS (`FS_INO()` in `<minix/vfsif.h>`). The object
+  number of ZFS has at most 48 bits. `st_ino` stays the object number.
+* `libfsdriver` tells VFS with the `RES_MULTIMOUNT` flag that the server uses
+  this format. `find_vmnt()` finds the mount from the endpoint and the inode
+  number.
+* The mount table has 256 slots (`NR_MNTS`).
+* The service refuses a second mount of the same dataset.
 * Automatic snapshot directories (`.zfs/snapshot`) make mounts from the
   server. They come after the other steps.
 
@@ -208,7 +210,7 @@ Each step ends with a test in the harness, and is of use without the next one.
 |---|---|---|
 | 1 | Import OpenZFS. `libzpool`, `zdb` and `ztest` | `ztest` runs for a fixed time with 1 and 4 CPUs. The `zdb` of Linux finds no error in a pool from MINIX-CS, and the opposite |
 | 2 | More process slots (done) | A program with 500 threads. `posix` and `threads` suites. The time of `fork` and `exec` stays the same |
-| 3 | More than one mount for a server | A test server with 3 mounts: equal inode numbers, `stat`, rename between mounts, unmount |
+| 3 | More than one mount for a server (done) | A test server with 3 mounts and with 200: equal inode numbers, `stat`, rename between mounts, unmount, end of the server |
 | 4 | The `zfs` service without mounts: `/dev/zfs`, `vdev_minix.c`, `zpool` | `zpool create`, `status`, `scrub`, `export`, `import` on virtual disks. A damaged disk of a mirror and of a RAID-Z |
 | 5 | Files and directories | The checks of the `ufs` suite on ZFS, snapshots, clones, `send` and `receive` |
 | 6 | Power failure | QEMU stops while programs write. After each start, the pool has no error, and files with `fsync` are complete |

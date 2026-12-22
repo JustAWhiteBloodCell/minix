@@ -2062,8 +2062,9 @@ typedef struct {
 	uint32_t flags;
 	size_t path_len;
 	cp_grant_id_t grant;
+	uint32_t mount;
 
-	uint8_t data[36];
+	uint8_t data[32];
 } mess_vfs_fs_readsuper;
 _ASSERT_MSG_SIZE(mess_vfs_fs_readsuper);
 
@@ -2116,10 +2117,25 @@ _ASSERT_MSG_SIZE(mess_vfs_fs_stat);
 
 typedef struct {
 	cp_grant_id_t grant;
+	uint32_t mount;
 
-	uint8_t data[52];
+	uint8_t data[48];
 } mess_vfs_fs_statvfs;
 _ASSERT_MSG_SIZE(mess_vfs_fs_statvfs);
+
+typedef struct {
+	uint32_t mount;
+
+	uint8_t data[52];
+} mess_vfs_fs_sync;
+_ASSERT_MSG_SIZE(mess_vfs_fs_sync);
+
+typedef struct {
+	uint32_t mount;
+
+	uint8_t data[52];
+} mess_vfs_fs_unmount;
+_ASSERT_MSG_SIZE(mess_vfs_fs_unmount);
 
 typedef struct {
 	ino_t inode;
@@ -2617,6 +2633,8 @@ typedef struct noxfer_message {
 		mess_vfs_fs_slink	m_vfs_fs_slink;
 		mess_vfs_fs_stat	m_vfs_fs_stat;
 		mess_vfs_fs_statvfs	m_vfs_fs_statvfs;
+		mess_vfs_fs_sync	m_vfs_fs_sync;
+		mess_vfs_fs_unmount	m_vfs_fs_unmount;
 		mess_vfs_fs_unlink	m_vfs_fs_unlink;
 		mess_vfs_fs_utime	m_vfs_fs_utime;
 		mess_vfs_lc_fdpair	m_vfs_lc_fdpair;

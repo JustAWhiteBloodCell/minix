@@ -35,6 +35,21 @@
 					 * the requests of VFS: VFS can keep
 					 * them. An inode without links has the
 					 * link count 0. */
+#define RES_MULTIMOUNT		0100	/* The inode numbers have the number of
+					 * the mount (FS_INO()): the server can
+					 * have more mounts. It also needs
+					 * RES_DIRECT if it has RES_THREADED.
+					 */
+
+/* The number of a mount, from 1 to FS_MAX_MOUNTS, comes from VFS in REQ_READSUPER.
+ * A server with RES_MULTIMOUNT puts it in the upper 16 bits of each inode number
+ * that it gives to VFS. Programs get the inode number without it.
+ */
+#define FS_MAX_MOUNTS		256
+#define FS_INO_BITS		48
+#define FS_INO(mnt, ino)	((ino_t)(mnt) << FS_INO_BITS | (ino_t)(ino))
+#define FS_INO_MOUNT(ino)	((unsigned int)((uint64_t)(ino) >> FS_INO_BITS))
+#define FS_INO_NR(ino)		((ino_t)(ino) & (((ino_t)1 << FS_INO_BITS) - 1))
 
 /* VFS/FS error messages */
 #define EENTERMOUNT              (-301)

@@ -302,7 +302,7 @@ last_dir(struct lookup *resolve, struct fproc *rfp)
 		 * point on which the file resides. That's the 'real' last
 		 * dir that holds the file we're looking for.
 		 */
-		if (sym_vp->v_fs_e != res_vp->v_fs_e) {
+		if (sym_vp->v_vmnt != res_vp->v_vmnt) {
 			assert(sym_vmp != NULL);
 
 			/* Unlock final file, it might have wrong lock types */
@@ -401,7 +401,7 @@ lookup(struct vnode *start_node, struct lookup *resolve, node_details_t *result_
 
   fs_e = start_node->v_fs_e;
   dir_ino = start_node->v_inode_nr;
-  vmpres = find_vmnt(fs_e);
+  vmpres = find_vmnt(fs_e, dir_ino);
 
   if (vmpres == NULL) return(EIO);	/* mountpoint vanished? */
 
@@ -470,7 +470,7 @@ lookup(struct vnode *start_node, struct lookup *resolve, node_details_t *result_
 		/* Entering a new partition */
 		dir_vp = NULL;
 		/* Start node is now the mounted partition's root node */
-		for (vmp = &vmnt[0]; vmp != &vmnt[NR_MNTS]; ++vmp) {
+		for (vmp = &vmnt[0]; vmp < vmnt_end; ++vmp) {
 			if (vmp->m_dev != NO_DEV && vmp->m_mounted_on) {
 			   if (vmp->m_mounted_on->v_inode_nr == res.inode_nr &&
 			       vmp->m_mounted_on->v_fs_e == res.fs_e) {
@@ -488,8 +488,8 @@ lookup(struct vnode *start_node, struct lookup *resolve, node_details_t *result_
 	} else {
 		/* Climbing up mount */
 		/* Find the vmnt that represents the partition on
-		 * which we "climb up". */
-		if ((vmp = find_vmnt(res.fs_e)) == NULL) {
+		 * which we "climb up": the one of the last request. */
+		if ((vmp = find_vmnt(res.fs_e, dir_ino)) == NULL) {
 			panic("VFS lookup: can't find parent vmnt");
 		}
 
@@ -523,7 +523,7 @@ lookup(struct vnode *start_node, struct lookup *resolve, node_details_t *result_
 
 	/* Unlock a previously locked vmnt if locked and lock new vmnt */
 	if (vmpres) unlock_vmnt(vmpres);
-	vmpres = find_vmnt(fs_e);
+	vmpres = find_vmnt(fs_e, dir_ino);
 	if (vmpres == NULL) return(EIO);	/* mount point vanished? */
 	if ((r = lock_vmnt(vmpres, mnt_lock_type)) != OK) {
 		if (r == EBUSY)
@@ -618,7 +618,7 @@ get_name(struct vnode *dirp, struct vnode *entry, char ename[NAME_MAX + 1])
 
 		if(cur->d_name + name_len+1 > &buf[sizeof(buf)])
 			return(EINVAL);	/* Rubbish in dir entry */
-		if (entry->v_inode_nr == cur->d_fileno) {
+		if (file_number(entry) == cur->d_fileno) {
 			/* found the entry we were looking for */
 			int copylen = MIN(name_len + 1, NAME_MAX + 1);
 			if (strlcpy(ename, cur->d_name, copylen) >= copylen) {

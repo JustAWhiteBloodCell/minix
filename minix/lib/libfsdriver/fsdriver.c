@@ -2,12 +2,29 @@
 #include "fsdriver.h"
 
 /* Library-local variables. */
-dev_t fsdriver_device;
-ino_t fsdriver_root;
-int fsdriver_mounted = FALSE;
+struct fsdriver_mount fsdriver_mounts[FS_MAX_MOUNTS + 1];
+int fsdriver_mounted = 0;	/* the number of mounts */
 int fsdriver_threaded = FALSE;	/* threads do the requests (pool.c) */
 
 static int fsdriver_running;
+
+/*
+ * Give the mount of an inode.  A server with one mount has it in the first slot.
+ */
+struct fsdriver_mount *
+fsdriver_mount_of(const struct fsdriver * __restrict fdp, ino_t ino_nr)
+{
+	unsigned int mnt;
+
+	if (fdp->fdr_mmount == NULL)
+		return &fsdriver_mounts[0];
+
+	mnt = FS_INO_MOUNT(ino_nr);
+	if (mnt < 1 || mnt > FS_MAX_MOUNTS)
+		panic("fsdriver: inode %"PRIx64" has no mount",
+		    (uint64_t)ino_nr);
+	return &fsdriver_mounts[mnt];
+}
 
 /*
  * Do a file system request from VFS, and make the reply.
@@ -78,7 +95,7 @@ fsdriver_process(const struct fsdriver * __restrict fdp,
 }
 
 /*
- * Terminate the file server as soon as the file system has been unmounted.
+ * Terminate the file server as soon as it has no mounts.
  */
 void
 fsdriver_terminate(void)

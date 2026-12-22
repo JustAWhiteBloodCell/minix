@@ -130,6 +130,7 @@ get_free_vnode(void)
 	}
 	vp->v_uid  = -1;
 	vp->v_gid  = -1;
+	vp->v_dev = NO_DEV;	/* else unmount() counts it for its old file */
 	vp->v_sdev = NO_DEV;
 	vp->v_mapfs_e = NONE;
 	vp->v_mapfs_count = 0;
@@ -396,7 +397,7 @@ struct vnode *use_vnode(const struct node_details *res, tll_access_t locktype,
   if (!tll_trylock(&vp->v_lock, first_lock))
 	panic("use_vnode: a free vnode has a lock");
 
-  if ((vmp = find_vmnt(res->fs_e)) == NULL)
+  if ((vmp = find_vmnt(res->fs_e, res->inode_nr)) == NULL)
 	panic("use_vnode: vmnt not found");
 
   set_vnode_inode(vp, res->fs_e, res->inode_nr);
@@ -485,7 +486,9 @@ void put_vnode(struct vnode *vp)
 	panic("put_vnode failed: bad v_fs_count %d\n", vp->v_fs_count);
 
   /* Tell FS we don't need this inode to be open anymore. */
-  r = req_putnode(vp->v_fs_e, vp->v_inode_nr, vp->v_fs_count);
+  r = OK;
+  if (find_fs(vp->v_fs_e) != NULL)	/* else the FS is gone */
+	r = req_putnode(vp->v_fs_e, vp->v_inode_nr, vp->v_fs_count);
 
   if (r != OK) {
 	printf("VFS: putnode failed: %d\n", r);
