@@ -71,6 +71,8 @@ Dallas DS12887, compatible with the Motorola MC146818
 #define RTC_REG_C	0xC
 
 /* Contents of the general purpose CMOS RAM (source IBM reference manual) */
+#define RTC_REG_D	0xD
+#define   RTC_D_VRT	0x80	/* the battery, the RAM and the time are good */
 #define CMOS_STATUS	0xE
 #define		CS_LOST_POWER	0x80	/* Chip lost power */
 #define		CS_BAD_CHKSUM	0x40	/* Checksum is incorrect */

@@ -10,24 +10,12 @@
 /*		Read the clock value from the 64 byte CMOS RAM		*/
 /*		area, then set system time.				*/
 /*									*/
-/*		If the machine ID byte is 0xFC or 0xF8, the device	*/
-/*		/dev/mem exists and can be opened for reading,		*/
-/*		and no errors in the CMOS RAM are reported by the	*/
-/*		RTC, then the time is read from the clock RAM		*/
-/*		area maintained by the RTC.				*/
+/*		If the RTC reports that its time is good, then the	*/
+/*		time is read from the clock RAM area that the RTC	*/
+/*		maintains.						*/
 /*									*/
 /*		The clock RAM values are decoded and fed to mktime	*/
 /*		to make a time_t value, then stime(2) is called.	*/
-/*									*/
-/*		This fails if:						*/
-/*									*/
-/*		If the machine ID does not match 0xFC or 0xF8 (no	*/
-/*		error message.)						*/
-/*									*/
-/*		If the machine ID is 0xFC or 0xF8 and /dev/mem		*/
-/*		is missing, or cannot be accessed.			*/
-/*									*/
-/*		If the RTC reports errors in the CMOS RAM.		*/
 /*									*/
 /************************************************************************/
 /*    origination          1987-Dec-29              efth                */
@@ -53,21 +41,6 @@
 #include <machine/cmos.h>
 
 #include "readclock.h"
-
-#define MACH_ID_ADDR	0xFFFFE	/* BIOS Machine ID at FFFF:000E */
-
-#define PC_AT		   0xFC	/* Machine ID byte for PC/AT,
-				 * PC/XT286, and PS/2 Models 50, 60 */
-#define PS_386		   0xF8	/* Machine ID byte for PS/2 Model 80 */
-
-/* Manufacturers usually use the ID value of the IBM model they emulate.
- * However some manufacturers, notably HP and COMPAQ, have had different
- * ideas in the past.
- *
- * Machine ID byte information source:
- *	_The Programmer's PC Sourcebook_ by Thom Hogan,
- *	published by Microsoft Press
- */
 
 /* used for logging */
 static struct log log = {
@@ -100,36 +73,13 @@ arch_setup(struct rtc *r)
 static int
 arch_init(void)
 {
-	int s;
-	unsigned char mach_id, cmos_state;
-
-	if ((s = sys_readbios(MACH_ID_ADDR, &mach_id, sizeof(mach_id))) != OK) {
-		log_warn(&log, "sys_readbios failed: %d.\n", s);
-
-		return -1;
-	}
-
-	if (mach_id != PS_386 && mach_id != PC_AT) {
-		log_warn(&log, "Machine ID unknown.");
-		log_warn(&log, "Machine ID byte = %02x\n", mach_id);
-
-		return -1;
-	}
-
-	cmos_state = read_register(CMOS_STATUS);
-
-	if (cmos_state & (CS_LOST_POWER | CS_BAD_CHKSUM | CS_BAD_TIME)) {
-		log_warn(&log, "CMOS RAM error(s) found...");
-		log_warn(&log, "CMOS state = 0x%02x\n", cmos_state);
-
-		if (cmos_state & CS_LOST_POWER)
-			log_warn(&log,
-			    "RTC lost power. Reset CMOS RAM with SETUP.");
-		if (cmos_state & CS_BAD_CHKSUM)
-			log_warn(&log, "CMOS RAM checksum is bad. Run SETUP.");
-		if (cmos_state & CS_BAD_TIME)
-			log_warn(&log,
-			    "Time invalid in CMOS RAM. Reset clock.");
+	/* The RTC keeps this bit set while its battery and its time are good.
+	 * The CMOS RAM also has a status byte (CMOS_STATUS), but only a BIOS
+	 * writes it, not a UEFI firmware.
+	 */
+	if (!(read_register(RTC_REG_D) & RTC_D_VRT)) {
+		log_warn(&log, "The battery of the clock is empty: "
+		    "the time is not known.\n");
 		return -1;
 	}
 
