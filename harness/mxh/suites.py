@@ -893,6 +893,8 @@ REGRESS_CHECKS = [
     ("VM continues after a signal ends processes that wait for a page or a mapping "
      "of a file (VM answered a process that did not exist)",
      "cc -o fault_kill fault_kill.c", "./fault_kill 12"),
+    ("processes end at all points of their page faults, and VM frees their pages",
+     "cc -o vm_exit_fault vm_exit_fault.c", "./vm_exit_fault 12"),
     ("mmap of a file on a file system without a device (builtin peek)",
      "cc -o peek peek.c", "./peek"),
     ("the dynamic linker calls C code with an aligned stack (lazy binding)",
@@ -1837,6 +1839,56 @@ def _capture_vfsbench(cfg: Config, node: Node, tool: str, op: str, procs: int = 
     finally:
         shutil.rmtree(dest, ignore_errors=True)
         node.run("pkill vfsbench")
+
+
+VM_THREADS = 4
+VM_THREADS_SECONDS = 15  # each of the two programs
+VM_LEADER_SECONDS = 3.0  # CPU time of the first thread of VM, at most
+
+
+def _vm_threads(cfg: Config, node: Node, log) -> int:
+    """Check VM with threads (boot option vm_threads, docs/vm-threads.md).
+
+    Start the node again with vm_threads=4. Processes then have page faults and
+    end at all points of them, on all CPUs. The threads must do the work: "ps"
+    gives the CPU time of the first thread of VM only, and that thread must stay
+    idle. RS must refuse a live update of VM, because VM has more than one slot.
+    Then start the node again with its boot options. Return the number of
+    failures.
+    """
+    opts = node.boot_opts()
+    failures = 0
+
+    def check(title: str, ok: bool, detail: str) -> None:
+        nonlocal failures
+        failures += not ok
+        log(f"{'PASS' if ok else 'FAIL'}  {title} ({detail})\n")
+
+    node.machine.stop()
+    node.set_boot_opts(opts + [f"vm_threads={VM_THREADS}"])
+    try:
+        node.start()
+        node.push([cfg.guest_dir / "regress"], "/usr/tmp")
+        for name in ("vm_exit_fault", "fault_kill"):
+            result = _run_guest_check(
+                node, "/usr/tmp/regress",
+                f"cc -o {name} {name}.c && ./{name} {VM_THREADS_SECONDS}",
+                VM_THREADS_SECONDS + 60)
+            check(f"VM with threads: {name}", result.status == 0,
+                  result.output.strip()[-200:])
+        out = node.run_checked("ps -axo time,comm | grep '(vm)'").output.split()[0]
+        minutes, seconds = out.split(":")
+        used = 60 * int(minutes) + float(seconds)
+        check("the threads of VM do its work", used <= VM_LEADER_SECONDS,
+              f"the first thread used {used} s, at most {VM_LEADER_SECONDS} s")
+        result = node.run("minix-service update /service/vm -label vm")
+        check("RS refuses a live update of VM with threads", result.status == 78,
+              f"status {result.status}, ENOSYS is 78")
+    finally:
+        node.machine.stop()
+        node.set_boot_opts(opts)
+        node.start()
+    return failures
 
 
 def _ipc_fast_path(cfg: Config, node: Node, log) -> int:
@@ -3443,6 +3495,8 @@ SUITES = {
     "libs": "Run the checks of the libraries for LXQt in harness/guest/libs (amd64).",
     "fbsdkpi": "Run the checks of the FreeBSD driver shim in harness/guest/fbsdkpi (amd64).",
     "clock": "Boot the node under host load, and check the TSC frequency of the kernel.",
+    "vmthreads": "Start VM with threads (vm_threads=4) and end processes in their page "
+                 "faults on all CPUs.",
     "apic": "Check the APIC: the clock, the CPUs, the vectors, level-triggered PCI "
             "interrupts, and the VM exits of a system call.",
     "himem": "Check memory above 4 GB; needs a node with more than 4.5 GB (mxh up --memory 6144).",
@@ -4163,6 +4217,8 @@ def run_tests(cfg: Config, node: Node, suite: str, only: str | None,
             status = _guest_checks(cfg, node, log, "libs", LIBS_CHECKS)
         elif suite == "fbsdkpi":
             status = _fbsdkpi(cfg, node, log)
+        elif suite == "vmthreads":
+            status = _vm_threads(cfg, node, log)
         elif suite == "apic":
             status = _apic(cfg, node, log)
         elif suite == "clock":

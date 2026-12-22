@@ -202,6 +202,9 @@ void kmain(kinfo_t *local_cbi)
             /* Privileges for kernel tasks. */
 	    if(proc_nr == VM_PROC_NR) {
                 priv(rp)->s_flags = VM_F;
+		/* The threads of VM reply as VM. */
+		if (config_vm_threads > 0)
+			priv(rp)->s_flags |= LEADER_IPC;
                 priv(rp)->s_trap_mask = SRV_T;
 		ipc_to_m = SRV_M;
 		kcalls = SRV_KC;
@@ -483,6 +486,10 @@ void cstart(void)
    */
   value = env_get("user_exceptions");
   config_user_exceptions = value ? atoi(value) : 0;
+
+  /* With vm_threads=N, VM starts N threads (docs/vm-threads.md). */
+  value = env_get("vm_threads");
+  config_vm_threads = value ? atoi(value) : 0;
 
   ktr_init();
 

@@ -95,6 +95,16 @@ static void pagefault_end(endpoint_t ep)
 	struct vm_thread *vt = vm_self();
 	int s;
 
+	if (vm_threaded()) {
+		/* The process can run as soon as its page fault ends, and
+		 * a different thread can then change its page table (see
+		 * pt_inhibit()): end the page fault with the VM lock.
+		 */
+		pt_inhibit_clear();
+		if ((s = sys_vmctl(ep, VMCTL_CLEAR_PAGEFAULT, 0)) != OK)
+			panic("do_pagefaults: sys_vmctl failed: %d", s);
+		return;
+	}
 	if (vt->vt_fault_end != NONE && (s = sys_vmctl(vt->vt_fault_end,
 	    VMCTL_CLEAR_PAGEFAULT, 0)) != OK)
 		panic("do_pagefaults: sys_vmctl failed: %d", s);

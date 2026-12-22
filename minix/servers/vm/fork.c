@@ -25,6 +25,7 @@
 #include "util.h"
 #include "sanitycheck.h"
 #include "region.h"
+#include "vmthread.h"
 
 /*===========================================================================*
  *				do_fork					     *
@@ -187,7 +188,10 @@ int do_thread(message *msg)
 
   leader->vm_threads++;
 
-  if (handle_memory_once(leader, msgaddr, sizeof(message), 1) != OK)
+  if (leader->vm_endpoint == VM_PROC_NR) {
+	/* VM has all its pages. */
+	vm_thread_made(vmc->vm_endpoint);
+  } else if (handle_memory_once(leader, msgaddr, sizeof(message), 1) != OK)
 	panic("do_thread: handle_memory failed\n");
 
   msg->VMF_CHILD_ENDPOINT = vmc->vm_endpoint;

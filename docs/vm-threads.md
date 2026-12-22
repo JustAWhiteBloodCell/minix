@@ -93,8 +93,12 @@ gain for page faults first.
   `VM_THREAD` in the usual way: `SYS_FORK` needs a parent that waits in a
   receive, and VM is the caller. `SYS_FORK` gets a case for a caller that
   makes a thread of itself (`PFF_THREAD` with its own endpoint). PM gives the
-  slot numbers (`PM_THREAD_CREATE`, without a wait), as for VFS. VM starts its
-  threads after the boot processes run.
+  slot numbers (`PM_THREAD_CREATE`). VM sends this request without a wait, and
+  PM sends no reply: PM calls `VM_THREAD`, and VM handles this call as each
+  other call. VM starts its threads at the first `fork(2)` of a user process,
+  one at a time.
+* **The boot option.** `vm_threads=N` starts N threads (at most 16). The
+  default is 0: VM then has one thread, and RS can do a live update of VM.
 * **Memory.** A thread of VM must not have a page fault. The stacks and the
   state of the threads are static memory, and VM has all its pages before a
   thread starts. The page table of VM has one lock (`_brk()`,
@@ -104,8 +108,18 @@ gain for page faults first.
   the endpoint of VM. The kernel compares with `VM_PROC_NR` in many places
   (`exception.c`, `proc.c`, `do_vmctl.c`, `do_copy.c`): each one must accept a
   thread of VM.
-* **Live update.** RS cannot do a live update of a service with threads. VM
-  loses its live update. The suites that do a live update of VM must skip it.
+* **Live update.** RS cannot do a live update of a service with threads. With
+  `vm_threads`, RS refuses the live update of VM (`ENOSYS`).
+* **The end of a page fault.** VM with one thread lets the process run in the
+  trap of its next receive (`FAULTREC`). A thread of the pool cannot do this
+  after it releases its lock: a different thread can have the lock at that time
+  and change the page table, and `VMCTL_VMINHIBIT_TRY` told it that the process
+  waits for VM. Thus VM with threads ends the page fault with
+  `VMCTL_CLEAR_PAGEFAULT` before it releases the lock.
+* **A process that ends.** A thread can receive a request and then wait for the
+  VM lock while a different thread handles `VM_WILLEXIT` or `VM_EXIT` of that
+  process. After it gets the lock, it drops the request of a process that ends
+  (`receive_pool()`).
 
 ## Locks
 
@@ -155,13 +169,11 @@ can make a kernel call for the process that needs it to exist.
   for VFS does not hold the lock: it looks at the flag when it continues
   (`vm_is_ending()`).
 * A thread makes all kernel calls that need the process before it releases the
-  space lock. There is one exception: `FAULTREC` ends a page fault in the trap
-  of the next receive, after the release. PM can do `VM_WILLEXIT` and
-  `SYS_CLEAR` between the two. `FAULTREC` then gives an error for the page
-  fault (`EDEADSRCDST`), and VM accepts this error if `vm_is_ending()` is true
-  for the endpoint. The generation in the endpoint prevents an effect on a new
-  process in the slot. In all other cases the error is a panic.
-* The same applies to the reply to a call of a process that a signal ends:
+  lock, also the call that ends a page fault (see "The end of a page fault").
+  This is one kernel call more for each page fault than VM with one thread
+  makes. The `dtrace` check of the kernel calls of a page fault thus fails with
+  `vm_threads`.
+* This also applies to the reply to a call of a process that a signal ends:
   the reply can fail with `EDEADSRCDST`.
 * `VM_EXIT` takes the space lock, then frees the space. PM uses the slot again
   only after the reply.
@@ -220,8 +232,8 @@ it.
 | Step | Work | Check |
 |---|---|---|
 | 1 | The state of a request goes into one structure for each thread. The list of regions of a `phys_block` goes. VM still has one thread. | The suites; `pmbench` gives the same times |
-| 2 | Kernel: a thread of VM can do all that VM can do; `SYS_FORK` of a thread by its own process. | A regress check with a test service that makes a thread of itself |
-| 3 | The threads, the pool and the VM lock, in exclusive mode only. | `vm_exit_fault.c`: processes end at all points of their page faults, on all CPUs. It fails if `FAULTREC` does not accept the end of a process. |
+| 2 | Kernel: a thread of VM can do all that VM can do; `SYS_FORK` of a thread by its own process. | The `vmthreads` suite of step 3 |
+| 3 | The threads, the pool and the VM lock, in exclusive mode only, with the boot option `vm_threads`. | The `vmthreads` suite; `vm_exit_fault.c`: processes end at all points of their page faults, on all CPUs. It stops VM if a thread does not drop the page fault of a process that ended. |
 | 4 | The page lock, the slab lock, the magazines and a limbo list for each thread. | `vm_parallel_fault.c` (`lock-removal.md`): 4 processes write their patterns; the free pages come back |
 | 5 | The space locks, and shared mode for page faults without VFS. | 4 processes that touch new memory take at most 2 times as long as 1 process |
 | 6 | Shared mode for `VM_FORK`, `VM_WILLEXIT`, `VM_EXIT`, `VM_BRK` and `VM_MUNMAP`. | `vm_fork_fault.c` (`lock-removal.md`): a thread forks while a second thread writes to its pages |

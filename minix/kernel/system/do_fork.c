@@ -77,6 +77,7 @@ int do_fork(struct proc * caller, message * m_ptr)
   int gen;
   int p_proc;
   int namelen;
+  int own_thread;			/* the caller makes a thread of itself */
 
   if(!isokendpt(m_ptr->m_lsys_krn_sys_fork.endpt, &p_proc))
 	return EINVAL;
@@ -85,10 +86,18 @@ int do_fork(struct proc * caller, message * m_ptr)
   rpc = proc_addr(m_ptr->m_lsys_krn_sys_fork.slot);
   if (isemptyp(rpp) || ! isemptyp(rpc)) return(EINVAL);
 
+  /* VM makes a thread of itself (docs/vm-threads.md): no process does this
+   * call for it. The thread is a copy of the slot that calls.
+   */
+  own_thread = (m_ptr->m_lsys_krn_sys_fork.flags & PFF_THREAD) &&
+	priv_leader(caller) == rpp;
+  if (own_thread)
+	rpp = caller;
+
   assert(!(rpp->p_misc_flags & MF_DELIVERMSG));
 
   /* needs to be receiving so we know where the message buffer is */
-  if(!RTS_ISSET(rpp, RTS_RECEIVING)) {
+  if(!own_thread && !RTS_ISSET(rpp, RTS_RECEIVING)) {
 	printf("kernel: fork not done synchronously?\n");
 	return EINVAL;
   }
@@ -113,6 +122,15 @@ int do_fork(struct proc * caller, message * m_ptr)
   if(proc_used_fpu(rpp))
 	memcpy(rpc->p_seg.fpu_state, rpp->p_seg.fpu_state, FPU_XFP_SIZE);
 #endif
+  if (own_thread) {
+	/* The caller runs, the thread does not: it waits in a receive that
+	 * no message ends. sys_exec() ends it, as for the other threads.
+	 */
+	rpc->p_rts_flags = RTS_RECEIVING;
+	rpc->p_getfrom_e = NONE;
+	rpc->p_misc_flags |= MF_REPLY_PEND;
+	rpc->p_nextready = NULL;
+  }
   /* The child does not take part in the calls of the parent, and no process
    * waits to send to it: the queue of the parent stays with the parent.
    */

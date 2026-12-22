@@ -244,7 +244,7 @@ int do_vmctl(struct proc * caller, message * m_ptr)
 	case VMCTL_VMINHIBIT_TRY:
 		/* VM tells that p is the only process with its page table. */
 #ifdef CONFIG_SMP
-		if (vminhibit_try_flush(p, caller))
+		if (vminhibit_try_flush(p, priv_leader(caller)))
 			return EALREADY;
 		vminhibit_space_set(p);
 #else

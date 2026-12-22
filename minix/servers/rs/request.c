@@ -643,6 +643,12 @@ int do_update(message *m_ptr)
   if((s = check_call_permission(m_ptr->m_source, RS_UPDATE, rp)) != OK)
       return s;
 
+  /* A live update replaces one slot: VM cannot have threads. */
+  if(rpub->endpoint == VM_PROC_NR && (rp->r_priv.s_flags & LEADER_IPC)) {
+      printf("RS: no live update of VM: VM has threads (vm_threads)\n");
+      return ENOSYS;
+  }
+
   /* Retrieve live update state. */
   prepare_state = m_ptr->m_rs_update.state;
   if(prepare_state == SEF_LU_STATE_NULL) {

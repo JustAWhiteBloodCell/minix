@@ -64,8 +64,6 @@ static int map_service(struct rprocpub *rpub);
 static struct rprocpub rprocpub[NR_SYS_PROCS];
 int __vm_init_fresh;
 
-struct vm_thread vm_thread_main = { .vt_fault_end = NONE };
-
 /* SEF functions and variables. */
 static void sef_local_startup(void);
 static int sef_cb_init_lu_restart(int type, sef_init_info_t *info);
@@ -95,10 +93,6 @@ static int is_first_time(void)
  *===========================================================================*/
 int main(void)
 {
-  message msg;
-  int result, who_e, rcv_sts;
-  int caller_slot;
-
   /* Initialize system so that all processes are runnable the first time. */
   if (is_first_time()) {
 	init_vm();
@@ -115,10 +109,77 @@ int main(void)
 
   SANITYCHECK(SCL_TOP);
 
-  /* This is VM's main loop. */
+  vm_threads_init();
+  vm_lock();
+  vm_loop();
+  return(OK);
+}
+
+/*===========================================================================*
+ *				receive_one				     *
+ *===========================================================================*/
+static void receive_one(message *m_ptr, int *status)
+{
+/* VM has one thread: receive a message. The receive also ends the page fault
+ * that VM handled last.
+ */
+  endpoint_t ep;
+  int r, fault_r;
+
+  if ((ep = pagefault_end_take()) != NONE) {
+	r = sef_fault_receive_status(ep, &fault_r, ANY, m_ptr, status);
+	if (fault_r != OK)
+		panic("VM: end of page fault of %d failed: %d", ep, fault_r);
+  } else
+	r = sef_receive_status(ANY, m_ptr, status);
+  if (r != OK)
+	panic("sef_receive_status() error: %d", r);
+}
+
+/*===========================================================================*
+ *				receive_pool				     *
+ *===========================================================================*/
+static int receive_pool(message *m_ptr, int *status)
+{
+/* VM has threads: receive a message without the VM lock. Return FALSE if VM
+ * has nothing to do for it.
+ */
+  int r, leader = (vm_self() == &vm_thread_main);
+
+  vm_unlock();
+  do {
+	/* An unpark that comes late ends the receive of a thread. */
+	if (leader)
+		r = ipc_receive(ANY, m_ptr, status);
+	else
+		r = _ipc_pool_receive(ANY, m_ptr, status);
+  } while (r == EINTR);
+  if (r != OK)
+	panic("VM: receive failed: %d", r);
+  vm_lock();
+
+  /* SEF makes kernel calls and calls do_memory(): it needs the lock. */
+  if (sef_handle_message(m_ptr, *status))
+	return FALSE;
+
+  /* While the thread waited for the lock, a different thread can have handled
+   * the end of the process: then nobody waits for an answer.
+   */
+  return is_ipc_notify(*status) || !vm_is_ending(m_ptr->m_source);
+}
+
+/*===========================================================================*
+ *				vm_loop					     *
+ *===========================================================================*/
+void vm_loop(void)
+{
+/* The main loop of each thread of VM. The caller has the VM lock. */
+  message msg;
+  int result, who_e, rcv_sts;
+  int caller_slot;
+
   while (TRUE) {
-	int r, c, fault_r;
-	endpoint_t ep;
+	int r, c;
 	int type;
 	int transid = 0;	/* VFS transid if any */
 
@@ -128,17 +189,11 @@ int main(void)
 	}
 	pt_inhibit_clear();
 
-	/* The receive also ends the page fault that VM handled last. */
-	if ((ep = pagefault_end_take()) != NONE) {
-		r = sef_fault_receive_status(ep, &fault_r, ANY, &msg,
-		    &rcv_sts);
-		if (fault_r != OK)
-			panic("VM: end of page fault of %d failed: %d", ep,
-			    fault_r);
-	} else
-		r = sef_receive_status(ANY, &msg, &rcv_sts);
-	if (r != OK)
-		panic("sef_receive_status() error: %d", r);
+	if (!vm_threaded())
+		receive_one(&msg, &rcv_sts);
+	else if (!receive_pool(&msg, &rcv_sts))
+		continue;
+
 	/* Make free the freed pages whose grace period a kernel call
 	 * has ended.
 	 */
@@ -158,6 +213,11 @@ int main(void)
 	assert(!IS_VFS_FS_TRANSID(transid));
 
 	type = msg.m_type;
+	if (who_e == PM_PROC_NR && type < 0) {
+		/* The answer to thread_make(), only if it failed. */
+		printf("VM: PM cannot make a thread: %d\n", type);
+		continue;
+	}
 	c = CALLNUMBER(type);
 	result = ENOSYS; /* Out of range or restricted calls return this. */
 
@@ -212,8 +272,11 @@ int main(void)
 			panic("ipc_send() error");
 		}
 	}
+
+	if (type == VM_FORK && result == OK &&
+	    vm_is_user(&vmproc[_ENDPOINT_P(msg.VMF_ENDPOINT)]))
+		vm_threads_start();
   }
-  return(OK);
 }
 
 static void sef_cb_lu_state_changed(int old_state, int state)

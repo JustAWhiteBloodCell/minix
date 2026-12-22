@@ -58,8 +58,8 @@ do_thread_create(void)
  * thread, which is also the thread ID. If 'lid' is not 0, PM writes the ID
  * there before the thread runs, as the NetBSD kernel does. A thread of VFS
  * starts at once: VFS waits for this reply, thus it cannot receive the
- * request of PM, and it records its own threads. A thread of PM also starts at
- * once: it does not call VFS as a process.
+ * request of PM, and it records its own threads. A thread of PM or VM also starts
+ * at once: PM does not call VFS as a process, and VM makes no calls to VFS.
  */
 	struct mproc *leader, *rmc;
 	endpoint_t ep;
@@ -134,11 +134,13 @@ do_thread_create(void)
 	rmc->mp_thread_start = m_in.m_lc_pm_thread;
 
 	if (leader->mp_endpoint == VFS_PROC_NR ||
-	    leader->mp_endpoint == PM_PROC_NR) {
+	    leader->mp_endpoint == PM_PROC_NR ||
+	    leader->mp_endpoint == VM_PROC_NR) {
 		assert(rmc->mp_flags & PRIV_PROC);
 		thread_exec(rmc);
 		sched_start_thread(rmc);
-		return ep;
+		/* VM does not wait for a reply: it handles VM_THREAD. */
+		return leader->mp_endpoint == VM_PROC_NR ? SUSPEND : ep;
 	}
 
 	memset(&m, 0, sizeof(m));

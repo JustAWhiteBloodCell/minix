@@ -50,6 +50,7 @@ EXTERN int irq_use;				/* map of all in-use irq's */
 
 /* Miscellaneous. */
 EXTERN int verboseboot;			/* verbose boot, init'ed in cstart */
+EXTERN int config_vm_threads;	/* the threads of the pool of VM (vm_threads) */
 EXTERN int config_user_exceptions;	/* report exceptions of user processes */
 
 #if DEBUG_TRACE
