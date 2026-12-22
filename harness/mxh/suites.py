@@ -1175,6 +1175,9 @@ REGRESS_CHECKS = [
      "from PM",
      "cc -o thread_end_timer thread_end_timer.c -lpthread",
      "./thread_end_timer"),
+    ("a process that sends a signal to itself runs the handler before the call "
+     "returns, and keeps its registers, its mask and its floating point state",
+     "cc -O2 -o sig_self sig_self.c -lpthread", "./sig_self"),
     ("a program can have 500 threads at the same time (the process tables had "
      "256 slots)",
      "cc -o thread_many thread_many.c -lpthread", "./thread_many"),

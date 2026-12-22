@@ -14,19 +14,25 @@ int sigreturn(struct sigcontext *scp)
 {
   sigset_t set;
 
-  /* The message can't be on the stack, because the stack will vanish out
-   * from under us.  The send part of ipc_sendrec will succeed, but when
-   * a message is sent to restart the current process, who knows what will
-   * be in the place formerly occupied by the message?
+  /* Each thread needs its own message: more than one thread can return from a
+   * handler at the same time. The message is on the stack. PM replies to it
+   * after the kernel restored the registers, but the thread does not run
+   * before it has the reply, thus nothing else uses this part of the stack
+   * yet. The exception is the frame of a new signal: PM can make it before the
+   * reply, in the place of the old frame. The stack of this function starts at
+   * the end of the old frame. 'gap' keeps the message out of that frame.
    */
-  static message m;
+  struct {
+	message m;		/* at the lower address */
+	char gap[128];
+  } s;
 
   /* Protect against race conditions by blocking all interrupts. */
   sigfillset(&set);		/* splhi */
   sigprocmask(SIG_SETMASK, &set, NULL);
 
-  memset(&m, 0, sizeof(m));
-  m.m_lc_pm_sigset.set = scp->sc_mask;
-  m.m_lc_pm_sigset.ctx = (vir_bytes)scp;
-  return(_syscall(PM_PROC_NR, PM_SIGRETURN, &m)); /* normally doesn't return */
+  memset(&s, 0, sizeof(s));
+  s.m.m_lc_pm_sigset.set = scp->sc_mask;
+  s.m.m_lc_pm_sigset.ctx = (vir_bytes)scp;
+  return(_syscall(PM_PROC_NR, PM_SIGRETURN, &s.m)); /* normally doesn't return */
 }
