@@ -24,10 +24,10 @@
 static clock_t ticks_from_timeval(struct timeval *tv);
 static void timeval_from_ticks(struct timeval *tv, clock_t ticks);
 static int is_sane_timeval(struct timeval *tv);
-static void getset_vtimer(struct mproc *mp, int nwhich, struct
+static void getset_vtimer(struct mproc *rmp, int nwhich, struct
 	itimerval *value, struct itimerval *ovalue);
-static void get_realtimer(struct mproc *mp, struct itimerval *value);
-static void set_realtimer(struct mproc *mp, struct itimerval *value);
+static void get_realtimer(struct mproc *rmp, struct itimerval *value);
+static void set_realtimer(struct mproc *rmp, struct itimerval *value);
 static void cause_sigalrm(int arg);
 
 /*===========================================================================*

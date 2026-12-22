@@ -204,14 +204,14 @@ do_thread_exit(void)
  *				thread_call				     *
  *===========================================================================*/
 int
-thread_call(int call_nr)
+thread_call(int nr)
 {
-/* Tell how PM does call 'call_nr' for a thread: THREAD_CALL_SELF for the
+/* Tell how PM does call 'nr' for a thread: THREAD_CALL_SELF for the
  * thread itself, THREAD_CALL_LEADER for the leader (the call changes state
  * of the process), or THREAD_CALL_NO if threads cannot do the call yet.
  */
 
-	switch (call_nr) {
+	switch (nr) {
 	case PM_ITIMER:
 		return THREAD_CALL_LEADER;
 	case PM_PTRACE:

@@ -5,17 +5,34 @@
 #endif
 
 /* Global variables. */
-EXTERN struct mproc *mp;	/* ptr to 'mproc' slot of current process */
 EXTERN int procs_in_use;	/* how many processes are marked as IN_USE */
 EXTERN char monitor_params[MULTIBOOT_PARAM_BUF_SIZE];
 
 /* Misc.c */
 extern struct utsname uts_val;	/* uname info */
 
-/* The parameters of the call are kept here. */
-EXTERN message m_in;		/* the incoming message itself is kept here. */
-EXTERN int who_p, who_e;	/* caller's proc number, endpoint */
-EXTERN int call_nr;		/* system call number */
+/* The state of the call that PM handles. It belongs to the thread of PM that
+ * handles the call (docs/pm-threads.md).
+ */
+struct pm_call {
+  struct mproc *pc_mp;		/* ptr to 'mproc' slot of current process */
+  message pc_m_in;		/* the incoming message itself is kept here. */
+  int pc_who_p, pc_who_e;	/* caller's proc number, endpoint */
+  int pc_call_nr;		/* system call number */
+};
+EXTERN struct pm_call pm_call_state;
+
+static inline struct pm_call *pm_call_cur(void)
+{
+/* The state of the call of the current thread. */
+  return &pm_call_state;
+}
+
+#define mp		(pm_call_cur()->pc_mp)
+#define m_in		(pm_call_cur()->pc_m_in)
+#define who_p		(pm_call_cur()->pc_who_p)
+#define who_e		(pm_call_cur()->pc_who_e)
+#define call_nr		(pm_call_cur()->pc_call_nr)
 
 extern int (* const call_vec[])(void);
 EXTERN sigset_t core_sset;	/* which signals cause core images */

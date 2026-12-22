@@ -1,0 +1,128 @@
+# PM with threads: design
+
+This document tells how PM (the process manager) handles calls on more than
+one CPU at the same time, and how PM gets no fixed CPU. The general model is
+in `service-threads.md`. The threads of VFS (`minix/servers/vfs/threads.c`)
+are the example.
+
+## Goal
+
+* A call to PM runs on the CPU of the caller, if that CPU has a free thread
+  of PM.
+* Calls of different processes that only read, or that change only the
+  caller, run at the same time.
+* RS does not give PM a CPU (`SVC_CPU_DEFAULT` in
+  `minix/servers/rs/utility.c`).
+
+A single call can be a little slower. Calls of many processes must scale.
+
+## Measurements before the change
+
+`harness/guest/tools/pmbench.c`, QEMU with KVM, 4 CPUs, PM on CPU 1. The
+time is the wall time divided by the calls of one process, in microseconds:
+the median of 5 runs, with the lowest and the highest run. The host also did
+other work.
+
+| Operation | 1 process | 4 processes | 8 processes |
+|---|---|---|---|
+| `getpid` | 1.61 (1.48-1.69) | 10.92 (9.54-12.54) | 17.22 (14.49-20.46) |
+| `sigmask` | 1.62 (1.57-1.85) | 10.99 (9.79-11.41) | 17.21 (15.14-18.40) |
+| `signal` | 13.99 (12.94-15.17) | 159.77 (158.51-175.58) | 199.20 (168.78-215.03) |
+| `fork` | 229 (161-253) | 704 (675-838) | 1395 (1319-1862) |
+| `exec` | 909 (773-1121) | 3102 (2861-3216) | 5984 (5842-6459) |
+
+With calls that scale, the time of 4 processes is the time of 1 process. Four
+processes that call `getpid(2)` together make fewer calls in one second
+(366000) than one process (621000).
+
+The CPU time of the services during the run with 4 processes, as a part of
+the wall time:
+
+| Operation | PM | VM | SCHED | Kernel task |
+|---|---|---|---|---|
+| `getpid` | 74 % | - | - | 43 % |
+| `signal` | 78 % (54 % in the kernel) | - | - | 66 % |
+| `fork` | 18 % | 49 % | 13 % | 35 % |
+
+PM is the limit for `getpid`, `sigmask` and `signal`. PM is not the limit for
+`fork`: threads in PM alone cannot make `fork` scale. VM (stage 5 of
+`service-threads.md`) is the next limit.
+
+## Threads and the lock
+
+* The leader does the start of PM, the notifications (the clock and the
+  signals of the kernel) and all work of SEF. The threads of a receive pool
+  receive the calls and the replies of VFS.
+* PM has the privilege flag `LEADER_IPC`, as VFS has. VM, VFS, SCHED and the
+  drivers then get the messages of each thread from the endpoint of PM, and
+  the kernel gives a reply to the thread that waits for it.
+* PM cannot call itself to make its threads. It makes them with the internal
+  functions of `thread.c`, before it receives the first call. VFS does not
+  need to know the threads of PM, because they do not call VFS as processes.
+* One lock protects all state of PM (the PM lock). It has an exclusive mode
+  and a shared mode, as the VFS lock has. A thread handles a call in exclusive
+  mode, if the call is not in the list of shared calls.
+* The state of one call (`mp`, `m_in`, `who_p`, `who_e`, `call_nr`) belongs
+  to the thread that handles the call.
+
+## Shared calls
+
+A call in shared mode reads the state of all processes and changes only the
+slot of the caller. A process has one call at a time in each slot, thus no
+other thread changes that slot.
+
+| Calls | Condition |
+|---|---|
+| `getpid`, `getuid`, `getgid`, `getgroups`, `getpgrp`, `getpgid`, `getsid`, `issetugid` | None |
+| `clock_gettime`, `clock_getres`, `gettimeofday` | None |
+| `sigpending`, `_lwp_self`, `sched_yield` | None |
+| `sigprocmask`, `sigreturn` | The new mask lets no pending signal through, for the slot and for its leader. Else the thread changes to exclusive mode before it changes state. |
+
+## A signal for a process with a call that waits for the lock
+
+With one thread, PM handles a call to its end before it does other work. With
+threads, this order is possible:
+
+1. Process P calls `sigsuspend(2)`. Thread A receives the call and waits for
+   the lock.
+2. Thread B has the lock and sends a signal to P. PM knows of no call of P:
+   it stops P and makes the signal frame.
+3. Thread A gets the lock and suspends P. The handler of the signal does not
+   run before the next signal comes.
+
+A `sigreturn(2)` in step 1 is worse: it writes the old registers over the
+signal frame.
+
+PM cannot find such a call in its own state: the kernel gives the message to
+thread A before thread A can write a flag. The kernel knows it: P waits for a
+reply of PM. Thus the kernel extends the delay that it already has for a
+process that sends a message (`MF_SIG_DELAY`, `do_runctl.c`):
+
+* `SYS_RUNCTL` with `RC_STOP` and `RC_DELAY` gives `EBUSY` also when the
+  process waits for the reply of a call to the caller of `SYS_RUNCTL`. The
+  kernel sends `SIGSNDELAY` when the process gets the reply.
+* PM uses `RC_DELAY` only for a process that does not wait in a call that PM
+  knows (`PM_SUSPENDED`, `VFS_CALL`, `EVENT_CALL`). For the other processes,
+  PM stops the process at once, as before.
+* PM then has the flag `DELAY_CALL` for the process, and continues with the
+  signal when `SIGSNDELAY` comes. The code for this case is there already.
+
+A forced stop (the exit of a process) does not wait. The thread that has the
+call of the process then finds a slot that is in its exit or that has a new
+endpoint, and drops the call. An endpoint that is not valid is thus not an
+error of PM.
+
+## Steps
+
+Each step passes the `smoke`, `threads`, `regress` and `posix` suites with 4
+CPUs, and has its own commit.
+
+| Step | Work | Check |
+|---|---|---|
+| 1 | The state of a call goes into one structure for each thread. PM still has one thread. | The suites; `pmbench` gives the same times |
+| 2 | Kernel: the delay of a stop for a process that waits for a reply | A regress check with a service that receives a call and stops the caller before it replies |
+| 3 | The threads, the receive pool and the lock. All calls use exclusive mode. | A regress check that sends signals to processes that call `sigsuspend(2)`, `sigreturn(2)` and `fork(2)` all the time. It fails without step 2. |
+| 4 | Shared mode for the shared calls | A regress check that measures the calls of 4 processes against the calls of 1 process |
+| 5 | Signals with fewer kernel calls in exclusive mode | `pmbench signal` |
+| 6 | PM releases the lock while it waits for VM in `fork(2)` and in an exit | A regress check that calls `getpid(2)` during forks of a large process |
+| 7 | No default CPU for PM in RS | The `apic` check of `svc_cpu`; the compile benchmark of `service-threads.md` must not become slower |

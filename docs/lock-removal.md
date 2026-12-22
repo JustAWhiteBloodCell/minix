@@ -564,11 +564,12 @@ wait (`tell_vfs()`).
 | `getppid(2)` | Stays a PM call: the parent can change when it exits. | None |
 | `vm_fork()`, `vm_willexit()`, `vm_exit()` | PM sends the request to VM without a wait and handles the reply as a message, as for VFS. PM then never waits for VM. | None: PM stays the only owner of `mproc[]` |
 | SCHED (`sched_start()`, `sched_stop()`) | SCHED stays one thread. It is not on the path of each call. | None |
-| PM threads (D13, step 2) | Only if a measurement shows that PM is the limit after the steps above | A lock for each `mproc` and one for the table |
+| PM threads (D13, step 2) | In work: see `pm-threads.md`. PM is the limit for short calls and signals of many processes. | One PM lock with an exclusive and a shared mode |
 
-The owner model fits PM: all changes of `mproc[]` come as messages, and
-one thread handles them. The work is to remove the waits, not to add
-threads.
+With the owner model, all changes of `mproc[]` come as messages, and one
+thread handles them. This removes the waits, but the calls of all processes
+still go to one CPU. Thus PM gets threads: each call runs on the CPU of its
+caller, and `pm-threads.md` tells how.
 
 ### 4.2 MFS and libminixfs
 

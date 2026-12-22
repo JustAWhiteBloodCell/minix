@@ -49,7 +49,7 @@ void wait_cancel(struct mproc *rmp);
 void wait_timeout(int slot);
 int wait_ticks(int64_t sec, long nsec, int abstime, int clock_id,
 	clock_t *ticksp);
-int thread_call(int call_nr);
+int thread_call(int nr);
 void thread_end(struct mproc *rmp);
 void thread_exec(struct mproc *rmp);
 void thread_done(struct mproc *rmp);

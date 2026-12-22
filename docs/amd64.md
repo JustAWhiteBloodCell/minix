@@ -413,8 +413,12 @@ the forks: the calls wait for the fork, exit and wait calls in PM. With
 other virtual machines on the host, the longest call takes 8 to 11 ms,
 and one time 259 ms; the host then has less CPU time for the node, and
 the measurement does not show the cause. Thus a short call does not wait
-for a long time behind a fork on this host, and step 2 is not the next
-step. The program is `harness/guest/tools/pm_block.c`.
+for a long time behind a fork on this host. The program is
+`harness/guest/tools/pm_block.c`.
+
+Step 2 has a different reason: the calls of many processes do not scale,
+because one thread on one CPU handles them. `pm-threads.md` has the
+measurements and the design.
 
 ### D14. Priority donation
 
