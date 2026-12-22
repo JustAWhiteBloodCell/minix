@@ -926,6 +926,9 @@ REGRESS_CHECKS = [
      "cc -o kqueue_notes kqueue_notes.c", "./kqueue_notes"),
     ("makefs and isofs keep the Rock Ridge time stamps",
      "true", "sh isofs_times.sh"),
+    ("VFS refuses a path with the length 0 (it read the byte before its "
+     "buffer)",
+     "cc -o vfs_path_len0 vfs_path_len0.c", "./vfs_path_len0"),
     ("mprotect and the protection of mmap",
      "cc -o mprotect mprotect.c", "./mprotect"),
     ("shm_open, memfd_create and memory objects of VM",

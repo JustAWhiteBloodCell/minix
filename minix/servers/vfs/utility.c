@@ -39,6 +39,12 @@ int copy_path(char *dest, size_t size)
 	return(EGENERIC);
   }
 
+  /* The path has at least the terminating nul. */
+  if (len == 0) {
+	err_code = EINVAL;
+	return(EGENERIC);
+  }
+
   /* Is the string contained in the message? If not, perform a normal copy. */
   if (len > M_PATH_STRING_MAX)
 	return fetch_name(name, len, dest);
@@ -67,8 +73,8 @@ int fetch_name(vir_bytes path, size_t len, char *dest)
 	return(EGENERIC);
   }
 
-  /* Check name length for validity. */
-  if (len > SSIZE_MAX) {
+  /* Check name length for validity. The name has at least the nul. */
+  if (len == 0 || len > SSIZE_MAX) {
 	err_code = EINVAL;
 	return(EGENERIC);
   }
