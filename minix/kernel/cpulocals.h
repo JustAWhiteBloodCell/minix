@@ -65,6 +65,11 @@ extern struct __cpu_local_vars {
  */
 	int tlb_flush_pending;
 
+/* The kernel copies memory of processes: a page fault of the copy ends it
+ * with an error (PHYS_COPY_CATCH()).
+ */
+	int catch_pagefaults;
+
 /* The user process that has this CPU in its lwpctl structure, or NULL. */
 	struct proc * lwpctl_proc;
 

@@ -58,6 +58,8 @@ void cycles_accounting_init(void);
 void context_stop(struct proc * p);
 void context_stop_ipc(struct proc * p, int call_nr, endpoint_t e);
 int ipc_may_fast(struct proc *caller, int call_nr, endpoint_t e);
+void context_stop_kcall(struct proc * p, message *m_user);
+int kernel_call_may_share(struct proc *caller, message *m_user);
 /* this is a wrapper to make calling it from assembly easier */
 void context_stop_idle(void);
 void get_cpu_ticks(unsigned int cpu, uint64_t ticks[MINIX_CPUSTATES]);

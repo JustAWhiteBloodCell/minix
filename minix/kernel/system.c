@@ -132,6 +132,80 @@ static int kernel_call_dispatch(struct proc * caller, message *msg)
   return result;
 }
 
+#ifdef CONFIG_SMP
+/* The flags of a caller whose kernel calls need exclusive mode. */
+#define SHARE_MF_BAIL	(MF_SC_TRACE | MF_SC_DEFER | MF_SC_ACTIVE | \
+	MF_SIG_DELAY | MF_DELIVERMSG | MF_KCALL_RESUME | MF_MSGFAILED | \
+	MF_CONTEXT_SET)
+
+/*
+ * Tell if the kernel calls of type 'm_type' of 'caller' can run in shared
+ * mode of the big kernel lock: the copies between processes. They read the
+ * process table, which only exclusive mode changes, and they write only the
+ * memory of processes. SYS_VSAFECOPY is not one of them, because its vector is
+ * too large for the kernel stack.
+ *
+ * The calls of VM use exclusive mode. VM changes page tables in user mode and
+ * can then use a page again after a kernel call: that call must wait until no
+ * copy uses the old page.
+ */
+static int kernel_call_shares(struct proc *caller, int m_type)
+{
+  if (!config_ipc_fast || (caller->p_misc_flags & SHARE_MF_BAIL) ||
+      caller->p_cpu != cpuid || get_cpulocal_var(tlb_flush_pending) ||
+      priv_leader(caller)->p_endpoint == VM_PROC_NR)
+	return FALSE;
+  return m_type == SYS_SAFECOPYFROM || m_type == SYS_SAFECOPYTO ||
+	m_type == SYS_VIRCOPY;
+}
+
+/*
+ * Tell if the kernel call with message 'm_user' can start in shared mode. The
+ * caller does not hold the lock. The message is in user memory, and can
+ * change until kernel_call() reads it: kernel_call_shared() tests it again.
+ */
+int kernel_call_may_share(struct proc *caller, message *m_user)
+{
+  message msg;
+
+  return config_ipc_fast && copy_msg_from_user(m_user, &msg) == 0 &&
+	kernel_call_shares(caller, msg.m_type);
+}
+
+/*
+ * Do kernel call 'msg' in shared mode, and give the result to the caller.
+ * Return FALSE if the call needs exclusive mode: it is not a copy, or it did
+ * not succeed. A copy that did not succeed (for example because VM must first
+ * handle a page fault) starts again from the beginning in exclusive mode.
+ */
+static int kernel_call_shared(struct proc *caller, message *msg)
+{
+  int call_nr = msg->m_type - KERNEL_CALL;
+  message reply;
+
+  if (!kernel_call_shares(caller, msg->m_type) ||
+      !GET_BIT(priv(caller)->s_k_call_mask, call_nr) ||
+      call_vec[call_nr] == NULL ||
+      (*call_vec[call_nr])(caller, msg) != OK)
+	return FALSE;
+
+  /* The caller pays for the time of the call. */
+  get_cpulocal_var(kbill_kcall) = caller;
+  caller->p_vmrequest.saved.reqmsg.m_source = NONE;
+  reply = *msg;
+  reply.m_source = SYSTEM;
+  reply.m_type = OK;
+  if (copy_msg_to_user(&reply, (message *) caller->p_delivermsg_vir))
+	return FALSE;
+
+  KTR(KTRC_CALL, KTR_EV_KCALL, call_nr, caller->p_endpoint, 1, 0);
+  DTK_PROBE(DTK_IPC_KCALL, caller, caller->p_endpoint, call_nr,
+	msg->m_u32.data[0], msg->m_u32.data[1], 0);
+  DTK_PROBE(DTK_IPC_KRESULT, caller, caller->p_endpoint, call_nr, OK, 0, 0);
+  return TRUE;
+}
+#endif /* CONFIG_SMP */
+
 /*===========================================================================*
  *				kernel_call				     *
  *===========================================================================*/
@@ -152,9 +226,20 @@ void kernel_call(message *m_user, struct proc * caller)
    */
   if (copy_msg_from_user(m_user, &msg) == 0) {
 	  msg.m_source = caller->p_endpoint;
+#ifdef CONFIG_SMP
+	  if (bkl_is_shared()) {
+		  if (kernel_call_shared(caller, &msg))
+			  return;
+		  bkl_upgrade();
+	  }
+#endif
 	  result = kernel_call_dispatch(caller, &msg);
   }
   else {
+#ifdef CONFIG_SMP
+	  if (bkl_is_shared())
+		  bkl_upgrade();
+#endif
 	  printf("WARNING wrong user pointer 0x%08x from process %s / %d\n",
 			  m_user, caller->p_name, caller->p_endpoint);
 	  cause_sig(proc_nr(caller), SIGSEGV);

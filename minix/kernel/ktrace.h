@@ -34,7 +34,8 @@
 #define KTR_EV_RTS_SET	11	/* endpoint, flags set, new RTS flags */
 #define KTR_EV_RTS_UNSET 12	/* endpoint, flags cleared, new RTS flags */
 #define KTR_EV_IPC	13	/* call, caller, other endpoint */
-#define KTR_EV_KCALL	14	/* call number, caller */
+#define KTR_EV_KCALL	14	/* call number, caller, 1 if the call ran in shared
+				 * mode of the big kernel lock */
 #define KTR_EV_HOLD	15	/* hold cycles, cycles to do_ipc(), cycles of
 				 * do_ipc(), cycles to pick and prepare */
 #define KTR_EV_FAST	16	/* call, 1 if the fast path did the call, 0 if

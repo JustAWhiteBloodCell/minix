@@ -523,6 +523,19 @@ void context_stop_ipc(struct proc * p, int call_nr, endpoint_t e)
 #endif
 }
 
+/*
+ * The entry of the kernel call with message 'm_user': take the big kernel lock
+ * in shared mode if the call can run in it (kernel_call_may_share()).
+ */
+void context_stop_kcall(struct proc * p, message *m_user)
+{
+#ifdef CONFIG_SMP
+	context_stop_mode(p, kernel_call_may_share(p, m_user));
+#else
+	context_stop_mode(p, FALSE);
+#endif
+}
+
 static void context_stop_mode(struct proc * p, int shared)
 {
 	u64_t tsc, tsc_delta;

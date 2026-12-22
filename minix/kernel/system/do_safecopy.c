@@ -67,12 +67,12 @@ int verify_grant(
 		 * grant id.
 		 */
 		if(!isokendpt(granter, &proc_nr) ) {
-			printf(
+			copy_warn(
 			"grant verify failed: invalid granter %d\n", (int) granter);
 			return(EINVAL);
 		}
 		if(!GRANT_VALID(grant)) {
-			printf(
+			copy_warn(
 			"grant verify failed: invalid grant %d\n", (int) grant);
 			return(EINVAL);
 		}
@@ -101,7 +101,7 @@ int verify_grant(
 		 * is too small for the grant, return EPERM.
 		 */
 		if(!HASGRANTTABLE(granter_proc)) {
-			printf(
+			copy_warn(
 			"grant verify failed: granter %d has no grant table\n",
 			granter);
 			return(EPERM);
@@ -111,7 +111,7 @@ int verify_grant(
 		grant_seq = GRANT_SEQ(grant);
 
 		if(priv(granter_proc)->s_grant_entries <= grant_idx) {
-				printf(
+				copy_warn(
 				"verify_grant: grant verify failed in ep %d "
 				"proc %d: grant 0x%x (#%d) out of range "
 				"for table size %d\n",
@@ -128,7 +128,7 @@ int verify_grant(
 		if(data_copy(granter, priv(granter_proc)->s_grant_table +
 			sizeof(g) * grant_idx,
 			KERNEL, (vir_bytes) &g, sizeof(g)) != OK) {
-			printf(
+			copy_warn(
 			"verify_grant: grant verify: data_copy failed\n");
 			return EPERM;
 		}
@@ -136,13 +136,13 @@ int verify_grant(
 		/* Check validity: flags and sequence number. */
 		if((g.cp_flags & (CPF_USED | CPF_VALID)) !=
 			(CPF_USED | CPF_VALID)) {
-			printf("verify_grant: grant failed: invalid flags "
+			copy_warn("verify_grant: grant failed: invalid flags "
 			    "(0x%x, 0x%lx)\n", grant, g.cp_flags);
 			return EPERM;
 		}
 
 		if (g.cp_seq != grant_seq) {
-			printf("verify_grant: grant failed: invalid sequence "
+			copy_warn("verify_grant: grant failed: invalid sequence "
 			    "(0x%x, %d vs %d)\n", grant, grant_seq, g.cp_seq);
 			return EPERM;
 		}
@@ -155,7 +155,7 @@ int verify_grant(
 		if((g.cp_flags & CPF_INDIRECT)) {
 			/* Stop after a few iterations. There may be a loop. */
 			if (depth == MAX_INDIRECT_DEPTH) {
-				printf(
+				copy_warn(
 					"verify grant: indirect grant verify "
 					"failed: exceeded maximum depth\n");
 				return ELOOP;
@@ -166,7 +166,7 @@ int verify_grant(
 			if(g.cp_u.cp_indirect.cp_who_to != grantee &&
 				grantee != ANY &&
 				g.cp_u.cp_indirect.cp_who_to != ANY) {
-				printf(
+				copy_warn(
 					"verify_grant: indirect grant verify "
 					"failed: bad grantee\n");
 				return EPERM;
@@ -181,7 +181,7 @@ int verify_grant(
 
 	/* Check access of grant. */
 	if(((g.cp_flags & access) != access)) {
-		printf(
+		copy_warn(
 	"verify_grant: grant verify failed: access invalid; want 0x%x, have 0x%x\n",
 			access, g.cp_flags);
 		return EPERM;
@@ -193,7 +193,7 @@ int verify_grant(
 		 */
 		if(MEM_TOP - g.cp_u.cp_direct.cp_len + 1 <
 			g.cp_u.cp_direct.cp_start) {
-			printf(
+			copy_warn(
 		"verify_grant: direct grant verify failed: len too long\n");
 			return EPERM;
 		}
@@ -201,7 +201,7 @@ int verify_grant(
 		/* Verify actual grantee. */
 		if(g.cp_u.cp_direct.cp_who_to != grantee && grantee != ANY
 			&& g.cp_u.cp_direct.cp_who_to != ANY) {
-			printf(
+			copy_warn(
 		"verify_grant: direct grant verify failed: bad grantee\n");
 			return EPERM;
 		}
@@ -209,7 +209,7 @@ int verify_grant(
 		/* Verify actual copy range. */
 		if((offset_in+bytes < offset_in) ||
 		    offset_in+bytes > g.cp_u.cp_direct.cp_len) {
-			printf(
+			copy_warn(
 		"verify_grant: direct grant verify failed: bad size or range. "
 		"granted %d bytes @ 0x%lx; wanted %d bytes @ 0x%lx\n",
 				g.cp_u.cp_direct.cp_len,
@@ -226,7 +226,7 @@ int verify_grant(
 		 * magic grants.  TODO: this should be a system.conf flag.
 		 */
 		if(granter != VFS_PROC_NR && granter != MIB_PROC_NR) {
-			printf(
+			copy_warn(
 		"verify_grant: magic grant verify failed: granter (%d) "
 		"not allowed\n", granter);
 			return EPERM;
@@ -235,7 +235,7 @@ int verify_grant(
 		/* Verify actual grantee. */
 		if(g.cp_u.cp_magic.cp_who_to != grantee && grantee != ANY
 			&& g.cp_u.cp_direct.cp_who_to != ANY) {
-			printf(
+			copy_warn(
 		"verify_grant: magic grant verify failed: bad grantee\n");
 			return EPERM;
 		}
@@ -243,7 +243,7 @@ int verify_grant(
 		/* Verify actual copy range. */
 		if((offset_in+bytes < offset_in) ||
 		    offset_in+bytes > g.cp_u.cp_magic.cp_len) {
-			printf(
+			copy_warn(
 		"verify_grant: magic grant verify failed: bad size or range. "
 		"granted %d bytes @ 0x%lx; wanted %d bytes @ 0x%lx\n",
 				g.cp_u.cp_magic.cp_len,
@@ -256,7 +256,7 @@ int verify_grant(
 		*offset_result = g.cp_u.cp_magic.cp_start + offset_in;
 		*e_granter = g.cp_u.cp_magic.cp_who_from;
 	} else {
-		printf(
+		copy_warn(
 		"verify_grant: grant verify failed: unknown grant type\n");
 		return EPERM;
 	}
@@ -288,14 +288,14 @@ static int safecopy(
 				 */
 )
 {
-	static struct vir_addr v_src, v_dst;
-	static vir_bytes v_offset;
+	struct vir_addr v_src, v_dst;
+	vir_bytes v_offset;
 	endpoint_t new_granter, *src, *dst;
 	int r;
 	struct cp_sfinfo sfinfo;
 
 	if(granter == NONE || grantee == NONE) {
-		printf("safecopy: nonsense processes\n");
+		copy_warn("safecopy: nonsense processes\n");
 		return EFAULT;
 	}
 
@@ -312,7 +312,7 @@ static int safecopy(
 	if((r=verify_grant(granter, grantee, grantid, bytes, access,
 	    g_offset, &v_offset, &new_granter, &sfinfo)) != OK) {
 		if(r == ENOTREADY) return r;
-			printf(
+			copy_warn(
 		"grant %d verify to copy %d->%d by %d failed: err %d\n",
 				grantid, *src, *dst, grantee, r);
 		return r;
@@ -366,7 +366,7 @@ static int safecopy(
 			 * up, which can only be unintentional, so report..
 			 */
 			if (r != OK)
-				printf("Kernel: writing soft fault marker %d "
+				copy_warn("Kernel: writing soft fault marker %d "
 				    "into %d at 0x%lx failed (%d)\n",
 				    sfinfo.value, sfinfo.endpt, sfinfo.addr,
 				    r);

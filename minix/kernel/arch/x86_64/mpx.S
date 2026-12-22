@@ -35,6 +35,7 @@
 #include "arch_proto.h" /* K_STACK_SIZE */
 
 IMPORT(copr_not_available_handler)
+IMPORT(context_stop_kcall)
 IMPORT(switch_to_user)
 
 	.text
@@ -218,10 +219,12 @@ ENTRY(kernel_call_entry_common)
 	movq	%rbp, %r12			/* the process */
 	movq	%rax, %r13			/* message */
 
-	/* stop user process cycles */
+	/* stop user process cycles; the big kernel lock, in shared mode if
+	 * the call is a copy: context_stop_kcall(proc, message) */
 	movq	%rbp, %rdi
+	movq	%rax, %rsi
 	xorl	%ebp, %ebp			/* for stack trace */
-	call	_C_LABEL(context_stop)
+	call	_C_LABEL(context_stop_kcall)
 
 	/* kernel_call(message, process) */
 	movq	%r13, %rdi

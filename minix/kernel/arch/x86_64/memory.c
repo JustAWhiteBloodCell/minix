@@ -332,8 +332,8 @@ int vm_memset(struct proc* caller, endpoint_t who, phys_bytes ph, int c,
 	c &= 0xFF;
 	pattern = c | (c << 8) | (c << 16) | (c << 24);
 
-	assert(!catch_pagefaults);
-	catch_pagefaults = 1;
+	assert(!get_cpulocal_var(catch_pagefaults));
+	get_cpulocal_var(catch_pagefaults) = 1;
 
 	while (left > 0) {
 		chunk = left;
@@ -346,8 +346,8 @@ int vm_memset(struct proc* caller, endpoint_t who, phys_bytes ph, int c,
 			if (whoptr) {
 				vm_suspend(caller, whoptr, ph, count,
 						   VMSTYPE_KERNELCALL, 1);
-				assert(catch_pagefaults);
-				catch_pagefaults = 0;
+				assert(get_cpulocal_var(catch_pagefaults));
+				get_cpulocal_var(catch_pagefaults) = 0;
 				return VMSUSPEND;
 			}
 
@@ -359,8 +359,8 @@ int vm_memset(struct proc* caller, endpoint_t who, phys_bytes ph, int c,
 		left -= chunk;
 	}
 
-	assert(catch_pagefaults);
-	catch_pagefaults = 0;
+	assert(get_cpulocal_var(catch_pagefaults));
+	get_cpulocal_var(catch_pagefaults) = 0;
 
 	return OK;
 }
@@ -399,7 +399,7 @@ int virtual_copy_f(
 		p = NULL;
 	} else {
 		if(!isokendpt(proc_e, &proc_nr)) {
-			printf("virtual_copy: no reasonable endpoint\n");
+			copy_warn("virtual_copy: no reasonable endpoint\n");
 			return ESRCH;
 		}
 		p = proc_addr(proc_nr);
@@ -436,6 +436,12 @@ int virtual_copy_f(
 
 	assert(caller);
 	assert(target);
+
+	/* Only exclusive mode can change the state of the caller and of VM:
+	 * the kernel does the call again (kernel_call_shared()).
+	 */
+	if (bkl_is_shared())
+		return VMSUSPEND;
 
 	vm_suspend(caller, target, lin, bytes, VMSTYPE_KERNELCALL, writeflag);
 	return VMSUSPEND;
