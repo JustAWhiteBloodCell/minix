@@ -35,9 +35,12 @@ static void *
 ender(void *arg)
 {
 
-	/* Let the main thread start its calls. */
+	/*
+	 * Let the main thread start its calls. With one CPU, a loop that does
+	 * not give up the CPU runs until the end of its quantum.
+	 */
 	while (calls < 10)
-		;
+		usleep(1);
 	if (arg != NULL)
 		*(volatile int *)NULL = 0;
 	_exit(EXIT_STATUS);
