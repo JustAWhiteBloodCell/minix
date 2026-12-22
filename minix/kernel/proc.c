@@ -61,7 +61,7 @@ static int deadlock(int function, register struct proc *caller,
 static int try_async(struct proc *dst_ptr, struct proc *into_ptr);
 static int mini_pool_receive(struct proc *caller_ptr, message *m_buff_usr);
 static struct proc *pool_pick(struct proc *leader, struct proc *sender,
-	int cpu);
+	endpoint_t src_e, int cpu);
 static void pool_add(struct proc *t);
 static endpoint_t queued_src(struct proc *sender);
 static void rwait_add(struct proc *t);
@@ -960,12 +960,16 @@ static int do_sync_ipc(struct proc * caller_ptr, /* who made the call */
 	break;
   case POOLREPLYREC:
 	/* The reply of a pool thread and the receive of its next request,
-	 * in one kernel call. If the send fails, the call does not receive.
-	 * The receive returns no error that the send can return (EINTR).
+	 * in one kernel call. The reply comes from the leader, as with
+	 * POOLSENDNB. If the send fails, the call does not receive. The
+	 * receive returns no error that the send can return (EINTR).
 	 */
+	if (priv_leader(caller_ptr) == caller_ptr)
+		return EPERM;			/* not a thread of a service */
 	caller_ptr->p_misc_flags &= ~MF_REPLY_PEND;
 	IPC_STATUS_CLEAR(caller_ptr);
-	result = mini_send(caller_ptr, src_dst_e, m_ptr, NON_BLOCKING);
+	result = mini_send(caller_ptr, src_dst_e, m_ptr,
+	    NON_BLOCKING | FROM_POOL);
 	if (result == OK)
 		result = mini_pool_receive(caller_ptr, m_ptr);
 	break;
@@ -1315,7 +1319,7 @@ static int fast_poolreplyrec(struct proc *t, endpoint_t dst_e, message *m_ptr,
       t->p_park_flags != 0 || !fast_may_send(t, POOLREPLYREC, dst_e, &dst_p))
 	return FALSE;
   dst = proc_addr(dst_p);
-  src = ipc_proc(t);
+  src = leader;			/* the reply comes from the leader */
   if (priv_leader(dst) != dst || dst == leader || dst == t)
 	return FALSE;
 
@@ -1781,7 +1785,8 @@ int mini_send(
    * sender.
    */
   if ((pool_ptr = rwait_pick(dst_ptr, src_e)) != NULL ||
-      (pool_ptr = pool_pick(dst_ptr, caller_ptr, caller_ptr->p_cpu)) != NULL)
+      (pool_ptr = pool_pick(dst_ptr, caller_ptr, src_e,
+      caller_ptr->p_cpu)) != NULL)
 	dst_ptr = pool_ptr;
 
   /* Check if 'dst' is blocked waiting for this message. The destination's 
@@ -2200,22 +2205,23 @@ static int senda_cpu(const struct proc *sender, unsigned flags)
 }
 
 /*
- * Select a thread of the receive pool of 'leader' for a message from
- * 'sender', and remove it from the list. Prefer the thread on CPU 'cpu' (the
- * CPU of the sender, or the home CPU of the process that the request is
- * for); else take the thread that waited the longest. Return NULL if no
- * thread waits, if the sender is a thread of the same service, or if the
- * leader waits for a message from exactly this sender (a reply).
+ * Select a thread of the receive pool of 'leader' for a message that
+ * 'sender' sends with the source 'src_e', and remove it from the list.
+ * Prefer the thread on CPU 'cpu' (the CPU of the sender, or the home CPU of
+ * the process that the request is for); else take the thread that waited
+ * the longest. Return NULL if no thread waits, if the sender is a thread of
+ * the same service, or if the leader waits for a message from exactly this
+ * source (a reply). The source is not always the sender: a thread of a
+ * LEADER_IPC service (VFS) sends as its leader.
  */
 static struct proc *pool_pick(struct proc *leader, struct proc *sender,
-	int cpu)
+	endpoint_t src_e, int cpu)
 {
   struct proc *t, *best = NULL, **pp, **best_pp = NULL;
 
   if (leader->p_pool_waiting == NULL || priv_leader(sender) == leader)
 	return NULL;
-  if (RTS_ISSET(leader, RTS_RECEIVING) &&
-      leader->p_getfrom_e == sender->p_endpoint)
+  if (RTS_ISSET(leader, RTS_RECEIVING) && leader->p_getfrom_e == src_e)
 	return NULL;
 
   pp = &leader->p_pool_waiting;
@@ -2573,7 +2579,7 @@ int try_deliver_senda(struct proc *caller_ptr,
 	 */
 	if (r == OK && ((!(flags & AMF_NOREPLY) &&
 	    (pool_ptr = rwait_pick(dst_ptr, caller_ptr->p_endpoint)) != NULL) ||
-	    (pool_ptr = pool_pick(dst_ptr, caller_ptr,
+	    (pool_ptr = pool_pick(dst_ptr, caller_ptr, caller_ptr->p_endpoint,
 	    senda_cpu(caller_ptr, flags))) != NULL))
 		dst_ptr = pool_ptr;
 

@@ -39,4 +39,6 @@ cat pool_srv.out pool_c1.out pool_c2.out
 for f in pool_c1.out pool_c2.out; do
 	grep -q '^done$' $f || echo "FAIL: client $f did not end"
 done
+grep -q '^leader: VFS calls done$' pool_srv.out ||
+    echo "FAIL: the leader got no reply from VFS"
 ! grep -q 'FAIL' pool_srv.out pool_c1.out pool_c2.out
