@@ -1317,6 +1317,24 @@ static int fast_poolreplyrec(struct proc *t, endpoint_t dst_e, message *m_ptr,
 }
 
 /*
+ * Tell if a thread of the pool of 'leader' waits on this CPU, without the big
+ * kernel lock. A different CPU can change the list at the same time
+ * (pool_pick()), thus read each link only one time: a second read could give
+ * NULL. A process slot always stays in memory, thus an old link does no harm:
+ * the fast path does the test again with the lock.
+ */
+static int pool_may_wait(const struct proc *leader)
+{
+  struct proc *t;
+
+  for (t = *(struct proc *volatile *) get_cpulocal_var_ptr(pool_waiting);
+      t != NULL; t = *(struct proc *volatile *) &t->p_pool_next)
+	if (priv_leader(t) == leader)
+		return TRUE;
+  return FALSE;
+}
+
+/*
  * Tell if IPC call 'call_nr' of 'caller' to 'e' can use the fast path. The
  * entry of the IPC trap takes shared mode only for such a call: for other
  * calls the change from shared mode to exclusive mode costs time. The test
@@ -1335,7 +1353,7 @@ int ipc_may_fast(struct proc *caller, int call_nr, endpoint_t e)
 	return FALSE;
   dst = proc_addr(dst_p);
   if (call_nr == SENDREC && (dst->p_misc_flags & MF_POOL_LEADER))
-	return *pool_find(dst, cpuid) != NULL;
+	return pool_may_wait(dst);
   return dst->p_cpu == cpuid;
 }
 
