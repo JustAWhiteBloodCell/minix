@@ -866,7 +866,8 @@ static int is_controlling_process(const struct fproc *rfp)
  *===========================================================================*/
 void service_pm_postponed(void)
 {
-  int r, term_signal, ctty;
+  int r, term_signal, ctty, wstatus = 0;
+  pid_t exit_pid = 0;
   vir_bytes core_path;
   vir_bytes exec_path, stack_frame, pc, newsp, ps_str;
   size_t exec_path_len, stack_frame_len;
@@ -908,7 +909,8 @@ void service_pm_postponed(void)
 	assert(proc_e == fp->fp_endpoint);
 
 	if (!(fp->fp_flags & FP_THREAD))
-		kqueue_proc_exit(fp->fp_pid, job_m_in.VFS_PM_WSTATUS);
+		exit_pid = fp->fp_pid;
+	wstatus = job_m_in.VFS_PM_WSTATUS;
 	ctty = is_controlling_process(fp);
 	pm_exit();
 
@@ -934,7 +936,8 @@ void service_pm_postponed(void)
 	assert(proc_e == fp->fp_endpoint);
 
 	if (!(fp->fp_flags & FP_THREAD))
-		kqueue_proc_exit(fp->fp_pid, job_m_in.VFS_PM_WSTATUS);
+		exit_pid = fp->fp_pid;
+	wstatus = job_m_in.VFS_PM_WSTATUS;
 	ctty = is_controlling_process(fp);
 	r = pm_dumpcore(term_signal, core_path);
 
@@ -968,6 +971,12 @@ void service_pm_postponed(void)
   r = ipc_send(PM_PROC_NR, &m_out);
   if (r != OK)
 	panic("service_pm_postponed: ipc_send failed: %d", r);
+
+  /* Report an exit to the kqueues after PM has the reply: PM makes the process
+   * a zombie then, so that wait(2) finds it when the event comes.
+   */
+  if (exit_pid != 0)
+	kqueue_proc_exit(exit_pid, wstatus);
 }
 
 /*===========================================================================*

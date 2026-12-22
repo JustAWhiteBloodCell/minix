@@ -945,6 +945,9 @@ REGRESS_CHECKS = [
     ("PM drops the calls of the main thread of a process that ends its "
      "threads (an assertion of PM failed)",
      "cc -o pm_exit_call pm_exit_call.c -lpthread", "./pm_exit_call"),
+    ("a child has no open files when wait returns (PM told the parent before "
+     "VFS closed them)",
+     "cc -o wait_files wait_files.c", "./wait_files"),
     ("mprotect and the protection of mmap",
      "cc -o mprotect mprotect.c", "./mprotect"),
     ("shm_open, memfd_create and memory objects of VM",

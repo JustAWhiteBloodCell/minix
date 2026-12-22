@@ -426,10 +426,11 @@ exit_proc(
 
   rmp->mp_exitstatus = (unsigned char) exit_status;
 
-  /* For normal exits, try to notify the parent as soon as possible.
-   * For core dumps, notify the parent only once the core dump has been made.
+  /* The parent of a user process gets notice when VFS has closed the files of
+   * the process: see exit_notify(). For a service, notify the parent now: VFS
+   * can be blocked on the service, and RS must know that it died.
    */
-  if (!dump_core)
+  if (rmp->mp_flags & PRIV_PROC)
 	zombify(rmp);
 
   /* If the process has children, disinherit them.  INIT is the new parent. */
@@ -480,6 +481,20 @@ void exit_hangup(struct mproc *rmp)
 }
 
 /*===========================================================================*
+ *				exit_notify				     *
+ *===========================================================================*/
+void exit_notify(struct mproc *rmp)
+{
+/* VFS has closed the files of the exited process 'rmp', and wrote its core
+ * dump if it has one. Tell the parent, if it does not know of the exit yet:
+ * after wait(2), the child has no open files. A thread has no parent to tell.
+ */
+
+  if (!(rmp->mp_flags & (TRACE_ZOMBIE | ZOMBIE | TOLD_PARENT | THREAD)))
+	zombify(rmp);
+}
+
+/*===========================================================================*
  *				exit_restart				     *
  *===========================================================================*/
 void exit_restart(struct mproc *rmp)
@@ -506,12 +521,6 @@ void exit_restart(struct mproc *rmp)
    * doesn't forward messages to the process' scheduler while being moved
    * (such as sched_nice). */
   rmp->mp_scheduler = NONE;
-
-  /* For core dumps, now is the right time to try to contact the parent.
-   * A thread has no parent to tell.
-   */
-  if (!(rmp->mp_flags & (TRACE_ZOMBIE | ZOMBIE | TOLD_PARENT | THREAD)))
-	zombify(rmp);
 
   if (!(rmp->mp_flags & PRIV_PROC))
   {
