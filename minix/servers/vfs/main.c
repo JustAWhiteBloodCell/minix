@@ -341,6 +341,15 @@ void do_work(void)
 
   memset(&job_m_out, 0, sizeof(job_m_out));
 
+  /* After a reboot closed its files, a service has no root directory and no
+   * working directory: a call with a path cannot work. VM can still make its
+   * calls, which do not use directories: other services can wait for VM.
+   */
+  if ((fp->fp_flags & FP_REBOOT) && job_call_nr != VFS_VMCALL) {
+	reply(&job_m_out, fp->fp_endpoint, EIO);
+	return;
+  }
+
   /* At this point we assume that we're dealing with a call that has been
    * made specifically to VFS. Typically it will be a POSIX call from a
    * normal process, but we also handle a few calls made by drivers such

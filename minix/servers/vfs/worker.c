@@ -356,10 +356,12 @@ static void *worker_main(void *arg)
   while (worker_get_work()) {
 
 	fp = self->w_fp;
-	assert(fp->fp_worker == self);
 
-	/* Lock the process. */
+	/* Lock the process. A reboot can borrow the process before that
+	 * (worker_borrow_proc()).
+	 */
 	lock_proc(fp);
+	assert(fp->fp_worker == self);
 
 	/* The following two blocks could be run in a loop until both the
 	 * conditions are no longer met, but it is currently impossible that
@@ -649,7 +651,6 @@ struct worker_thread *worker_suspend(void)
   ASSERTW(self);
   assert(fp != NULL);
   assert(self->w_fp == fp);
-  assert(fp->fp_worker == self);
 
   self->w_err_code = err_code;
 
@@ -772,27 +773,51 @@ void worker_dump(void)
 }
 
 /*===========================================================================*
- *				worker_set_proc				     *
+ *				worker_borrow_proc			     *
  *===========================================================================*/
-void worker_set_proc(struct fproc *rfp)
+struct worker_thread *worker_borrow_proc(struct fproc *rfp)
 {
 /* Perform an incredibly ugly action that completely violates the threading
  * model: change the current working thread's process context to another
- * process. The caller is expected to hold the lock to both the calling and the
- * target process, and neither process is expected to continue regular
- * operation when done. This code is here *only* and *strictly* for the reboot
- * code, and *must not* be used for anything else.
+ * process. The caller holds the lock to both the calling and the target
+ * process. This code is here *only* and *strictly* for the reboot code, and
+ * *must not* be used for anything else.
+ *
+ * The target process can have a worker already, for example for the exit of a
+ * process that PM killed just before the reboot. That worker has not started the
+ * work: it does this only when it has the lock of the process. Return it, for
+ * worker_return_proc(). In the meantime, the replies of drivers for the process
+ * come to this thread.
  */
+  struct worker_thread *worker;
 
-  if (fp == rfp) return;
-
-  if (rfp->fp_worker != NULL)
-	panic("worker_set_proc: target process not idle");
-
-  fp->fp_worker = NULL;
-
-  fp = rfp;
-
+  worker = rfp->fp_worker;
+  rfp->fp_worker = self;
   self->w_fp = rfp;
-  fp->fp_worker = self;
+  fp = rfp;
+  return worker;
+}
+
+/*===========================================================================*
+ *				worker_return_proc			     *
+ *===========================================================================*/
+void worker_return_proc(struct fproc *org_fp, struct worker_thread *worker)
+{
+/* End the use of the process of worker_borrow_proc(), which returned 'worker',
+ * and change back to process 'org_fp'.
+ */
+  struct fproc *rfp = fp;
+
+  rfp->fp_worker = worker;
+  self->w_fp = org_fp;
+  fp = org_fp;
+
+  if (rfp == org_fp || worker != NULL)
+	return;
+
+  /* Work that came in the meantime has no worker: worker_start() left it to
+   * this thread.
+   */
+  if (rfp->fp_func != NULL || (rfp->fp_flags & (FP_PM_WORK | FP_SDEV_REPLY)))
+	worker_try_activate(rfp, rfp->fp_flags & FP_SRV_PROC);
 }

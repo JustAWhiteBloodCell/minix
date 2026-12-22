@@ -566,6 +566,23 @@ reqdone:
 }
 
 /*===========================================================================*
+ *				reboot_proc				     *
+ *===========================================================================*/
+static void reboot_proc(struct fproc *rfp)
+{
+/* Close the files and directories of a process for a reboot. The caller has the
+ * lock of the process.
+ */
+  struct worker_thread *worker;
+  struct fproc *org_fp = fp;
+
+  worker = worker_borrow_proc(rfp);	/* temporarily fake process context */
+  free_proc(0);
+  rfp->fp_flags |= FP_REBOOT;
+  worker_return_proc(org_fp, worker);	/* restore original process context */
+}
+
+/*===========================================================================*
  *				pm_reboot				     *
  *===========================================================================*/
 void
@@ -576,9 +593,7 @@ pm_reboot(void)
  */
   message m_out;
   int i, r;
-  struct fproc *rfp, *pmfp;
-
-  pmfp = fp;
+  struct fproc *rfp;
 
   do_sync();
 
@@ -602,9 +617,7 @@ pm_reboot(void)
 	 * doing first */
 	if (rfp != fp) lock_proc(rfp);
 	if (rfp->fp_endpoint != NONE && find_vmnt(rfp->fp_endpoint) == NULL) {
-		worker_set_proc(rfp);	/* temporarily fake process context */
-		free_proc(0);
-		worker_set_proc(pmfp);	/* restore original process context */
+		reboot_proc(rfp);
 	}
 	if (rfp != fp) unlock_proc(rfp);
   }
@@ -620,9 +633,7 @@ pm_reboot(void)
 	 * doing first */
 	if (rfp != fp) lock_proc(rfp);
 	if (rfp->fp_endpoint != NONE) {
-		worker_set_proc(rfp);	/* temporarily fake process context */
-		free_proc(0);
-		worker_set_proc(pmfp);	/* restore original process context */
+		reboot_proc(rfp);
 	}
 	if (rfp != fp) unlock_proc(rfp);
   }

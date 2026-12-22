@@ -132,6 +132,7 @@ EXTERN struct fproc {
 #define FP_KEVENT_RESUME 0200	/* kevent continues after a wake-up */
 #define FP_SDEV_REPLY	 0400	/* fp_sdev_reply waits for the worker to end */
 #define FP_PENDING_SRV	01000	/* The pending work may use each worker */
+#define FP_REBOOT	02000	/* A reboot closed the files of the process */
 
 /* Field values. */
 #define NOT_REVIVING       0xC0FFEEE	/* process is not being revived */

@@ -2583,6 +2583,44 @@ NET_VIRTIO_CARDS = [
 NET_VIRTIO_SLOT = 0x18  # the PCI slot of the first card (the disks are at 0x10 and 0x11)
 
 
+# The halt suite: the number of halts, the busy processes, and the time until the
+# node must be off.
+HALT_RUNS = 12
+HALT_PROCESSES = 40
+HALT_SECONDS = 60
+
+
+def _halt(cfg: Config, node: Node, log) -> int:
+    """Halt the node while many processes use files (halt_busy.c gives the root
+    cause that this finds). The race is rare, thus halt the node HALT_RUNS times.
+    'halt -q' does not wait for the end of the processes: PM kills them just
+    before VFS closes all files. Return the number of failures.
+    """
+    failures = 0
+    node.push([cfg.guest_dir / "regress" / "halt_busy.c"], "/root")
+    node.run_checked("cd /root && cc -o halt_busy halt_busy.c && sync")
+    for i in range(HALT_RUNS):
+        start = node.machine.console_log.stat().st_size
+        node.run_checked(f"/root/halt_busy {HALT_PROCESSES}; sleep 1; "
+                         "(sleep 1; /sbin/halt -q -p) </dev/null >/dev/null 2>&1 &")
+        deadline = time.monotonic() + HALT_SECONDS
+        console = ""
+        while node.machine.running() and time.monotonic() < deadline:
+            time.sleep(0.5)
+            with open(node.machine.console_log, "rb") as f:
+                f.seek(start)
+                console = f.read().decode(errors="replace")
+            if "panic" in console:
+                break
+        ok = not node.machine.running() and "panic" not in console
+        failures += not ok
+        log(f"{'PASS' if ok else 'FAIL'}  halt {i + 1} of {HALT_RUNS}: the node goes off "
+            f"without a panic\n{console if not ok else ''}")
+        node.machine.stop(force=True)
+        node.start()
+    return failures
+
+
 def _net_virtio(cfg: Config, node: Node, log) -> int:
     """Check the virtio_net driver with QEMU user networking.
 
@@ -3215,6 +3253,8 @@ SUITES = {
     "kyua": "Run the NetBSD ATF tests with kyua in /usr/tests (hours).",
     "stress": "Run the stress checks of harness/guest/regress: races that the regress "
               "suite finds only now and then (5 minutes, 2 CPUs or more).",
+    "halt": "Halt the node some times while many processes use files, and check that it "
+            "goes off without a panic (4 minutes, 2 CPUs or more).",
     "ufs": "Run the checks of the UFS tools and the UFS file server in harness/guest/ufs "
            "(amd64).",
     "dtrace": "Run the DTrace checks of harness/guest/dtrace.",
@@ -3763,6 +3803,8 @@ def run_tests(cfg: Config, node: Node, suite: str, only: str | None,
         elif suite == "stress":
             status = _guest_checks(cfg, node, log, "regress", STRESS_CHECKS,
                                    STRESS_CHECK_SECONDS)
+        elif suite == "halt":
+            status = _halt(cfg, node, log)
         elif suite == "ufs":
             status = _guest_checks(cfg, node, log, "ufs", UFS_CHECKS,
                                    UFS_CHECK_SECONDS)

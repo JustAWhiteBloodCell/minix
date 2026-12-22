@@ -503,5 +503,6 @@ void worker_yield(void);
 void worker_wait(void);
 struct worker_thread *worker_suspend(void);
 void worker_resume(struct worker_thread *org_self);
-void worker_set_proc(struct fproc *rfp);
+struct worker_thread *worker_borrow_proc(struct fproc *rfp);
+void worker_return_proc(struct fproc *org_fp, struct worker_thread *worker);
 #endif
