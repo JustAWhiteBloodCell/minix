@@ -19,7 +19,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from . import build
+from . import build, qemu
 from .config import Config, HarnessError
 from .node import kvm_available
 
@@ -143,7 +143,7 @@ def boot(cfg: Config, log, mods: list[Path], args: str, wait_for: str,
            "-initrd", ",".join(str(m) for m in mods), "-append", args, *(extra or [])]
     log(f"# {' '.join(cmd)}\n")
     console = ""
-    with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+    with subprocess.Popen(qemu.command(cmd), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                           stdin=subprocess.DEVNULL) as proc:
         os.set_blocking(proc.stdout.fileno(), False)
         deadline = time.monotonic() + timeout

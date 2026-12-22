@@ -25,6 +25,7 @@ import subprocess
 import time
 from pathlib import Path
 
+from . import qemu
 from .channel import Qmp
 from .config import Config, HarnessError
 
@@ -215,5 +216,5 @@ def revive(cfg: Config, cap: Path, run_dir: Path, gui: bool = False) -> tuple[su
     port = _free_port()
     command = revive_command(cap, run_dir, port, gui=gui)
     log = open(run_dir / "qemu.log", "w")
-    proc = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT)
+    proc = subprocess.Popen(qemu.command(command), stdout=log, stderr=subprocess.STDOUT)
     return proc, port

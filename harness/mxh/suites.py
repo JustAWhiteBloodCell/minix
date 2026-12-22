@@ -25,7 +25,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import agent, amd64, build
+from . import agent, amd64, build, qemu
 from .channel import Qmp
 from .config import Config, HarnessError
 from .node import FB_DISPLAY_ID, SHARE_MOUNTPOINT, Node, kvm_available
@@ -3775,8 +3775,8 @@ class _SerialQemu:
         self.qmp = qmp
         self.log = log
         self.text = ""
-        self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                     stdin=subprocess.PIPE)
+        self.proc = subprocess.Popen(qemu.command(cmd), stdout=subprocess.PIPE,
+                                     stderr=subprocess.STDOUT, stdin=subprocess.PIPE)
         os.set_blocking(self.proc.stdout.fileno(), False)
 
     def wait_for(self, pattern: str, timeout: float) -> bool:

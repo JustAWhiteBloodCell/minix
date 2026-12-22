@@ -29,7 +29,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import build, capture
+from . import build, capture, qemu
 from .agent import Agent, Result
 from .channel import Qmp
 from .config import MAX_NODES, Config, HarnessError
@@ -249,7 +249,8 @@ class Machine:
         runtime["command"] = cmd
 
         with open(self.qemu_log, "w") as log:
-            result = subprocess.run(cmd, stdout=log, stderr=subprocess.STDOUT)
+            result = subprocess.run(qemu.command(cmd), stdout=log,
+                                    stderr=subprocess.STDOUT)
         if result.returncode != 0:
             self._stop_virtiofsd()
             raise HarnessError(f"QEMU did not start:\n{self.qemu_log.read_text()}")

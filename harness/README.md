@@ -583,6 +583,11 @@ libvirt (see section 12). Each node has these parts:
 | Network card 2 | e1000 (`em1`) | Private network between the nodes (multicast socket). It has no DHCP server: dhcpcd gives it a link-local address (169.254.0.0/16). |
 | Shared directory (optional) | `vhost-user-fs-pci` | Host directory on `/mnt/host`, through virtiofs. See section 7. |
 
+The harness does not let QEMU use `io_uring` (`harness/mxh/qemu.py`): the main
+loop of QEMU 10.2 can miss a disk request with it. The guest then waits for its
+disk, and that looks like a stuck guest. If you start QEMU without the harness
+and the guest stops in the firmware or waits for its disk, examine this first.
+
 QEMU loads the kernel and the boot modules directly (multiboot), so the
 boot loader is not necessary. The kernel uses `tty00` as the console.
 
