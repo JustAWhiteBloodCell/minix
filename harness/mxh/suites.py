@@ -1803,7 +1803,9 @@ COPY_CALLS = ("VIRCOPY", "SAFECOPYFROM", "SAFECOPYTO")
 
 
 # The most parks of threads for each call of the check of the message order.
-MAX_PARKS_PER_CALL = 0.2
+MAX_PARKS_PER_CALL = 0.1
+# The captures of this check: one capture can miss the late thread.
+PARK_ROUNDS = 3
 
 
 def _capture_vfsbench(cfg: Config, node: Node, tool: str, op: str, procs: int = 1,
@@ -1863,7 +1865,10 @@ def _ipc_fast_path(cfg: Config, node: Node, log) -> int:
         copies, _ = _capture_vfsbench(cfg, node, tool, "fstat")
         cpus = int(node.run_checked("sysctl -n hw.ncpu").output.split()[-1])
         busy = "nice -n -20 sh -c 'i=0; while [ $i -lt 300000 ]; do i=$((i+1)); done'"
-        many, _ = _capture_vfsbench(cfg, node, tool, "lseek", cpus, busy)
+        many = []
+        for _ in range(PARK_ROUNDS):
+            many += _capture_vfsbench(cfg, node, tool, "lseek", cpus, busy)[0]
+            node.run_checked("while ps -ax | grep -q '[v]fsbench'; do sleep 1; done")
         node.push([cfg.guest_dir / "regress/ipc_shared.c"], "/tmp")
         race = node.run("cd /tmp && cc -O2 -o ipc_shared ipc_shared.c && ./ipc_shared",
                         timeout=300)
