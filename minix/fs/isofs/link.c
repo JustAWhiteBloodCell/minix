@@ -13,6 +13,10 @@ ssize_t fs_rdlink(ino_t ino_nr, struct fsdriver_data *data, size_t bytes)
 	if (!S_ISLNK(i_node->i_stat.st_mode))
 		return EACCES;
 
+	/* The Rock Ridge data on the disk gave no valid link target. */
+	if (i_node->s_name == NULL)
+		return EINVAL;
+
 	len = strlen(i_node->s_name);
 	if (len > bytes)
 		len = bytes;

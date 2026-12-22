@@ -926,6 +926,10 @@ REGRESS_CHECKS = [
      "cc -o kqueue_notes kqueue_notes.c", "./kqueue_notes"),
     ("makefs and isofs keep the Rock Ridge time stamps",
      "true", "sh isofs_times.sh"),
+    ("isofs reads the target of a link only from its Rock Ridge entry, and "
+     "continues to run when it refuses a target (it read 2 bytes too many, "
+     "and used a null pointer)",
+     "cc -o isofs_link isofs_link.c", "sh isofs_link.sh"),
     ("VFS refuses a path with the length 0 (it read the byte before its "
      "buffer)",
      "cc -o vfs_path_len0 vfs_path_len0.c", "./vfs_path_len0"),

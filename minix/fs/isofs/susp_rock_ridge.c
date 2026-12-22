@@ -74,17 +74,20 @@ void parse_susp_rock_ridge_sl(struct rrii_dir_record *dir, char *buffer, int len
 				/*
 				 * Directory path component.
 				 * Check if component fits within SL entry and
-				 * within symbolic link field.
+				 * within symbolic link field. The header of
+				 * the component has 2 bytes. The name on the
+				 * disk does not end with a null character.
 				 */
-				if ((component_length > length - offset) ||
+				if ((component_length > length - offset - 2) ||
 				    (slink_size + component_length + 1 >=
 				    ISO9660_RRIP_MAX_FILE_ID_LEN)) {
 					return;
 				}
 
-				strlcat(&dir->slink_rrip[slink_size],
-				        buffer + offset + 2,
-				        component_length + 1);
+				memcpy(&dir->slink_rrip[slink_size],
+				    buffer + offset + 2, component_length);
+				dir->slink_rrip[slink_size +
+				    component_length] = '\0';
 
 				break;
 			}
@@ -196,11 +199,14 @@ int parse_susp_rock_ridge(struct rrii_dir_record *dir, char *buffer)
 		rrii_name_current_size = strlen(dir->file_id_rrip);
 		rrii_name_append_size = susp_length - 5;
 
-		/* Concatenate only if name component fits. */
+		/* Concatenate only if name component fits. The name on the disk
+		   does not end with a null character. */
 		if (rrii_name_current_size + rrii_name_append_size + 1 <
 		    ISO9660_RRIP_MAX_FILE_ID_LEN) {
-			strlcpy(dir->file_id_rrip + rrii_name_current_size,
-			    buffer + 5, rrii_name_append_size+1);
+			memcpy(dir->file_id_rrip + rrii_name_current_size,
+			    buffer + 5, rrii_name_append_size);
+			dir->file_id_rrip[rrii_name_current_size +
+			    rrii_name_append_size] = '\0';
 		}
 
 		return OK;
