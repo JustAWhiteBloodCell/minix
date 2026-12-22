@@ -1163,8 +1163,9 @@ UFS_CHECKS = [
 ]
 
 # A check that deadlocks must not stop the guest agent: run the program in the
-# background and kill it after a time.
-GUEST_CHECK_SECONDS = 20
+# background and kill it after a time. The longest checks need approximately
+# 10 s on a host without load: the limit is for a host that runs many nodes.
+GUEST_CHECK_SECONDS = 60
 UFS_CHECK_SECONDS = 120
 
 # Races that a check of REGRESS_CHECKS finds only now and then: the same
