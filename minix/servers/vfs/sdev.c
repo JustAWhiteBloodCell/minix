@@ -58,21 +58,30 @@
 static int
 sdev_sendrec(struct smap * sp, message * m_ptr)
 {
+	endpoint_t endpt = sp->smap_endpt;
 	int r;
 
 	/* Send the request to the driver. */
-	if ((r = asynsend3(sp->smap_endpt, m_ptr,
+	if ((r = asynsend3(endpt, m_ptr,
 	    AMF_NOREPLY | AMF_REQUEST)) != OK)
 		panic("VFS: asynsend in sdev_sendrec failed: %d", r);
 
 	/* Suspend this thread until we have received the response. */
-	self->w_task = sp->smap_endpt;
+	self->w_task = endpt;
 	self->w_drv_sendrec = m_ptr;
 
 	worker_wait();
 
 	self->w_task = NONE;
 	assert(self->w_drv_sendrec == NULL);
+
+	/*
+	 * The driver can exit after its reply and before this thread runs. Its
+	 * sockets are gone then, and the map entry is free or has a new driver:
+	 * the reply is not valid.
+	 */
+	if (sp->smap_endpt != endpt)
+		m_ptr->m_type = EIO;
 
 	return (!IS_SDEV_RS(m_ptr->m_type)) ? m_ptr->m_type : OK;
 }

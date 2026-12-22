@@ -10,6 +10,10 @@
  *   the close request. If the process gets its reply before the thread ends,
  *   its next call finds the thread, and VFS stops with "process has two
  *   calls".
+ *   The driver can also exit between its reply to socketpair(2) and the time
+ *   when the thread runs: sdev_sendrec() must then give an error, because the
+ *   map entry of the driver is free. Else an assertion in
+ *   make_smap_dev() fails.
  *
  * - exits: a thread of VFS that waits for a driver has the driver in 'w_task',
  *   also after the reply came, until the thread runs again. If the driver
