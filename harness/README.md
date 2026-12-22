@@ -322,8 +322,8 @@ and changes stay. The program erases the disk.
    root).
 4. Remove the USB stick and type `shutdown -r now`.
 
-The RAM disk of some computers cannot hold the compiler (an Intel NUC
-NUC6i7KYK loads 806 MB, but not 908 MB). Make the image with
+The RAM disk of some computers cannot hold the compiler (one computer
+loads a RAM disk of 806 MB, but not of 908 MB). Make the image with
 `--sets minix-base` for them. The USB image and `.mxh/netboot` have the
 other sets in the directory `sets`, and `minix-install` adds the compiler
 (`minix-comp`) to the disk from there.
