@@ -805,10 +805,10 @@ REGRESS_CHECKS = [
      "cc -O2 -o vfs_callback vfs_callback.c", "./vfs_callback"),
     ("a socket driver can exit while processes make and close its sockets "
      "(VFS answered a process while the thread of its call still ran)",
-     "cc -O2 -o uds_exit uds_exit.c", "./uds_exit calls"),
+     "cc -O2 -o uds_exit uds_exit.c", "sh uds_exit.sh calls"),
     ("a socket driver can exit at the same time as processes with open "
      "sockets (VFS stopped the wait of a thread that had its reply)",
-     "cc -O2 -o uds_exit uds_exit.c", "./uds_exit exits"),
+     "cc -O2 -o uds_exit uds_exit.c", "sh uds_exit.sh exits"),
     ("IPC affinity moves at most one user process to the CPU of a server",
      "cc -o ipc_guest ipc_guest.c", "./ipc_guest"),
     ("Ctrl+C stops the command of an interactive sh",
