@@ -90,11 +90,12 @@ int do_mount(void)
   char mount_path[PATH_MAX], mount_dev[PATH_MAX];
   char mount_label[LABEL_MAX], mount_type[FSTYPE_MAX];
   dev_t dev;
-  int mflags;
+  int mflags, srvflags;
   vir_bytes label, type, vname1, vname2;
   size_t vname1_length, vname2_length, label_len, type_len;
 
   mflags = job_m_in.m_lc_vfs_mount.flags;
+  srvflags = job_m_in.m_lc_vfs_mount.srvflags;
   label = job_m_in.m_lc_vfs_mount.label;
   label_len = job_m_in.m_lc_vfs_mount.labellen;
   vname1 = job_m_in.m_lc_vfs_mount.dev;
@@ -124,17 +125,20 @@ int do_mount(void)
 
   /* A null string for block special device means don't use a device at all. */
   nodev = (vname1_length == 0);
-  if (!nodev) {
+  if (nodev) {
+	if (srvflags & MS_SOURCE) return(EINVAL);
+	strlcpy(mount_dev, "none", sizeof(mount_dev));
+  } else if (fetch_name(vname1, vname1_length, mount_dev) != OK)
+	return(err_code);
+
+  if (!nodev && !(srvflags & MS_SOURCE)) {
 	/* If 'name' is not for a block special file, return error. */
-	if (fetch_name(vname1, vname1_length, mount_dev) != OK)
-		return(err_code);
 	if ((dev = name_to_dev(FALSE /*allow_mountpt*/, mount_dev)) == NO_DEV)
 		return(err_code);
   } else {
 	/* Find a free pseudo-device as substitute for an actual device. */
 	if ((dev = find_free_nonedev()) == NO_DEV)
 		return(err_code);
-	strlcpy(mount_dev, "none", sizeof(mount_dev));
   }
 
   /* Fetch the name of the mountpoint */
@@ -145,8 +149,8 @@ int do_mount(void)
   if (fetch_name(type, type_len, mount_type) != OK) return(err_code);
 
   /* Do the actual job */
-  return mount_fs(dev, mount_dev, mount_path, fs_e, mflags, mount_type,
-	mount_label);
+  return mount_fs(dev, mount_dev, mount_path, fs_e, mflags, srvflags,
+	mount_type, mount_label);
 }
 
 
@@ -159,6 +163,7 @@ char mount_dev[PATH_MAX],
 char mount_path[PATH_MAX],
 endpoint_t fs_e,
 int flags,
+int srvflags,
 char mount_type[FSTYPE_MAX],
 char mount_label[LABEL_MAX] )
 {
@@ -167,14 +172,14 @@ char mount_label[LABEL_MAX] )
   struct dmap *dp;
   struct vnode *root_node, *vp = NULL;
   struct vmnt *new_vmp, *parent_vmp;
-  char *label;
+  char *name;
   struct node_details res;
   struct lookup resolve;
   struct statvfs statvfs_buf;
-  unsigned int fs_flags;
+  unsigned int fs_flags, req_flags;
 
   /* Look up block device driver label when dev is not a pseudo-device */
-  label = "";
+  name = "";
   if (!is_nonedev(dev)) {
 	/* Get driver process' endpoint */
 	dp = &dmap[major(dev)];
@@ -183,8 +188,8 @@ char mount_label[LABEL_MAX] )
 		return(EINVAL);
 	}
 
-	label = dp->dmap_label;
-	assert(strlen(label) > 0);
+	name = dp->dmap_label;
+	assert(strlen(name) > 0);
   }
 
   /* Scan vmnt table to see if dev already mounted. If not, find a free slot.*/
@@ -267,10 +272,24 @@ char mount_label[LABEL_MAX] )
   if (flags & MNT_RDONLY) new_vmp->m_flags |= VMNT_READONLY;
   else new_vmp->m_flags &= ~VMNT_READONLY;
 
+  /* A running FS that knows its file systems by name can have more of them
+   * than those that are mounted: an unmount does not end it.
+   */
+  if ((srvflags & (MS_SOURCE | MS_EXISTING)) == (MS_SOURCE | MS_EXISTING))
+	new_vmp->m_flags |= VMNT_KEEPFS;
+  else
+	new_vmp->m_flags &= ~VMNT_KEEPFS;
+
   /* Tell FS which device to mount */
   new_vmp->m_flags |= VMNT_MOUNTING;
-  r = req_readsuper(new_vmp, label, dev, !!(flags & MNT_RDONLY), isroot, &res,
-	&fs_flags);
+  req_flags = 0;
+  if (flags & MNT_RDONLY) req_flags |= REQ_RDONLY;
+  if (isroot) req_flags |= REQ_ISROOT;
+  if (srvflags & MS_SOURCE) {
+	req_flags |= REQ_SOURCE;
+	name = new_vmp->m_mount_dev;
+  }
+  r = req_readsuper(new_vmp, name, dev, req_flags, &res, &fs_flags);
   new_vmp->m_flags &= ~VMNT_MOUNTING;
 
   new_vmp->m_fs_flags = fs_flags;
@@ -417,7 +436,7 @@ void mount_pfs(void)
   strlcpy(vmp->m_mount_dev, "none", PATH_MAX);
 
   /* Ask PFS to acknowledge being mounted. Ignore the returned node details. */
-  r = req_readsuper(vmp, "", dev, FALSE, FALSE, &res, &fs_flags);
+  r = req_readsuper(vmp, "", dev, 0 /*flags*/, &res, &fs_flags);
   if (r != OK)
 	printf("VFS: unable to mount PFS (%d)\n", r);
   else
@@ -429,7 +448,8 @@ void mount_pfs(void)
  *===========================================================================*/
 int do_umount(void)
 {
-/* Perform the umount(name) system call.  Return the label of the FS service.
+/* Perform the umount(name) system call.  Return the label of the FS service,
+ * or an empty string if the service must keep running.
  */
   char label[LABEL_MAX];
   dev_t dev;
@@ -530,7 +550,9 @@ int unmount(
 
   if (is_nonedev(vmp->m_dev)) free_nonedev(vmp->m_dev);
 
-  if (label != NULL) strlcpy(label, vmp->m_label, LABEL_MAX);
+  if (label != NULL)
+	strlcpy(label, (vmp->m_flags & VMNT_KEEPFS) ? "" : vmp->m_label,
+	    LABEL_MAX);
 
   if (vmp->m_root_node) {	/* PFS lacks a root node */
 	vmp->m_root_node->v_ref_count = 0;

@@ -531,9 +531,14 @@ __END_DECLS
 #endif /* !_STANDALONE */
 
 #if defined(__minix) && !defined(_STANDALONE)
-/* Service flags. These are not passed to VFS. */
+/* Service flags. VFS uses only MS_SOURCE. */
 #define MS_REUSE	0x001	/* Tell RS to try reusing binary from memory */
 #define MS_EXISTING	0x002	/* Tell mount to use already running server */
+/*
+ * The source is a name for the file server, for example a dataset of ZFS. It
+ * is not the path of a block device.
+ */
+#define MS_SOURCE	0x004
 
 #define MNT_LABEL_LEN	16	/* Length of fs label including nul */
 

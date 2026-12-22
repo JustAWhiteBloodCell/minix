@@ -27,7 +27,9 @@ is a directory, then
 .I name
 must also be a directory.
 .I Special
-must be a block special file, or a NULL pointer.
+must be a block special file, or a NULL pointer, or with
+.B MS_SOURCE
+a name.
 If a NULL pointer is passed, the file system is
 mounted without a block device.
 .I Mountflags
@@ -46,6 +48,14 @@ Reuse the file system server image if possible.
 Do not start the file system server, but use existing one. The label of 
 the running file server is specified in 
 .I Type.
+.TP
+.B MS_SOURCE
+.I Special
+is a name for the file system server, for example of a dataset of ZFS, and not
+the path of a block special file. The error is ENOTBLK if the server does not
+use names. With
+.B MS_EXISTING,
+the server keeps running after the file system is unmounted.
 .PP
 .I Type
 is the type of the file system (e.g. "mfs"), used to pick a file system server.

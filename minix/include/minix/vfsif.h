@@ -7,6 +7,9 @@
 /* VFS/FS flags */
 #define REQ_RDONLY		001	/* FS is mounted read-only */
 #define REQ_ISROOT		002	/* FS is root file system */
+#define REQ_SOURCE		004	/* the string of REQ_READSUPER is the
+					 * name of the source of the mount, not
+					 * the label of a driver */
 
 #define PATH_NOFLAGS		000
 #define PATH_RET_SYMLINK	010	/* Return a symlink object (i.e.

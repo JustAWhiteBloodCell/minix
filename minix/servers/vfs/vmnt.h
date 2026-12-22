@@ -26,6 +26,7 @@ EXTERN struct vmnt {
 #define VMNT_MOUNTING		04	/* Device is being mounted */
 #define VMNT_FORCEROOTBSF	010	/* Force usage of none-device */
 #define VMNT_CANSTAT		020	/* Include FS in getvfsstat output */
+#define VMNT_KEEPFS		040	/* FS keeps running after the umount */
 
 /* vmnt lock types mapping */
 #define VMNT_READ TLL_READ

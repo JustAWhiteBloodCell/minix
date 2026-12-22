@@ -730,6 +730,13 @@ REGRESS_CHECKS = [
     ("mount with only a mount point or only a device takes the rest from "
      "/etc/fstab, also for a file system with the option noauto",
      "true", "sh mount_fstab.sh"),
+    ("a mount with a source that is a name for the file server and not a "
+     "block device (MS_SOURCE): the server and the mount table get the name; "
+     "without the flag, or with a server that uses no names, ENOENT or "
+     "ENOTBLK",
+     "cc -static -D_MINIX_SYSTEM=1 -o mount_source_fs mount_source_fs.c "
+     "-lfsdriver -lsys && cc -o mount_source mount_source.c",
+     "sh mount_source.sh"),
     ("devfs shows a node only for a device that a driver serves, with its "
      "FreeBSD name: a node comes when the driver starts and goes when it "
      "stops (/dev had the ~550 nodes of MAKEDEV)",

@@ -159,7 +159,7 @@ int do_umount(void);
 int is_nonedev(dev_t dev);
 void mount_pfs(void);
 int mount_fs(dev_t dev, char mount_dev[PATH_MAX], char mount_path[PATH_MAX],
-	endpoint_t fs_e, int rdonly, char mount_type[FSTYPE_MAX],
+	endpoint_t fs_e, int flags, int srvflags, char mount_type[FSTYPE_MAX],
 	char mount_label[LABEL_MAX]);
 int unmount(dev_t dev, char label[LABEL_MAX]);
 void unmount_all(int force);
@@ -258,8 +258,8 @@ int req_newnode(endpoint_t fs_e, uid_t uid, gid_t gid, mode_t dmode,
 int req_putnode(int fs_e, ino_t inode_nr, int count);
 int req_rdlink(endpoint_t fs_e, ino_t inode_nr, endpoint_t proc_e,
 	vir_bytes buf, size_t len, int direct);
-int req_readsuper(struct vmnt *vmp, char *driver_name, dev_t dev, int readonly,
-	int isroot, struct node_details *res_nodep, unsigned int *fs_flags);
+int req_readsuper(struct vmnt *vmp, char *name, dev_t dev, unsigned int flags,
+	struct node_details *res_nodep, unsigned int *fs_flags);
 int req_readwrite(endpoint_t fs_e, ino_t inode_nr, off_t pos, int rw_flag,
 	endpoint_t user_e, vir_bytes user_addr, unsigned int num_of_bytes,
 	off_t *new_posp, size_t *cum_iop);

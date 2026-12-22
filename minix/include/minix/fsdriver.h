@@ -54,6 +54,14 @@ struct fsdriver_dentry {
 struct fsdriver {
 	int (*fdr_mount)(dev_t dev, unsigned int flags,
 	    struct fsdriver_node *root_node, unsigned int *res_flags);
+	/*
+	 * A mount with a source that is a name for the file server, and not a
+	 * block device (MS_SOURCE of mount(2)). 'dev' is a pseudo-device. A
+	 * file server without this function gives ENOTBLK.
+	 */
+	int (*fdr_mount_source)(const char *source, dev_t dev,
+	    unsigned int flags, struct fsdriver_node *root_node,
+	    unsigned int *res_flags);
 	void (*fdr_unmount)(void);
 	int (*fdr_lookup)(ino_t dir_nr, char *name, struct fsdriver_node *node,
 	    int *is_mountpt);

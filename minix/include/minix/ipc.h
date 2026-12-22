@@ -744,6 +744,7 @@ _ASSERT_MSG_SIZE(mess_lc_vfs_mknod);
 
 typedef struct {
 	int flags;
+	int srvflags;
 	size_t devlen;
 	size_t pathlen;
 	size_t typelen;

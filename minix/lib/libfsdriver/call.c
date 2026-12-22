@@ -13,19 +13,22 @@ fsdriver_readsuper(const struct fsdriver * __restrict fdp,
 	const message * __restrict m_in, message * __restrict m_out)
 {
 	struct fsdriver_node root_node;
-	char label[DS_MAX_KEYLEN];
-	cp_grant_id_t label_grant;
-	size_t label_len;
+	char name[PATH_MAX];
+	cp_grant_id_t name_grant;
+	size_t name_len;
 	unsigned int flags, res_flags;
 	dev_t dev;
 	int r;
 
 	dev = m_in->m_vfs_fs_readsuper.device;
-	label_grant = m_in->m_vfs_fs_readsuper.grant;
-	label_len = m_in->m_vfs_fs_readsuper.path_len;
+	name_grant = m_in->m_vfs_fs_readsuper.grant;
+	name_len = m_in->m_vfs_fs_readsuper.path_len;
 	flags = m_in->m_vfs_fs_readsuper.flags;
 
-	if (fdp->fdr_mount == NULL)
+	if (flags & REQ_SOURCE) {
+		if (fdp->fdr_mount_source == NULL)
+			return ENOTBLK;
+	} else if (fdp->fdr_mount == NULL)
 		return ENOSYS;
 
 	if (fsdriver_mounted) {
@@ -33,16 +36,21 @@ fsdriver_readsuper(const struct fsdriver * __restrict fdp,
 		return EBUSY;
 	}
 
-	if ((r = fsdriver_getname(m_in->m_source, label_grant, label_len,
-	    label, sizeof(label), FALSE /*not_empty*/)) != OK)
+	/* The name of the source, or the label of the driver of the device. */
+	if ((r = fsdriver_getname(m_in->m_source, name_grant, name_len,
+	    name, sizeof(name), !!(flags & REQ_SOURCE) /*not_empty*/)) != OK)
 		return r;
-
-	if (fdp->fdr_driver != NULL)
-		fdp->fdr_driver(dev, label);
 
 	res_flags = RES_NOFLAGS;
 
-	r = fdp->fdr_mount(dev, flags, &root_node, &res_flags);
+	if (flags & REQ_SOURCE)
+		r = fdp->fdr_mount_source(name, dev, flags, &root_node,
+		    &res_flags);
+	else {
+		if (fdp->fdr_driver != NULL)
+			fdp->fdr_driver(dev, name);
+		r = fdp->fdr_mount(dev, flags, &root_node, &res_flags);
+	}
 
 	if (r == OK) {
 		/* This one we can set on the file system's behalf. */

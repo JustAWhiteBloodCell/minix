@@ -44,6 +44,7 @@ char *argv[];
 				break;
 		case 'i':	srvflags |= MS_REUSE;		break;
 		case 'e':	srvflags |= MS_EXISTING;		break;
+		case 's':	srvflags |= MS_SOURCE;		break;
 		case 'n':	write_mtab = 0;			break;
 		case 'o':	if (++i == argc) usage();
 				args = argv[i];
@@ -66,7 +67,8 @@ char *argv[];
   device = argv[1];
   if (!strcmp(device, "none")) device = NULL;
 
-  if ((type == NULL || !strcmp(type, MINIX_FS_TYPE)) && device != NULL) {
+  if ((type == NULL || !strcmp(type, MINIX_FS_TYPE)) && device != NULL &&
+      !(srvflags & MS_SOURCE)) {
 	/* auto-detect type and/or version */
 	v = fsversion(device, "mount");
 	switch (v) {
@@ -190,7 +192,7 @@ mount_all()
 
 void usage()
 {
-  std_err("Usage: mount [-a] [-r] [-e] [-t type] [-o options] special name\n"
+  std_err("Usage: mount [-a] [-r] [-e] [-s] [-t type] [-o options] special name\n"
 	"       mount [-r] [-e] name\n");
   exit(1);
 }

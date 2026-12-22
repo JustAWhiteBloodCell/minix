@@ -160,6 +160,7 @@ int minix_mount(char *special, char *name, int mountflags, int srvflags,
   /* Now perform mount(). */
   memset(&m, 0, sizeof(m));
   m.m_lc_vfs_mount.flags = mountflags;
+  m.m_lc_vfs_mount.srvflags = srvflags;
   m.m_lc_vfs_mount.devlen = special ? strlen(special) + 1 : 0;
   m.m_lc_vfs_mount.pathlen = strlen(name) + 1;
   m.m_lc_vfs_mount.typelen = strlen(type) + 1;
@@ -195,8 +196,9 @@ int minix_umount(const char *name, int srvflags)
 
   /* don't shut down the driver when exist flag is set */	
   if (!(srvflags & MS_EXISTING)) {
-	  if (r == OK) {
-		/* VFS returns the label of the unmounted file system to us. */
+	  if (r == OK && label[0] != '\0') {
+		/* VFS returns the label of the unmounted file system to us,
+		 * or no label if the server must keep running. */
 		rs_down(label);
 	}
   }

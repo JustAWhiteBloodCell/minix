@@ -870,14 +870,16 @@ int req_rdlink(endpoint_t fs_e, ino_t inode_nr, endpoint_t proc_e,
  *===========================================================================*/
 int req_readsuper(
   struct vmnt *vmp,
-  char *label,
+  char *name,
   dev_t dev,
-  int readonly,
-  int isroot,
+  unsigned int flags,
   struct node_details *res,
   unsigned int *fs_flags
 )
 {
+/* Tell a file server to mount. 'name' is the label of the driver of the device.
+ * With REQ_SOURCE in 'flags', it is the name of the source of the mount.
+ */
   int r;
   cp_grant_id_t grant_id;
   size_t len;
@@ -886,16 +888,14 @@ int req_readsuper(
 
   fs_e = vmp->m_fs_e;
 
-  len = strlen(label)+1;
-  grant_id = req_grant_direct(fs_e, (vir_bytes) label, len, CPF_READ);
+  len = strlen(name)+1;
+  grant_id = req_grant_direct(fs_e, (vir_bytes) name, len, CPF_READ);
   if (grant_id == -1)
 	  panic("req_readsuper: cpf_grant_direct failed");
 
   /* Fill in request message */
   m.m_type = REQ_READSUPER;
-  m.m_vfs_fs_readsuper.flags = 0;
-  if(readonly) m.m_vfs_fs_readsuper.flags |= REQ_RDONLY;
-  if(isroot)   m.m_vfs_fs_readsuper.flags |= REQ_ISROOT;
+  m.m_vfs_fs_readsuper.flags = flags;
   m.m_vfs_fs_readsuper.grant = grant_id;
   m.m_vfs_fs_readsuper.device = dev;
   m.m_vfs_fs_readsuper.path_len = len;
