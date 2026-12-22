@@ -7,7 +7,7 @@ HOST runs a network boot with the overlay of hwkit.sh (the programs in
 /root/kit, and the public half of KEY in /root/.ssh/authorized_keys).
 The script runs each check of REGRESS_CHECKS whose program is one C file
 in the kit, and the scripts of SCRIPT_CHECKS, with a time limit of 120 s
-each, and writes a line for each failure. Then it writes the time of getpid, lseek and fstat (vfsbench)
+each, and writes a line for each failure. Then it writes the time of getpid, lseek, fstat and stat (vfsbench)
 for 1, 4 and 8 processes. The checks that need a disk, the C compiler or
 a shell script of the harness are not run.
 """
@@ -65,7 +65,7 @@ def main() -> int:
             print(f"FAIL  {name}: {title}")
             print("      " + out.strip().replace("\n", "\n      "))
     print(f"regress: {passed} passed, {failed} failed, {not_run} not run")
-    for op in ("getpid", "lseek", "fstat"):
+    for op in ("getpid", "lseek", "fstat", "stat"):
         for nproc in (1, 4, 8):
             r = subprocess.run(ssh + [f"/root/kit/vfsbench {op} {nproc} 200000"],
                                capture_output=True, text=True, timeout=TIME_LIMIT)

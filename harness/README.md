@@ -476,7 +476,7 @@ files), or with `ip neigh` on the host. Then run:
     harness/netboot/hwtest.py ADDRESS KEY
 
 The script writes a line for each failed regression check, the totals,
-and the time of `getpid`, `lseek` and `fstat` (`vfsbench`) for 1, 4 and
+and the time of `getpid`, `lseek`, `fstat` and `stat` (`vfsbench`) for 1, 4 and
 8 processes. To start with a different boot option, for example
 `ipc_fast=1`, add it to the first `multiboot` line of
 `.mxh/netboot/grub.cfg` and restart the computer. These checks fail on a
