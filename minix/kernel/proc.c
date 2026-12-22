@@ -66,6 +66,7 @@ static void pool_add(struct proc *t);
 static endpoint_t queued_src(struct proc *sender);
 static void rwait_add(struct proc *t);
 static struct proc *rwait_pick(struct proc *leader, endpoint_t src_e);
+static int is_thread_request(const struct proc *sender);
 static int try_one(endpoint_t receive_e, struct proc *src_ptr,
 	struct proc *dst_ptr, struct proc *into_ptr);
 static struct proc * pick_proc(void);
@@ -1750,7 +1751,7 @@ int mini_send(
   register struct proc **xpp;
   struct proc *pool_ptr, *src_ptr;
   endpoint_t src_e;
-  int dst_p;
+  int dst_p, request;
   dst_p = _ENDPOINT_P(dst_e);
   dst_ptr = proc_addr(dst_p);
 
@@ -1780,11 +1781,13 @@ int mini_send(
 	end_requests(caller_ptr, dst_ptr);
 
   /* A thread of the destination that waits for a reply from the sender
-   * takes the message. Else a thread of the receive pool of the destination
-   * that waits takes it, if the destination does not wait for exactly this
-   * sender.
+   * takes the message, but not the message of a SENDREC: that is a request.
+   * Else a thread of the receive pool of the destination that waits takes it,
+   * if the destination does not wait for exactly this sender.
    */
-  if ((pool_ptr = rwait_pick(dst_ptr, src_e)) != NULL ||
+  request = !(flags & FROM_KERNEL) &&
+	(caller_ptr->p_misc_flags & MF_REPLY_PEND);
+  if ((!request && (pool_ptr = rwait_pick(dst_ptr, src_e)) != NULL) ||
       (pool_ptr = pool_pick(dst_ptr, caller_ptr, src_e,
       caller_ptr->p_cpu)) != NULL)
 	dst_ptr = pool_ptr;
@@ -1792,7 +1795,9 @@ int mini_send(
   /* Check if 'dst' is blocked waiting for this message. The destination's 
    * RTS_SENDING flag may be set when its SENDREC call blocked while sending.  
    */
-  if (WILLRECEIVE(src_e, dst_ptr, (vir_bytes)m_ptr, NULL)) {
+  if (WILLRECEIVE(src_e, dst_ptr, (vir_bytes)m_ptr, NULL) &&
+      !(request && (dst_ptr->p_misc_flags & MF_REPLY_PEND) &&
+      is_thread_request(caller_ptr))) {
 	int call;
 	/* Destination is indeed waiting for this message. */
 	assert(!(dst_ptr->p_misc_flags & MF_DELIVERMSG));	
@@ -1883,6 +1888,18 @@ int mini_send(
 	    (caller_ptr->p_misc_flags & MF_REPLY_PEND) ? SENDREC : SEND, 0);
   }
   return(OK);
+}
+
+/*
+ * Tell if the message that 'sender' sends or waits to send is a request of a
+ * thread of a LEADER_IPC service. The message has the endpoint of the leader:
+ * a process that waits for a reply from the leader must not take it as the
+ * reply.
+ */
+static int is_thread_request(const struct proc *sender)
+{
+  return (sender->p_misc_flags & (MF_REPLY_PEND | MF_SENDING_FROM_KERNEL)) ==
+	MF_REPLY_PEND && ipc_proc((struct proc *) sender) != sender;
 }
 
 /*===========================================================================*
@@ -1984,7 +2001,9 @@ static int mini_receive(struct proc * caller_ptr,
 	struct proc * sender = *xpp;
 	endpoint_t sender_e = queued_src(sender);
 
-        if (CANRECEIVE(src_e, sender_e, caller_ptr, 0, &sender->p_sendmsg)) {
+        if (CANRECEIVE(src_e, sender_e, caller_ptr, 0, &sender->p_sendmsg) &&
+	    !((caller_ptr->p_misc_flags & MF_REPLY_PEND) &&
+	    is_thread_request(sender))) {
             int call;
 	    assert(!RTS_ISSET(sender, RTS_SLOT_FREE));
 	    assert(!RTS_ISSET(sender, RTS_NO_ENDPOINT));
