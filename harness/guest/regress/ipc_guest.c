@@ -22,11 +22,12 @@
  * program writes a FAIL line if a CPU has two or more guests in more than
  * 10 % of the samples.
  *
- * Check 2: the parent first waits in waitpid(2) for one child for 1
- * second; meanwhile a second child makes getpid(2) calls. A third child
- * reads the CPU of the second child many times. The program writes a FAIL
- * line if the second child is on the CPU of PM (the boot CPU, PM_CPU) in
- * less than half of the samples.
+ * Check 2: a child whose home CPU is not the CPU of PM calls PM, thus it
+ * becomes the guest of the CPU of PM. Then it sleeps, and a second such
+ * child calls PM for 2 seconds. The program writes a FAIL line if one of the
+ * two children is on the CPU of PM in less than half of the samples of its
+ * calls. PM can run on any CPU (boot option svc_cpu), so each sample also
+ * reads the CPU of PM.
  *
  * Usage: ipc_guest
  */
@@ -34,6 +35,7 @@
 #include <sys/sysctl.h>
 #include <sys/wait.h>
 
+#include <minix/com.h>
 #include <minix/sysctl.h>
 
 #include <signal.h>
@@ -44,89 +46,163 @@
 
 #define MAX_CHILDREN	16
 #define RUN_SECONDS	2
-#define PM_CPU		0	/* the system services run on the boot CPU */
+#define MAX_PM_PID	100	/* the boot services have low PIDs */
+#define SAMPLE_US	50000	/* longer than a guest keeps its place without
+				 * a call (GUEST_IDLE_TICKS in the kernel) */
+#define TABLE_AGE_US	30000	/* the service mib reads the process table once
+				 * in a clock tick: before that, it does not
+				 * know a new process */
+
+static pid_t pm_pid;
 
 static void
-calls(int seconds)
+calls(double seconds)
 {
-	time_t end;
+	struct timespec start, now;
 
-	alarm(seconds + 10);
-	end = time(NULL) + seconds;
-	while (time(NULL) < end)
+	alarm((unsigned)seconds + 10);
+	clock_gettime(CLOCK_MONOTONIC, &start);
+	do {
 		(void)getpid();
-	_exit(0);
+		clock_gettime(CLOCK_MONOTONIC, &now);
+	} while ((now.tv_sec - start.tv_sec) +
+	    (now.tv_nsec - start.tv_nsec) / 1e9 < seconds);
+}
+
+static int
+proc_data(pid_t pid, struct minix_proc_data *d)
+{
+	size_t len = sizeof(*d);
+	int mib[4] = { CTL_MINIX, MINIX_PROC, PROC_DATA, pid };
+
+	return sysctl(mib, 4, d, &len, NULL, 0);
 }
 
 static int
 proc_cpus(pid_t pid, int *cpu, int *home)
 {
 	struct minix_proc_data d;
-	size_t len = sizeof(d);
-	int mib[4] = { CTL_MINIX, MINIX_PROC, PROC_DATA, pid };
 
-	if (sysctl(mib, 4, &d, &len, NULL, 0) != 0)
+	if (proc_data(pid, &d) != 0)
 		return -1;
 	*cpu = (int)d.mpd_cpu;
 	*home = (int)d.mpd_home_cpu;
 	return 0;
 }
 
+/* Return the PID of PM, or -1. */
+static pid_t
+find_pm(void)
+{
+	struct minix_proc_data d;
+	pid_t pid;
+
+	for (pid = 1; pid <= MAX_PM_PID; pid++)
+		if (proc_data(pid, &d) == 0 && d.mpd_endpoint == PM_PROC_NR)
+			return pid;
+	return -1;
+}
+
+/*
+ * Start a child that calls PM for the given time and then sleeps. Its home
+ * CPU is not the CPU of PM: the scheduler gives a new process the CPU with
+ * the fewest processes, so a child with the wrong home CPU stays stopped to
+ * keep its place, and the next child gets a different CPU. Put the children
+ * in pids, and return the number of children, or -1. The last one is the
+ * child that runs.
+ */
+static int
+start_caller(double seconds, pid_t *pids, int n)
+{
+	int cpu, home, pm_cpu, pm_home, status;
+
+	while (n < MAX_CHILDREN) {
+		if ((pids[n] = fork()) == -1) {
+			perror("fork");
+			break;
+		}
+		if (pids[n] == 0) {
+			alarm(20);
+			raise(SIGSTOP);
+			calls(seconds);
+			alarm(20);
+			pause();
+			_exit(0);
+		}
+		n++;
+		if (waitpid(pids[n - 1], &status, WUNTRACED) == -1 ||
+		    !WIFSTOPPED(status))
+			break;
+		usleep(TABLE_AGE_US);
+		if (proc_cpus(pids[n - 1], &cpu, &home) != 0 ||
+		    proc_cpus(pm_pid, &pm_cpu, &pm_home) != 0)
+			break;
+		if (home != pm_cpu) {
+			kill(pids[n - 1], SIGCONT);
+			return n;
+		}
+	}
+	while (n > 0) {
+		kill(pids[--n], SIGKILL);
+		waitpid(pids[n], &status, 0);
+	}
+	return -1;
+}
+
+/*
+ * Sample the CPU of a child of start_caller() for the given time. Return the
+ * number of failures. The samples are calls to the service mib. If it is on
+ * the CPU of PM, this process can become the guest of that CPU. Thus the time
+ * between two samples is so long that this process loses the place again.
+ */
+static int
+check_on_pm(pid_t pid, double seconds, const char *what)
+{
+	int i, cpu, home, pm_cpu, pm_home, samples = 0, on_pm = 0, failed;
+
+	for (i = 0; i < seconds * 1e6 / SAMPLE_US; i++) {
+		usleep(SAMPLE_US);
+		if (proc_cpus(pid, &cpu, &home) == 0 &&
+		    proc_cpus(pm_pid, &pm_cpu, &pm_home) == 0 &&
+		    home != pm_cpu) {
+			samples++;
+			if (cpu == pm_cpu)
+				on_pm++;
+		}
+	}
+	failed = samples == 0 || on_pm * 2 < samples;
+	printf("%s: %s was on the CPU of PM in %d of %d samples\n",
+	    failed ? "FAIL" : "ok", what, on_pm, samples);
+	return failed;
+}
+
 /* Check 2. Return the number of failures. */
 static int
 check_waiter(void)
 {
-	pid_t sleeper, caller, watcher;
-	int cpu, home, samples = 0, on_pm = 0, status;
-	time_t end;
+	pid_t pids[MAX_CHILDREN];
+	int n, m, status, failed = 0;
 
-	if ((sleeper = fork()) == -1) {
-		perror("fork");
+	if ((n = start_caller(1.5, pids, 0)) == -1) {
+		printf("FAIL: no child with a home CPU other than that of PM\n");
 		return 1;
 	}
-	if (sleeper == 0) {
-		alarm(10);
-		sleep(RUN_SECONDS + 1);
-		_exit(0);
+	usleep(100000);
+	failed += check_on_pm(pids[n - 1], 1.0, "the first caller of PM");
+	sleep(1);
+	if ((m = start_caller(RUN_SECONDS, pids, n)) == -1) {
+		printf("FAIL: no second child with a home CPU other than that "
+		    "of PM\n");
+		return failed + 1;
 	}
-	if ((caller = fork()) == -1) {
-		perror("fork");
-		return 1;
+	usleep(100000);
+	failed += check_on_pm(pids[m - 1], RUN_SECONDS / 2.0,
+	    "a caller of PM, while the first one sleeps,");
+	while (m > 0) {
+		kill(pids[--m], SIGKILL);
+		waitpid(pids[m], &status, 0);
 	}
-	if (caller == 0)
-		calls(RUN_SECONDS);
-	if ((watcher = fork()) == -1) {
-		perror("fork");
-		return 1;
-	}
-	if (watcher == 0) {
-		/* The parent waits in waitpid(2); this process samples. */
-		alarm(RUN_SECONDS + 10);
-		usleep(300000);
-		end = time(NULL) + RUN_SECONDS - 1;
-		while (time(NULL) < end) {
-			if (proc_cpus(caller, &cpu, &home) == 0) {
-				samples++;
-				if (cpu == PM_CPU)
-					on_pm++;
-			}
-			usleep(1000);
-		}
-		if (samples == 0 || on_pm * 2 < samples) {
-			printf("FAIL: a process that calls PM was on the CPU "
-			    "of PM in %d of %d samples, while its parent "
-			    "waited\n", on_pm, samples);
-			_exit(1);
-		}
-		printf("ok: a process that calls PM was on the CPU of PM in "
-		    "%d of %d samples, while its parent waited\n", on_pm,
-		    samples);
-		_exit(0);
-	}
-	waitpid(sleeper, &status, 0);
-	waitpid(caller, &status, 0);
-	waitpid(watcher, &status, 0);
-	return !WIFEXITED(status) || WEXITSTATUS(status) != 0;
+	return failed;
 }
 
 int
@@ -146,6 +222,10 @@ main(void)
 		printf("ok: skipped, %d CPUs (the check needs 3)\n", ncpu);
 		return 0;
 	}
+	if ((pm_pid = find_pm()) == -1) {
+		printf("FAIL: PM is not in the process table\n");
+		return 1;
+	}
 	n = ncpu - 1;
 	if (n > MAX_CHILDREN)
 		n = MAX_CHILDREN;
@@ -154,8 +234,10 @@ main(void)
 			perror("fork");
 			return 1;
 		}
-		if (pids[i] == 0)
+		if (pids[i] == 0) {
 			calls(RUN_SECONDS);
+			_exit(0);
+		}
 	}
 	alarm(RUN_SECONDS + 20);
 	usleep(200000);
