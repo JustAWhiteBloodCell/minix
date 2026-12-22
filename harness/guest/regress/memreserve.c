@@ -16,12 +16,16 @@
  * and to errno (which mmap(2) sets when it fails) before the loops, and makes
  * only system calls after them. It makes no core file: a core file of all the
  * memory fills the disk, and the checks after this one then fail.
+ *
+ * The same applies to the parent while VM has not freed the memory of the
+ * child: it makes only system calls until then (wait_memory()).
  */
 #include <sys/types.h>
 #include <sys/mman.h>
 #include <sys/resource.h>
 #include <sys/wait.h>
 #include <errno.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -59,6 +63,18 @@ free_pages(const char *text)
 	return (long)free;
 }
 
+/*
+ * Wait until VM has the memory of a child that exited. PM ends waitpid(2)
+ * before VM frees the memory of the child. After that, PM gives up the process
+ * ID, and kill(2) fails.
+ */
+static void
+wait_memory(pid_t pid)
+{
+	while (kill(pid, 0) == 0)
+		usleep(1000);
+}
+
 int
 main(void)
 {
@@ -69,6 +85,10 @@ main(void)
 
 	if (pipe(fds) != 0)
 		return 1;
+	/* The dynamic linker writes to memory at the first call of a function:
+	 * make the first calls of wait_memory() before the fork. */
+	kill(getpid(), 0);
+	usleep(1);
 	if ((pid = fork()) == 0) {
 		const struct rlimit no_core = { 0, 0 };
 		struct report r;
@@ -93,10 +113,11 @@ main(void)
 		write(fds[1], &r, sizeof(r));
 		_exit(0);
 	}
+	errno = 0;
 	close(fds[1]);
-	/* The parent needs pages too: wait until the child gives its back. */
 	ok = waitpid(pid, &status, 0) == pid && WIFEXITED(status) &&
 	    WEXITSTATUS(status) == 0;
+	wait_memory(pid);
 	if (read(fds[0], &report, sizeof(report)) == sizeof(report)) {
 		reported = free_pages(report.meminfo);
 		printf("      the child mapped %ld MB; %ld pages stay free\n",
