@@ -360,7 +360,7 @@ GRUB reads each file directly to its address.
 
 For each new build, do step 2 again, then restart the computer. The
 loader stays in the JetKVM. The RAM disk is the largest file
-(approximately 900 MB). GRUB loads it more slowly than iPXE: in QEMU it
+(approximately 900 MB with the default sets). GRUB loads it more slowly than iPXE: in QEMU it
 took approximately 2 minutes. The loader is for a BIOS (legacy boot), as
 the USB image is. iPXE needs a driver for the network card of the
 computer: iPXE has drivers for most Intel and Realtek cards.
@@ -369,6 +369,48 @@ The iPXE menu also has a shell. To start the build of a different
 checkout with the same loader, start a web server for its files on a
 different port, select the shell, and type
 `chain http://HOST:PORT/boot.ipxe`.
+
+#### Tests on a real computer over the network
+
+The Intel NUC of the user cannot load a RAM disk of approximately 900 MB
+(the default sets): GRUB stops the download of `mod06_memory` at once,
+and the system does not start. A RAM disk of 806 MB starts. Use
+`--sets minix-base` (approximately 680 MB). That set has no C compiler.
+Thus `harness/netboot/hwkit.sh` compiles the test programs on the host
+into an overlay, and `harness/netboot/hwtest.py` runs them over SSH. Keep
+the key and the overlay outside the checkout. Do these steps one time:
+
+    mkdir -p ~/.mxh-nuc/overlay/root/.ssh
+    ssh-keygen -t ed25519 -N '' -f ~/.mxh-nuc/id_ed25519
+    cp ~/.mxh-nuc/id_ed25519.pub ~/.mxh-nuc/overlay/root/.ssh/authorized_keys
+    chmod 700 ~/.mxh-nuc/overlay/root/.ssh
+
+For each build:
+
+    harness/bin/mxh build --arch amd64 --smp
+    harness/netboot/hwkit.sh ~/.mxh-nuc/overlay
+    harness/bin/mxh build netboot --arch amd64 --smp --sets minix-base \
+        --overlay ~/.mxh-nuc/overlay --url http://HOST:8770/
+    (cd .mxh/netboot && python3 -m http.server 8770)
+
+Then restart the computer. On a network power switch (for example a Kasa
+plug), turn the power off, wait 10 seconds, and turn it on. The NUC
+starts when it gets power. After approximately 3.5 minutes (2 minutes
+are the download of the RAM disk), the computer answers SSH. Find its
+address in the log of the web server (the address that got the files),
+or with `ip neigh` on the host. Then run:
+
+    harness/netboot/hwtest.py ADDRESS ~/.mxh-nuc/id_ed25519
+
+The script writes a line for each failed regression check, the totals,
+and the time of `getpid`, `lseek` and `fstat` (`vfsbench`) for 1, 4 and
+8 processes. To start with a different boot option, for example
+`ipc_fast=1`, add it to the first `multiboot` line of
+`.mxh/netboot/grub.cfg` and restart the computer. These checks fail on a
+real computer for reasons of the test set-up: `devfs_newdisk` (no
+`vnconfig` in `minix-base`), `kint_window` (no disk, `disks=no`),
+`resolver` (no DNS server on the network of the test), and
+`locale_utf8` (it needs a dynamic program).
 
 To try the network boot in QEMU, start QEMU with `ipxe.usb` as a disk,
 an e1000 network card and 3 GB of memory. In the user network of QEMU,
