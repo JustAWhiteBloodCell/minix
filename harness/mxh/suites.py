@@ -1012,6 +1012,9 @@ REGRESS_CHECKS = [
     ("a SENDREC ends with its asynchronous reply",
      "cc -static -D_MINIX_SYSTEM=1 -o svc_replyflag svc_replyflag.c -lsys",
      "sh svc_replyflag.sh"),
+    ("a call that changes a directory and a lookup of the directory do not "
+     "wait for each other",
+     "cc -o vfs_dirlock vfs_dirlock.c", "./vfs_dirlock"),
     ("a thread of a system service has the privileges of the service",
      "cc -static -D_MINIX_SYSTEM=1 -o svc_thread_srv svc_thread_srv.c "
      "-lsys -lpthread", "sh svc_thread.sh"),

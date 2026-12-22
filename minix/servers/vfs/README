@@ -403,6 +403,10 @@ at which File Server a lookup will end. This has the following consequences:
  another thread TLL_READ on the same vmnt. If the second thread is blocked
  on the first thread due to it acquiring a lock on a vnode, the first thread
  will be unable to upgrade a TLL_READSER lock to TLL_WRITE.
+ * Exception: a lookup for VMNT_READ of a thread in shared mode (threads.h)
+ locks each file system with TLL_READ, so that lookups can run at the same time.
+ Such a thread must not wait for a vnode while it has the vmnt lock:
+ use_vnode() unlocks the vmnt before it waits, and the caller gets no vmnt lock.
 
 We use the following mapping for vmnt locks onto three-level lock types:
 {{{

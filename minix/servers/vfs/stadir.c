@@ -169,7 +169,7 @@ int do_stat(void)
   r = req_stat(vp->v_fs_e, vp->v_inode_nr, who_e, statbuf);
 
   unlock_vnode(vp);
-  unlock_vmnt(vmp);
+  if (vmp != NULL) unlock_vmnt(vmp);
 
   put_vnode(vp);
   return r;
@@ -452,7 +452,7 @@ int do_lstat(void)
   r = req_stat(vp->v_fs_e, vp->v_inode_nr, who_e, statbuf);
 
   unlock_vnode(vp);
-  unlock_vmnt(vmp);
+  if (vmp != NULL) unlock_vmnt(vmp);
 
   put_vnode(vp);
   return(r);

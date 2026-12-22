@@ -423,7 +423,7 @@ struct vnode *find_vnode(int fs_e, ino_t inode);
 void set_vnode_inode(struct vnode *vp, endpoint_t fs_e, ino_t ino);
 unsigned vnode_time(void);
 struct vnode *use_vnode(const struct node_details *res, tll_access_t locktype,
-	unsigned time, int *locked);
+	unsigned time, struct vmnt **vmpp, int *locked);
 void init_vnodes(void);
 int is_vnode_locked(struct vnode *vp);
 int lock_vnode(struct vnode *vp, tll_access_t locktype);

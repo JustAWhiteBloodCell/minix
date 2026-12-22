@@ -32,6 +32,27 @@
 
 static int lookup(struct vnode *dirp, struct lookup *resolve,
 	node_details_t *node, struct fproc *rfp);
+static int lock_vmnt_in_turn(struct vmnt *vmp, tll_access_t locktype);
+
+/*===========================================================================*
+ *				lock_vmnt_in_turn			     *
+ *===========================================================================*/
+static int
+lock_vmnt_in_turn(struct vmnt *vmp, tll_access_t locktype)
+{
+/* Lock a vmnt before the lock of one of its vnodes. A thread that creates,
+ * renames or removes a file has a read-serialized vmnt lock and the lock of the
+ * directory, and then waits until the readers of the vmnt leave
+ * (upgrade_vmnt_lock()). Thus a reader must not wait for that directory. This
+ * function first waits until no thread has the read-serialized lock. In
+ * exclusive mode, no other thread gets it before the caller waits for the vnode.
+ */
+  int r;
+
+  if ((r = lock_vmnt(vmp, VMNT_WRITE)) == OK && locktype == VMNT_READ)
+	downgrade_vmnt_lock(vmp);
+  return(r);
+}
 
 /*===========================================================================*
  *				start_dir				     *
@@ -54,7 +75,10 @@ start_dir(struct lookup *resolve, struct fproc *rfp)
 struct vnode *
 advance(struct vnode *dirp, struct lookup *resolve, struct fproc *rfp)
 {
-/* Resolve a path name starting at dirp to a vnode. */
+/* Resolve a path name starting at dirp to a vnode. The vmnt of the lookup is NULL
+ * if the caller had its lock before, or if the thread started in shared mode and
+ * had to wait for the vnode (use_vnode()).
+ */
   int r, locked;
   unsigned time;
   struct vnode *vp;
@@ -71,7 +95,8 @@ advance(struct vnode *dirp, struct lookup *resolve, struct fproc *rfp)
 	return(NULL);
   }
 
-  if ((vp = use_vnode(&res, resolve->l_vnode_lock, time, &locked)) == NULL) {
+  if ((vp = use_vnode(&res, resolve->l_vnode_lock, time,
+      resolve->l_parallel ? resolve->l_vmp : NULL, &locked)) == NULL) {
 	if (*(resolve->l_vmp) != NULL) {
 		unlock_vmnt(*(resolve->l_vmp));
 		*(resolve->l_vmp) = NULL;
@@ -293,7 +318,7 @@ last_dir(struct lookup *resolve, struct fproc *rfp)
 			put_vnode(res_vp);
 
 			/* Relock vmnt and vnode with correct lock types */
-			lock_vmnt(sym_vmp, resolve->l_vmnt_lock);
+			lock_vmnt_in_turn(sym_vmp, resolve->l_vmnt_lock);
 			lock_vnode(sym_vmp->m_root_node, resolve->l_vnode_lock);
 			res_vp = sym_vmp->m_root_node;
 			dup_vnode(res_vp);
@@ -394,8 +419,11 @@ lookup(struct vnode *start_node, struct lookup *resolve, node_details_t *result_
   symloop = 0;	/* Number of symlinks seen so far */
 
   /* Lock vmnt. Threads in shared mode do lookups on one file system at the same
-   * time; use_vnode() handles a change of the file in the meantime. */
-  if (resolve->l_vmnt_lock == VMNT_READ && !thread_is_shared())
+   * time; use_vnode() handles a change of the file in the meantime. It also
+   * gives the vmnt lock back before it waits for a vnode: see
+   * lock_vmnt_in_turn(). */
+  resolve->l_parallel = resolve->l_vmnt_lock == VMNT_READ && thread_is_shared();
+  if (resolve->l_vmnt_lock == VMNT_READ && !resolve->l_parallel)
 	mnt_lock_type = VMNT_WRITE;
   else
 	mnt_lock_type = resolve->l_vmnt_lock;
@@ -686,7 +714,7 @@ canonical_path(char orig_path[PATH_MAX], struct fproc *rfp)
 		put_vnode(dir_vp);
 		dir_vp = dir_vp->v_vmnt->m_mounted_on;
 		dir_vmp = dir_vp->v_vmnt;
-		if (lock_vmnt(dir_vmp, VMNT_READ) != OK)
+		if (lock_vmnt_in_turn(dir_vmp, VMNT_READ) != OK)
 			panic("failed to lock vmnt");
 		if (lock_vnode(dir_vp, VNODE_READ) != OK)
 			panic("failed to lock vnode");

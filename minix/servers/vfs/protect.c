@@ -230,7 +230,7 @@ int do_access(void)
   r = forbidden(fp, vp, access);
 
   unlock_vnode(vp);
-  unlock_vmnt(vmp);
+  if (vmp != NULL) unlock_vmnt(vmp);
 
   put_vnode(vp);
   return(r);

@@ -496,6 +496,10 @@ int unmount(
 	  if (vp->v_ref_count > 0 && vp->v_dev == dev) {
 		count += vp->v_ref_count;
 		if (is_vnode_locked(vp)) locks++;
+	  } else if (vp->v_dev == dev && is_vnode_locked(vp)) {
+		/* A lookup waits for the last put of the vnode, and will use the
+		 * vnode again (use_vnode()). */
+		count++;
 	  }
 
   if (count > 1 || locks > 1 || tll_haspendinglock(&vmp->m_lock)) {

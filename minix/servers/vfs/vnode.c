@@ -314,13 +314,20 @@ unsigned vnode_time(void)
  *				use_vnode				     *
  *===========================================================================*/
 struct vnode *use_vnode(const struct node_details *res, tll_access_t locktype,
-	unsigned time, int *locked)
+	unsigned time, struct vmnt **vmpp, int *locked)
 {
 /* A lookup found the file 'res', and the file system counted a reference for
  * it. 'time' is the time of the vnode table before the lookup. Give the vnode
  * of the file with one more reference and with a lock of type 'locktype'.
  * 'locked' is FALSE if the thread had a lock on the vnode before. If there is
  * no free vnode, return NULL with the error in 'err_code'.
+ *
+ * 'vmpp' has the vmnt that a lookup in shared mode locked, else it is NULL. Such a
+ * lookup does not wait for a thread that has the read-serialized lock of the vmnt.
+ * That thread can have the lock of the vnode and wait until the readers of the
+ * vmnt leave. Thus this function unlocks the vmnt and sets '*vmpp' to NULL
+ * before it waits for the vnode. do_umount() sees the thread in the queue of the
+ * vnode, and later the reference.
  *
  * Another thread can open, change and close the file between the reply of the
  * file system and this call. The attributes in 'res' are then old. A last put
@@ -340,7 +347,7 @@ struct vnode *use_vnode(const struct node_details *res, tll_access_t locktype,
 
   busy_enter(&table_busy);
   vp = find_vnode(res->fs_e, res->inode_nr);
-  if (vp != NULL && thread_is_shared()) {
+  if (vp != NULL && (thread_is_shared() || vmpp != NULL)) {
 	if (vp->v_ref_count > 0 && tll_trylock(&vp->v_lock, locktype)) {
 		vp->v_ref_count++;
 		vp->v_fs_count++;
@@ -353,6 +360,10 @@ struct vnode *use_vnode(const struct node_details *res, tll_access_t locktype,
   }
 
   if (vp != NULL) {
+	if (vmpp != NULL && *vmpp != NULL) {
+		unlock_vmnt(*vmpp);
+		*vmpp = NULL;
+	}
 	*locked = (lock_vnode(vp, first_lock) != EBUSY);
 
 	/* The last put of the vnode can be done when the thread gets the
