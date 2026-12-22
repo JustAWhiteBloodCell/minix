@@ -30,6 +30,7 @@ struct devmand_usb_match_id {
 struct devmand_driver_instance {
 	int dev_id;
 	int major;
+	int unit;		/* the number of the label of the driver */
 	char label[DEVMAND_DRIVER_LABEL_LEN];
 	struct devmand_usb_driver *drv;
 	LIST_ENTRY(devmand_driver_instance) list;

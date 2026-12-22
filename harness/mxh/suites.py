@@ -3122,15 +3122,15 @@ def _usb_disk(cfg: Config, node: Node, log) -> int:
     log(f"      disks: {first}, after the removal: {gone}, again: {again}\n")
     log(f"      partition nodes: {parts.split()}\n")
     checks = [
-        ("a USB stick that is added gives a disk node /dev/daN", bool(first)),
+        ("a USB stick that is added gives the disk node /dev/da0", first == ["da0"]),
         ("the disk gives the data of the stick", mark == USB_DISK_MARK.decode()),
         ("devfs reads the partition table of the stick",
          bool(first) and f"{first[0]}s1" in parts.split()),
         ("the stick gets the data that the guest writes", written == USB_DISK_WRITTEN),
         ("the disk node goes when the stick is removed", bool(first) and not gone),
         ("devmand stops usb_storage when the stick is removed", driver_gone == "0"),
-        ("a stick that is added again works",
-         bool(again) and mark_again == USB_DISK_MARK.decode()),
+        ("a stick that is added again works, as da0 again",
+         again == ["da0"] and mark_again == USB_DISK_MARK.decode()),
         ("no panic", "panic" not in console),
     ]
     failures = 0

@@ -156,7 +156,8 @@ static void msg_turn(struct vthread *t, int status)
 		    seq);
 		break;
 	}
-	if (r != OK && r != EALREADY && r != EINTR)
+	/* The turn can come just after the time-out. */
+	if (r != OK && r != EALREADY && r != EINTR && r != ETIMEDOUT)
 		panic("VFS: park failed: %d", r);
   }
   ms->ms_seq = MSG_SLOT_FREE;
