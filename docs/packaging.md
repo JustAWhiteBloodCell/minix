@@ -272,7 +272,7 @@ virtual machines run there. In this document it is the CI computer.
 | Need | Minimum | Better |
 |---|---|---|
 | CPU | amd64, 8 threads, VT-x or AMD-V on in the firmware | 16 threads or more |
-| Memory | 32 GB | 64 GB, for LLVM and Qt with many jobs |
+| Memory | 16 GB, with fewer jobs for LLVM and Qt | 32 GB or more |
 | Disk | 250 GB SSD | 500 GB NVMe |
 | Network | Connections out to GitHub and the sites of the source archives. No open port to the internet | SSH from the local network |
 | Operation | Always on, no sleep, starts again after a power failure | |
@@ -281,6 +281,12 @@ These numbers are estimates, except for the size of a build. The disk has the
 objects (3 to 6 GB), the compiler cache (30 GB or less), the source archives,
 the work of the other packages (50 to 100 GB with Qt) and the last 14
 releases (a few GB).
+
+With 16 GB, the CI limits the jobs of large C++ software (`MXH_JOBS`,
+approximately one job for each 2 GB), links one program at a time, and does not
+run test nodes during such a build. This makes only these builds slower, and
+they are rare: Qt builds again when its version, its recipe, a library below it
+or the ABI number changes, not for each commit of the system.
 
 The operating system is a Linux with long support, for example Debian or
 Ubuntu LTS. The packages have the names of Debian:
