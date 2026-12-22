@@ -17,6 +17,7 @@ void list(void);
 void usage(void);
 void update_mtab(char *dev, char *mountpoint, char *fstype, int mountflags);
 int mount_all(void);
+static int mount_one(const char *name, int mountflags, int srvflags);
 
 static int write_mtab = 1;
 
@@ -57,10 +58,10 @@ char *argv[];
   *ap = NULL;
   argc = (ap - argv);
 
-  if (!all && (argc != 3 || *argv[1] == 0)) usage();
-  if (all == 1) {
-	return mount_all();
-  }
+  if (all) return mount_all();
+  if (argc == 2 && *argv[1] != 0 && type == NULL && args == NULL)
+	return mount_one(argv[1], mountflags, srvflags);
+  if (argc != 3 || *argv[1] == 0) usage();
 
   device = argv[1];
   if (!strcmp(device, "none")) device = NULL;
@@ -121,53 +122,75 @@ has_opt(char *mntopts, char *option)
 }
 
 
+/* Mount the file system of an entry of /etc/fstab. */
+static int
+mount_entry(struct fstab *fs, int mountflags, int srvflags)
+{
+	char mountpoint[PATH_MAX];
+	char *device;
+
+	if (realpath(fs->fs_file, mountpoint) == NULL) {
+		fprintf(stderr, "Can't mount on %s\n", fs->fs_file);
+		return(EXIT_FAILURE);
+	}
+	if (has_opt(fs->fs_mntops, "ro"))
+		mountflags |= MNT_RDONLY;
+
+	device = fs->fs_spec;
+	/* passing a null string for block special device means don't
+	 * use a device at all and this is what we need to do for
+	 * entries starting with "none"
+	 */
+	if (!strcmp(device, "none"))
+		device = NULL;
+
+	if (minix_mount(device, mountpoint, mountflags, srvflags,
+	    fs->fs_vfstype, fs->fs_mntops) != 0) {
+		fprintf(stderr, "mount: Can't mount %s on %s: %s\n",
+			fs->fs_spec, fs->fs_file, strerror(errno));
+		return(EXIT_FAILURE);
+	}
+	return(EXIT_SUCCESS);
+}
+
+/* Mount the entry of /etc/fstab with the given mount point or device. */
+static int
+mount_one(const char *name, int mountflags, int srvflags)
+{
+	struct fstab *fs;
+
+	while ((fs = getfsent()) != NULL) {
+		if (strcmp(fs->fs_file, name) && (strcmp(fs->fs_spec, name) ||
+		    !strcmp(name, "none")))
+			continue;
+		if (mount_entry(fs, mountflags, srvflags) != EXIT_SUCCESS)
+			return(EXIT_FAILURE);
+		printf("%s is mounted on %s\n", fs->fs_spec, fs->fs_file);
+		return(EXIT_SUCCESS);
+	}
+	fprintf(stderr, "mount: %s is not in %s\n", name, _PATH_FSTAB);
+	return(EXIT_FAILURE);
+}
+
 int
 mount_all()
 {
 	struct fstab *fs;
-	int ro, mountflags;
-	char mountpoint[PATH_MAX];
-  	char *device, *err;
 
 	while ((fs = getfsent()) != NULL) {
-		ro = 0;
-		mountflags = 0;
-		device = NULL;
-		if (realpath(fs->fs_file, mountpoint) == NULL) {
-			fprintf(stderr, "Can't mount on %s\n", fs->fs_file);
-			return(EXIT_FAILURE);
-		}
 		if (has_opt(fs->fs_mntops, "noauto"))
 			continue;
-		if (!strcmp(mountpoint, "/"))
+		if (!strcmp(fs->fs_file, "/"))
 			continue; /* Not remounting root */
-		if (has_opt(fs->fs_mntops, "ro"))
-			ro = 1;
-		if (ro) {
-			mountflags |= MNT_RDONLY;
-		}
-
-		device = fs->fs_spec;
-		/* passing a null string for block special device means don't
-		 * use a device at all and this is what we need to do for
-		 * entries starting with "none"
-		 */
-		if (!strcmp(device, "none"))
-			device = NULL;
-
-		if (minix_mount(device, mountpoint, mountflags, 0, fs->fs_vfstype,
-		    fs->fs_mntops) != 0) {
-			err = strerror(errno);
-			fprintf(stderr, "mount: Can't mount %s on %s: %s\n",
-				fs->fs_spec, fs->fs_file, err);
+		if (mount_entry(fs, 0, 0) != EXIT_SUCCESS)
 			return(EXIT_FAILURE);
-		}
 	}
 	return(EXIT_SUCCESS);
 }
 
 void usage()
 {
-  std_err("Usage: mount [-a] [-r] [-e] [-t type] [-o options] special name\n");
+  std_err("Usage: mount [-a] [-r] [-e] [-t type] [-o options] special name\n"
+	"       mount [-r] [-e] name\n");
   exit(1);
 }

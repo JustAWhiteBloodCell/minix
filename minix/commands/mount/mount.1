@@ -4,6 +4,8 @@ mount \- mount a file system
 .SH SYNOPSIS
 \fBmount [\fB\-r\fR] [\fB\-t \fItype\fR] [\fB\-o \fIoptions\fR] \fIspecial \fIfile\fR
 .br
+\fBmount [\fB\-r\fR] \fIfile\fR | \fIspecial\fR
+.br
 .de FL
 .TP
 \\fB\\$1\\fR
@@ -38,6 +40,9 @@ mount \- mount a file system
 .B mount \-t procfs none /proc
 # Mount proc file system on \fI/proc\fP
 .TP 20
+.B mount /boot
+# Mount the file system that /etc/fstab gives for \fI/boot\fP
+.TP 20
 .B mount \-a
 # Mount all file systems listed in /etc/fstab except \/.
 .SH DESCRIPTION
@@ -51,6 +56,11 @@ can be accessed as
 after the mount.
 When the file system is no longer needed, it must be unmounted before being
 removed from the drive.
+.PP
+If only one name is given, the file system with this mount point or special
+file in
+.BR fstab (5)
+is mounted, also if it is marked 'noauto'.
 .PP
 The
 .B \-t
