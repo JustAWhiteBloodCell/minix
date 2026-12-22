@@ -115,12 +115,14 @@ def count_results(log: Path) -> tuple[int, list[str]]:
 
 class Runner:
     def __init__(self, cfg: Config, build_name: str | None, cpus: int | None,
-                 memory_mb: int | None, pool: list[str]):
+                 memory_mb: int | None, pool: list[str],
+                 boot_opts: list[str] | None = None):
         self.cfg = cfg
         self.build_name = build_name
         self.cpus = cpus
         self.memory_mb = memory_mb
         self.pool = pool
+        self.boot_opts = boot_opts or []
         # QEMU gets a free host port for SSH: one launch at a time, so that
         # two nodes do not get the same port.
         self.launch_lock = threading.Lock()
@@ -137,6 +139,7 @@ class Runner:
         node.create(self.build_name)
         node.set_cpus(self.cpus)
         node.set_memory_mb(self.memory_mb)
+        node.set_boot_opts(self.boot_opts)
         with self.launch_lock:
             node.start(wait=False)
         node.wait_ready()

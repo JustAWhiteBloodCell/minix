@@ -331,7 +331,8 @@ def cmd_check(cfg: Config, args) -> int:
     print(f"mxh: {len(jobs)} jobs on {parallel} nodes ({', '.join(pool[:parallel])})",
           flush=True)
     start = time.monotonic()
-    check.Runner(cfg, args.build, args.cpus, args.memory, pool[:parallel]).run(jobs)
+    check.Runner(cfg, args.build, args.cpus, args.memory, pool[:parallel],
+                 args.boot_opt).run(jobs)
     check.save_times(cfg, jobs)
     print(check.report(jobs, time.monotonic() - start))
     return 0 if all(job.status == 0 for job in jobs) else 1
@@ -587,6 +588,8 @@ def parser() -> argparse.ArgumentParser:
                    help="the most nodes at the same time (default: host CPUs / node CPUs)")
     p.add_argument("--nodes", help="the nodes to use, separated by commas "
                    "(default: the nodes from node4 that do not exist)")
+    p.add_argument("--boot-opt", action="append", metavar="NAME=VALUE",
+                   help="add a boot option for the kernel of each node (repeat as needed)")
 
     p = add("capture", cmd_capture,
             "Stop a node and save its memory, registers, machine state and disks.")

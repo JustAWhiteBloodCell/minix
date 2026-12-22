@@ -808,6 +808,7 @@ each job that failed.
 ```
 mxh check --build latest-amd64-smp --cpus 2
 mxh check --suites smoke,threads,regress,dtrace,apic,posix
+mxh check --boot-opt ipc_fast=1
 ```
 
 * With no `--suites`, the command runs `smoke`, `threads`, `regress`,
