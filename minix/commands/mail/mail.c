@@ -64,7 +64,7 @@ int needupdate = 0;		/* need to update mailbox */
 int msgstatus = 0;		/* return the mail status */
 int distlist = 0;		/* include distribution list */
 char mailbox[PATHLEN];		/* user's mailbox/maildrop */
-char tempname[PATHLEN] = "/tmp/mailXXXXXX";	/* temporary file */
+char tempname[] = "/tmp/mailXXXXXX";	/* temporary file */
 char *subject = NULL;
 FILE *boxfp = NULL;		/* mailbox file */
 jmp_buf printjump;		/* for quitting out of letters */
@@ -75,6 +75,7 @@ extern char *optarg;
 
 int main(int argc, char **argv);
 int deliver(int count, char *vec []);
+FILE *opentemp(void);
 FILE *makerewindable(void);
 int copy(FILE *fromfp, FILE *tofp);
 void readbox(void);
@@ -99,8 +100,6 @@ char *argv[];
 
   if ('l' == (basename(argv[0]))[0])	/* 'lmail' link? */
 	usemailer = 0;		/* yes, let's deliver it */
-
-  (void) mktemp(tempname);	/* name the temp file */
 
   oldmask = umask(022);		/* change umask for security */
 
@@ -215,7 +214,7 @@ char *vec[];
 
   /* If we need to rewind stdin and it isn't rewindable, make a copy */
   if (isatty(0) || (count > 1 && lseek(0, 0L, 0) == (off_t) -1)) {
-	mailfp = makerewindable();
+	if (NULL == (mailfp = makerewindable())) return -1;
   } else
 	mailfp = stdin;
 
@@ -338,6 +337,25 @@ nobox:
   return(0 == errs) ? 0 : -1;
 }
 
+/* Make the temp file and open it to write and read. This program runs as
+ * root, and all users can write to /tmp: mkstemp() makes a new file that only
+ * the owner can read, and does not follow a link. The file belongs to the
+ * user, so that the user can read a letter that updatebox() leaves there.
+ */
+FILE *opentemp()
+{
+  FILE *fp;
+  int fd;
+
+  if ((fd = mkstemp(tempname)) < 0) return NULL;
+  if (fchown(fd, getuid(), getgid()) < 0 || NULL == (fp = fdopen(fd, "w+"))) {
+	close(fd);
+	unlink(tempname);
+	return NULL;
+  }
+  return fp;
+}
+
 /* 'stdin' isn't rewindable. Make a temp file that is.
  * Note that if one wanted to catch SIGINT and write a '~/dead.letter'
  * for interactive mails, this might be the place to do it (though the
@@ -349,10 +367,11 @@ FILE *makerewindable()
   int c;			/* character being copied */
   int state;			/* ".\n" detection state */
 
-  if (NULL == (tempfp = fopen(tempname, "w"))) {
+  if (NULL == (tempfp = opentemp())) {
 	fprintf(stderr, "mail: can't create temporary file\n");
 	return NULL;
   }
+  unlink(tempname);		/* unlink name; file lingers on in limbo */
 
   /* Here we copy until we reach the end of the letter (end of file or
    * a line containing only a '.'), painstakingly avoiding setting a
@@ -378,12 +397,12 @@ FILE *makerewindable()
 		putc(c, tempfp);
 	}
 done:
-  if (ferror(tempfp) || fclose(tempfp)) {
+  if (ferror(tempfp) || fflush(tempfp) != 0) {
 	fprintf(stderr, "mail: couldn't copy letter to temporary file\n");
+	fclose(tempfp);
 	return NULL;
   }
-  tempfp = freopen(tempname, "r", stdin);
-  unlink(tempname);		/* unlink name; file lingers on in limbo */
+  rewind(tempfp);
   return tempfp;
 }
 
@@ -638,7 +657,7 @@ void updatebox()
 
   sprintf(lockname, LOCKNAME, whoami());
 
-  if (NULL == (tempfp = fopen(tempname, "w"))) {
+  if (NULL == (tempfp = opentemp())) {
 	perror("mail: can't create temporary file");
 	return;
   }
@@ -649,11 +668,13 @@ void updatebox()
 	}
   }
 
-  if (ferror(tempfp) || NULL == (tempfp = freopen(tempname, "r", tempfp))) {
+  if (ferror(tempfp) || fflush(tempfp) != 0) {
 	perror("mail: temporary file write error");
+	fclose(tempfp);
 	unlink(tempname);
 	return;
   }
+  rewind(tempfp);
 
   /* Shut off signals during the update */
   signal(SIGINT, SIG_IGN);
@@ -663,6 +684,8 @@ void updatebox()
   if (usedrop) while (link(mailbox, lockname) != 0) {
 		if (++locktries >= LOCKTRIES) {
 			fprintf(stderr, "mail: couldn't lock maildrop for update\n");
+			fclose(tempfp);
+			unlink(tempname);	/* maildrop has the letters */
 			return;
 		}
 		sleep(LOCKWAIT);

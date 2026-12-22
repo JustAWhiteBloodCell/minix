@@ -936,6 +936,9 @@ REGRESS_CHECKS = [
     ("DS keeps an entry when a publish fails, and refuses an empty string "
      "and a key without a null character (it freed the data of the entry)",
      "true", "sh ds_publish.sh"),
+    ("the temporary file of mail is a new file that only the user can read "
+     "(mail opened a name of mktemp in /tmp as root)",
+     "true", "sh mail_tmpfile.sh"),
     ("mprotect and the protection of mmap",
      "cc -o mprotect mprotect.c", "./mprotect"),
     ("shm_open, memfd_create and memory objects of VM",
