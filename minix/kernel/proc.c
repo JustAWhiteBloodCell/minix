@@ -1087,9 +1087,7 @@ static int fast_may_send(struct proc *caller, int call_nr, endpoint_t dst_e,
 static int fast_local(const struct proc *p, int to_run)
 {
   return p->p_cpu == cpuid && (!to_run || p->p_home_cpu == cpuid) &&
-	!(p->p_rts_flags & (RTS_VMINHIBIT | RTS_NO_ENDPOINT | RTS_SLOT_FREE |
-	RTS_PROC_STOP | RTS_SIGNALED | RTS_SIG_PENDING | RTS_P_STOP |
-	RTS_VMREQUEST | RTS_VMREQTARGET | RTS_BOOTINHIBIT));
+	!(p->p_rts_flags & ~RTS_RECEIVING);
 }
 
 /*
@@ -2135,7 +2133,8 @@ void pool_move(struct proc *rp, unsigned cpu)
  */
 static void pool_follow(struct proc *t, unsigned cpu)
 {
-  if (t->p_cpu == cpu || get_cpu_var(t->p_cpu, proc_ptr) == t ||
+  if (t->p_cpu == cpu || RTS_ISSET(t, RTS_CPU_STOP) ||
+      get_cpu_var(t->p_cpu, proc_ptr) == t ||
       get_cpu_var(t->p_cpu, fpu_owner) == t)
 	return;
   assert(!proc_is_runnable(t));
