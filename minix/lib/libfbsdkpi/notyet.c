@@ -1,5 +1,5 @@
 /*
- * The interfaces of the VM system, the VFS and the file descriptors that
+ * The interfaces of the VM system and the file descriptors that
  * libfbsdkpi does not give yet (docs/device-model.md). LinuxKPI refers to
  * them, thus a LinuxKPI program links. A call stops the process with a
  * panic that names the function.
@@ -18,9 +18,6 @@
 		panic("%s: not in libfbsdkpi", #f);			\
 	}
 
-NOTYET(VOP_STAT_APV)
-NOTYET(VOP_UNLOCK_APV)
-NOTYET(_vn_lock)
 NOTYET(eventfd_get)
 NOTYET(eventfd_put)
 NOTYET(eventfd_signal)
@@ -33,4 +30,3 @@ NOTYET(pmap_extract_and_hold)
 NOTYET(pmap_invalidate_cache)
 NOTYET(vm_fault_quick_hold_pages)
 NOTYET(vm_map_range_valid_KBI)
-NOTYET(vn_fill_kinfo_vnode)

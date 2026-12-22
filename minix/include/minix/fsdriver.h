@@ -116,6 +116,13 @@ struct fsdriver {
 /* Functions defined by libfsdriver. */
 void fsdriver_process(const struct fsdriver * __restrict fdp,
 	const message * __restrict m_ptr, int ipc_status, int asyn_reply);
+/*
+ * Do one file system request of VFS and make the reply in 'm_out', with its
+ * type; the caller sends the reply. A file server can call this function from
+ * more than one thread at a time, if its functions permit it.
+ */
+void fsdriver_call(const struct fsdriver * __restrict fdp,
+	const message * __restrict m_in, message * __restrict m_out);
 void fsdriver_terminate(void);
 void fsdriver_task(struct fsdriver *fdp);
 

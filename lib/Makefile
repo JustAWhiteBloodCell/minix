@@ -58,6 +58,11 @@ SUBDIR+=	../minix/lib/libacpi \
 		../minix/lib/libvirtio
 .endif
 
+# The shim of the FreeBSD VFS is for amd64 only.
+.if (${MACHINE_ARCH} == "x86_64")
+SUBDIR+=	../minix/lib/libfbsdvfs
+.endif
+
 # The VMware backdoor code of these libraries is 32-bit assembly.
 .if (${MACHINE_ARCH} == "i386")
 SUBDIR+=	../minix/lib/libhgfs \

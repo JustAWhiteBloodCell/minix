@@ -4,6 +4,8 @@
 /* bdev.c */
 extern void bdev_callback_asyn(bdev_call_t *call, int result);
 extern int bdev_restart_asyn(bdev_call_t *call);
+extern void bdev_lock(void);
+extern void bdev_unlock(void);
 
 /* driver.c */
 extern void bdev_driver_init(void);

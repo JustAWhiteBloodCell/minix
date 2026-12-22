@@ -695,24 +695,6 @@ fbsdkpi_cdev_find(const char *name)
 }
 
 /*
- * vnodes of devices: a reference count only. The vnode goes with its
- * device.
- */
-void
-vref(struct vnode *vp)
-{
-
-	refcount_acquire(&vp->v_usecount);
-}
-
-void
-vrele(struct vnode *vp)
-{
-
-	refcount_release(&vp->v_usecount);
-}
-
-/*
  * Files.
  */
 static MALLOC_DEFINE(M_CDEVFILE, "cdevfile", "open files of devices");

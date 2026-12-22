@@ -9,6 +9,37 @@
 #include "type.h"
 #include "proto.h"
 
+/* The lock of the process (bdev_set_lock()), or NULL. */
+static void (*lock_func)(void);
+static void (*unlock_func)(void);
+
+void bdev_set_lock(void (*lock)(void), void (*unlock)(void))
+{
+/* Set the functions that lock the library for a process with threads.
+ */
+
+  lock_func = lock;
+  unlock_func = unlock;
+}
+
+void bdev_lock(void)
+{
+/* Take the lock of the process, if there is one.
+ */
+
+  if (lock_func != NULL)
+	lock_func();
+}
+
+void bdev_unlock(void)
+{
+/* Release the lock of the process, if there is one.
+ */
+
+  if (unlock_func != NULL)
+	unlock_func();
+}
+
 void bdev_driver(dev_t dev, char *label)
 {
 /* Associate a driver with the given (major) device, using its endpoint.
@@ -23,7 +54,9 @@ void bdev_driver(dev_t dev, char *label)
 	first = FALSE;
   }
 
+  bdev_lock();
   bdev_update(dev, label);
+  bdev_unlock();
 }
 
 static int bdev_retry(int *driver_tries, int *transfer_tries, int *result)
@@ -84,10 +117,14 @@ int bdev_open(dev_t dev, int bits)
  */
   int r;
 
+  bdev_lock();
+
   r = bdev_opcl(BDEV_OPEN, dev, bits);
 
   if (r == OK)
 	bdev_minor_add(dev, bits);
+
+  bdev_unlock();
 
   return r;
 }
@@ -101,10 +138,14 @@ int bdev_close(dev_t dev)
 
   bdev_flush_asyn(dev);
 
+  bdev_lock();
+
   r = bdev_opcl(BDEV_CLOSE, dev, 0);
 
   if (r == OK)
 	bdev_minor_del(dev);
+
+  bdev_unlock();
 
   return r;
 }
@@ -159,6 +200,8 @@ static ssize_t bdev_rdwt(int req, dev_t dev, u64_t pos, char *buf,
   message m;
   int r, driver_tries = 0, transfer_tries = 0;
 
+  bdev_lock();
+
   do {
 	if ((r = bdev_rdwt_setup(req, dev, pos, buf, count, flags, &m)) != OK)
 		break;
@@ -167,6 +210,8 @@ static ssize_t bdev_rdwt(int req, dev_t dev, u64_t pos, char *buf,
 
 	bdev_rdwt_cleanup(&m);
   } while (bdev_retry(&driver_tries, &transfer_tries, &r));
+
+  bdev_unlock();
 
   return r;
 }
@@ -258,6 +303,8 @@ static ssize_t bdev_vrdwt(int req, dev_t dev, u64_t pos, iovec_t *vec,
   message m;
   int r, driver_tries = 0, transfer_tries = 0;
 
+  bdev_lock();
+
   do {
 	if ((r = bdev_vrdwt_setup(req, dev, pos, vec, count, flags, &m,
 			gvec)) != OK)
@@ -267,6 +314,8 @@ static ssize_t bdev_vrdwt(int req, dev_t dev, u64_t pos, iovec_t *vec,
 
 	bdev_vrdwt_cleanup(&m, gvec);
   } while (bdev_retry(&driver_tries, &transfer_tries, &r));
+
+  bdev_unlock();
 
   return r;
 }
@@ -359,6 +408,8 @@ int bdev_ioctl(dev_t dev, unsigned long request, void *buf,
   message m;
   int r, driver_tries = 0;
 
+  bdev_lock();
+
   do {
 	if ((r = bdev_ioctl_setup(dev, request, buf, user_endpt, &m)) != OK)
 		break;
@@ -367,6 +418,8 @@ int bdev_ioctl(dev_t dev, unsigned long request, void *buf,
 
 	bdev_ioctl_cleanup(&m);
   } while (bdev_retry(&driver_tries, NULL, &r));
+
+  bdev_unlock();
 
   return r;
 }

@@ -51,7 +51,7 @@ def _smoke(node: Node, log) -> int:
          "! env | grep '^PS[12]='", 0),
         ("the random driver gives bytes",
          "dd if=/dev/urandom of=/dev/null bs=32 count=1", 0),
-        # The root file system is small (128 MB) and has /tmp: the regress
+        # The root file system is small (192 MB) and has /tmp: the regress
         # suite links its programs there. Large programs go to /usr.
         ("the root file system has 20 MB free",
          "df -k / | awk 'NR == 2 { print $4 }' | "
@@ -1071,9 +1071,23 @@ DTRACE_CHECKS = [
      "sh dtrace.sh stacks"),
 ]
 
+# The checks of UFS (docs/ufs.md) use a vnd disk.
+UFS_CHECKS = [
+    ("newfs, dumpfs, tunefs, growfs and fsck_ffs work on a disk (the size "
+     "of the disk comes from the ioctls of libblockdriver)",
+     "true", "sh tools.sh"),
+    ("the UFS file server: files, holes, truncation, names, directories, "
+     "attributes, mappings and programs on UFS2; fsck_ffs finds no error",
+     "cc -o ufs_ops ufs_ops.c", "sh fs.sh 2"),
+    ("the same operations on UFS1", "true", "sh fs.sh 1"),
+    ("8 processes use one UFS file system at the same time; fsck_ffs finds "
+     "no error", "cc -o ufs_stress ufs_stress.c", "sh stress.sh"),
+]
+
 # A check that deadlocks must not stop the guest agent: run the program in the
 # background and kill it after a time.
 GUEST_CHECK_SECONDS = 20
+UFS_CHECK_SECONDS = 120
 
 
 def _run_guest_check(node: Node, directory: str, command: str,
@@ -1090,10 +1104,11 @@ def _run_guest_check(node: Node, directory: str, command: str,
     return result
 
 
-def _guest_checks(cfg: Config, node: Node, log, name: str, checks) -> int:
+def _guest_checks(cfg: Config, node: Node, log, name: str, checks,
+                  seconds: int = GUEST_CHECK_SECONDS) -> int:
     """Build and run the checks of harness/guest/NAME in the guest.
 
-    Return the number of failures.
+    Each check can run for SECONDS. Return the number of failures.
     """
     guest_dir = f"/tmp/{name}"
     node.run_checked(f"rm -rf {guest_dir}")
@@ -1102,7 +1117,7 @@ def _guest_checks(cfg: Config, node: Node, log, name: str, checks) -> int:
     for title, build_command, run_command in checks:
         result = node.run(f"cd {guest_dir} && {build_command}", timeout=300)
         if result.ok:
-            result = _run_guest_check(node, guest_dir, run_command)
+            result = _run_guest_check(node, guest_dir, run_command, seconds)
         failures += not result.ok
         log(f"{'PASS' if result.ok else 'FAIL'}  {title}\n{result.output}\n")
     return failures
@@ -3152,6 +3167,8 @@ SUITES = {
     "regress": "Build and run the regression checks of harness/guest/regress.",
     "posix": "Run the MINIX test programs in /usr/tests/minix-posix (about 30 minutes).",
     "kyua": "Run the NetBSD ATF tests with kyua in /usr/tests (hours).",
+    "ufs": "Run the checks of the UFS tools and the UFS file server in harness/guest/ufs "
+           "(amd64).",
     "dtrace": "Run the DTrace checks of harness/guest/dtrace.",
     "bash": "Run the checks of GNU bash in harness/guest/bash.",
     "libs": "Run the checks of the libraries for LXQt in harness/guest/libs (amd64).",
@@ -3492,6 +3509,9 @@ def run_tests(cfg: Config, node: Node, suite: str, only: str | None,
             status = _guest_checks(cfg, node, log, "threads", THREAD_CHECKS)
         elif suite == "regress":
             status = _guest_checks(cfg, node, log, "regress", REGRESS_CHECKS)
+        elif suite == "ufs":
+            status = _guest_checks(cfg, node, log, "ufs", UFS_CHECKS,
+                                   UFS_CHECK_SECONDS)
         elif suite == "dtrace":
             status = _guest_checks(cfg, node, log, "dtrace", DTRACE_CHECKS)
         elif suite == "bash":

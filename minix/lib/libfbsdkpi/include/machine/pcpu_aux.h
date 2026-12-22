@@ -30,4 +30,29 @@ struct thread	*fbsdkpi_curthread(void) __pure2;
 #define	curthread		(fbsdkpi_curthread())
 #define	curpcb			(&curthread->td_md.md_pcb)
 
+/*
+ * The per-CPU allocations (UMA_ZONE_PCPU) have one element, for the virtual
+ * CPU: the address of the element is the address of the allocation.
+ */
+#undef	zpcpu_offset
+#undef	zpcpu_offset_cpu
+#undef	zpcpu_base_to_offset
+#undef	zpcpu_offset_to_base
+#undef	zpcpu_add
+#undef	zpcpu_sub
+#define	zpcpu_offset()		((uintptr_t)0)
+#define	zpcpu_offset_cpu(cpu)	((uintptr_t)0 * (cpu))
+#define	zpcpu_base_to_offset(base) ((void *)(base))
+#define	zpcpu_offset_to_base(base) ((void *)(base))
+#define	zpcpu_add(base, n)	do {					\
+	critical_enter();						\
+	*(base) += (n);							\
+	critical_exit();						\
+} while (0)
+#define	zpcpu_sub(base, n)	do {					\
+	critical_enter();						\
+	*(base) -= (n);							\
+	critical_exit();						\
+} while (0)
+
 #endif	/* _MACHINE_PCPU_AUX_H_ */

@@ -42,6 +42,7 @@
 #include <minix/ds.h>
 #include <sys/ioc_block.h>
 #include <sys/ioc_disk.h>
+#include <sys/dkio.h>
 
 #include "driver.h"
 #include "mq.h"
@@ -289,6 +290,8 @@ static int do_dioctl(struct blockdriver *bdp, devminor_t minor,
 /* Carry out a disk-specific I/O control request. */
   struct device *dv;
   struct part_geom entry;
+  off_t media_size;
+  u_int sector_size;
   int r = EINVAL;
 
   switch (request) {
@@ -323,6 +326,28 @@ static int do_dioctl(struct blockdriver *bdp, devminor_t minor,
 	}
 
 	r = sys_safecopyto(endpt, grant, 0, (vir_bytes) &entry, sizeof(entry));
+
+	break;
+
+  case DIOCGMEDIASIZE:
+	/* Return the size of the disk or partition in bytes. */
+	if ((dv = (*bdp->bdr_part)(minor)) == NULL)
+		return ENXIO;
+	media_size = (off_t) dv->dv_size;
+
+	r = sys_safecopyto(endpt, grant, 0, (vir_bytes) &media_size,
+		sizeof(media_size));
+
+	break;
+
+  case DIOCGSECTORSIZE:
+	/* Return the size of a sector: the unit of partitions and I/O. */
+	if ((*bdp->bdr_part)(minor) == NULL)
+		return ENXIO;
+	sector_size = SECTOR_SIZE;
+
+	r = sys_safecopyto(endpt, grant, 0, (vir_bytes) &sector_size,
+		sizeof(sector_size));
 
 	break;
   }
@@ -361,6 +386,8 @@ static int do_ioctl(struct blockdriver *bdp, message *mp)
 
   case DIOCSETP:
   case DIOCGETP:
+  case DIOCGMEDIASIZE:
+  case DIOCGSECTORSIZE:
 	/* Handle disk-specific IOCTLs only for disk-type drivers. */
 	if (bdp->bdr_type == BLOCKDRIVER_TYPE_DISK) {
 		/* Disk partition control. */

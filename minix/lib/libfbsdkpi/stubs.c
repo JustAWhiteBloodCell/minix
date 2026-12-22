@@ -8,7 +8,7 @@
  * - devctl(4) events are not published.
  * - The address space of the "user" of copyin(9) and copyout(9) is the
  *   process itself, except in a request of the character driver
- *   (cdev.c).
+ *   (cdev.c) and in a server that sets fbsdkpi_user_copy.
  */
 #include <sys/param.h>
 #include <sys/systm.h>
@@ -30,6 +30,7 @@
 #include <sys/sysctl.h>
 #include <sys/uio.h>
 
+#include "fbsdkpi_copy.h"
 #include "shim.h"
 
 /* sysctl(9) */
@@ -174,6 +175,27 @@ sysctl_remove_name(struct sysctl_oid *parent __unused,
 {
 
 	return (0);
+}
+
+/* The nodes of a module (sysctl_register_oid(9)): no program reads them. */
+void
+sysctl_wlock(void)
+{
+}
+
+void
+sysctl_wunlock(void)
+{
+}
+
+void
+sysctl_register_oid(struct sysctl_oid *oidp __unused)
+{
+}
+
+void
+sysctl_unregister_oid(struct sysctl_oid *oidp __unused)
+{
 }
 
 struct sbuf *
@@ -345,6 +367,9 @@ random_harvest_direct_(const void *entropy __unused, u_int size __unused,
 struct domainset domainset_prefer[MAXMEMDOM];
 struct domainset domainset_roundrobin;
 
+/* The user memory of a server (fbsdkpi_copy.h). */
+int (*fbsdkpi_user_copy)(const void *, void *, unsigned long, int);
+
 /*
  * copyin(9) and copyout(9): the "user" memory of a request of the
  * character driver, else memory of the process.
@@ -356,6 +381,8 @@ copyin(const void * __restrict udaddr, void * __restrict kaddr, size_t len)
 
 	if (fbsdkpi_cdev_copy(udaddr, kaddr, len, 0, &error))
 		return (error);
+	if (fbsdkpi_user_copy != NULL)
+		return (fbsdkpi_user_copy(udaddr, kaddr, len, 0));
 	memcpy(kaddr, udaddr, len);
 	return (0);
 }
@@ -385,6 +412,9 @@ copyout(const void * __restrict kaddr, void * __restrict udaddr, size_t len)
 	if (fbsdkpi_cdev_copy(udaddr, __DECONST(void *, kaddr), len, 1,
 	    &error))
 		return (error);
+	if (fbsdkpi_user_copy != NULL)
+		return (fbsdkpi_user_copy(udaddr, __DECONST(void *, kaddr),
+		    len, 1));
 	memcpy(udaddr, kaddr, len);
 	return (0);
 }

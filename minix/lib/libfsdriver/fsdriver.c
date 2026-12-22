@@ -9,6 +9,34 @@ int fsdriver_mounted = FALSE;
 static int fsdriver_running;
 
 /*
+ * Do a file system request from VFS, and make the reply.
+ */
+void
+fsdriver_call(const struct fsdriver * __restrict fdp,
+	const message * __restrict m_in, message * __restrict m_out)
+{
+	unsigned int call_nr;
+	int r, transid;
+
+	transid = TRNS_GET_ID(m_in->m_type);
+	call_nr = TRNS_DEL_ID(m_in->m_type);
+
+	memset(m_out, 0, sizeof(*m_out));
+
+	if (fsdriver_mounted || call_nr == REQ_READSUPER) {
+		call_nr -= FS_BASE;	/* unsigned; wrapping is intended */
+
+		if (call_nr < NREQS && fsdriver_callvec[call_nr] != NULL)
+			r = (fsdriver_callvec[call_nr])(fdp, m_in, m_out);
+		else
+			r = ENOSYS;
+	} else
+		r = EINVAL;
+
+	m_out->m_type = TRNS_ADD_ID(r, transid);
+}
+
+/*
  * Process an incoming VFS request, and send a reply.  If the message is not
  * a file system request from VFS, pass it on to the generic message handler.
  * Multithreaded file systems should indicate that the reply is to be sent to
@@ -19,8 +47,7 @@ fsdriver_process(const struct fsdriver * __restrict fdp,
 	const message * __restrict m_ptr, int ipc_status, int asyn_reply)
 {
 	message m_out;
-	unsigned int call_nr;
-	int r, transid;
+	int r;
 
 	/*
 	 * Is this a file system request at all? A file server can also be a
@@ -35,24 +62,7 @@ fsdriver_process(const struct fsdriver * __restrict fdp,
 		return; /* do not send a reply */
 	}
 
-	/* Call the appropriate function. */
-	transid = TRNS_GET_ID(m_ptr->m_type);
-	call_nr = TRNS_DEL_ID(m_ptr->m_type);
-
-	memset(&m_out, 0, sizeof(m_out));
-
-	if (fsdriver_mounted || call_nr == REQ_READSUPER) {
-		call_nr -= FS_BASE;	/* unsigned; wrapping is intended */
-
-		if (call_nr < NREQS && fsdriver_callvec[call_nr] != NULL)
-			r = (fsdriver_callvec[call_nr])(fdp, m_ptr, &m_out);
-		else
-			r = ENOSYS;
-	} else
-		r = EINVAL;
-
-	/* Send a reply. */
-	m_out.m_type = TRNS_ADD_ID(r, transid);
+	fsdriver_call(fdp, m_ptr, &m_out);
 
 	if (asyn_reply)
 		r = asynsend(m_ptr->m_source, &m_out);

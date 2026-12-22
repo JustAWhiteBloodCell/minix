@@ -283,6 +283,19 @@ sleepq_abort(struct thread *td, int intrval)
 	fbsdkpi_host_wq_wake(FBSDKPI_WQ_SLEEP, sc);
 }
 
+/* The number of threads on a queue of wchan. The chain is locked. */
+u_int
+sleepq_sleepcnt(const void *wchan, int queue)
+{
+	struct thread *td;
+	u_int n = 0;
+
+	TAILQ_FOREACH(td, &sq_chain(wchan)->threads, td_slpq)
+		if (td->td_wchan == wchan && td->td_sqqueue == queue)
+			n++;
+	return (n);
+}
+
 int
 sleepq_type(const void *wchan __unused)
 {

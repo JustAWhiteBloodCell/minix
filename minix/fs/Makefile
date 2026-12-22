@@ -14,6 +14,10 @@ SUBDIR+=	shmfs
 SUBDIR+=	vbfs
 SUBDIR+=	virtiofs
 .  endif # ${MACHINE_ARCH} == "i386" || ${MACHINE_ARCH} == "x86_64"
+# The shim of the FreeBSD kernel is for amd64 only.
+.  if ${MACHINE_ARCH} == "x86_64"
+SUBDIR+=	ufs
+.  endif # ${MACHINE_ARCH} == "x86_64"
 # libhgfs uses the VMware backdoor with 32-bit assembly.
 .  if ${MACHINE_ARCH} == "i386"
 SUBDIR+=	hgfs
