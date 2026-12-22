@@ -1,8 +1,13 @@
 # ZFS: design
 
 This document tells how MINIX-CS gets ZFS. ZFS is the north star for the disks
-of MINIX-CS (`roadmap.md`). The port is not started. The section "Proof" gives
-the measurements that this design uses.
+of MINIX-CS (`roadmap.md`). The section "Proof" gives the measurements that
+this design uses.
+
+`external/cddl/openzfs` has OpenZFS, and builds the user emulation of the
+kernel module with two programs: `zdb` examines a pool, and `ztest` does
+random operations on a pool of files. `harness/bin/mxh test NODE --suite zfs`
+tests them. There is no service yet, thus `mount` does not work.
 
 ## Goals
 
@@ -40,7 +45,11 @@ the source of the CDDL files, and its other files keep their license.
 
 * The CDDL and the GPL conflict. MINIX-CS does not link ZFS with GPL code.
   The ZFS service is a process of its own.
-* `module/os/linux/spl` has the GPL. The import leaves it out.
+* `module/os/linux/spl` has the GPL, and also two headers for the FreeBSD
+  kernel (`sys/kstat.h` and `sys/sunddi.h` in `include/os/freebsd/spl`).
+  `external/cddl/openzfs/import.sh` leaves them out, and stops if a file with
+  only the GPL comes in. It also has the list of the other parts that it leaves
+  out. The service has its own version of the two headers.
 * Some files have other licenses (Zstandard, Lua, LZ4, Skein, assembly code
   for AES and SHA-2). The import keeps the `THIRDPARTYLICENSE` files.
 

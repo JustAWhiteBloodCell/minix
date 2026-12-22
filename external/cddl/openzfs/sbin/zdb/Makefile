@@ -1,0 +1,9 @@
+PROG=	zdb
+MAN=	zdb.8
+SRCS=	zdb.c zdb_il.c
+
+.include "../Makefile.inc"
+
+.PATH:	${ZFSTOP}/cmd/zdb ${ZFSTOP}/man/man8
+
+.include <bsd.prog.mk>

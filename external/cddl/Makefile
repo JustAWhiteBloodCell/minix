@@ -7,5 +7,9 @@
 SUBDIR+= osnet
 .endif
 
+.if defined(__MINIX) && ${MACHINE_ARCH} == "x86_64"
+SUBDIR+= openzfs
+.endif
+
 .include <bsd.subdir.mk>
 

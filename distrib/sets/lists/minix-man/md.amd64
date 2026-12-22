@@ -5,5 +5,7 @@
 # ../../../../releasetools/sort_set.pl < mi > out
 # mv out mi
 #
+./usr/man/man1/ztest.1                                  minix-man
 ./usr/man/man8/vbfs.8                                   minix-man
 ./usr/man/man8/virtiofs.8                               minix-man
+./usr/man/man8/zdb.8                                    minix-man
