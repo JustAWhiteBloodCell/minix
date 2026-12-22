@@ -12,6 +12,7 @@
 #include <sys/cpuset.h>
 #include <sys/epoch.h>
 #include <sys/interrupt.h>
+#include <sys/eventhandler.h>
 #include <sys/kernel.h>
 #include <sys/kthread.h>
 #include <sys/lock.h>
@@ -231,6 +232,8 @@ kproc_kthread_add(void (*func)(void *), void *arg, struct proc **procptr,
 	return (error);
 }
 
+EVENTHANDLER_LIST_DEFINE(thread_dtor);
+
 /* The struct thread stays: other threads can keep a pointer to it, for
  * example taskqueue(9) in tq_threads.
  */
@@ -238,6 +241,7 @@ void
 kthread_exit(void)
 {
 
+	EVENTHANDLER_DIRECT_INVOKE(thread_dtor, curthread);
 	tq_thread_exit((struct kthread *)curthread);
 	fbsdkpi_thread_unlink(curthread);
 	fbsdkpi_host_thread_exit();

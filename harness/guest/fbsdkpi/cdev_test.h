@@ -33,6 +33,16 @@ struct fbt_thread {
 /* Busy work in the driver: the count of loops. */
 #define FBT_SPIN	_IOW('f', 6, int)
 
+/* The driver reads the string at 'str' with copyinstr. */
+struct fbt_str {
+	const char *str;	/* in: the address in the user process */
+	size_t	 max;		/* in: the size of the buffer of the driver */
+	size_t	 done;		/* out: the length that copyinstr gives */
+	int	 error;		/* out: the result of copyinstr */
+	char	 text[64];	/* out: the start of the string */
+};
+#define FBT_STR		_IOWR('f', 7, struct fbt_str)
+
 #define FBT_PTR_TEXT	"text from the driver"
 #define FBT_FIFO	8192	/* the size of the data buffer */
 #define FBT_MANY	300	/* the devices before "fbtest" (cdev_drv.c) */

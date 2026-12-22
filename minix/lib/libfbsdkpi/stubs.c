@@ -419,19 +419,28 @@ copyout(const void * __restrict kaddr, void * __restrict udaddr, size_t len)
 	return (0);
 }
 
+/*
+ * The string can be in a different process, thus copyin() reads it. The end of
+ * the string is not known: a read stays in one page, because the next page can
+ * be missing.
+ */
 int
 copyinstr(const void * __restrict udaddr, void * __restrict kaddr,
     size_t len, size_t * __restrict done)
 {
 	const char *src = udaddr;
-	char *dst = kaddr;
-	size_t i;
+	char *dst = kaddr, *end;
+	size_t n, pos;
+	int error;
 
-	for (i = 0; i < len; i++) {
-		dst[i] = src[i];
-		if (src[i] == '\0') {
+	for (pos = 0; pos < len; pos += n) {
+		n = MIN(len - pos,
+		    PAGE_SIZE - ((uintptr_t)(src + pos) & PAGE_MASK));
+		if ((error = copyin(src + pos, dst + pos, n)) != 0)
+			return (error);
+		if ((end = memchr(dst + pos, '\0', n)) != NULL) {
 			if (done != NULL)
-				*done = i + 1;
+				*done = end - dst + 1;
 			return (0);
 		}
 	}
@@ -489,15 +498,22 @@ uiomove(void *cp, int n, struct uio *uio)
 			continue;
 		}
 		error = 0;
-		if (uio->uio_segflg == UIO_USERSPACE) {
+		switch (uio->uio_segflg) {
+		case UIO_USERSPACE:
 			if (uio->uio_rw == UIO_READ)
 				error = copyout(cp, iov->iov_base, cnt);
 			else
 				error = copyin(iov->iov_base, cp, cnt);
-		} else if (uio->uio_rw == UIO_READ)
-			memcpy(iov->iov_base, cp, cnt);
-		else
-			memcpy(cp, iov->iov_base, cnt);
+			break;
+		case UIO_SYSSPACE:
+			if (uio->uio_rw == UIO_READ)
+				memcpy(iov->iov_base, cp, cnt);
+			else
+				memcpy(cp, iov->iov_base, cnt);
+			break;
+		case UIO_NOCOPY:	/* only skip the data */
+			break;
+		}
 		if (error != 0)
 			return (error);
 		iov->iov_base = (char *)iov->iov_base + cnt;

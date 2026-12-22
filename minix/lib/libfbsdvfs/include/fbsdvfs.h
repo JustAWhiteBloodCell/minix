@@ -11,6 +11,13 @@
  * the file system is unmounted and the service must end.
  */
 void	fbsdvfs_service(const char *fstype);
+/*
+ * As fbsdvfs_service(), for a file system without one disk of its own. The
+ * source of a mount is a name (MS_SOURCE of mount(2)), which the file system
+ * gets as "from". The process also serves its character devices
+ * (make_dev(9)). The function returns at the signal SIGTERM.
+ */
+void	fbsdvfs_service_named(const char *fstype);
 /* The SEF signal handler of the server. */
 void	fbsdvfs_signal(int signo);
 

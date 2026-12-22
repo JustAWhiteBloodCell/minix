@@ -74,11 +74,30 @@ const char *fbsdkpi_cdev_minor_name(int minor);
 void	fbsdkpi_cdev_ioctl_abi(void (*in)(unsigned long cmd, void *data));
 
 /*
+ * Set the function that gives the thread of a request the credential of the
+ * process 'user' (an endpoint). After the request, the thread calls it with
+ * -1. Without it, the driver runs each request with the same privileges.
+ */
+void	fbsdkpi_cdev_cred(void (*set)(int user));
+
+/*
  * Run the character driver of the process: VFS sends the requests of the
  * devices (make_dev(9)) to the process. The calling thread receives the
  * messages of the process; call it after the start of SEF. It does not
  * return. Link the program with -lchardriver.
  */
 void	fbsdkpi_cdev_task(void) __attribute__((__noreturn__));
+
+/*
+ * The parts of fbsdkpi_cdev_task(), for a process that has a message loop of
+ * its own (libfbsdvfs). One thread, the leader, calls all of them:
+ * fbsdkpi_cdev_service() before the first message, fbsdkpi_cdev_message() with
+ * each message ('msg' is a message of MINIX-CS) that is not for a different
+ * part of the process, and fbsdkpi_cdev_work() before it waits for a message.
+ * When there is work, a notification of the process itself wakes the leader.
+ */
+void	fbsdkpi_cdev_service(void);
+void	fbsdkpi_cdev_message(const void *msg, int status);
+void	fbsdkpi_cdev_work(void);
 
 #endif /* !_FBSDKPI_H_ */

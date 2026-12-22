@@ -142,6 +142,8 @@ fbt_ioctl(struct cdev *dev, u_long cmd, caddr_t data, int fflag,
 {
 	struct fbt_priv *p;
 	struct fbt_ptr *ptr;
+	struct fbt_str *str;
+	char *tmp;
 	int error, i;
 
 	if ((error = devfs_get_cdevpriv((void **)&p)) != 0)
@@ -173,6 +175,16 @@ fbt_ioctl(struct cdev *dev, u_long cmd, caddr_t data, int fflag,
 			return (EINVAL);
 		return (copyout(FBT_PTR_TEXT, ptr->buf,
 		    sizeof(FBT_PTR_TEXT)));
+	case FBT_STR:
+		str = (struct fbt_str *)data;
+		if (str->max == 0 || str->max > FBT_FIFO)
+			return (EINVAL);
+		tmp = malloc(FBT_FIFO, M_FBT, M_WAITOK | M_ZERO);
+		str->done = 0;
+		str->error = copyinstr(str->str, tmp, str->max, &str->done);
+		strlcpy(str->text, tmp, MIN(sizeof(str->text), str->max + 1));
+		free(tmp, M_FBT);
+		return (0);
 	default:
 		return (ENOTTY);
 	}

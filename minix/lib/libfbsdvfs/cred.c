@@ -4,6 +4,9 @@
  * VFS examines the permissions of a request before it sends the request.
  * Thus the file system runs with the privileges of the superuser. The
  * credential of a request tells who owns a new file.
+ *
+ * A request of a character device comes directly from a program: it has only
+ * the privileges of its user (FBSDVFS_CRED_USER).
  */
 #include <sys/param.h>
 #include <sys/systm.h>
@@ -65,6 +68,7 @@ cred_init(void *arg __unused)
 	thread0.td_proc = &proc0;
 	proc0.p_ucred = &fbsdvfs_root_cred;
 	thread0.td_limit = &no_limits;
+	proc0.p_limit = &no_limits;
 	fbsdvfs_thread_init();
 }
 SYSINIT(fbsdvfs_cred, SI_SUB_LOCK, SI_ORDER_ANY, cred_init, NULL);
@@ -104,14 +108,28 @@ struct ucred *
 crdup(struct ucred *cr)
 {
 
-	return (fbsdvfs_crget(cr->cr_uid, cr->cr_gid));
+	struct ucred *new;
+
+	new = fbsdvfs_crget(cr->cr_uid, cr->cr_gid);
+	new->cr_flags = cr->cr_flags;
+	new->cr_ngroups = cr->cr_ngroups;
+	memcpy(new->cr_groups, cr->cr_groups,
+	    cr->cr_ngroups * sizeof(cr->cr_groups[0]));
+	return (new);
 }
 
 bool
 groupmember(gid_t gid, const struct ucred *cred)
 {
 
-	return (cred->cr_gid == gid);
+	int i;
+
+	if (cred->cr_gid == gid)
+		return (true);
+	for (i = 0; i < cred->cr_ngroups; i++)
+		if (cred->cr_groups[i] == gid)
+			return (true);
+	return (false);
 }
 
 /*
@@ -120,9 +138,11 @@ groupmember(gid_t gid, const struct ucred *cred)
  * system fast.
  */
 int
-priv_check_cred(struct ucred *cred __unused, int priv)
+priv_check_cred(struct ucred *cred, int priv)
 {
 
+	if ((cred->cr_flags & FBSDVFS_CRED_USER) != 0 && cred->cr_uid != 0)
+		return (EPERM);
 	return (priv == PRIV_VFS_BLOCKRESERVE ? EPERM : 0);
 }
 

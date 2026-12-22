@@ -709,27 +709,49 @@ cdev_forwarded(void)
 }
 
 void
-fbsdkpi_cdev_task(void)
+fbsdkpi_cdev_service(void)
 {
-	message m;
-	int r, status;
 
 	leader = pthread_self();
 	leader_ep = sef_self();
 	fbsdkpi_service_pages_init();
 	fbsdkpi_cdev_init(&cdev_host);
+	chardriver_announce();
+}
+
+void
+fbsdkpi_cdev_message(const void *msg, int status)
+{
+	message m = *(const message *)msg;
+
+	chardriver_process(&cdev_driver, &m, status);
+}
+
+void
+fbsdkpi_cdev_work(void)
+{
+
+	cdev_drain();
+	cdev_forwarded();
+	publish_nodes();
+}
+
+void
+fbsdkpi_cdev_task(void)
+{
+	message m;
+	int r, status;
+
+	fbsdkpi_cdev_service();
 	if (_minix_ipcvecs.pool_receive != NULL)
 		(void)fbsdkpi_cdev_pool_start(CDEV_POOL_WORKERS);
-	chardriver_announce();
 	for (;;) {
-		cdev_drain();
-		cdev_forwarded();
-		publish_nodes();
+		fbsdkpi_cdev_work();
 		if ((r = sef_receive_status(ANY, &m, &status)) != OK) {
 			if (r == EINTR)
 				continue;
 			panic("fbsdkpi_cdev_task: sef_receive_status: %d", r);
 		}
-		chardriver_process(&cdev_driver, &m, status);
+		fbsdkpi_cdev_message(&m, status);
 	}
 }
