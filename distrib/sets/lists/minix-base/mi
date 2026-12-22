@@ -198,6 +198,7 @@
 ./etc/rc.d/ttys                                         minix-base      obsolete
 ./etc/rc.d/wscons                                       minix-base      obsolete
 ./etc/rc.daemons.dist                                   minix-base      obsolete
+./etc/rc.disks                                          minix-base
 ./etc/rc.minix                                          minix-base
 ./etc/rc.shutdown                                       minix-base
 ./etc/rc.subr                                           minix-base

@@ -3,9 +3,9 @@
 # the types, the MINIX names, the partition types, the file systems and the
 # mount points.
 #
-# The root file system is mounted with the boot name /dev/c0d0p0, which is
-# not a node of devfs. lsblk must find the mount point of a device from the
-# device number of the mounted file system (st_dev), not from that name.
+# lsblk must find the mount point of a device from the device number of the
+# mounted file system (st_dev): a mount can have a name that is not a node of
+# devfs, for example a MINIX name.
 #
 # A vnd disk gets an MBR with three slices, MINIX sub-partitions in slice
 # 2, and an MFS file system in slice 1. The image of the vnd disk is not on

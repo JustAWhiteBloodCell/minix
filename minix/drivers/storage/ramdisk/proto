@@ -12,6 +12,7 @@ d--755 0 0
 		mount ---755 0 0 mount
 		umount ---755 0 0 umount
 		grep ---755 0 0 grep
+		ln ---755 0 0 ln
 		sh ---755 0 0 sh
 	$
 	sbin d--755 0 0

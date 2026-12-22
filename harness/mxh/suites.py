@@ -743,8 +743,7 @@ REGRESS_CHECKS = [
      "true", "sh devfs.sh"),
     ("lsblk lists the disks and partitions of devfs in a tree, with the "
      "sizes, the MBR types, the file systems and the mount points (the "
-     "root file system has the boot name /dev/c0d0p0, which is not in "
-     "devfs: the mount point comes from st_dev)",
+     "mount point comes from st_dev, not from the name of the mount)",
      "true", "sh lsblk.sh"),
     ("the time-outs of select() and kevent() end in time, also in "
      "several processes at a time (a VFS worker thread set an alarm of "
@@ -3745,7 +3744,7 @@ def _amd64_disk(cfg: Config, log) -> int:
                              extra=["-drive", f"file={overlay},if=ide,format=qcow2"])
     # (title, text that must be on the console, text that must not be there)
     checks = [
-        ("the root file system is mounted", "/dev/c0d0p0 is mounted on /", None),
+        ("the root file system is mounted", "/dev/ada0s1 is mounted on /", None),
         # The bus master reads PRD table entries of 8 bytes.
         ("at_wini uses DMA", None, "bad DMA"),
         ("the system comes to the login prompt", done, None),
@@ -4151,14 +4150,14 @@ def _qcow2_boot(cfg: Config, log) -> int:
         qmp = Path(tmp) / "qmp.sock"
         subprocess.run(["qemu-img", "create", "-q", "-f", "qcow2", "-F", "qcow2", "-b",
                         str(image), str(disk)], check=True)
-        for boot, machine, drive in [
-                ("ide", "pc", [f"file={disk},if=ide,format=qcow2"]),
-                ("virtio", "pc", [f"file={disk},if=none,id=d0,format=qcow2",
+        for boot, root, machine, drive in [
+                ("ide", "ada0s1", "pc", [f"file={disk},if=ide,format=qcow2"]),
+                ("virtio", "vtbd0s1", "pc", [f"file={disk},if=none,id=d0,format=qcow2",
                                   "virtio-blk-pci,drive=d0,disable-legacy=on"]),
-                ("sata", "q35", [f"file={disk},if=ide,format=qcow2"]),
-                ("uefi-virtio", "q35", [f"file={disk},if=none,id=d0,format=qcow2",
+                ("sata", "ada0s1", "q35", [f"file={disk},if=ide,format=qcow2"]),
+                ("uefi-virtio", "vtbd0s1", "q35", [f"file={disk},if=none,id=d0,format=qcow2",
                                         "virtio-blk-pci,drive=d0"]),
-                ("uefi-nvme", "q35", [f"file={disk},if=none,id=d0,format=qcow2",
+                ("uefi-nvme", "nda0s1", "q35", [f"file={disk},if=none,id=d0,format=qcow2",
                                       "nvme,drive=d0,serial=d0"])]:
             cmd = ["qemu-system-x86_64", "-machine", machine,
                    "-accel", "kvm" if kvm_available() else "tcg",
@@ -4175,7 +4174,7 @@ def _qcow2_boot(cfg: Config, log) -> int:
                 results[f"{boot}: GRUB shows its menu"] = vm.wait_for("MINIX-CS amd64", 30)
                 _select_grub_entry(vm, build.QCOW2_SERIAL_ENTRY)
                 results[f"{boot}: the root file system is mounted"] = \
-                    vm.wait_for("/dev/c0d0p0 is mounted on /", 120)
+                    vm.wait_for(f"/dev/{root} is mounted on /", 120)
                 results[f"{boot}: the system comes to the login prompt"] = \
                     vm.wait_for("login:", 180)
                 vm.type("root")
@@ -4208,13 +4207,19 @@ def _qcow2_boot(cfg: Config, log) -> int:
 # the first drive of the second channel (drive 2 of at_wini): devfs must probe
 # the drives of both channels. An installed disk must start with a BIOS and with
 # UEFI: the NVMe disk starts with both.
+#
+# The computer of the NVMe disk also has an empty NVMe disk on the controller
+# before it. The boot RAM disk starts only the driver of the disk that has the
+# root file system; the system must start the other one.
 INSTALL_DISKS = {
     "ide": ("pc", ["-device", "ide-hd,drive=target,bus=ide.1"], "ada2", 40,
             ("BIOS", "BIOS", "BIOS")),
     "ahci": ("q35", ["-device", "ide-hd,drive=target,bus=ide.0"], "ada0", 40,
              ("UEFI", "UEFI", "UEFI")),
     # A small disk has no partition for /home.
-    "nvme": ("q35", ["-device", "nvme,drive=target,serial=target"], "nda0", 8,
+    "nvme": ("q35", ["-drive", "if=none,id=other,file={tmp}/other.qcow2,format=qcow2",
+                     "-device", "nvme,drive=other,serial=other",
+                     "-device", "nvme,drive=target,serial=target,bootindex=2"], "nda1", 8,
              ("BIOS", "BIOS", "UEFI")),
     "virtio": ("pc", ["-device", "virtio-blk-pci,drive=target,disable-legacy=on"],
                "vtbd0", 40, ("BIOS", "BIOS", "BIOS")),
@@ -4248,6 +4253,9 @@ def _install_on(name: str, image: Path, tmp: Path, results: dict[str, bool], x11
     has the sets of X11: start X on the installed system."""
     machine, device, disk, size, (install_firmware, *boot_firmware) = INSTALL_DISKS[name]
     has_home = size > 20
+    device = [option.format(tmp=tmp) for option in device]
+    subprocess.run(["qemu-img", "create", "-q", "-f", "qcow2", str(tmp / "other.qcow2"),
+                    "1G"], check=True)
     target, stick, qmp = tmp / "target.qcow2", tmp / "stick.qcow2", tmp / "qmp.sock"
     subprocess.run(["qemu-img", "create", "-q", "-f", "qcow2", str(target), f"{size}G"],
                    check=True)
@@ -4299,6 +4307,7 @@ def _install_on(name: str, image: Path, tmp: Path, results: dict[str, bool], x11
         check("minix-install stops if the name of the disk is wrong", ok)
         ok, text = _command(vm, f"lsblk -n -o PTTYPE /dev/{disk}")
         check("the disk is then not changed", ok and "dos" not in text)
+        _command(vm, "echo log-of-the-installer >>/var/log/messages")
         ok, _ = _command(vm, f"minix-install -y -H mxhtest -z America/New_York {disk}", 900)
         if not check("minix-install installs the system", ok):
             _command(vm, "tail -n 40 /tmp/minix-install.log")
@@ -4332,8 +4341,18 @@ def _install_on(name: str, image: Path, tmp: Path, results: dict[str, bool], x11
                 check("the host name and the time zone are set",
                       ok and "mxhtest" in text and re.search(r"^E[SD]T$", text, re.M) is not None)
                 check("the root file system is on the disk",
-                      re.search(rf"/dev/c0d{disk[-1]}p1 (is mounted )?on / ", text) is not None)
+                      f"/dev/{disk}s2 on / " in text)
                 check("/home is on UFS", (" on /home type ufs" in text) == has_home)
+                ok, text = _command(vm, "df -k / | tail -n 1; lsblk -l -n -o NAME,MOUNTPOINT")
+                check("df and lsblk show the same name for the root file system",
+                      f"/dev/{disk}s2 " in text and
+                      re.search(rf"^{disk}s2 +/\s*$", text, re.M) is not None)
+                if name == "nvme":
+                    check("the disk of the other controller is there",
+                          re.search(r"^nda0\s*$", text, re.M) is not None)
+                ok, _ = _command(vm, "test -f /var/log/messages && "
+                                    "! grep log-of-the-installer /var/log/messages")
+                check("the log has no lines from before the installation", ok)
                 ok, _ = _command(vm, "test ! -e /etc/rc.ramdisk && mount /boot && "
                                     "cmp /boot/minix/kernel /usr/mdec/minix/kernel && "
                                     "umount /boot")

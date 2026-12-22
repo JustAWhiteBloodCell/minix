@@ -105,7 +105,7 @@ BIN1+=	\
 	rc.shutdown services shells \
 	syslog.conf
 # MINIX-only files:
-BIN1+=	boot.cfg.default rc.minix \
+BIN1+=	boot.cfg.default rc.disks rc.minix \
 	rs.lwip rs.single termcap utmp
 .else
 BIN1+=	bootptab changelist csh.cshrc csh.login \

@@ -1,0 +1,54 @@
+#!/bin/sh
+# Start the drivers of the disk controllers that have no driver, and print
+# their labels ("nvme_1").
+#
+# The boot RAM disk (minix/drivers/storage/ramdisk/rc) starts the driver of
+# one controller, that of the root file system, with these PCI classes and
+# devices. /etc/rc.minix runs this script before it mounts the file systems
+# of /etc/fstab, thus it uses only programs of /bin and /sbin. minix-install(8)
+# also runs it.
+
+# Print the label of the driver with the major number $1.
+driver_of_major()
+{
+	while read -r major label rest
+	do	[ "$major" != "$1" ] || echo "$label"
+	done </proc/dmap
+}
+
+# Start the driver $1 for controller $2 with the first free major number of a
+# disk controller, if it does not run.
+start_driver()
+{
+	! grep " ${1}_$2 " /proc/dmap >/dev/null || return 0
+	for try in 3 8 10 12
+	do
+		[ -z "$(driver_of_major $try)" ] || continue
+		if minix-service -c up /service/$1 -major $try \
+		    -label ${1}_$2 -args instance=$2 >&2
+		then	echo ${1}_$2
+		fi
+		return
+	done
+	echo "rc.disks: no major number for ${1}_$2" >&2
+}
+
+# Start a driver $1 for each PCI device that matches $2 in /proc/pci.
+start_drivers()
+{
+	count=$(grep -c -E "$2" /proc/pci)
+	i=0
+	while [ $i -lt $count ]
+	do
+		start_driver $1 $i
+		i=$((i + 1))
+	done
+}
+
+[ -f /proc/pci ] || exit 0
+start_drivers virtio_blk ' 1AF4:(1001|1042)'
+start_drivers nvme '^[^ ]* 1/8/2/'
+start_drivers ahci '^[^ ]* 1/6/1/'
+# at_wini and ahci give the same names (ada0) to their disks.
+grep ' ahci_' /proc/dmap >/dev/null || start_drivers at_wini '^[^ ]* 1/1/'
+exit 0

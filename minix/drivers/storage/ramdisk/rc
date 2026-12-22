@@ -137,6 +137,38 @@ then
 	fi
 fi
 
+# Give the root file system the name that its partition has in devfs, which
+# hides this /dev later: df(1) and mount(8) then show the names of lsblk(8).
+# The driver runs as controller c0 (at_wini also as c1), drive N is c0dN, and
+# partition M is slice M + 1. The names are in minix/fs/devfs/rules.c.
+devfs_name()	# MINIX-NAME
+{
+	case $1 in
+	c[01]d[0-7]p[0-3])			sub= ;;
+	c[01]d[0-7]p[0-3]s[0-3])
+		case $1 in
+		*s0) sub=a ;; *s1) sub=b ;; *s2) sub=c ;; *) sub=d ;;
+		esac ;;
+	*)	return 1 ;;
+	esac
+	n=${1#c}; controller=${n%%d*}
+	n=${n#*d}; drive=${n%%p*}
+	n=${n#*p}; part=${n%%s*}
+	if [ X"$ahci" = Xyes ]
+	then	disk=ada$((disk_instance * 8 + drive))
+	elif [ X"$nvme" = Xyes ]
+	then	disk=nda$((disk_instance + drive))
+	elif [ X"$virtio_blk" = Xyes ]
+	then	disk=vtbd$((disk_instance + drive))
+	else	disk=ada$((controller * 4 + drive))
+	fi
+	echo ${disk}s$((part + 1))$sub
+}
+if [ X`sysenv arch` = Xi386 ] && name=$(devfs_name ${rootdevname#/dev/}) &&
+    ln $rootdevname /dev/$name
+then	rootdevname=/dev/$name
+fi
+
 # Change root from temporary boot ramdisk to the configure root device
 if ! sysenv bootramdisk >/dev/null; then
 	mount -n $bin_img"$rootdevname" /

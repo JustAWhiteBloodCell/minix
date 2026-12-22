@@ -114,47 +114,12 @@ driver_of_major()
 	awk -v major="$1" '$1 == major { print $2 }' /proc/dmap
 }
 
-# Start the driver $1 (instance $2) on the first free disk controller, if it
-# does not run.
-start_driver()
-{
-	grep " ${1}_$2 " /proc/dmap >/dev/null && return 0
-	for major in 3 8 10 12
-	do
-		[ -z "$(driver_of_major $major)" ] || continue
-		echo "Starting the disk driver $1 ($2)."
-		minix-service -c up /service/$1 -major $major -label ${1}_$2 \
-		    -args instance=$2 >>$LOG 2>&1 || return 1
-		started="$started ${1}_$2"
-		return 0
-	done
-	return 1
-}
-
-# Start a driver $1 for each PCI device that matches $2 in /proc/pci.
-start_drivers()
-{
-	count=$(grep -c -E "$2" /proc/pci)
-	i=0
-	while [ $i -lt $count ]
-	do
-		start_driver $1 $i
-		i=$((i + 1))
-	done
-}
-
 # The USB image and the network boot start no disk driver (boot option
-# disks=no). Start the drivers of all disk controllers, with the PCI classes
-# and devices of the boot RAM disk (minix/drivers/storage/ramdisk/rc).
+# disks=no). Start the drivers of all disk controllers.
 start_all_drivers()
 {
-	started=
-	start_drivers virtio_blk ' 1AF4:(1001|1042)'
-	start_drivers nvme '^[^ ]* 1/8/2/'
-	start_drivers ahci '^[^ ]* 1/6/1/'
-	# at_wini and ahci give the same names (ada0) to their disks.
-	grep ' ahci_' /proc/dmap >/dev/null ||
-	    start_drivers at_wini '^[^ ]* 1/1/'
+	started=$(sh /etc/rc.disks 2>>$LOG)
+	[ -z "$started" ] || echo "Started the disk drivers:" $started
 
 	# devfs adds the disks when their drivers answer: a SATA controller
 	# waits 5 seconds for its disks.
@@ -522,11 +487,15 @@ configure()
 	run rm -f $TARGET/etc/issue $TARGET/etc/rc.ramdisk $TARGET/README.TXT \
 	    $TARGET/usr/adm/tcpisn.dat
 	run dd if=/dev/random of=$TARGET/usr/adm/random.dat bs=1024 count=1
+	# The logs start empty. The files stay: syslogd does not make them.
+	for file in $(find $TARGET/usr/log $TARGET/var/log -type f)
+	do	: >"$file" || die "cannot write $file"
+	done
 
 	{
-		echo "/dev/minix/${minix_disk}p0	/boot	ext2	rw,noauto	0	0"
+		echo "/dev/${disk}s1	/boot	ext2	rw,noauto	0	0"
 		[ $home_mb -eq 0 ] ||
-		    echo "/dev/minix/${minix_disk}p2	/home	ufs	rw		0	2"
+		    echo "/dev/${disk}s3	/home	ufs	rw		0	2"
 		grep '^none[ 	]' /etc/fstab
 	} >$TARGET/etc/fstab || die "cannot write $TARGET/etc/fstab"
 

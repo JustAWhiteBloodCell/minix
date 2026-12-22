@@ -143,6 +143,13 @@ start)
     # The device file system: a node for each device that a driver serves.
     mount -t devfs none /dev
 
+    # The boot RAM disk started the driver of the root file system only.
+    if [ "`sysenv disks`" != no ]
+    then
+	disks=`sh /etc/rc.disks`
+	[ -z "$disks" ] || echo "Started the disk drivers:" $disks
+    fi
+
     # fsck + mount using /etc/fstab.
     fsck -x / $fflag $fsckopts
     mount -a
