@@ -937,6 +937,9 @@ REGRESS_CHECKS = [
     ("a system service has 100 threads at the same time (a privilege "
      "structure for each thread)",
      "true", "sh svc_threads.sh"),
+    ("a thread of a service can send to a service that starts later (the kernel "
+     "cleared the send permission of the threads)",
+     "true", "sh svc_late.sh"),
     ("RS gives a static service the aux vector for its TLS (AT_PHDR)",
      "true", "sh rs_tls.sh"),
     ("the threads of VFS have the priority of VFS (threads that a "

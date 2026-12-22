@@ -356,14 +356,9 @@ int get_thread_priv(
   sp->s_state_entries = 0;
 
   /* Set the send mask of the thread and the bit for the thread in the send
-   * masks of the processes that it can send to. The thread, its process and
-   * the other threads of the process can also send to each other.
+   * masks of the processes that it can send to.
    */
   fill_sendto_mask(rc, &pp->s_ipc_to);
-  set_sendto_bit(rc, priv_id(proc_addr(sp->s_leader)));
-  for (pp = BEG_DYN_PRIV_ADDR; pp < END_DYN_PRIV_ADDR; ++pp)
-	if (pp != sp && pp->s_proc_nr != NONE && pp->s_leader == sp->s_leader)
-		set_sendto_bit(rc, pp->s_id);
 
   return OK;
 }
@@ -426,15 +421,30 @@ void unset_sendto_bit(const struct proc *rp, int id)
 /*===========================================================================*
  *			      fill_sendto_mask				     *
  *===========================================================================*/
-void fill_sendto_mask(const struct proc *rp, sys_map_t *map)
+void fill_sendto_mask(struct proc *rp, sys_map_t *map)
 {
-  int i;
+/* Set the send mask of 'rp' to 'map', and the bit for 'rp' in the send masks of
+ * the other processes. The map comes from RS, which does not know the threads
+ * of the services: a thread gets the bit of its process. The threads of one
+ * process, and the process, can always send to each other.
+ */
+  struct proc *leader = priv_leader(rp), *lp;
+  int i, id;
 
-  for (i=0; i < NR_SYS_PROCS; i++) {
-  	if (get_sys_bit(*map, i))
-  		set_sendto_bit(rp, i);
-  	else
-  		unset_sendto_bit(rp, i);
+  for (i = 0; i < NR_SYS_PROCS; i++) {
+	id = i;
+	if (id_to_nr(i) != NONE) {
+		lp = priv_leader(proc_addr(id_to_nr(i)));
+		if (lp == leader) {
+			set_sendto_bit(rp, i);
+			continue;
+		}
+		id = priv_id(lp);
+	}
+	if (get_sys_bit(*map, id))
+		set_sendto_bit(rp, i);
+	else
+		unset_sendto_bit(rp, i);
   }
 }
 
