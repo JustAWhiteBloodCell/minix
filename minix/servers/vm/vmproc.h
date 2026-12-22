@@ -46,6 +46,6 @@ struct vmproc {
 
 /* A user process has the call mask of all user processes (see acl.c). */
 #define VM_USER_ACL	0
-#define vm_is_user(vmp)	((vmp)->vm_acl == VM_USER_ACL)
+#define vm_is_user(vmp)	(vm_space(vmp)->vm_acl == VM_USER_ACL)
 
 #endif

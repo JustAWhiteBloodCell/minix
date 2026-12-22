@@ -913,6 +913,10 @@ REGRESS_CHECKS = [
      "cc -o vm_exit_fault vm_exit_fault.c", "./vm_exit_fault 12"),
     ("page faults of 4 processes give each its own pages",
      "cc -O2 -o vm_parallel_fault vm_parallel_fault.c", "./vm_parallel_fault 32"),
+    ("a fork gives the child the pages of one time, while a thread writes to them",
+     "cc -O -o vm_fork_fault vm_fork_fault.c -lpthread", "./vm_fork_fault 5"),
+    ("threads that write to the same new page at the same time lose no word",
+     "cc -O -o vm_space_race vm_space_race.c -lpthread", "./vm_space_race 5"),
     ("a mapping of 256 GB with few pages works, and keeps its pages when parts go",
      "cc -o vm_sparse_map vm_sparse_map.c", "./vm_sparse_map"),
     ("mmap of a file on a file system without a device (builtin peek)",
@@ -1934,6 +1938,18 @@ def _vm_threads(cfg: Config, node: Node, log) -> int:
             f"./vm_parallel_fault {VM_PARALLEL_MB} {VM_PARALLEL_RATIO}", 120)
         check("page faults of 4 processes run at the same time", result.status == 0,
               result.output.strip()[-300:])
+        result = _run_guest_check(
+            node, "/usr/tmp/regress",
+            "cc -O -o vm_fork_fault vm_fork_fault.c -lpthread && "
+            f"./vm_fork_fault {VM_THREADS_SECONDS}", 120)
+        check("a fork gives the child the pages of one time, while a thread "
+              "writes to them", result.status == 0, result.output.strip()[-300:])
+        result = _run_guest_check(
+            node, "/usr/tmp/regress",
+            "cc -O -o vm_space_race vm_space_race.c -lpthread && "
+            f"./vm_space_race {VM_THREADS_SECONDS}", 120)
+        check("threads that write to the same new page at the same time lose no "
+              "word", result.status == 0, result.output.strip()[-300:])
         out = node.run_checked("ps -axo time,comm | grep '(vm)'").output.split()[0]
         minutes, seconds = out.split(":")
         used = 60 * int(minutes) + float(seconds)
