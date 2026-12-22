@@ -56,10 +56,9 @@ runs kernel code at the same time.
 
 ### 2. What the fast path does
 
-The boot option `ipc_fast=1` enables the fast path. It is off by default,
-because the fast path is slower than the slow path at this time (see
-"Measurements"). To test it, start a node with
-`mxh up --boot-opt ipc_fast=1`.
+The boot option `ipc_fast=1` enables the fast path. It is off by default (see
+"Open items"). To test it, start a node with `mxh up --boot-opt ipc_fast=1`, or
+run suites with `mxh check --boot-opt ipc_fast=1`.
 
 The entry of an IPC trap takes shared mode only for a call that can use the
 fast path (`ipc_may_fast()`): a `SENDREC` or `POOLREPLYREC` of a process on
@@ -125,6 +124,11 @@ threads of a service are not tied to CPUs, and a service that has a waiting
 thread for each CPU gets one on each CPU that makes calls. Each thread must
 wait with `POOLRECV` while it is idle: a thread that waits for something else
 takes no call.
+
+The threads of a service must also not wait for each other. VFS handles the
+messages of drivers and services in the order of the kernel, but a call of a
+user process does not wait for the messages before it (`msg_wait()` in
+`threads.c` of VFS, `service-threads.md`).
 
 ### 4. Donations of priority
 
@@ -205,7 +209,8 @@ kernel stack.
   the same time, and check that each reply and each copy is their own. The
   `apic` suite runs it with `ipc_fast=1`, and checks with the event trace that
   the calls and the copies run in shared mode and that each idle worker of VFS
-  waits for requests.
+  waits for requests. It also checks that a thread of VFS that does not run for
+  some time does not make the later calls park.
 * The suites `smoke`, `regress`, `threads`, `posix`, `apic`, `net`,
   `dtrace`.
 * `harness/guest/tools/poolbench.sh`: the calls to a service that does
@@ -214,46 +219,32 @@ kernel stack.
 
 ## Measurements
 
-`vfsbench OP NPROC CALLS` (`harness/guest/tools/vfsbench.c`): the time of
-one call in microseconds, 200000 calls for each process. QEMU with KVM, the
-same host for all values.
+`vfsbench OP NPROC CALLS` (`harness/guest/tools/vfsbench.c`) gives the time of
+the test divided by the calls of one process. `poolbench.sh` gives the same for
+a call to a service that does nothing else. The table has the median time of
+3 rounds in microseconds, with the same build and the boot option off and on.
+Node: QEMU with KVM, 8 CPUs. The host ran other nodes at the same time, thus
+the values are approximate.
 
-| Call | CPUs, processes | Exclusive mode only | Fast path (`ipc_fast=1`) |
-|---|---|---|---|
-| `getpid` | 1, 1 | 1.15 | 1.22 |
-| `lseek` | 1, 1 | 1.41 | 1.68 |
-| `fstat` | 1, 1 | 4.59 | 4.88 to 5.03 |
-| `lseek` | 4, 4 | 3.97 to 4.00 | 5.37 |
-| `fstat` | 4, 4 | 20.2 to 20.7 | 21.9 to 22.2 |
+| Call | Fast path | 1 process | 2 | 4 | 8 |
+|---|---|---|---|---|---|
+| pool service | off | 1.25 | 2.30 | 4.87 | 11.76 |
+| pool service | on | 1.04 | 1.07 | 1.12 | 1.32 |
+| `lseek` | off | 2.18 | 2.22 | 4.63 | 10.34 |
+| `lseek` | on | 1.68 | 2.39 | 2.35 | 3.35 |
+| `fstat` | off | 2.08 | 2.62 | 5.56 | 14.05 |
+| `fstat` | on | 2.17 | 2.60 | 2.95 | 5.88 |
+| `stat` | off | 2.48 | 3.37 | 7.18 | 20.06 |
+| `stat` | on | 3.17 | 3.54 | 4.46 | 9.25 |
 
-With exclusive mode only, the times are the same as with the spin lock
-(the big-reader lock costs no measurable time). The values of the fast path
-in the table are from a kernel in which the fast path refused each
-`SENDREC` to VFS: VFS always has asynchronous requests to other processes
-(the reads of getty), and the fast path refused a destination with
-requests. Each call to VFS then paid for the fast path and for the slow
-path. The fast path refuses only a destination with a request to the
-caller (`fast_has_request()`), and the `apic` check "the IPC fast path does
-the SENDREC calls to VFS" counts the `FAST` events of the event trace.
-
-With the `HOLD` events (1 CPU, `lseek`), the fast path that does the call
-still holds the lock longer than the slow path: `do_ipc()` takes 0.37 us
-against 0.23 us. The measurements of this part were made on a host with a
-high load; they must be made again on a host without load.
+With a service that does nothing else, the kernel does the calls of 8
+processes at almost the same time. `stat` and `fstat` increase more with 8
+processes than `lseek`.
 
 ## Open items
 
-With `ipc_fast=1`, these checks fail (they pass without the fast path):
-
-1. regress: "the time of a server counts against the quantum of its
-   caller" and "a file system runs with the priority of a reader of high
-   priority". The donations and the time accounting of the fast path do
-   not give the same result as the slow path.
-2. regress: "IPC affinity moves at most one user process to the CPU of a
-   server" (0 of 221 samples on the CPU of PM) and "the scheduler moves
-   busy processes to idle CPUs".
-3. regress on 4 CPUs: "a select reply from a socket driver does not stop
-   VFS while a different select call is starting" and "calls to VFS of
-   processes on all CPUs take at most 4 times as long as in one process".
-
-The fast path stays off by default until these checks pass with it.
+1. The fast path is off by default. Measure it on a real computer before a
+   change of the default.
+2. Only `SENDREC` to a service and the reply of a pool thread use the fast path.
+   The other calls use exclusive mode, and a CPU in exclusive mode stops the
+   fast paths of all CPUs.
