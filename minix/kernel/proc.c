@@ -2991,18 +2991,29 @@ static int is_group(const struct proc *rp)
 }
 
 /*===========================================================================*
- *				group_donation				     *
+ *				best_donation				     *
  *===========================================================================*/
-static struct donation *group_donation(struct proc *rp)
+static struct donation *best_donation(struct proc *rp)
 {
-/* Find a donation that gives thread 'rp' of a LEADER_IPC service its
- * priority: a donation to another thread of the service
- * (group_donations()). The donor pays for the time of 'rp'.
+/* Find the donation of the highest priority to 'rp', or NULL. For a
+ * LEADER_IPC service, look at the donations to all its threads: the
+ * threads share them (group_donations()).
  */
   struct proc *leader = ipc_proc(rp), *tp;
-  struct donation *d;
+  struct donation *d, *best = NULL;
   struct priv *pp;
+  int q;
 
+  for (d = rp->p_donations; d != NULL; d = d->d_next)
+	if (best == NULL || d->d_prio < best->d_prio)
+		best = d;
+  if (!is_group(rp))
+	return best;
+  for (q = 0; q < NR_SCHED_QUEUES; q++)
+	if (leader->p_donors[q] != 0)
+		break;
+  if (q == NR_SCHED_QUEUES)
+	return best;		/* no donations to the service */
   for (pp = BEG_PRIV_ADDR; pp < END_PRIV_ADDR; pp++) {
 	if (pp->s_proc_nr == NONE)
 		continue;
@@ -3010,10 +3021,10 @@ static struct donation *group_donation(struct proc *rp)
 	if (tp == rp || (tp != leader && priv_leader(tp) != leader))
 		continue;
 	for (d = tp->p_donations; d != NULL; d = d->d_next)
-		if (d->d_prio == rp->p_priority)
-			return d;
+		if (best == NULL || d->d_prio < best->d_prio)
+			best = d;
   }
-  return NULL;
+  return best;
 }
 
 /*===========================================================================*
@@ -3237,22 +3248,18 @@ void end_all_donations(struct proc *rp)
  *===========================================================================*/
 struct proc *charged_proc(struct proc *rp)
 {
-/* Find the process that pays for the CPU time of a process. A process that
- * runs with the priority of a donation does the work of the process that
- * gave it: the time counts against the quantum of that process. If the
- * donor also runs with a donation, its donor pays, and so on.
+/* Find the process that pays for the CPU time of a process. A process with
+ * donations does the work of a process that waits for it: the time counts
+ * against the quantum of the donor of the highest priority. This is also
+ * the case when the donor has a lower priority than the process: else a
+ * client of low priority uses the CPU time of servers without limit. If
+ * the donor also has donations, its donor pays, and so on.
  */
   struct donation *d;
   int depth;
 
-  for (depth = 0; depth < NR_SCHED_QUEUES &&
-	rp->p_priority < rp->p_base_priority; depth++) {
-	for (d = rp->p_donations; d != NULL; d = d->d_next)
-		if (d->d_prio == rp->p_priority)
-			break;
-	if (d == NULL && is_group(rp))
-		d = group_donation(rp);
-	if (d == NULL)
+  for (depth = 0; depth < NR_SCHED_QUEUES; depth++) {
+	if ((d = best_donation(rp)) == NULL)
 		break;
 	rp = d->d_from;
   }

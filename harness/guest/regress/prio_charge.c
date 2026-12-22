@@ -14,6 +14,16 @@
  * quantum ends. The busy processes must get at least MIN_SHARE of the CPU
  * time.
  *
+ * The program does this two times. In the first case the program is in
+ * queue 0 and the busy processes are in queue 1: the program has a higher
+ * priority than VFS and MFS (queue 5), thus they run with its priority.
+ * In the second case the program is in queue 5 and the busy processes are
+ * in queue 7: VFS and MFS keep their own priority. Their time must count
+ * against the quantum of the program also then. Root cause of an issue:
+ * the kernel charged the time of a server to its caller only while the
+ * server ran with a priority higher than its own (charged_proc()), thus in
+ * the second case the busy processes got no CPU time.
+ *
  * Usage: prio_charge
  */
 #include <sys/resource.h>
@@ -29,8 +39,13 @@
 #include <time.h>
 #include <unistd.h>
 
-#define NICE_BUSY	(-15)	/* queue 1 */
-#define NICE_CALLER	(-20)	/* queue 0 */
+/* The nice values of the program and of the busy processes. */
+static const struct {
+	int caller, busy;
+} cases[] = {
+	{ -20, -15 },		/* queues 0 and 1 */
+	{ -5, 0 },		/* queues 5 and 7 */
+};
 #define MEASURE_MS	2000.0
 #define MIN_SHARE	0.2
 #define MAX_CPUS	64
@@ -54,38 +69,28 @@ tv_ms(const struct timeval *tv)
 	return tv->tv_sec * 1000.0 + tv->tv_usec / 1000.0;
 }
 
-int
-main(void)
+/*
+ * Measure one case in this process: start the busy processes, read the
+ * file for MEASURE_MS, and return 1 if the busy processes got too little
+ * CPU time.
+ */
+static int
+measure(int fd, int ncpu, int nice_caller, int nice_busy)
 {
 	pid_t busy[MAX_CPUS];
 	struct rusage ru;
-	int mib[2] = { CTL_HW, HW_NCPU };
-	int ncpu, i, fd, fail;
-	size_t len = sizeof(ncpu);
 	double t0, t1, share;
 	long reads = 0;
+	int i, fail;
 
-	memset(buf, 'x', sizeof(buf));
-	fd = open(FILE_NAME, O_RDWR | O_CREAT | O_TRUNC, 0600);
-	if (fd < 0 || write(fd, buf, sizeof(buf)) != sizeof(buf))
-		err(1, "%s", FILE_NAME);
-	unlink(FILE_NAME);
-	if (pread(fd, buf, sizeof(buf), 0) != sizeof(buf))
-		err(1, "pread");
-
-	if (sysctl(mib, 2, &ncpu, &len, NULL, 0) != 0 || ncpu < 1)
-		ncpu = 1;
-	if (ncpu > MAX_CPUS)
-		ncpu = MAX_CPUS;
-
-	if (setpriority(PRIO_PROCESS, 0, NICE_CALLER) != 0)
+	if (setpriority(PRIO_PROCESS, 0, nice_caller) != 0)
 		err(1, "setpriority");
 	t0 = now_ms();
 	for (i = 0; i < ncpu; i++) {
 		if ((busy[i] = fork()) == -1)
 			err(1, "fork");
 		if (busy[i] == 0) {
-			if (setpriority(PRIO_PROCESS, 0, NICE_BUSY) != 0)
+			if (setpriority(PRIO_PROCESS, 0, nice_busy) != 0)
 				err(1, "setpriority");
 			for (;;)
 				;
@@ -108,9 +113,44 @@ main(void)
 	share = (tv_ms(&ru.ru_utime) + tv_ms(&ru.ru_stime)) /
 	    ((t1 - t0) * ncpu);
 	fail = share < MIN_SHARE;
-	printf("%s busy processes of lower priority got %.0f %% of the CPU "
-	    "time while a process of high priority read a file %ld times "
+	printf("%s busy processes (nice %d) got %.0f %% of the CPU time while "
+	    "a process of higher priority (nice %d) read a file %ld times "
 	    "on %d CPUs (at least %.0f %%)\n", fail ? "FAIL" : "ok",
-	    share * 100, reads, ncpu, MIN_SHARE * 100);
+	    nice_busy, share * 100, nice_caller, reads, ncpu, MIN_SHARE * 100);
+	return fail;
+}
+
+int
+main(void)
+{
+	int mib[2] = { CTL_HW, HW_NCPU };
+	int ncpu, c, fd, status, fail = 0;
+	size_t len = sizeof(ncpu);
+	pid_t pid;
+
+	memset(buf, 'x', sizeof(buf));
+	fd = open(FILE_NAME, O_RDWR | O_CREAT | O_TRUNC, 0600);
+	if (fd < 0 || write(fd, buf, sizeof(buf)) != sizeof(buf))
+		err(1, "%s", FILE_NAME);
+	unlink(FILE_NAME);
+	if (pread(fd, buf, sizeof(buf), 0) != sizeof(buf))
+		err(1, "pread");
+
+	if (sysctl(mib, 2, &ncpu, &len, NULL, 0) != 0 || ncpu < 1)
+		ncpu = 1;
+	if (ncpu > MAX_CPUS)
+		ncpu = MAX_CPUS;
+
+	/* Each case in a new process: its own priority and child times. */
+	for (c = 0; c < (int)(sizeof(cases) / sizeof(cases[0])); c++) {
+		fflush(stdout);
+		if ((pid = fork()) == -1)
+			err(1, "fork");
+		if (pid == 0)
+			_exit(measure(fd, ncpu, cases[c].caller, cases[c].busy));
+		if (waitpid(pid, &status, 0) != pid || !WIFEXITED(status) ||
+		    WEXITSTATUS(status) != 0)
+			fail = 1;
+	}
 	return fail;
 }

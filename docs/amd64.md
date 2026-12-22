@@ -458,11 +458,17 @@ server uses counts against the quantum of the client.
 * A server that calls another server gives its current priority, thus
   the donation goes on: a client calls VFS, VFS sends a request to MFS,
   MFS calls the disk driver.
-* Time: `context_stop()` counts the CPU time of a process against the
-  quantum of the process that gave it its current priority
-  (`charged_proc()`). If that process also runs with a donation, its
-  donor pays, and so on. Thus a client that keeps servers busy uses its
-  own quantum, and SCHED moves it to a lower queue as a busy process.
+* Time: `context_stop()` counts the CPU time of a process with donations
+  against the quantum of the donor of the highest priority
+  (`charged_proc()`), also when that donor does not have a higher
+  priority than the process. If the donor also has donations, its donor
+  pays, and so on. The time that the kernel uses for a kernel call or an
+  IPC call (for example the copy of `SYS_SAFECOPY`) counts against the
+  same process as the time of the caller. Thus a client that keeps
+  servers busy uses its own quantum, and SCHED moves it to a lower queue
+  as a busy process. A server that has donations from more than one
+  client charges the client of the highest priority, which is not always
+  the client of the current work.
 * All donations of a process and to a process end when it stops
   (`clear_endpoint()`) and before a live update swaps the slots. A child
   of `fork()` has no donations.
@@ -480,7 +486,8 @@ other CPUs than the system processes. The `regress` suite also runs them.
 |---|---|---|
 | `prio_donate`: `getpid` from queue 0, with a sleep of 1 ms after each call, while busy processes in queue 1 use the CPU | longest call 400 to 800 ms | less than 0.1 ms |
 | `prio_donate read`: `read` of a small file, the same way | 400 to 600 ms, without the request donation | less than 0.1 ms |
-| `prio_charge`: busy processes in queue 1 while a process in queue 0 reads 1 MiB again and again | the busy processes get 10 % of the CPU, without the time accounting | 30 to 38 % |
+| `prio_charge`: busy processes in queue 1 while a process in queue 0 reads 1 MiB again and again | the busy processes get 10 % of the CPU, without the time accounting | 37 to 50 % |
+| `prio_charge`: the same with the process in queue 5 (the queue of VFS and MFS) and the busy processes in queue 7 | 0 %, without the time of servers with their own priority | 29 to 39 % |
 
 Without the donation to SCHED, a call takes 200 ms when the quantum of
 the caller ends, because SCHED runs in queue 4. The donation adds about

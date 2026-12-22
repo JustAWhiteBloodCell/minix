@@ -501,6 +501,7 @@ static void context_stop_mode(struct proc * p, int shared)
 	u64_t tsc, tsc_delta;
 	u64_t * __tsc_ctr_switch = get_cpulocal_var_ptr(tsc_ctr_switch);
 	unsigned int cpu, tpt, counter;
+	struct proc *kbill;
 #ifdef CONFIG_SMP
 	int must_bkl_unlock = 0;
 
@@ -574,6 +575,9 @@ static void context_stop_mode(struct proc * p, int shared)
 
 	tsc_delta = tsc - *__tsc_ctr_switch;
 
+	/* The process for which the kernel did a kernel call or an IPC call. */
+	kbill = kbill_kcall[cpu] ? kbill_kcall[cpu] : kbill_ipc[cpu];
+
 	if (kbill_ipc[cpu]) {
 		kbill_ipc[cpu]->p_kipc_cycles += tsc_delta;
 		kbill_ipc[cpu] = NULL;
@@ -639,6 +643,16 @@ static void context_stop_mode(struct proc * p, int shared)
 			counter = CP_IDLE;
 		else
 			counter = CP_INTR;
+#if !DEBUG_RACE
+		/* The time of a kernel call or an IPC call counts against the
+		 * quantum of the process that pays for the caller (D14): a
+		 * large copy of a server (SYS_SAFECOPY) is work for its
+		 * client.
+		 */
+		if (kbill != NULL && kbill->p_endpoint >= 0)
+			charge_quantum(charged_proc(kbill), tsc_delta,
+			    bkl_is_shared());
+#endif
 	}
 
 	tsc_per_state[cpu][counter] += tsc_delta;
