@@ -57,7 +57,7 @@ LUA_SRCS=	lapi.c lauxlib.c lbaselib.c lcode.c lcompat.c lcorolib.c lctype.c \
 SRCS=	${USER_SRCS} ${ZFS_SRCS} ${X86_SRCS} ${ZSTD_SRCS} ${LUA_SRCS} \
 	u8_textprep.c
 
-CPPFLAGS+=	-DLIB_ZPOOL_BUILD -DZFS_DEBUG -DDEBUG=1
+CPPFLAGS+=	-DLIB_ZPOOL_BUILD ${ZPOOLFLAGS}
 
 CPPFLAGS.zfs_zstd.c+=	-I${ZSTDTOP}/lib -I${ZSTDTOP}/lib/common \
 			-idirafter ${ZSTDTOP}/include

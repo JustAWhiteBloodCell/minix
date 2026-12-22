@@ -10,6 +10,9 @@ FILESMODE=	${BINMODE}
 
 CONFIGFILES=	cron hostname inetd loopback networking sysctl sysdb \
 		sshd syslogd update
+.if ${MKZFS:Uno} != "no"
+CONFIGFILES+=	zfs
+.endif
 
 # Service scripts of OpenRC itself.
 .for s in local savecache
@@ -24,6 +27,9 @@ ${s}: ${OPENRC_DIST}/init.d/${s}.in
 # The runlevels. sysinit is empty: /etc/rc.minix starts the MINIX system
 # services (file systems, drivers, lwip) through RS before OpenRC starts.
 RUNLEVEL.boot=		hostname loopback sysctl sysdb update
+.if ${MKZFS:Uno} != "no"
+RUNLEVEL.boot+=		zfs
+.endif
 RUNLEVEL.default=	syslogd networking inetd sshd cron local
 RUNLEVEL.nonetwork=	local
 RUNLEVEL.shutdown=	savecache

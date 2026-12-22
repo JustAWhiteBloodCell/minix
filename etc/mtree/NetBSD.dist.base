@@ -68,6 +68,7 @@
 ./etc/skel
 ./etc/ssh
 ./etc/system.conf.d
+./etc/zfs
 ./home
 ./lib
 ./lib/firmware

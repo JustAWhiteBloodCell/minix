@@ -4742,7 +4742,7 @@ SUITES = {
             "goes off without a panic (4 minutes, 2 CPUs or more).",
     "ufs": "Run the checks of the UFS tools and the UFS file server in harness/guest/ufs "
            "(amd64).",
-    "zfs": "Check zdb and ztest of OpenZFS, and exchange pools with Linux (amd64, 3 minutes).",
+    "zfs": "Check the ZFS service, zdb and ztest, and exchange pools with Linux (amd64).",
     "dtrace": "Run the DTrace checks of harness/guest/dtrace.",
     "bash": "Run the checks of GNU bash in harness/guest/bash.",
     "libs": "Run the checks of the libraries for LXQt in harness/guest/libs (amd64).",
@@ -5911,6 +5911,15 @@ def _install_on(name: str, image: Path, tmp: Path, results: dict[str, bool], x11
             vm.stop()
 
 
+# The checks of the ZFS service, in harness/guest/zfs, and the time limit of
+# each one: redundancy.sh writes and reads 1 GB.
+ZFS_CHECK_SECONDS = 400
+ZFS_CHECKS = [
+    ("a ZFS dataset: files, 8 processes, a snapshot and its rollback, a new "
+     "mount and an import", "cc -o ufs_ops ../ufs/ufs_ops.c && "
+     "cc -o ufs_stress ../ufs/ufs_stress.c", "sh files.sh"),
+    ("a mirror and a RAID-Z repair a damaged disk", "true", "sh redundancy.sh"),
+]
 # The directory of the pools of the zfs suite: a pool is larger than /tmp.
 ZFS_DIR = "/usr/tmp/zfs"
 # The block pointers of harness/guest/zfs/linux-pool.tar.xz.
@@ -5926,6 +5935,9 @@ def _zfs(cfg: Config, node: Node, log) -> int:
     Return the number of failures.
     """
     failures = 0
+    if node.run("test -x /sbin/zdb").status != 0:
+        log("SKIP  ZFS: the build was made with --no-zfs\n")
+        return 0
 
     def result(title: str, ok: bool, output: str = "") -> None:
         nonlocal failures
@@ -5951,13 +5963,15 @@ def _zfs(cfg: Config, node: Node, log) -> int:
 
         node.run_checked(f"rm -f {ZFS_DIR}/*")
         # ztest does random operations on a pool, kills itself, and examines
-        # the pool with zdb, again and again.
+        # the pool with zdb, again and again. With -V it gives the number of
+        # kills at the end.
         run = node.run(f"cd {ZFS_DIR} && ztest -f {ZFS_DIR} -s 64m -v 1 -m 1 -K raidz -r 3 "
-                       "-T 60 -P 15 >log 2>&1; status=$?; tail -n 40 log; exit $status",
+                       "-T 60 -P 15 -V >log 2>&1; status=$?; tail -n 40 log; exit $status",
                        timeout=300)
         result("ztest does random operations on a pool for 60 s",
                run.ok and "ASSERT" not in run.output and "died" not in run.output
-               and "killed" in run.output, run.output)
+               and re.search(r"^\d+ killed, [1-9]\d* completed", run.output, re.M)
+               is not None, run.output)
 
         zdb = shutil.which("zdb", path=os.environ.get("PATH", "") + ":/usr/sbin:/sbin")
         if zdb is None:
@@ -5972,6 +5986,8 @@ def _zfs(cfg: Config, node: Node, log) -> int:
                    run.returncode == 0 and pool_is_good(run.stdout),
                    run.stdout + run.stderr)
     node.run(f"rm -rf {ZFS_DIR}")
+    node.push([cfg.guest_dir / "ufs"], "/tmp")
+    failures += _guest_checks(cfg, node, log, "zfs", ZFS_CHECKS, ZFS_CHECK_SECONDS)
     return failures
 
 

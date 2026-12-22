@@ -35,8 +35,13 @@
 ./etc/system.conf.d/vt6105                              minix-base
 ./lib/firmware/i915/kbl_dmc_ver1_04.bin                 minix-base
 ./lib/firmware/i915/skl_dmc_ver1_27.bin                 minix-base
-./sbin/zdb                                              minix-base
-./sbin/ztest                                            minix-base
+./etc/init.d/zfs                                        minix-base      zfs
+./etc/runlevels/boot/zfs                                minix-base      zfs
+./etc/system.conf.d/zfs                                 minix-base      zfs
+./sbin/zdb                                              minix-base      zfs
+./sbin/zfs                                              minix-base      zfs
+./sbin/zpool                                            minix-base      zfs
+./sbin/ztest                                            minix-base      zfs
 ./service/3c90x                                         minix-base
 ./service/acpi                                          minix-base
 ./service/ahci                                          minix-base
@@ -130,6 +135,7 @@
 ./usr/mdec                                              minix-base
 ./usr/service/bochs                                     minix-base
 ./usr/service/i915                                      minix-base
+./usr/service/zfs                                       minix-base      zfs
 ./usr/tests/minix-posix/test47                          minix-base
 ./usr/tests/minix-posix/test51                          minix-base
 ./usr/tests/minix-posix/test57                          minix-base

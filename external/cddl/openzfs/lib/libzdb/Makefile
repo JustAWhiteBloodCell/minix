@@ -4,5 +4,6 @@ LIB=	zdb
 
 .PATH:	${ZFSTOP}/lib/libzdb
 SRCS=	libzdb.c
+CPPFLAGS+=	${ZPOOLFLAGS}
 
 .include <bsd.lib.mk>

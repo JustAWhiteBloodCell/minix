@@ -40,12 +40,18 @@ CPPFLAGS+=	-I${ZFSTOP}/lib/libzpool/include
 CPPFLAGS+=	-I${ZFSTOP}/freebsd
 CPPFLAGS+=	-idirafter ${ZFSTOP}/include/os/freebsd/zfs
 CPPFLAGS+=	-D__x86_64
+CPPFLAGS+=	-DSYSCONFDIR=\"/etc\" -DZFSEXECDIR=\"/usr/libexec/zfs\"
+CPPFLAGS+=	-DPKGDATADIR=\"/usr/share/zfs\"
+CPPFLAGS+=	-DTEXT_DOMAIN=\"zfs\"
+# The structures of libzpool have more members with ZFS_DEBUG. Each file that
+# uses the structures needs the flags of libzpool.
+ZPOOLFLAGS=	-DZFS_DEBUG -DDEBUG=1
 CFLAGS+=	-std=gnu99 -Wno-everything
 # A pointer from a function without a declaration loses its upper 32 bits.
 CFLAGS+=	-Werror=implicit-function-declaration -Werror=int-conversion
 
 # The libraries in the order in which a program links them.
-.for l in zdb zpool zfs_core zutil nvpair icp avl spl tpool
+.for l in zdb zpool zfs share uutil zfsbootenv zfs_core zutil nvpair icp avl spl tpool
 ZFSOBJDIR.${l}!=	if [ -d ${OPENZFSDIR}/lib/lib${l} ]; then \
 	cd ${OPENZFSDIR}/lib/lib${l} && ${PRINTOBJDIR}; fi
 .endfor

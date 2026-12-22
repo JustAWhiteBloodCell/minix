@@ -47,7 +47,14 @@ typedef enum uio_seg zfs_uio_seg_t;
 #define MNTOPT_SETUID	"setuid"
 #define MNTOPT_NOSETUID	"nosetuid"
 
+#ifndef _PATH_DEVZERO
+#define _PATH_DEVZERO	"/dev/zero"
+#endif
+#define MAXOFFSET_T	__type_max(off_t)
+
 /* off_t has 64 bits. */
+#define dirent64	dirent
+#define readdir64	readdir
 #define open64		open
 #define pwrite64	pwrite
 #define pread64		pread

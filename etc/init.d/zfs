@@ -1,0 +1,32 @@
+#!/sbin/openrc-run
+# Import the ZFS pools of the computer and mount their datasets. The pools are
+# those of /etc/zfs/zpool.cache: zpool(8) puts a pool in this file when it
+# makes or imports it, and an export removes the pool. zpool(8) starts the
+# service /usr/service/zfs. Without a pool, nothing starts.
+
+description="Imports the ZFS pools and mounts their datasets"
+cache=/etc/zfs/zpool.cache
+
+depend()
+{
+	keyword -prefix
+}
+
+start()
+{
+	[ -s $cache ] || return 0
+	ebegin "Importing the ZFS pools"
+	zpool import -c $cache -a -N
+	eend $? "Failed to import some ZFS pools" || return 1
+	ebegin "Mounting the ZFS datasets"
+	zfs mount -a
+	eend $? "Failed to mount some ZFS datasets"
+}
+
+stop()
+{
+	[ -c /dev/zfs ] || return 0
+	ebegin "Unmounting the ZFS datasets"
+	zfs unmount -a
+	eend $? "Failed to unmount some ZFS datasets"
+}

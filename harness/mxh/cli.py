@@ -77,7 +77,8 @@ def _build(cfg: Config, args) -> int:
         return 0
     if args.action == "qcow2":
         build.qcow2_image(cfg, arch=args.arch, smp=args.smp, x11=args.x11, sets=args.sets,
-                          image_only=args.image_only, from_packages=args.from_packages)
+                          image_only=args.image_only, from_packages=args.from_packages,
+                          zfs=args.zfs)
         return 0
     if args.action == "packages":
         if args.interface:
@@ -101,15 +102,15 @@ def _build(cfg: Config, args) -> int:
         if args.smp:
             # The check programs of the amd64 suites use the build without SMP.
             build.build(cfg, image_only=args.image_only, x11=args.x11, arch="amd64",
-                        smp=True, full=args.full)
+                        smp=True, full=args.full, zfs=args.zfs)
             return 0
         if not args.checks_only:
             build.build(cfg, image_only=args.image_only, x11=args.x11, arch="amd64",
-                        full=args.full)
+                        full=args.full, zfs=args.zfs)
         amd64.build_amd64(cfg)
         return 0
     build.build(cfg, image_only=args.image_only, x11=args.x11, smp=args.smp,
-                full=args.full)
+                full=args.full, zfs=args.zfs)
     return 0
 
 
@@ -526,6 +527,9 @@ def parser() -> argparse.ArgumentParser:
                    help="packages: the message headers changed; new: a message changed "
                         "(a new interface number), same: only new messages "
                         "(distrib/packages/interface)")
+    p.add_argument("--no-zfs", dest="zfs", action="store_false",
+                   help="run, qcow2: leave out ZFS (its programs and the service), for a "
+                        "faster build")
     p.add_argument("--image-only", action="store_true",
                    help="run, qcow2: make only the disk image from the last build")
     p.add_argument("--full", action="store_true",

@@ -4,10 +4,42 @@ This document tells how MINIX-CS gets ZFS. ZFS is the north star for the disks
 of MINIX-CS (`roadmap.md`). The section "Proof" gives the measurements that
 this design uses.
 
-`external/cddl/openzfs` has OpenZFS, and builds the user emulation of the
-kernel module with two programs: `zdb` examines a pool, and `ztest` does
-random operations on a pool of files. `harness/bin/mxh test NODE --suite zfs`
-tests them. There is no service yet, thus `mount` does not work.
+## Status
+
+`external/cddl/openzfs` has OpenZFS. The amd64 build makes:
+
+* the service `/usr/service/zfs` (`minix/fs/zfs`), with the kernel module;
+* `zpool` and `zfs`, and `zdb`, which examines a pool;
+* `ztest`, which does random operations on a pool of files.
+
+Pools, mirrors, RAID-Z, scrub, snapshots, rollback, export, import and a
+mounted dataset work. The limits are:
+
+* Only one dataset of all pools can have a mount (step 3 of "Steps").
+* With more than one CPU, `ztest` needs more process slots (step 2).
+* The size of the ARC is fixed. It does not give memory back.
+* A power failure has no test (step 6). Do not keep the only copy of your data
+  on ZFS.
+
+`harness/bin/mxh test NODE --suite zfs` tests ZFS.
+
+### Use
+
+```
+zpool create tank mirror /dev/ada1 /dev/ada2    # erases the disks
+zfs snapshot tank@monday
+zpool status
+```
+
+`zpool` and `zfs` start the service. `/etc/zfs/zpool.cache` has the pools of the
+computer. At the start of the system, `/etc/init.d/zfs` imports them and mounts
+the datasets.
+
+### Build without ZFS
+
+ZFS has many files. `harness/bin/mxh build --no-zfs` leaves out the libraries,
+the programs and the service; the variable is `MKZFS=no` in `mk.conf` or the
+environment. All other parts of the system stay the same.
 
 ## Goals
 
@@ -95,23 +127,30 @@ mapped files (`mapcache.c`). `libfbsdkpi` has the threads, locks, task queues,
 
 ZFS does not use the buffer cache (`bio.c`): it has the ARC.
 
-### What is missing
+### The parts that the service adds
 
-The FreeBSD module needs 472 symbols from other parts. The two libraries and
-the C library do not have 139 of them:
-
-| Group | Work |
+| Part | In MINIX-CS |
 |---|---|
-| Assembly files for BLAKE3 and SHA-2, zlib, Skein, SHA-512, `setjmp` | Add the files of FreeBSD |
-| GEOM (`g_*`) | None for disks: `vdev_minix.c` takes the place of `vdev_geom.c`. `zvol_os.c` stays out |
-| `rms(9)` read-mostly locks, `osd(9)` | Add the FreeBSD code |
+| Disks (`vdev_geom.c`, `g_*`) | `vdev_minix.c`, with the disk drivers through `libbdev` |
+| Files as disks, `zpool.cache` | `file.c` |
+| The credentials of a request of `/dev/zfs` | The user, the group and the groups of the caller (`compat.c`) |
 | Jails (`prison_*`) | One jail for the system |
-| Pages (`vm_page_*`, `vm_object_*`) | The mapped files go through `mapcache.c`. The page functions of `zfs_vnops_os.c` stay without use |
-| `opencrypto` (`crypto_*`) | Stubs that give an error until encryption is in scope |
-| ACL (`acl_nfs4_*`), XDR (`xdr_*`), the name cache for links | Add the FreeBSD code |
+| Pages of mapped files (`vm_page_*`) | `mapcache.c` of `libfbsdvfs`. The page functions of `zfs_vnops_os.c` stay without use |
+| `opencrypto` | Functions that give an error (`crypto.c`) |
+| Volumes (`zvol_os.c`) | Functions that give an error (`zvol_minix.c`) |
 
-Some symbols that the libraries have are functions that only stop the service
-(`notyet.c`). The port shows which of them ZFS calls.
+### Mounts and names
+
+The source of a mount is the name of a dataset, not a disk. `zfs mount` calls
+`mount(2)` with `MS_SOURCE`: VFS then gives the name to the running service.
+`umount(8)` does not stop the service, which also has `/dev/zfs` and the
+pools.
+
+VFS knows a file by its number. `libfbsdvfs` has a table of the files that VFS
+holds, because `VFS_VGET(9)` of ZFS does not find a file without a name. The
+directories `.zfs` and `.zfs/snapshot` have the numbers that OpenZFS uses on
+Linux: on FreeBSD they have the numbers 1 and 2, and a file can also have the
+number 2.
 
 ## Changes to MINIX-CS
 
@@ -174,13 +213,10 @@ The ARC uses free memory, and gives it back when programs need it.
 `vdev_minix.c` opens the block devices of a pool, and does reads, writes and
 flushes with `libbdev`.
 
-* `libfbsdvfs` has one disk (the device of the mount). A pool has more.
 * A flush is necessary: ZFS is correct after a power failure only if the disk
   writes its cache when ZFS asks for it. The disk drivers have the request
   (`DIOCFLUSH`), but the file servers do not send it. `vdev_minix.c` sends it
   with `bdev_ioctl()`.
-* The service must find its pools at the start: it reads the labels of all
-  partitions, or the file `/etc/zfs/zpool.cache`.
 * When a disk goes, `devmand` tells the service, and the pool continues
   without the disk.
 
@@ -193,14 +229,8 @@ kernel, which is a separate work item.
 
 ### 6. Programs
 
-* `libzfs`, `libzfs_core`, `libnvpair`, `libuutil`, `libzutil` and `libspl`
-  as shared libraries.
-* `/dev/zfs`: `zfs_cmd_t` has pointers to other memory of the program. The
-  character devices of `libfbsdkpi` already copy such memory (`copyin(9)`), as
-  DRM needs it.
-* `zfs mount` calls `mount(2)` with the running service. `mount(2)` can use an
-  existing service (`MS_EXISTING`).
-* An OpenRC script imports the pools and mounts the datasets.
+* `zfs send -v` shows no progress: MINIX-CS has no `timer_create(2)`.
+* `zpool` finds the disks of an import in `/dev`, and not in the list of GEOM.
 * `lsblk` shows the type `zfs_member`, and `minix-install` gets ZFS as a
   choice.
 
@@ -251,15 +281,16 @@ node with 1 CPU and 3 GB:
 
 The times are for one run. They do not tell the speed of ZFS on a disk.
 
-**Kernel module.** All 252 C files of the FreeBSD module compile with the
-headers of `libfbsdkpi` and `libfbsdvfs`, plus the headers of zlib and XDR. The
-module was not linked and did not run.
+**Damaged disks.** On a node with 4 CPUs, 100 MB of random data were on a pool
+of virtual disks of 512 MB. After an export, 400 MB of random data overwrote
+one disk of a mirror, and then of a RAID-Z of 4 disks. After the import all data
+were correct, and the scrub repaired the disk. The `zfs` suite does this with
+smaller disks.
 
 ## Risks
 
-* The largest unknown is the behavior of the module on the shim: locks, sleep
-  and memory under load. Step 1 finds problems of the threads and the memory
-  of MINIX-CS before the module uses them.
+* The largest unknown is the behavior of the module on the shim for a long
+  time and with little memory.
 * ZFS uses more memory than MFS and UFS. A computer with less than 2 GB should
   use UFS.
 * An error in a file system can destroy data. MFS stays the default until

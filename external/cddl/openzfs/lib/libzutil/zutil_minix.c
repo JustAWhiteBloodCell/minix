@@ -8,9 +8,13 @@
 #include <machine/partition.h>
 #include <minix/partition.h>
 
+#include <dirent.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <paths.h>
 #include <pthread.h>
+#include <stddef.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -97,13 +101,49 @@ zpool_default_search_paths(size_t *count)
 	return (default_import_path);
 }
 
-/* There is no list of the disks: the caller examines the directories. */
+/* The disks and the partitions: the block devices in /dev. */
 int
 zpool_find_import_blkid(libpc_handle_t *hdl, pthread_mutex_t *lock,
     avl_tree_t **slice_cache)
 {
-	(void) hdl, (void) lock, (void) slice_cache;
-	return (ENOTSUP);
+	struct dirent *de;
+	rdsk_node_t *slice;
+	avl_index_t where;
+	DIR *dir;
+
+	if ((dir = opendir(_PATH_DEV)) == NULL)
+		return (errno);
+	*slice_cache = zutil_alloc(hdl, sizeof (avl_tree_t));
+	avl_create(*slice_cache, slice_cache_compare, sizeof (rdsk_node_t),
+	    offsetof(rdsk_node_t, rn_node));
+
+	while ((de = readdir(dir)) != NULL) {
+		if (de->d_type != DT_BLK)
+			continue;
+		slice = zutil_alloc(hdl, sizeof (rdsk_node_t));
+		if (asprintf(&slice->rn_name, _PATH_DEV "%s",
+		    de->d_name) == -1) {
+			free(slice);
+			continue;
+		}
+		slice->rn_vdev_guid = 0;
+		slice->rn_lock = lock;
+		slice->rn_avl = *slice_cache;
+		slice->rn_hdl = hdl;
+		slice->rn_labelpaths = B_FALSE;
+		slice->rn_order = IMPORT_ORDER_DEFAULT;
+
+		pthread_mutex_lock(lock);
+		if (avl_find(*slice_cache, slice, &where) != NULL) {
+			free(slice->rn_name);
+			free(slice);
+		} else {
+			avl_insert(*slice_cache, slice, where);
+		}
+		pthread_mutex_unlock(lock);
+	}
+	(void) closedir(dir);
+	return (0);
 }
 
 int
@@ -160,4 +200,12 @@ zpool_label_disk_wait(const char *path, int timeout_ms)
 {
 	(void) timeout_ms;
 	return (access(path, F_OK) == 0 ? 0 : errno);
+}
+
+/* The node of a disk is there when its driver runs: do not wait for it. */
+int
+zpool_disk_wait(const char *path)
+{
+	(void) path;
+	return (ENOTSUP);
 }
