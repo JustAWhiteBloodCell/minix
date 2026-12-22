@@ -175,7 +175,14 @@ static int get_key_name(const message *m_ptr, char *key_name)
 	return r;
   }
 
-  key_name[DS_MAX_KEYLEN-1] = '\0';
+  /* The bytes after the ones of the caller have no defined value, so the
+   * caller must give the terminating null character.
+   */
+  if (memchr(key_name, '\0', m_ptr->m_ds_req.key_len) == NULL) {
+	printf("DS: key without a null character from %d\n",
+		m_ptr->m_source);
+	return EINVAL;
+  }
 
   return OK;
 }
@@ -289,6 +296,7 @@ int do_publish(message *m_ptr)
   struct data_store *dsp;
   char key_name[DS_MAX_KEYLEN];
   char *source;
+  void *data;
   int flags = m_ptr->m_ds_req.flags;
   size_t length;
   int r;
@@ -336,31 +344,30 @@ int do_publish(message *m_ptr)
   case DSF_TYPE_STR:
   case DSF_TYPE_MEM:
 	length = m_ptr->m_ds_req.val_len;
-	/* Allocate a new data buffer if necessary. */
-	if(!(dsp->flags & DSF_IN_USE)) {
-		if((dsp->u.mem.data = malloc(length)) == NULL)
-			return ENOMEM;
-		dsp->u.mem.reallen = length;
-	} else if(length > dsp->u.mem.reallen) {
-		free(dsp->u.mem.data);
-		if((dsp->u.mem.data = malloc(length)) == NULL)
-			return ENOMEM;
-		dsp->u.mem.reallen = length;
-	}
+	/* A string has at least the terminating null character. */
+	if((flags & DSF_TYPE_STR) && length == 0)
+		return EINVAL;
 
-	/* Copy the memory range. */
+	/* Copy the memory range to a new buffer. An entry that is in use
+	 * keeps its data if this fails.
+	 */
+	if((data = malloc(length)) == NULL)
+		return ENOMEM;
 	r = sys_safecopyfrom(m_ptr->m_source, m_ptr->m_ds_req.val_in.grant,
-	        0, (vir_bytes) dsp->u.mem.data, length);
+	        0, (vir_bytes) data, length);
 	if(r != OK) {
 		printf("DS: publish: memory map/copy failed from %d: %d\n",
 			m_ptr->m_source, r);
-		free(dsp->u.mem.data);
+		free(data);
 		return r;
 	}
+	if(flags & DSF_TYPE_STR)
+		((char *) data)[length-1] = '\0';
+
+	if(dsp->flags & DSF_IN_USE)
+		free(dsp->u.mem.data);
+	dsp->u.mem.data = data;
 	dsp->u.mem.length = length;
-	if(flags & DSF_TYPE_STR) {
-		((char*)dsp->u.mem.data)[length-1] = '\0';
-	}
 	break;
   default:
 	return EINVAL;

@@ -929,6 +929,9 @@ REGRESS_CHECKS = [
     ("VFS refuses a path with the length 0 (it read the byte before its "
      "buffer)",
      "cc -o vfs_path_len0 vfs_path_len0.c", "./vfs_path_len0"),
+    ("DS keeps an entry when a publish fails, and refuses an empty string "
+     "and a key without a null character (it freed the data of the entry)",
+     "true", "sh ds_publish.sh"),
     ("mprotect and the protection of mmap",
      "cc -o mprotect mprotect.c", "./mprotect"),
     ("shm_open, memfd_create and memory objects of VM",

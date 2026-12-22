@@ -23,7 +23,6 @@ struct data_store {
 		struct dsi_mem {
 			void *data;
 			size_t length;
-			size_t reallen;
 		} mem;
 	} u;
 };
