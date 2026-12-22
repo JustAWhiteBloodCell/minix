@@ -66,7 +66,8 @@ static struct proc **pool_find(struct proc *leader, unsigned cpu);
 static void pool_add(struct proc *t);
 static endpoint_t queued_src(struct proc *sender);
 static void rwait_add(struct proc *t);
-static struct proc *rwait_pick(struct proc *leader, endpoint_t src_e);
+static struct proc *rwait_pick(struct proc *leader, endpoint_t src_e,
+	const struct proc *server);
 static int is_thread_request(const struct proc *sender);
 static int try_one(endpoint_t receive_e, struct proc *src_ptr,
 	struct proc *dst_ptr, struct proc *into_ptr);
@@ -1716,7 +1717,8 @@ int mini_send(
    */
   request = !(flags & FROM_KERNEL) &&
 	(caller_ptr->p_misc_flags & MF_REPLY_PEND);
-  if ((!request && (pool_ptr = rwait_pick(dst_ptr, src_e)) != NULL) ||
+  if ((!request &&
+      (pool_ptr = rwait_pick(dst_ptr, src_e, caller_ptr)) != NULL) ||
       (pool_ptr = pool_pick(dst_ptr, caller_ptr, src_e,
       caller_ptr->p_cpu)) != NULL)
 	dst_ptr = pool_ptr;
@@ -2186,32 +2188,52 @@ static void rwait_add(struct proc *t)
   t->p_misc_flags |= MF_RWAIT_LISTED;
 }
 
-/*
- * Find and remove the thread of 'leader' that waits for a reply from
- * 'src_e'. Remove the threads that do not wait any more.
- */
-static struct proc *rwait_pick(struct proc *leader, endpoint_t src_e)
+/* Remove the thread at link 'pp' from the list of its leader. */
+static void rwait_unlink(struct proc **pp)
 {
-  struct proc **pp, *t;
+  struct proc *t = *pp;
+
+  *pp = t->p_rwait_next;
+  t->p_rwait_next = NULL;
+  t->p_misc_flags &= ~MF_RWAIT_LISTED;
+}
+
+/*
+ * Find and remove the thread of 'leader' that waits for a reply from 'src_e',
+ * which process 'server' sends. Several threads can wait for a service with a
+ * receive pool, and its threads reply in any order: the reply goes to the
+ * thread whose request 'server' received. The donation of the request tells
+ * this (donate()). If there is no such thread, the reply goes to the thread
+ * that is first in the list: a service can receive a request in one thread and
+ * reply from another. Remove the threads that do not wait any more.
+ */
+static struct proc *rwait_pick(struct proc *leader, endpoint_t src_e,
+	const struct proc *server)
+{
+  struct proc **pp, **found = NULL, *t;
 
   pp = &leader->p_reply_waiting;
   while ((t = *pp) != NULL) {
-	if (RTS_ISSET(t, RTS_RECEIVING) && !RTS_ISSET(t, RTS_SENDING) &&
-	    (t->p_misc_flags & MF_REPLY_PEND) && t->p_getfrom_e == src_e) {
-		*pp = t->p_rwait_next;
-		t->p_rwait_next = NULL;
-		t->p_misc_flags &= ~MF_RWAIT_LISTED;
-		return t;
-	}
 	if (!RTS_ISSET(t, RTS_RECEIVING) || !(t->p_misc_flags & MF_REPLY_PEND)) {
-		*pp = t->p_rwait_next;
-		t->p_rwait_next = NULL;
-		t->p_misc_flags &= ~MF_RWAIT_LISTED;
+		rwait_unlink(pp);
 		continue;
+	}
+	/* A thread whose request still waits (RTS_SENDING) gets no reply. */
+	if (!RTS_ISSET(t, RTS_SENDING) && t->p_getfrom_e == src_e) {
+		if (t->p_call.d_to == server) {
+			rwait_unlink(pp);
+			return t;
+		}
+		if (found == NULL)
+			found = pp;
 	}
 	pp = &t->p_rwait_next;
   }
-  return NULL;
+  if (found == NULL)
+	return NULL;
+  t = *found;
+  rwait_unlink(found);
+  return t;
 }
 
 /*
@@ -2582,7 +2604,8 @@ int try_deliver_senda(struct proc *caller_ptr,
 	 * the message.
 	 */
 	if (r == OK && ((!(flags & AMF_NOREPLY) &&
-	    (pool_ptr = rwait_pick(dst_ptr, caller_ptr->p_endpoint)) != NULL) ||
+	    (pool_ptr = rwait_pick(dst_ptr, caller_ptr->p_endpoint,
+	    caller_ptr)) != NULL) ||
 	    (pool_ptr = pool_pick(dst_ptr, caller_ptr, caller_ptr->p_endpoint,
 	    senda_cpu(caller_ptr, flags))) != NULL))
 		dst_ptr = pool_ptr;
