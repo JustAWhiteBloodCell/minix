@@ -62,7 +62,12 @@ fi
 
 sudo mkdir -p "$CI_WORK"
 sudo chown "$CI_USER:" "$CI_WORK"
-mkdir -p "$JENKINS_HOME/plugins"
+mkdir -p "$JENKINS_HOME/plugins" "$CI_WORK/workspace"
+# The workspaces are on CI_WORK.
+if [ ! -L "$JENKINS_HOME/workspace" ]; then
+    rm -rf "$JENKINS_HOME/workspace"
+    ln -s "$CI_WORK/workspace" "$JENKINS_HOME/workspace"
+fi
 
 jar=$CI_HOME/jenkins-plugin-manager-$PLUGIN_MANAGER_VERSION.jar
 if [ ! -f "$jar" ]; then
@@ -90,7 +95,7 @@ SupplementaryGroups=kvm
 Environment="JENKINS_HOME=$JENKINS_HOME"
 Environment="CASC_JENKINS_CONFIG=$JENKINS_HOME/casc.yaml"
 Environment="JENKINS_WEBROOT=$CI_WORK/war"
-Environment="JAVA_OPTS=-Djava.awt.headless=true -Djenkins.install.runSetupWizard=false -Djenkins.model.Jenkins.workspacesDir=$CI_WORK/workspace/\$\${ITEM_FULL_NAME}"
+Environment="JAVA_OPTS=-Djava.awt.headless=true -Djenkins.install.runSetupWizard=false"
 Environment="XDG_RUNTIME_DIR=/run/user/$CI_UID"
 Environment="DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$CI_UID/bus"
 Environment="MXH_CACHE=$CI_WORK/cache"

@@ -1133,10 +1133,14 @@ test suites, and keeps the images of each build for download.
   `mxh share qcow2 usb` (make the two images and boot them), then
   `mxh check` with the suites.
 * The artifacts of a build are the disk image (`.qcow2`), the USB image
-  (`-usb.img`) and `SHA256SUMS`. Their names have the date and the commit
+  (`-usb.img`), `SHA256SUMS` and the logs of the test suites. Their names have the date and the commit
   (see "Images for people"). The page of a build has a link for each file.
   The images of the last good build are always at
   `http://10.2.0.80:8080/job/minix-cs/lastSuccessfulBuild/artifact/images/`.
+* A build that fails a test is "unstable" (yellow), not "failed" (red).
+  Its images are available, and the link `lastSuccessfulBuild` includes
+  it. Use `lastStableBuild` for the images of the last build that passed
+  all tests.
 * Jenkins keeps the logs of 500 builds, and the images of the last 40.
 
 ### Files and directories

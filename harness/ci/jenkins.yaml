@@ -7,8 +7,9 @@ jenkins:
     The images of each build are its artifacts.
   numExecutors: 1
   mode: NORMAL
-  # No user accounts. All people on the network can see the builds and
-  # download the images. Nobody can change the settings in the web page:
+  # No user accounts. All people on the network can see the builds,
+  # download the images, and start and stop builds. Nobody can change the
+  # settings in the web page:
   # change this file and run harness/ci/setup.sh.
   securityRealm: none
   authorizationStrategy:
@@ -19,6 +20,8 @@ jenkins:
             permissions:
               - Overall/Read
               - Job/Read
+              - Job/Build
+              - Job/Cancel
               - View/Read
   globalNodeProperties:
     - envVars:
