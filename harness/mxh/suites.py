@@ -2887,8 +2887,10 @@ def _halt(cfg: Config, node: Node, log) -> int:
     node.run_checked("cd /root && cc -o halt_busy halt_busy.c && sync")
     for i in range(HALT_RUNS):
         start = node.machine.console_log.stat().st_size
-        node.run_checked(f"/root/halt_busy {HALT_PROCESSES}; sleep 1; "
-                         "(sleep 1; /sbin/halt -q -p) </dev/null >/dev/null 2>&1 &")
+        node.run_checked(f"/root/halt_busy {HALT_PROCESSES}")
+        # The halt can kill the shell before it gives its status: on a slow host, the
+        # start of a process takes some seconds.
+        node.run("(sleep 2; /sbin/halt -q -p) </dev/null >/dev/null 2>&1 &")
         deadline = time.monotonic() + HALT_SECONDS
         console = ""
         while node.machine.running() and time.monotonic() < deadline:
