@@ -187,8 +187,11 @@ ENTRY(ipc_entry_common)
 	movq	%rbx, %r14			/* message */
 	movq	%rcx, %r15			/* call */
 
-	/* stop user process cycles; the big kernel lock in shared mode */
+	/* stop user process cycles; the big kernel lock, in shared mode if
+	 * the call can use the fast path: context_stop_ipc(proc, call, endpoint) */
 	movq	%rbp, %rdi
+	movq	%r15, %rsi
+	movq	%r13, %rdx
 	xorl	%ebp, %ebp			/* for stack trace */
 	call	_C_LABEL(context_stop_ipc)
 

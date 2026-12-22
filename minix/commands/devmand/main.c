@@ -643,7 +643,7 @@ static int get_major() {
 		int j;
 		for (j = 0; j < 8; j++ ) {
 			if ((major_bitmap[i] & (1 << j))) {
-				major_bitmap[i] &= !(1 << j);
+				major_bitmap[i] &= ~(1 << j);
 				return ret;
 			}
 			ret++;

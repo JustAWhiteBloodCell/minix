@@ -1171,6 +1171,23 @@ static int fast_receive_waits(struct proc *p)
 }
 
 /*
+ * Tell if 'client' has an asynchronous request to 'server' (a donation of
+ * end_requests()). The caller holds the lock of 'server'.
+ */
+static int fast_has_request(const struct proc *client,
+	const struct proc *server)
+{
+  const struct donation *d;
+
+  if (client->p_requests == 0)
+	return FALSE;
+  for (d = server->p_donations; d != NULL; d = d->d_next)
+	if (d->d_request && d->d_from == client)
+		return TRUE;
+  return FALSE;
+}
+
+/*
  * SENDREC of a user process to a server whose receive pool has a thread
  * that waits on this CPU, or to a server that waits itself. On success
  * return TRUE and set *result.
@@ -1197,8 +1214,10 @@ static int fast_sendrec(struct proc *caller, endpoint_t dst_e, message *m_ptr,
 
   /* The caller then waits for the reply: nothing may wait for it, and the
    * chain of waits of the destination cannot come back to it (deadlock()).
+   * The message ends the requests of the destination to the caller
+   * (end_requests()): the slow path does that.
    */
-  if (dst->p_endpoint != dst_e || dst->p_requests != 0 ||
+  if (dst->p_endpoint != dst_e || fast_has_request(dst, caller) ||
       (dst->p_rts_flags & RTS_NO_ENDPOINT) || caller->p_caller_q != NULL ||
       get_sys_bit(priv(caller)->s_asyn_pending, nr_to_id(dst_p)) ||
       (P_BLOCKEDON(dst) != NONE && P_BLOCKEDON(dst) != ANY))
@@ -1365,6 +1384,29 @@ bail:
 }
 
 /*
+ * Tell if IPC call 'call_nr' of 'caller' to 'e' can use the fast path. The
+ * entry of the IPC trap takes shared mode only for such a call: for other
+ * calls the change from shared mode to exclusive mode costs time. The test
+ * reads the destination without its lock: the fast path does all the checks
+ * again.
+ */
+int ipc_may_fast(struct proc *caller, int call_nr, endpoint_t e)
+{
+  struct proc *dst;
+  int dst_p;
+
+  if (!config_ipc_fast ||
+      (call_nr != SENDREC && call_nr != POOLREPLYREC) ||
+      (caller->p_misc_flags & FAST_MF_BAIL) || caller->p_cpu != cpuid ||
+      e == ANY || !isokendpt(e, &dst_p) || iskerneln(dst_p))
+	return FALSE;
+  dst = proc_addr(dst_p);
+  if (call_nr == SENDREC && dst->p_pool_waiting != NULL)
+	return TRUE;
+  return dst->p_cpu == cpuid;
+}
+
+/*
  * Try the fast path for IPC call 'call_nr' of 'caller'. Return TRUE if it did
  * the call, with its result in *result.
  */
@@ -1406,9 +1448,11 @@ int do_ipc(reg_t r1, reg_t r2, reg_t r3)
 
 	if (ipc_fast(caller_ptr, call_nr, (endpoint_t) r2, (message *) r3,
 	    &result)) {
+		KTR(KTRC_CALL, KTR_EV_FAST, call_nr, 1, 0, 0);
 		caller_ptr->p_accounting.ipc_sync++;
 		return result;
 	}
+	KTR(KTRC_CALL, KTR_EV_FAST, call_nr, 0, 0, 0);
 	bkl_upgrade();
   }
 #endif

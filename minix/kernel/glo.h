@@ -67,6 +67,7 @@ EXTERN int config_no_tickless;	/* the boot CPU takes each tick when idle */
 EXTERN int config_no_apic; /* optionally turn off apic */
 EXTERN int config_no_x2apic; /* use the xAPIC mode, not the x2APIC mode */
 #ifdef CONFIG_SMP
+EXTERN int config_ipc_fast;	/* the IPC fast path in shared mode (ipc_fast) */
 EXTERN int config_no_ipc_affinity; /* a client does not go to the CPU of its server */
 EXTERN int config_idle_poll_us;	/* an idle CPU polls this time before it halts */
 #endif

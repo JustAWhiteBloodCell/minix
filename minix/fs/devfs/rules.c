@@ -115,6 +115,7 @@ const struct disk_kind disk_kinds[] = {
 	{ "nvme",	"nda",	1 },
 	{ "mmc",	"mmcsd", 1 },
 	{ "vnd",	"vnd",	1 },
+	{ "usb_disk",	"da",	1 },	/* usb_storage, started by devmand */
 };
 
 const size_t nr_disk_kinds = sizeof(disk_kinds) / sizeof(disk_kinds[0]);
