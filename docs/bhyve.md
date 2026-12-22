@@ -248,7 +248,7 @@ waits for short times.
 | `libmd`, `libnv`, `libz`, `libutil`, `libsbuf`, `libcam`, `lib9p`, OpenSSL | Port `libnv`, `libsbuf`, `lib9p`. Leave out `libcam` (SCSI pass-through, `pci_virtio_scsi.c`) |
 | Capsicum (approximately 30 places) | MINIX-CS has no Capsicum. The calls do nothing. `safe-c-calls.md` decides a limit later |
 | `pthread_set_name_np`, `cpuset_setaffinity` | `cpuset_setaffinity` only for `-p` |
-| Network | `bhyve` has `tap`, `netmap`, `netgraph` and `slirp`. MINIX-CS has none of them (see "Decisions") |
+| Network | `bhyve` has `tap`, `netmap`, `netgraph` and `slirp`. MINIX-CS gets a `tap` device in the `lwip` service (see "Decisions") |
 | Firmware | `BHYVE_UEFI.fd` of EDK2 (`OvmfPkg/Bhyve`). The build host makes it, as it makes GRUB for the disk images |
 | Snapshots (`MK_BHYVE_SNAPSHOT`), the GDB stub | Leave out |
 
@@ -334,11 +334,8 @@ Selected by the owner of the project:
 * AMD-V and VT-x both, in the same steps.
 * `vmm` stays separate from DRM and the drivers (see "Separate from DRM and
   the drivers").
-
-The owner of the project selects:
-
-1. **Network of the guest.** Recommendation: a `tap` device in the `lwip`
-   service, as FreeBSD has. `slirp` needs `libslirp` and GLib, and gives
-   only NAT.
-2. **Who can run a virtual machine.** Recommendation: root and the members of
-   the group `vmm` (the mode of `/dev/vmmctl`).
+* The network of the guest is a `tap` device in the `lwip` service, as
+  FreeBSD has. `slirp` is not ported: it needs `libslirp` and GLib, and gives
+  only NAT.
+* Root and the members of the group `vmm` can run a virtual machine. The
+  mode of `/dev/vmmctl` sets this.
