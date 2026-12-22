@@ -72,8 +72,8 @@ it are complete, if it does not need them.
 | Service manager: OpenRC 0.64 (`external/bsd/openrc`) | Done: `/etc/rc` starts the MINIX system services through RS, then OpenRC starts the daemons (runlevels `boot` and `default`); the `networking` service starts dhcpcd on each Ethernet interface; the directory-relative calls (`openat`, `fstatat`, `unlinkat` and the other `*at` calls) through the VFS call `VFS_AT` (open items below) | Daemons of LXQt and Debian, networking at boot on real computers |
 | Safe C library calls (`safe-c-calls.md`): `strlcpy`, `snprintf` and `strtonum` in MINIX-CS code, the compiler refuses the unsafe calls, and the stack protector and `_FORTIFY_SOURCE` for imported code; the level to reach is OpenBSD | In work: the five defects that the review found are corrected; next: the compiler gate | The security of all services and programs |
 | Hardware crypto acceleration (notes below) | Not started | Fast TLS, SSH and disk encryption; less CPU time for the desktop |
-| Packages and updates (`packaging.md`) | Design done: stage 1 (sets, pkgsrc and `minix-update`), then stage 2 (dpkg and APT) | Updates on real computers, Debian |
-| A C library and toolchain that Debian can use | Not started | Debian, stage 2 of the packages |
+| Packages and updates (`packaging.md`): `pkg` of FreeBSD for the base system and other software, a CI that publishes signed packages, builds that use them | Design done, not started. Debian/MINIX-CS keeps dpkg and APT | Updates on real computers, faster builds, LXQt as packages |
+| A C library and toolchain that Debian can use | Not started | Debian, with dpkg and APT |
 | Hardware virtualization (VT-x, AMD-V) and IOMMU (VT-d, AMD-Vi) | Not started | Linux driver domains |
 | Servers that use devices in a Linux virtual machine | Not started | Linux driver domains |
 
