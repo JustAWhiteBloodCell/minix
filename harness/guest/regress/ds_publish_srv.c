@@ -9,9 +9,10 @@
  *    memory. The next entry of the same size got this memory. The service
  *    publishes the entry A, tries to overwrite it with a grant that is not
  *    valid, and publishes the entry B. A must have its first data.
- * 2. A string with the length 0 has no null character. Root cause of the
- *    issue: do_publish() wrote the null character to data[length - 1], the
- *    byte before the buffer. DS must give EINVAL.
+ * 2. A string with the length 0 has no null character. do_publish() writes
+ *    the null character to data[length - 1], thus it must refuse this length
+ *    itself: only the error of the kernel for a copy of 0 bytes (EDOM) kept
+ *    it from the byte before the buffer. DS must give EINVAL.
  * 3. A key without a null character. Root cause of the issue:
  *    get_key_name() put the null character at the end of its buffer, so the
  *    key got old bytes of the stack. DS must give EINVAL.

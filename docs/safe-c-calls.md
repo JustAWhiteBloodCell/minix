@@ -105,8 +105,9 @@ This list gives the code before the fix.
 2. **DS, a publish that fails** (`do_publish()` in
    `minix/servers/ds/store.c`). When the copy from the caller fails, DS
    frees the data of the entry. If the entry was in use, it stays in use
-   with a pointer to free memory. Also, a string with the length 0 writes a
-   NUL to the byte before the buffer.
+   with a pointer to free memory. Also, DS does not refuse a string with the
+   length 0. Only the error of the kernel for a copy of 0 bytes keeps DS from
+   a write to the byte before the buffer.
 3. **DS, a key without a NUL** (`get_key_name()` in the same file). DS puts
    the NUL at the end of its buffer, not at the end of the bytes that it
    got. A key without a NUL thus includes old bytes of the stack.

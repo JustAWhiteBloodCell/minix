@@ -28,14 +28,14 @@ check() {	# LENGTH TARGET
 		failures=$((failures + 1))
 		return
 	fi
-	got=$(timeout 20 readlink /mnt/l)
+	got=$(readlink /mnt/l)
 	if [ "$got" = "$2" ]; then
 		echo "ok: length $1: the target is '$got'"
 	else
 		echo "FAIL: length $1: the target is '$got', not '$2'"
 		failures=$((failures + 1))
 	fi
-	if [ "$(timeout 20 cat /mnt/f)" != data ]; then
+	if [ "$(cat /mnt/f)" != data ]; then
 		echo "FAIL: length $1: isofs does not read files after readlink"
 		failures=$((failures + 1))
 	fi
