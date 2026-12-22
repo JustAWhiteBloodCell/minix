@@ -79,6 +79,7 @@ static void end_request(struct donation *d);
 #ifdef CONFIG_SMP
 static void follow_server(struct proc *caller, struct proc *server);
 static void return_home(struct proc *p);
+static void pool_follow(struct proc *t, unsigned cpu);
 #endif
 
 /* all idles share the same idle_priv structure */
@@ -1719,6 +1720,10 @@ int mini_send(
       (pool_ptr = pool_pick(dst_ptr, caller_ptr, src_e,
       caller_ptr->p_cpu)) != NULL)
 	dst_ptr = pool_ptr;
+#ifdef CONFIG_SMP
+  if (request && pool_ptr != NULL)
+	pool_follow(pool_ptr, caller_ptr->p_cpu);
+#endif
 
   /* Check if 'dst' is blocked waiting for this message. The destination's 
    * RTS_SENDING flag may be set when its SENDREC call blocked while sending.  
@@ -2116,6 +2121,26 @@ void pool_move(struct proc *rp, unsigned cpu)
   if (listed)
 	pool_add(rp);
 }
+
+#ifdef CONFIG_SMP
+/*
+ * A process on CPU 'cpu' sends a request with SENDREC to pool thread 't',
+ * which pool_pick() took from the list of a different CPU. The sender waits,
+ * thus its CPU is free: move 't' to it. Then the call uses one CPU, and 't'
+ * waits on that CPU for the next call. A service that has a waiting thread
+ * for each CPU gets one on each CPU that makes calls. Do not move 't' if its
+ * old CPU still uses its context.
+ */
+static void pool_follow(struct proc *t, unsigned cpu)
+{
+  if (t->p_cpu == cpu || get_cpu_var(t->p_cpu, proc_ptr) == t ||
+      get_cpu_var(t->p_cpu, fpu_owner) == t)
+	return;
+  assert(!proc_is_runnable(t));
+  pool_move(t, cpu);
+  t->p_home_cpu = cpu;
+}
+#endif
 
 /*
  * The process that a message of 'p' comes from: the leader for a thread of

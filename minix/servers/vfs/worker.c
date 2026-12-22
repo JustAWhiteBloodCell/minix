@@ -235,9 +235,15 @@ void worker_pool(void)
 {
 /* From now on, an idle worker receives the requests for VFS while it waits
  * for work (worker_sleep_pool()). The main thread calls this function when
- * VFS has started.
+ * VFS has started. Wake the workers that already wait in worker_sleep(),
+ * which receives no requests: worker_get_work() then waits in the pool.
  */
+  int i;
+
   pool_wait = TRUE;
+  for (i = 0; i < NR_WTHREADS; i++)
+	if (workers[i].w_fp == NULL)
+		worker_wake(&workers[i]);
 }
 
 /*===========================================================================*
@@ -322,7 +328,10 @@ static int worker_get_work(void)
   /* Wait for work to come to us */
   if (!pool_wait) {
 	worker_sleep();
-	return (self->w_fp != NULL);
+	if (self->w_fp != NULL)
+		return TRUE;
+	if (!pool_wait)
+		return FALSE;
   }
   while (!worker_sleep_pool()) {
 	if (worker_may_do_pending())
