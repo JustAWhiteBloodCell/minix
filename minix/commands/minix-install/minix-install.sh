@@ -32,6 +32,7 @@ TARGET=/mnt			# where the new file systems are mounted
 LOG=/tmp/minix-install.log
 INDEX=/tmp/minix-install.sets	# the list of the sets
 MEDIA=/tmp/minix-install.media	# where the USB stick is mounted
+X11_SETS="xbase xetc xfont xserver"	# the sets of the name "x11"
 
 GAP_SECTORS=2048
 BOOT_MB=256
@@ -281,33 +282,60 @@ missing_sets()
 	done <$INDEX
 }
 
-# Select the sets to add. The default is the compiler.
+# The sets of X11 that this system does not have.
+missing_x11()
+{
+	for name in $X11_SETS
+	do
+		case " $missing" in
+		*" $name "*)	echo $name ;;
+		esac
+	done
+}
+
+# Select the sets to add. The default is the compiler and X11. The name
+# "x11" is all the sets that X11 needs.
 select_sets()
 {
 	missing=$(missing_sets | tr '\n' ' ')
-	default=none
+	x11=$(echo $(missing_x11))
+	default=
 	case " $missing" in
 	*" minix-comp "*)	default=minix-comp ;;
 	esac
+	[ -z "$x11" ] || default="$default x11"
+	default=$(echo ${default:-none})
 	if [ -z "$sets" ]
 	then
 		sets=$default
 		if [ -z "$yes$dryrun" ] && [ -n "$missing" ]
 		then
 			echo "More parts of the system: $missing"
+			[ -z "$x11" ] || echo "x11 is X11, the graphical" \
+			    "display (startx): $x11"
 			ask sets "Which ones to add (or none)?" "$default"
 		fi
 	fi
 	sets=$(echo $sets | tr ',' ' ')
 	[ "$sets" != none ] || sets=
-	for name in $sets
+	names=$sets
+	sets=
+	for name in $names
 	do
+		if [ $name = x11 ] && [ -n "$x11" ]
+		then
+			sets="$sets $x11"
+			continue
+		fi
+		sets="$sets $name"
 		case " $missing" in
 		*" $name "*)	;;
 		*)	die "no set $name to add" \
 			    "(sets: ${missing:-none}, from: ${sets_from:-nowhere})" ;;
 		esac
 	done
+	# Each set one time, also if x11 and one of its sets are given.
+	sets=$(echo $(printf '%s\n' $sets | sort -u))
 }
 
 # The size of the selected sets in MB.

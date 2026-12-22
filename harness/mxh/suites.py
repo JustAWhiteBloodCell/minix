@@ -3433,9 +3433,11 @@ class _SerialQemu:
         self.proc.stdin.flush()
 
     def keys(self, keys: list[str]) -> None:
+        """Type keys on the PS/2 keyboard. "alt-f2" is two keys together."""
         with Qmp(self.qmp) as monitor:
             for key in keys:
-                monitor.execute("send-key", keys=[{"type": "qcode", "data": key}])
+                monitor.execute("send-key", keys=[{"type": "qcode", "data": part}
+                                                  for part in key.split("-")])
                 time.sleep(0.2)
 
     def stop(self) -> None:
@@ -3543,19 +3545,24 @@ def _install(cfg: Config, log) -> int:
     writes files to / and /home; the second boot must find them."""
     # Without the compiler: minix-install adds it from the USB stick.
     image = build.usb_image(cfg, arch="amd64", smp=True, sets="minix-base")
+    x11 = (build.obj_dir(cfg, "amd64", True) / "usb" / "sets" / "xserver.tgz").is_file()
+    if not x11:
+        log("SKIP  X11 on the installed system: the last build was made without --x11\n")
     results: dict[str, bool] = {}
     for name in INSTALL_DISKS:
         log(f"\n# install on {name}\n")
         with tempfile.TemporaryDirectory(dir=cfg.state) as tmp:
-            _install_on(name, image, Path(tmp), results, log)
+            _install_on(name, image, Path(tmp), results, x11, log)
     log("\n")
     for title, ok in results.items():
         log(f"{'PASS' if ok else 'FAIL'}  {title}\n")
     return sum(not ok for ok in results.values())
 
 
-def _install_on(name: str, image: Path, tmp: Path, results: dict[str, bool], log) -> None:
-    """Do the install test for one disk of INSTALL_DISKS."""
+def _install_on(name: str, image: Path, tmp: Path, results: dict[str, bool], x11: bool,
+                log) -> None:
+    """Do the install test for one disk of INSTALL_DISKS. With x11, the image
+    has the sets of X11: start X on the installed system."""
     machine, device, disk, size = INSTALL_DISKS[name]
     has_home = size > 20
     target, stick, qmp = tmp / "target.qcow2", tmp / "stick.qcow2", tmp / "qmp.sock"
@@ -3567,6 +3574,7 @@ def _install_on(name: str, image: Path, tmp: Path, results: dict[str, bool], log
             "-accel", "kvm" if kvm_available() else "tcg",
             "-cpu", "host" if kvm_available() else "max", "-smp", "2",
             "-display", "none", "-no-reboot", "-nic", "none", "-serial", "stdio",
+            "-vga", "vmware",  # Xorg configures its driver automatically
             "-qmp", f"unix:{qmp},server=on,wait=off",
             "-drive", f"if=none,id=target,file={target},format=qcow2", *device]
     usb = ["-drive", f"if=none,id=stick,file={stick},format=qcow2", "-device", "qemu-xhci",
@@ -3587,6 +3595,30 @@ def _install_on(name: str, image: Path, tmp: Path, results: dict[str, bool], log
         if not vm.wait_for("status=0", timeout):
             return False, vm.text[start:]
         return True, vm.text[start:]
+
+    def start_x11(vm: _SerialQemu) -> None:
+        """Log in on the second screen, type startx, and look for the xterm
+        "login" of its xinitrc."""
+        vm.keys(["alt-f2"])
+        time.sleep(2)
+        vm.keys([*"root", "ret"])
+        time.sleep(5)  # login(1) and the shell
+        vm.keys([*"startx", "ret"])
+        ok, _ = command(vm, "n=0; until DISPLAY=:0 /usr/X11R7/bin/xwininfo -name login "
+                            "2>/dev/null | grep IsViewable || [ $n -ge 60 ]; "
+                            "do sleep 1; n=$((n + 1)); done; [ $n -lt 60 ]", 200)
+        if not check("X starts, and shows a terminal window", ok):
+            command(vm, "tail -n 40 /var/log/Xorg.0.log")
+        picture = tmp / "x11.ppm"
+        with Qmp(qmp) as monitor:
+            monitor.execute("screendump", filename=str(picture))
+        # A PPM file: "P6", the width and the height, the maximum, the pixels.
+        _, dimensions, _, pixels = picture.read_bytes().split(b"\n", 3)
+        white = pixels.count(b"\xff\xff\xff") * 3 / len(pixels)
+        log(f"# screen: {dimensions.decode()}, white pixels: {white:.0%}\n")
+        shutil.copy2(picture, tmp.parent / "results" / f"install-x11-{name}.ppm")
+        # The terminal windows are white; a text console is black.
+        check("the screen shows the white windows of X", white > 0.2)
 
     def finish(vm: _SerialQemu, title: str) -> None:
         for word in CONSOLE_ERRORS:
@@ -3663,6 +3695,8 @@ def _install_on(name: str, image: Path, tmp: Path, results: dict[str, bool], log
                 ok, _ = command(vm, f"grep {token} /root/persist && "
                                     f"grep {token} /home/persist")
                 check("the files of the first boot are there", ok)
+                if x11:
+                    start_x11(vm)
             vm.type("shutdown -h now")
             vm.wait_for("MINIX will now be shut down", 60)
             finish(vm, boot)

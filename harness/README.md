@@ -326,7 +326,10 @@ The RAM disk of some computers cannot hold the compiler (one computer
 loads a RAM disk of 806 MB, but not of 908 MB). Make the image with
 `--sets minix-base` for them. The USB image and `.mxh/netboot` have the
 other sets in the directory `sets`, and `minix-install` adds the compiler
-(`minix-comp`) to the disk from there.
+(`minix-comp`) and X11 (`x11`) to the disk from there. X11 is there only if
+you make the build and the image with `--x11`. To install without X11,
+answer `minix-comp` or `none` to the question about the sets. On the
+installed system, `startx` starts X11.
 
 `minix-install -n DISK` shows the partitions and writes nothing. The
 manual page `minix-install(8)` gives the options and the partitions. The
@@ -334,7 +337,8 @@ image does not have the agent of the harness. Files of `--overlay` (for
 example SSH keys) go to the disk also.
 
 The `install` suite installs the system on virtual IDE, SATA, NVMe and
-virtio disks, and starts it from them.
+virtio disks, and starts it from them. If the last build was made with
+`--x11`, the suite also starts X11 on the installed systems.
 
 ### Writable disk images
 

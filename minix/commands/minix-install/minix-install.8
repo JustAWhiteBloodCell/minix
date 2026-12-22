@@ -1,4 +1,4 @@
-.Dd December 21, 2026
+.Dd December 22, 2026
 .Dt MINIX-INSTALL 8
 .Os
 .Sh NAME
@@ -80,11 +80,18 @@ The size of the root file system in MB.
 Add these sets, separated by commas, for example
 .Ql minix-comp,minix-man .
 A set is a part of the system that the running system does not have.
+.Ql x11
+is all the sets that X11, the graphical display, needs
+.Pq Ql xbase , xetc , xfont No and Ql xserver ;
+.Xr startx 1
+then starts it.
 .Ql none
 adds no set.
 The default is
 .Ql minix-comp
-(the compiler), if it is available and the running system does not have it.
+(the compiler) and
+.Ql x11 ,
+if they are available and the running system does not have them.
 .It Fl u Ar sets_from
 The directory or the
 .Ql http://
