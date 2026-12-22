@@ -536,6 +536,20 @@ void context_stop_kcall(struct proc * p, message *m_user)
 #endif
 }
 
+/*
+ * The entry of an exception in user mode: take the big kernel lock in shared
+ * mode for a page fault that can use the fast path (pagefault_may_fast()).
+ */
+void context_stop_exception(struct proc * p, int vector)
+{
+#ifdef CONFIG_SMP
+	context_stop_mode(p, vector == PAGE_FAULT_VECTOR &&
+	    pagefault_may_fast(p));
+#else
+	context_stop_mode(p, FALSE);
+#endif
+}
+
 static void context_stop_mode(struct proc * p, int shared)
 {
 	u64_t tsc, tsc_delta;

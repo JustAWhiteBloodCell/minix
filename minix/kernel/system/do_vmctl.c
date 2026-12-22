@@ -146,6 +146,7 @@ int do_vmctl(struct proc * caller, message * m_ptr)
   switch(m->param) {
 	case VMCTL_CLEAR_PAGEFAULT:
 		assert(RTS_ISSET(p,RTS_PAGEFAULT));
+		end_donation(p);
 		RTS_UNSET(p, RTS_PAGEFAULT);
 		return OK;
 	case VMCTL_MEMREQ_GET:

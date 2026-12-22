@@ -73,6 +73,7 @@ static int try_one(endpoint_t receive_e, struct proc *src_ptr,
 	struct proc *dst_ptr, struct proc *into_ptr);
 static struct proc * pick_proc(void);
 static void enqueue_head(struct proc *rp);
+static int is_client(const struct proc *rp);
 static void donate(struct proc *caller, struct proc *server);
 static void end_requests(struct proc *server, struct proc *client);
 static void donate_request(struct proc *sender, struct proc *receiver);
@@ -1016,12 +1017,17 @@ static int do_sync_ipc(struct proc * caller_ptr, /* who made the call */
   case FAULTREC:
 	/* VM ends the page fault of a process and receives its next
 	 * message, in one kernel call (the work of VMCTL_CLEAR_PAGEFAULT and
-	 * of RECEIVE). If the end fails, the call does not receive.
+	 * of RECEIVE, or of POOLRECV for a thread of VM). If the end fails,
+	 * the call does not receive.
 	 */
 	IPC_STATUS_CLEAR(caller_ptr);
 	result = end_pagefault(caller_ptr, proc_addr(src_dst_p));
-	if (result == OK)
+	if (result != OK)
+		break;
+	if (priv_leader(caller_ptr) == caller_ptr)
 		result = mini_receive(caller_ptr, ANY, m_ptr, 0);
+	else
+		result = mini_pool_receive(caller_ptr, m_ptr);
 	break;
   case POOLSENDNB:
 	if (priv_leader(caller_ptr) == caller_ptr)
@@ -1154,6 +1160,95 @@ static int fast_has_request(const struct proc *client,
 }
 
 /*
+ * Tell if a thread of 'dst' waits for a reply from 'caller': it takes the
+ * message of the caller first (rwait_pick()). Only the slow path changes the
+ * list and these threads, thus the fast path can read them.
+ */
+static int fast_reply_waits(const struct proc *dst, const struct proc *caller)
+{
+  const struct proc *t;
+
+  for (t = dst->p_reply_waiting; t != NULL; t = t->p_rwait_next)
+	if (t->p_getfrom_e == caller->p_endpoint)
+		return TRUE;
+  return FALSE;
+}
+
+/*
+ * Find the process that takes a message of 'caller' to 'dst': the thread of the
+ * pool of 'dst' that waits on this CPU, with its link in the list of the pool
+ * in *link, or 'dst' itself if it has no pool. Return NULL if the slow path must
+ * select a thread or do the hand-off.
+ */
+static struct proc *fast_receiver(struct proc *caller, struct proc *dst,
+	struct proc ***link)
+{
+  struct proc *t = dst, **pp = NULL;
+
+  if (dst->p_misc_flags & MF_POOL_LEADER) {
+	pp = pool_find(dst, cpuid);
+	if ((t = *pp) == NULL || (t->p_misc_flags & (MF_POOL_RECV |
+	    MF_POOL_LISTED)) != (MF_POOL_RECV | MF_POOL_LISTED) ||
+	    t->p_getfrom_e != ANY)
+		return NULL;
+  }
+  if (!fast_local(t, TRUE) || t->p_rts_flags != RTS_RECEIVING ||
+      (t->p_misc_flags & MF_DELIVERMSG) || t->p_call.d_to != NULL ||
+      priv(t)->s_ipcf != NULL ||
+      (t->p_getfrom_e != ANY && t->p_getfrom_e != caller->p_endpoint) ||
+      !fast_add_quiet(t, caller->p_priority))
+	return NULL;
+  *link = pp;
+  return t;
+}
+
+/*
+ * Give the message in t->p_delivermsg to 't', which fast_receiver() found, and
+ * make it runnable: the hand-off of mini_send(). The caller waits for the work.
+ */
+static void fast_deliver(struct proc *caller, struct proc *t,
+	struct proc **link, int call)
+{
+  if (link != NULL) {
+	*link = t->p_pool_next;
+	t->p_pool_next = NULL;
+	t->p_misc_flags &= ~(MF_POOL_LISTED | MF_POOL_RECV);
+  }
+  t->p_delivermsg.m_source = caller->p_endpoint;
+  t->p_misc_flags |= MF_DELIVERMSG;
+  IPC_STATUS_ADD_CALL(t, call);
+  ipc_seq_add(t, t->p_getfrom_e);
+  t->p_misc_flags &= ~MF_REPLY_PEND;
+  add_donation(&caller->p_call, caller, t, FALSE);
+  RTS_UNSET(t, RTS_RECEIVING);
+  DTK_PROBE(DTK_IPC_SEND, caller, caller->p_endpoint, t->p_endpoint,
+      t->p_delivermsg.m_type, call, 0);
+  DTK_PROBE(DTK_IPC_RECEIVE, t, caller->p_endpoint, t->p_endpoint,
+      t->p_delivermsg.m_type, call, 0);
+}
+
+/*
+ * Tell if the next receive of pool thread 't' must block: nothing waits for it
+ * or for its leader.
+ */
+static int fast_pool_blocks(struct proc *t)
+{
+  struct proc *leader = priv_leader(t);
+
+  return !fast_receive_waits(t) && leader->p_caller_q == NULL &&
+	!fast_map_any(&priv(leader)->s_asyn_pending);
+}
+
+/* The thread waits in its pool: the block of mini_pool_receive(). */
+static void fast_pool_wait(struct proc *t, message *m_ptr)
+{
+  t->p_delivermsg_vir = (vir_bytes) m_ptr;
+  t->p_getfrom_e = ANY;
+  pool_add(t);
+  RTS_SET(t, RTS_RECEIVING);
+}
+
+/*
  * SENDREC of a user process to a server whose receive pool has a thread
  * that waits on this CPU, or to a server that waits itself. On success
  * return TRUE and set *result.
@@ -1161,7 +1256,7 @@ static int fast_has_request(const struct proc *client,
 static int fast_sendrec(struct proc *caller, endpoint_t dst_e, message *m_ptr,
 	int *result)
 {
-  struct proc *dst, *t, **pp = NULL;
+  struct proc *dst, *t, **link;
   int dst_p;
 
   if (priv_leader(caller) != caller || ipc_proc(caller) != caller ||
@@ -1183,56 +1278,17 @@ static int fast_sendrec(struct proc *caller, endpoint_t dst_e, message *m_ptr,
       (P_BLOCKEDON(dst) != NONE && P_BLOCKEDON(dst) != ANY))
 	return FALSE;
 
-  /* A thread of the destination that waits for a reply from the caller
-   * takes the message first (rwait_pick()). Only the slow path changes the
-   * list and these threads, thus the fast path can read them.
-   */
-  for (t = dst->p_reply_waiting; t != NULL; t = t->p_rwait_next)
-	if (t->p_getfrom_e == caller->p_endpoint)
-		return FALSE;
-
-  /* The thread of the pool that waits on this CPU, else the destination
-   * itself if it has no pool. If all threads that wait are on other CPUs,
-   * the slow path selects one of them.
-   */
-  t = dst;
-  if (dst->p_misc_flags & MF_POOL_LEADER) {
-	pp = pool_find(dst, cpuid);
-	if ((t = *pp) == NULL || (t->p_misc_flags & (MF_POOL_RECV |
-	    MF_POOL_LISTED)) != (MF_POOL_RECV | MF_POOL_LISTED) ||
-	    t->p_getfrom_e != ANY)
-		return FALSE;
-  }
-
-  if (!fast_local(t, TRUE) || t->p_rts_flags != RTS_RECEIVING ||
-      (t->p_misc_flags & MF_DELIVERMSG) || t->p_call.d_to != NULL ||
-      priv(t)->s_ipcf != NULL ||
-      (t->p_getfrom_e != ANY && t->p_getfrom_e != caller->p_endpoint) ||
-      !fast_add_quiet(t, caller->p_priority))
+  if (fast_reply_waits(dst, caller) ||
+      (t = fast_receiver(caller, dst, &link)) == NULL)
 	return FALSE;
 
   if (copy_msg_from_user(m_ptr, &t->p_delivermsg))
 	return FALSE;
 
-  /* From here the call cannot fail. The hand-off of mini_send(). */
-  if (pp != NULL) {
-	*pp = t->p_pool_next;
-	t->p_pool_next = NULL;
-	t->p_misc_flags &= ~(MF_POOL_LISTED | MF_POOL_RECV);
-  }
+  /* From here the call cannot fail. */
   caller->p_misc_flags &= ~MF_POOL_RECV;
   caller->p_misc_flags |= MF_REPLY_PEND;
-  t->p_delivermsg.m_source = caller->p_endpoint;
-  t->p_misc_flags |= MF_DELIVERMSG;
-  IPC_STATUS_ADD_CALL(t, SENDREC);
-  ipc_seq_add(t, t->p_getfrom_e);
-  t->p_misc_flags &= ~MF_REPLY_PEND;
-  add_donation(&caller->p_call, caller, t, FALSE);
-  RTS_UNSET(t, RTS_RECEIVING);
-  DTK_PROBE(DTK_IPC_SEND, caller, caller->p_endpoint, t->p_endpoint,
-      t->p_delivermsg.m_type, SENDREC, 0);
-  DTK_PROBE(DTK_IPC_RECEIVE, t, caller->p_endpoint, t->p_endpoint,
-      t->p_delivermsg.m_type, SENDREC, 0);
+  fast_deliver(caller, t, link, SENDREC);
 
   /* The caller waits for the reply: the block of mini_receive(). */
   caller->p_delivermsg_vir = (vir_bytes) m_ptr;
@@ -1281,11 +1337,7 @@ static int fast_poolreplyrec(struct proc *t, endpoint_t dst_e, message *m_ptr,
   if (to != NULL && (to->p_cpu != cpuid || !fast_remove_quiet(&dst->p_call)))
 	return FALSE;
 
-  /* The next receive of the thread must block: nothing waits for it or for
-   * the leader.
-   */
-  if (fast_receive_waits(t) || leader->p_caller_q != NULL ||
-      fast_map_any(&priv(leader)->s_asyn_pending))
+  if (!fast_pool_blocks(t))
 	return FALSE;
 
   if (copy_msg_from_user(m_ptr, &dst->p_delivermsg))
@@ -1306,11 +1358,7 @@ static int fast_poolreplyrec(struct proc *t, endpoint_t dst_e, message *m_ptr,
   DTK_PROBE(DTK_IPC_RECEIVE, dst, t->p_endpoint, dst->p_endpoint,
       dst->p_delivermsg.m_type, SENDNB, 0);
 
-  /* The thread waits in its pool: the block of mini_pool_receive(). */
-  t->p_delivermsg_vir = (vir_bytes) m_ptr;
-  t->p_getfrom_e = ANY;
-  pool_add(t);
-  RTS_SET(t, RTS_RECEIVING);
+  fast_pool_wait(t, m_ptr);
 
   *result = OK;
   return TRUE;
@@ -1335,6 +1383,79 @@ static int pool_may_wait(const struct proc *leader)
 }
 
 /*
+ * Tell if a page fault of 'p' can use the fast path: a thread of VM waits on
+ * this CPU. As ipc_may_fast(), for the entry of the exception.
+ */
+int pagefault_may_fast(struct proc *p)
+{
+  struct proc *vm = proc_addr(VM_PROC_NR);
+
+  return config_ipc_fast && !(p->p_misc_flags & FAST_MF_BAIL) &&
+	p->p_cpu == cpuid && (vm->p_misc_flags & MF_POOL_LEADER) &&
+	pool_may_wait(vm);
+}
+
+/*
+ * A page fault of process 'p': send message 'm' of the kernel to the thread of
+ * VM that waits on this CPU. Return FALSE if the slow path must do it.
+ */
+int fast_pagefault(struct proc *p, const message *m)
+{
+  struct proc *vm = proc_addr(VM_PROC_NR), *t, **link;
+
+  /* The message ends the requests of VM to the process (end_requests()). */
+  if (!pagefault_may_fast(p) || !fast_local(p, FALSE) ||
+      priv_leader(p) == vm || p->p_call.d_to != NULL ||
+      fast_has_request(vm, p) || (vm->p_rts_flags & RTS_NO_ENDPOINT) ||
+      fast_reply_waits(vm, p) || (t = fast_receiver(p, vm, &link)) == NULL)
+	return FALSE;
+
+  t->p_delivermsg = *m;
+  IPC_STATUS_ADD_FLAGS(t, IPC_FLG_MSG_FROM_KERNEL);
+  RTS_SET(p, RTS_PAGEFAULT);
+  fast_deliver(p, t, link, SEND);
+  KTR(KTRC_CALL, KTR_EV_FAST, FAULTREC, 1, 0, 0);
+  return TRUE;
+}
+
+/*
+ * FAULTREC of a thread of VM: the process with the page fault is on this CPU,
+ * and the thread then waits for its next message. On success return TRUE and set
+ * *result.
+ */
+static int fast_faultrec(struct proc *t, endpoint_t dst_e, message *m_ptr,
+	int *result)
+{
+  struct proc *leader = priv_leader(t), *dst, *to;
+  int dst_p;
+
+  if (leader == t || leader->p_endpoint != VM_PROC_NR ||
+      !(leader->p_misc_flags & MF_POOL_LEADER) || !fast_local(t, FALSE) ||
+      t->p_call.d_to != NULL || t->p_park_flags != 0 ||
+      !fast_may_send(t, FAULTREC, dst_e, &dst_p))
+	return FALSE;
+  dst = proc_addr(dst_p);
+
+  /* The process waits only for the end of its page fault. */
+  to = dst->p_call.d_to;
+  if (dst->p_cpu != cpuid || dst->p_home_cpu != cpuid ||
+      dst->p_rts_flags != RTS_PAGEFAULT ||
+      (to != NULL && (to->p_cpu != cpuid ||
+      !fast_remove_quiet(&dst->p_call))) || !fast_pool_blocks(t))
+	return FALSE;
+
+  t->p_misc_flags &= ~(MF_POOL_RECV | MF_REPLY_PEND);
+  IPC_STATUS_CLEAR(t);
+  if (to != NULL)
+	remove_donation(&dst->p_call);
+  RTS_UNSET(dst, RTS_PAGEFAULT);
+  fast_pool_wait(t, m_ptr);
+
+  *result = OK;
+  return TRUE;
+}
+
+/*
  * Tell if IPC call 'call_nr' of 'caller' to 'e' can use the fast path. The
  * entry of the IPC trap takes shared mode only for such a call: for other
  * calls the change from shared mode to exclusive mode costs time. The test
@@ -1347,7 +1468,8 @@ int ipc_may_fast(struct proc *caller, int call_nr, endpoint_t e)
   int dst_p;
 
   if (!config_ipc_fast ||
-      (call_nr != SENDREC && call_nr != POOLREPLYREC) ||
+      (call_nr != SENDREC && call_nr != POOLREPLYREC &&
+      call_nr != FAULTREC) ||
       (caller->p_misc_flags & FAST_MF_BAIL) || caller->p_cpu != cpuid ||
       e == ANY || !isokendpt(e, &dst_p) || iskerneln(dst_p))
 	return FALSE;
@@ -1371,6 +1493,8 @@ static int ipc_fast(struct proc *caller, int call_nr, endpoint_t e,
 	return fast_sendrec(caller, e, m_ptr, result);
   case POOLREPLYREC:
 	return fast_poolreplyrec(caller, e, m_ptr, result);
+  case FAULTREC:
+	return fast_faultrec(caller, e, m_ptr, result);
   }
   return FALSE;
 }
@@ -1777,10 +1901,10 @@ int mini_send(
 		dst_ptr->p_misc_flags &= ~MF_REPLY_PEND;
 
 	/* The message ends a SENDREC of the destination, or starts a SENDREC
-	 * of the caller.
+	 * or a page fault of the caller.
 	 */
 	end_donation(dst_ptr);
-	if (caller_ptr->p_misc_flags & MF_REPLY_PEND)
+	if (is_client(caller_ptr))
 		donate(caller_ptr, dst_ptr);
 
 	RTS_UNSET(dst_ptr, RTS_RECEIVING);
@@ -1829,7 +1953,7 @@ int mini_send(
 	/* The server runs with the priority of the caller also while the
 	 * caller waits in the queue.
 	 */
-	if (caller_ptr->p_misc_flags & MF_REPLY_PEND)
+	if (is_client(caller_ptr))
 		donate(caller_ptr, dst_ptr);
 
 #if DEBUG_IPC_HOOK
@@ -2026,10 +2150,11 @@ receive_done:
  */
 static int end_pagefault(struct proc *caller_ptr, struct proc *p)
 {
-  if (caller_ptr->p_endpoint != VM_PROC_NR)
+  if (priv_leader(caller_ptr)->p_endpoint != VM_PROC_NR)
 	return EPERM;
   if (!RTS_ISSET(p, RTS_PAGEFAULT))
 	return EINVAL;
+  end_donation(p);
   RTS_UNSET(p, RTS_PAGEFAULT);
   return OK;
 }
@@ -2366,10 +2491,10 @@ static int mini_pool_receive(struct proc *caller_ptr, message *m_buff_usr)
 		*xpp = sender->p_q_link;
 		sender->p_q_link = NULL;
 
-		/* The caller of a SENDREC gives its priority to the thread
-		 * that does the work, not to the leader.
+		/* The client gives its priority to the thread that does the
+		 * work, not to the leader.
 		 */
-		if (sender->p_misc_flags & MF_REPLY_PEND) {
+		if (is_client(sender)) {
 			end_donation(sender);
 			donate(sender, caller_ptr);
 		}
@@ -3194,13 +3319,24 @@ static void remove_donation(struct donation *d)
 }
 
 /*===========================================================================*
+ *				is_client				     *
+ *===========================================================================*/
+static int is_client(const struct proc *rp)
+{
+/* Tell if the message of 'rp' asks a server for work for which 'rp' waits: a
+ * SENDREC, or a page fault, which the kernel sends to VM.
+ */
+  return (rp->p_misc_flags & MF_REPLY_PEND) || RTS_ISSET(rp, RTS_PAGEFAULT);
+}
+
+/*===========================================================================*
  *				donate					     *
  *===========================================================================*/
 static void donate(struct proc *caller, struct proc *server)
 {
-/* The caller starts a SENDREC to the server: the server runs with the
- * priority of the caller until the reply comes (end_donation()). A kernel
- * task does not need a priority.
+/* The caller starts a SENDREC to the server, or VM handles its page fault: the
+ * server runs with the priority of the caller until the reply or the end of the
+ * page fault comes (end_donation()). A kernel task does not need a priority.
  */
   if (caller->p_call.d_to != NULL || iskernelp(server) || caller == server)
 	return;

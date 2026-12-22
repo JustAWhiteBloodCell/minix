@@ -76,6 +76,18 @@ The fast path does these calls in their common form:
 | `SENDREC` | The destination, or a thread of its receive pool, waits in a receive that accepts the message. The caller then waits for the reply. |
 | `POOLREPLYREC` | The process that gets the reply waits for it. The caller then waits for its next message. |
 
+The two kernel entries of a page fault have the same form
+(`fast_pagefault()`, `fast_faultrec()`):
+
+| Entry | Common form |
+|---|---|
+| Page fault of a process | A thread of VM (boot option `vm_threads=N`) waits on this CPU. The process then waits for the end of its page fault. |
+| `FAULTREC` of that thread | The process waits only for the end of its page fault. The thread then waits for its next message. |
+
+The tests before the entry (`ipc_may_fast()`, `pagefault_may_fast()`) do not hold
+the lock. A different CPU can change the list of pool threads at the same time:
+`pool_may_wait()` thus reads each link of the list one time.
+
 The fast path bails out in each of these cases:
 
 * The caller has a flag of system call tracing, a delayed signal, or a
@@ -194,7 +206,7 @@ kernel stack.
 
 ### 9. What does not change
 
-* The other kernel calls (`SYS_*`), interrupts, exceptions, page faults, `SENDA`,
+* The other kernel calls (`SYS_*`), interrupts, other exceptions, `SENDA`,
   `NOTIFY`, `PARK`, `UNPARK` and all IPC cases that are not in section 2
   use exclusive mode.
 * IPC affinity (`follow_server()`, `return_home()`): the fast path handles
@@ -245,6 +257,7 @@ processes than `lseek`.
 
 1. The fast path is off by default. Measure it on a real computer before a
    change of the default.
-2. Only `SENDREC` to a service and the reply of a pool thread use the fast path.
+2. Only `SENDREC` to a service, the reply of a pool thread and page faults that
+   a thread of VM handles use the fast path.
    The other calls use exclusive mode, and a CPU in exclusive mode stops the
    fast paths of all CPUs.

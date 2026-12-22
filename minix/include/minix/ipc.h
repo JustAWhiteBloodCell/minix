@@ -2911,8 +2911,9 @@ static inline int _ipc_pool_replyrec(endpoint_t dest, message *m_ptr, int *st)
 /*
  * VM only: let process 'proc' run again after its page fault (as
  * VMCTL_CLEAR_PAGEFAULT), then receive a message from ANY into *m_ptr, as
- * _ipc_receive(), in one kernel call. If the end of the page fault fails,
- * the call returns its error and does not receive.
+ * _ipc_receive(), or as _ipc_pool_receive() in a thread of VM, in one kernel
+ * call. If the end of the page fault fails, the call returns its error and does
+ * not receive. EINTR comes from the receive.
  */
 static inline int _ipc_faultrec(endpoint_t proc, message *m_ptr, int *st)
 {

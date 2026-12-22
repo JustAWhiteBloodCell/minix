@@ -111,14 +111,22 @@ static void pagefault( struct proc *pr,
 		return;
 	}
 
-	/* Don't schedule this process until pagefault is handled. */
-	RTS_SET(pr, RTS_PAGEFAULT);
-
 	/* tell Vm about the pagefault */
 	m_pagefault.m_source = pr->p_endpoint;
 	m_pagefault.m_type   = VM_PAGEFAULT;
 	m_pagefault.m_krn_vm_pagefault.addr = pagefaultcr2;
 	m_pagefault.m_krn_vm_pagefault.flags = frame->errcode;
+
+#ifdef CONFIG_SMP
+	if (bkl_is_shared()) {
+		if (fast_pagefault(pr, &m_pagefault))
+			return;
+		bkl_upgrade();
+	}
+#endif
+
+	/* Don't schedule this process until pagefault is handled. */
+	RTS_SET(pr, RTS_PAGEFAULT);
 
 	if ((err = mini_send(pr, VM_PROC_NR,
 					&m_pagefault, FROM_KERNEL))) {
