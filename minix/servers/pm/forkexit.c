@@ -135,7 +135,6 @@ do_fork(void)
   /* Inherit only these flags. In normal fork(), PRIV_PROC is not inherited. */
   rmc->mp_flags &= (IN_USE|TAINTED);
   init_timer(&rmc->mp_wait_timer);	/* the copy is not in the timer list */
-  rmc->mp_flags |= (mp->mp_flags & DELAY_CALL);
   rmc->mp_child_utime = 0;		/* reset administration */
   rmc->mp_child_stime = 0;		/* reset administration */
   rmc->mp_exitstatus = 0;
@@ -231,7 +230,7 @@ do_srv_fork(void)
 	(void) sigemptyset(&rmc->mp_sigtrace);
   }
   /* inherit only these flags */
-  rmc->mp_flags &= (IN_USE|PRIV_PROC|DELAY_CALL);
+  rmc->mp_flags &= (IN_USE|PRIV_PROC);
   init_timer(&rmc->mp_wait_timer);	/* the copy is not in the timer list */
   rmc->mp_child_utime = 0;		/* reset administration */
   rmc->mp_child_stime = 0;		/* reset administration */

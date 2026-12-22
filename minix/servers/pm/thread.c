@@ -251,6 +251,7 @@ thread_end(struct mproc *rmp)
 	if (!(rmp->mp_flags & PROC_STOPPED)) {
 		if ((r = sys_stop(rmp->mp_endpoint)) != OK)
 			panic("thread_end: sys_stop failed: %d", r);
+		rmp->mp_flags &= ~DELAY_CALL;	/* the stop is not delayed */
 		rmp->mp_flags |= PROC_STOPPED;
 	}
 
@@ -341,6 +342,7 @@ group_exit(struct mproc *rmp, int exit_status, int dump_core)
 	if (!(leader->mp_flags & PROC_STOPPED)) {
 		if ((r = sys_stop(leader->mp_endpoint)) != OK)
 			panic("group_exit: sys_stop failed: %d", r);
+		leader->mp_flags &= ~DELAY_CALL; /* the stop is not delayed */
 		leader->mp_flags |= PROC_STOPPED;
 	}
 

@@ -27,16 +27,22 @@ static int waits_for_reply(struct proc *rp, struct proc *server)
  * With RC_DELAY, a process that is queued sending or that is stopped for
  * system call tracing must not get RTS_PROC_STOP. With RC_DELAY_REPLY, this is
  * also true for a process that waits for a reply of the caller. Then set
- * MF_SIG_DELAY and return TRUE.
+ * MF_SIG_DELAY and return TRUE. Without RC_DELAY_REPLY, the caller knows the
+ * call for which the process waits: this ends an earlier delay for the reply.
  */
 static int delay_stop(struct proc *caller, struct proc *rp, int flags)
 {
   if (!(flags & RC_DELAY))
 	return FALSE;
 
-  if (RTS_ISSET(rp, RTS_SENDING) || (rp->p_misc_flags & MF_SC_DEFER) ||
-      ((flags & RC_DELAY_REPLY) && waits_for_reply(rp, caller)))
+  if (RTS_ISSET(rp, RTS_SENDING) || (rp->p_misc_flags & MF_SC_DEFER))
 	rp->p_misc_flags |= MF_SIG_DELAY;
+  else if (waits_for_reply(rp, caller)) {
+	if (flags & RC_DELAY_REPLY)
+		rp->p_misc_flags |= MF_SIG_DELAY;
+	else
+		rp->p_misc_flags &= ~MF_SIG_DELAY;
+  }
 
   return (rp->p_misc_flags & MF_SIG_DELAY) != 0;
 }

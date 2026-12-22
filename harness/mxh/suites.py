@@ -972,6 +972,9 @@ REGRESS_CHECKS = [
      "of its call (a thread of the server can have a call that it has not "
      "handled yet)",
      "true", "sh svc_stopcall.sh"),
+    ("the child of a process that gets signals during fork(2) can catch "
+     "signals (PM gave the child the delay of a stop of its parent)",
+     "cc -static -o fork_sigdelay fork_sigdelay.c", "./fork_sigdelay"),
     ("RS gives a static service the aux vector for its TLS (AT_PHDR)",
      "true", "sh rs_tls.sh"),
     ("the threads of VFS have the priority of VFS (threads that a "

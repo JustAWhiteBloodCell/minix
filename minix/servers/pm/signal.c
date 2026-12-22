@@ -534,20 +534,26 @@ int do_job_access(void)
 static int stop_proc(struct mproc *rmp, int may_delay)
 {
 /* Try to stop the given process in the kernel. If successful, mark the process
- * as stopped and return TRUE.  If the process is still busy sending a message,
- * the behavior depends on the 'may_delay' parameter. If set, the process will
- * be marked as having a delay call pending, and the function returns FALSE. If
- * not set, the caller already knows that the process has no delay call, and PM
- * will panic.
+ * as stopped and return TRUE.  The process can also be busy with a call that PM
+ * does not know: it still sends a message, or it waits for the reply of PM to a
+ * call that PM has received but not handled to its end. The behavior then
+ * depends on the 'may_delay' parameter. If set, the process will be marked as
+ * having a delay call pending, and the function returns FALSE. If not set, the
+ * caller knows the call of the process: PM stops a process that waits for a
+ * reply, and panics if the process still sends.
  */
   int r;
 
   assert(!(rmp->mp_flags & (PROC_STOPPED | DELAY_CALL | UNPAUSED)));
 
-  r = sys_delay_stop(rmp->mp_endpoint);
+  if (may_delay)
+	r = sys_delay_reply_stop(rmp->mp_endpoint);
+  else
+	r = sys_delay_stop(rmp->mp_endpoint);
 
-  /* If the process is still busy sending a message, the kernel will give us
-   * EBUSY now and send a SIGSNDELAY to the process as soon as sending is done.
+  /* If the process is busy with a call, the kernel will give us EBUSY now and
+   * send a SIGSNDELAY to the process as soon as the process has sent the
+   * message, or has the reply.
    */
   switch (r) {
   case OK:
@@ -564,7 +570,7 @@ static int stop_proc(struct mproc *rmp, int may_delay)
 	return FALSE;
 
   default:
-	panic("sys_delay_stop failed: %d", r);
+	panic("stop_proc: sys_runctl failed: %d", r);
   }
 }
 
@@ -597,6 +603,39 @@ static void try_resume_proc(struct mproc *rmp)
    * need only be unpaused once, but once it is resumed, all bets are off.
    */
   rmp->mp_flags &= ~(PROC_STOPPED | UNPAUSED);
+}
+
+/*===========================================================================*
+ *				delay_done				     *
+ *===========================================================================*/
+void delay_done(struct mproc *rmp)
+{
+/* The delay call of a process has ended: the kernel sent SIGSNDELAY, or PM has
+ * handled a call of the process that gets its reply later. Do the work that
+ * waited for it. stop_proc() now succeeds immediately.
+ */
+
+  assert(rmp->mp_flags & DELAY_CALL);
+  assert(!(rmp->mp_flags & PROC_STOPPED));
+
+  rmp->mp_flags &= ~DELAY_CALL;
+
+  /* If the delay call was to PM, it may have resulted in a VFS call. In
+   * that case, we must wait with further signal processing until VFS has
+   * replied. Stop the process.
+   */
+  if (rmp->mp_flags & (VFS_CALL | EVENT_CALL)) {
+	stop_proc(rmp, FALSE /*may_delay*/);
+
+	return;
+  }
+
+  /* Process as many normal signals as possible. */
+  check_pending(rmp);
+
+  /* An exec of another thread waits for this process. */
+  if (rmp->mp_flags & EXEC_WAIT)
+	exec_try(rmp);
 }
 
 /*===========================================================================*
@@ -646,42 +685,16 @@ int process_ksig(endpoint_t proc_nr_e, int signo)
   mp->mp_procgrp = 0;			/* restore proper PM process group */
 
   /* If SIGSNDELAY is set, an earlier sys_stop() failed because the process was
-   * still sending, and the kernel hereby tells us that the process is now done
-   * with that. We can now try to resume what we planned to do in the first
-   * place: set up a signal handler. However, the process's message may have
-   * been a call to PM, in which case the process may have changed any of its
-   * signal settings. The process may also have forked, exited etcetera.
+   * still busy with a call, and the kernel hereby tells us that the process is
+   * now done with that. We can now try to resume what we planned to do in the
+   * first place: set up a signal handler. However, the process's message may
+   * have been a call to PM, in which case the process may have changed any of its
+   * signal settings. The process may also have forked, exited etcetera. The
+   * process is stopped at least until the receipt of the SIGSNDELAY signal is
+   * acknowledged to the kernel; it is not stopped on PROC_STOP in the kernel.
    */
-  if (signo == SIGSNDELAY && (rmp->mp_flags & DELAY_CALL)) {
-	/* When getting SIGSNDELAY, the process is stopped at least until the
-	 * receipt of the SIGSNDELAY signal is acknowledged to the kernel. The
-	 * process is not stopped on PROC_STOP in the kernel. However, now that
-	 * there is no longer a delay call, stop_proc() is guaranteed to
-	 * succeed immediately.
-	 */
-	rmp->mp_flags &= ~DELAY_CALL;
-
-	assert(!(rmp->mp_flags & PROC_STOPPED));
-
-	/* If the delay call was to PM, it may have resulted in a VFS call. In
-	 * that case, we must wait with further signal processing until VFS has
-	 * replied. Stop the process.
-	 */
-	if (rmp->mp_flags & (VFS_CALL | EVENT_CALL)) {
-		stop_proc(rmp, FALSE /*may_delay*/);
-
-		return OK;
-	}
-
-	/* Process as many normal signals as possible. */
-	check_pending(rmp);
-
-	assert(!(rmp->mp_flags & DELAY_CALL));
-
-	/* An exec of another thread waits for this process. */
-	if (rmp->mp_flags & EXEC_WAIT)
-		exec_try(rmp);
-  }
+  if (signo == SIGSNDELAY && (rmp->mp_flags & DELAY_CALL))
+	delay_done(rmp);
 
   /* See if the process is still alive */
   if ((mproc[proc_nr].mp_flags & (IN_USE | EXITING)) == IN_USE)  {

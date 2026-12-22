@@ -140,7 +140,8 @@ int do_fork(struct proc * caller, message * m_ptr)
   rpc->p_sys_time = 0;
 
   rpc->p_misc_flags &=
-	~(MF_VIRT_TIMER | MF_PROF_TIMER | MF_SC_TRACE | MF_SPROF_SEEN | MF_STEP);
+	~(MF_VIRT_TIMER | MF_PROF_TIMER | MF_SC_TRACE | MF_SPROF_SEEN | MF_STEP |
+	MF_SIG_DELAY);
   rpc->p_virt_left = 0;		/* disable, clear the process-virtual timers */
   rpc->p_prof_left = 0;
 

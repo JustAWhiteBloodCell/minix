@@ -55,9 +55,12 @@ static void process_sigmgr_signals(void)
                   }
               }
           }
-          /* Tell the kernel we are done if the target is still alive. */
+          /* Tell the kernel we are done if the target is still alive. Another
+           * thread of the signal manager can end the target meanwhile: then
+           * the kernel gives EINVAL.
+           */
           if(r == OK) {
-              if((r=sys_endksig(target)) != OK)
+              if((r=sys_endksig(target)) != OK && r != EINVAL)
                   panic("SEF: sys_endksig failed :%d", r);
           }
       }

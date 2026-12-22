@@ -150,6 +150,14 @@ main(void)
 #endif
 
 			result = do_call(call_index);
+
+			/* The caller gets its reply later. A delay call would
+			 * end only with that reply, but now PM knows the call.
+			 */
+			if (result == SUSPEND && (mproc[who_p].mp_flags &
+			    (IN_USE | EXITING | DELAY_CALL)) ==
+			    (IN_USE | DELAY_CALL))
+				delay_done(&mproc[who_p]);
 		} else
 			result = ENOSYS;
 	} else

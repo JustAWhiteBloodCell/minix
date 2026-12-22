@@ -31,6 +31,10 @@ other work.
 | `fork` | 229 (161-253) | 704 (675-838) | 1395 (1319-1862) |
 | `exec` | 909 (773-1121) | 3102 (2861-3216) | 5984 (5842-6459) |
 
+`fork` with the smaller cost of a page and of the FPU state in VM and in the
+kernel (the median of 12 runs): 118 with 1 process, 481 with 4 and 1256 with
+8. This is the base for the steps below.
+
 With calls that scale, the time of 4 processes is the time of 1 process. Four
 processes that call `getpid(2)` together make fewer calls in one second
 (366000) than one process (621000).
@@ -106,7 +110,12 @@ process that sends a message (`MF_SIG_DELAY`, `do_runctl.c`):
   PM knows (`PM_SUSPENDED`, `VFS_CALL`, `EVENT_CALL`). For the other
   processes, PM uses only `RC_DELAY`.
 * PM then has the flag `DELAY_CALL` for the process, and continues with the
-  signal when `SIGSNDELAY` comes. The code for this case is there already.
+  signal when `SIGSNDELAY` comes (`delay_done()`).
+* The call can be one that PM does not answer now, for example `sigsuspend(2)`,
+  `wait4(2)` or `execve(2)`. No reply then ends the delay. Thus PM calls
+  `delay_done()` when it has handled such a call: it knows the call now. A stop
+  with only `RC_DELAY` ends the delay in the kernel.
+* The child of a `fork(2)` does not get the delay of its parent.
 
 A forced stop (the exit of a process) does not wait. The thread that has the
 call of the process then finds a slot that is in its exit or that has a new
