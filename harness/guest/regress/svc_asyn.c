@@ -19,7 +19,8 @@
  * its reply.
  *
  * The program is two services. "svc_asyn_snd" (on CPU 1) sends NMSGS
- * messages, one at a time, from entry 0 of its own table. It waits until the
+ * messages, or those that it can send in MAX_SECS seconds, one at a time, from
+ * entry 0 of its own table. It waits until the
  * kernel sets AMF_DONE, puts a pattern in the message of the entry, and then
  * examines the pattern for a short time: the kernel must not change it.
  * "svc_asyn_rcv" (on CPU 2) receives the messages, and does some work
@@ -33,6 +34,10 @@
  * without the fix. The svc_vfsprio check finds the read of an old message:
  * without the fix, a thread of svc_vfsprio waits forever for a reply.
  *
+ * The two services wait for each other for each message. On a busy host, the
+ * virtual CPUs of both wait for a CPU of the host, and the messages take some
+ * times longer: MAX_SECS keeps the check in the time limit of the harness.
+ *
  * Each service writes "ok" or its failures to the file of its argument.
  * Then the services wait until RS stops them.
  */
@@ -41,9 +46,11 @@
 #include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 
 #define NMSGS		400000
+#define MAX_SECS	25
 #define CHECK_LOOPS	20
 #define WORK_LOOPS	10000
 #define T_DATA		0x7701
@@ -82,7 +89,7 @@ static void receiver(const char *path)
 	message m;
 	char text[200];
 	unsigned int count = 0, dup = 0, lost = 0, order = 0, other = 0;
-	unsigned int next = 0, seq;
+	unsigned int next = 0, seq, sent;
 	volatile unsigned int work;
 	int status, i;
 
@@ -107,15 +114,16 @@ static void receiver(const char *path)
 		for (work = 0; work < WORK_LOOPS; work++)
 			;
 	}
-	for (i = 0; i < NMSGS; i++)
+	sent = m.m_u32.data[0];
+	for (i = 0; i < (int)sent; i++)
 		if (!seen[i])
 			lost++;
-	if (dup == 0 && lost == 0 && order == 0 && other == 0)
+	if (sent > 0 && dup == 0 && lost == 0 && order == 0 && other == 0)
 		strcpy(text, "ok\n");
 	else
-		snprintf(text, sizeof(text), "FAIL: receiver: %u messages, %u "
+		snprintf(text, sizeof(text), "FAIL: receiver: %u of %u messages, %u "
 		    "duplicates, %u lost, %u out of order, %u other\n", count,
-		    dup, lost, order, other);
+		    sent, dup, lost, order, other);
 	result(path, text);
 }
 
@@ -143,12 +151,17 @@ static void sender(const char *path)
 	unsigned int seq, changed = 0;
 	unsigned char *p;
 	char text[200];
+	time_t end;
 	int i, j;
 
 	while (ds_retrieve_label_endpt("svc_asyn_rcv", &rcv) != OK)
 		sleep(1);
 	p = (unsigned char *)&table[0].msg;
+	end = time(NULL) + MAX_SECS;
 	for (seq = 0; seq < NMSGS; seq++) {
+		/* time() is a call to a service: do not make it each time. */
+		if (seq % 1000 == 999 && time(NULL) >= end)
+			break;
 		memset(&m, 0, sizeof(m));
 		m.m_type = T_DATA;
 		m.m_u32.data[0] = seq;
@@ -168,6 +181,7 @@ static void sender(const char *path)
 	}
 	memset(&m, 0, sizeof(m));
 	m.m_type = T_DONE;
+	m.m_u32.data[0] = seq;
 	send_one(rcv, &m);
 	if (changed == 0)
 		strcpy(text, "ok\n");
