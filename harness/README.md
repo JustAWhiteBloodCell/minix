@@ -24,8 +24,9 @@ You do not need root access for any harness command.
 
 Do these steps from the root of the source tree:
 
-1. Build MINIX and the disk image. The first build takes approximately
-   30 to 60 minutes. Later builds are incremental.
+1. Build MINIX and the disk image. The first build on a computer takes
+   approximately 30 to 60 minutes. Later builds are incremental, and the first
+   build of a new worktree uses the build cache (see section 4).
 
    ```
    harness/bin/mxh build
@@ -125,6 +126,76 @@ change a node that exists. To use a new build on a node, use
 
 To use a different state directory, set `MXH_STATE`. To set the number of
 build jobs, set `MXH_JOBS`.
+
+### The build cache
+
+All worktrees of the repository share one build cache: `.mxh/cache` of the
+main checkout. To use a different directory, set `MXH_CACHE`. The cache
+has three parts:
+
+- `tools`: the build tools (the Clang cross compiler, nbmake, the image
+  tools). The harness builds them one time for each version of their
+  sources, and gives each object directory a copy (`tooldir`). If two builds
+  need the same tools at the same time, one build makes them and the other
+  build waits. The log is `.mxh/tools-<arch>.log`.
+- `ccache`: the compiler cache. The first build of a new worktree gets
+  from it the objects that a different worktree compiled. It takes
+  approximately 5 minutes (16 jobs), or 10 minutes if the sources of the
+  tools are different.
+- `distfiles`: the source archives that the `fetch.sh` scripts download.
+
+The cache does not give old results:
+
+- The key of the tools is a hash of the build container and of the contents of
+  their source files, also of changes that are not committed. The list of these
+  files is `harness/build/tool-sources.txt`. The harness builds the tools
+  from a copy of the files in the list. If a tool needs a file that is not
+  in the list, its build fails: add the file to the list.
+- When the programs of the tools change, the harness deletes the objects in
+  the object directory. The build then compiles all files with the new tools.
+- The key of the compiler cache is the source file, all headers that it
+  includes, the options and the compiler. When a header changes, the files
+  that use it compile again.
+
+An object directory with tools that its own build made (from a build
+before the cache) keeps them. To use the tools of the cache, delete the
+object directory.
+
+It is safe to delete `.mxh/cache` when no build runs. The next build makes
+it again. The compiler cache deletes its oldest files when it is larger
+than 30 GB.
+
+The debug information gives `/usr/src` as the path of the source tree. For
+your own GDB commands, use `set substitute-path /usr/src <checkout>`.
+
+### Builds of only the kernel and the services
+
+After a complete build, `mxh build` looks at the files that changed. It
+builds only `minix/kernel`, `minix/fs`, `minix/net`, `minix/servers` and
+`minix/drivers`, and makes the sets and the image, if these conditions are
+true:
+
+- Each changed file is a C or assembler file of these directories.
+- The rest of the system does not use the file. Some headers of the kernel
+  are in use in `libsys` and `trace`, for example `minix/kernel/proc.h`.
+  The harness gets the list from the dependency files of the compiler.
+- The options and the build tools are those of the last complete build.
+
+For all other changes, the build goes through all directories, and the
+harness shows the reason. The harness does not see changes of a file that
+git ignores, if the file is not in git: use `--full` for such a change. Make still compiles only the files that depend on
+the change. To go through all directories in each case, use
+`mxh build --full`. The rules are in `harness/mxh/services.py`.
+
+### Builds in more than one worktree
+
+Each build uses all CPUs. Thus the builds of all worktrees take turns: `mxh
+build` waits until the builds that started earlier are complete, and shows
+which build it waits for. The order is the order of the start. A build
+that was killed does not stop the others. Set `MXH_NO_WAIT=1` to start at
+once.
+
+A build runs with a lower CPU priority (`nice`) than the nodes.
 
 ### amd64
 
@@ -959,5 +1030,9 @@ saved address past the `hlt`.
 | `mxh/mfs.py` | Readers for MFS V3, MBR, raw and qcow2. |
 | `mxh/fuse.py` | FUSE server (kernel protocol, through `fusermount3`). |
 | `guest/rc.local` | Agent start script for the guest. |
+| `mxh/cache.py` | Build cache: build tools, compiler cache, source archives. |
+| `mxh/services.py` | Builds of only the kernel and the services. |
+| `mxh/turns.py` | Builds of all worktrees take turns. |
 | `build/Containerfile` | Build container. |
+| `build/tool-sources.txt` | Source files of the build tools (key of the tool cache). |
 | `tests/` | Host unit tests. |

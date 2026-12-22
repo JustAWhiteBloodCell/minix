@@ -5,18 +5,23 @@ node needs to boot: the disk image, the kernel and the boot modules. Nodes
 refer to a snapshot, so a new build does not change a node that runs.
 """
 
+import contextlib
 import datetime
 import hashlib
 import json
 import os
 import shutil
+import signal
 import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import urllib.parse
+import uuid
 from pathlib import Path
 
+from . import cache, services
 from .config import Config, HarnessError
 
 DISK_IMAGE = "disk.img"
@@ -52,36 +57,67 @@ def git(cfg: Config, *args: str) -> str:
 
 
 def run_in_container(cfg: Config, command: list[str], env: dict[str, str],
-                     log: Path | None = None) -> None:
+                     log: Path | None = None, mounts: dict[Path, str] | None = None,
+                     workdir: str | None = None) -> None:
     """Run a command in the build container, with the source tree at its host path.
 
-    If log is given, write the output to the log and to the terminal.
+    If log is given, write the output to the log and to the terminal. mounts
+    gives more host directories and their paths in the container, and
+    workdir the directory where the command starts (default: the source tree).
     """
     tag = ensure_container(cfg)
     cfg.state.mkdir(parents=True, exist_ok=True)
-    mounts = [cfg.repo, cfg.state]
+    cfg.cache.mkdir(parents=True, exist_ok=True)
+    same_path = [cfg.repo, cfg.state, cfg.cache]
     # A git worktree keeps its object store outside the worktree.
     common = git(cfg, "rev-parse", "--path-format=absolute", "--git-common-dir")
     if common:
-        mounts.append(Path(common))
+        same_path.append(Path(common))
     cmd = ["podman", "run", "--rm", "--userns=keep-id",
-           "--security-opt", "label=disable", "-w", str(cfg.repo)]
-    for path in dict.fromkeys(mounts):
+           "--security-opt", "label=disable", "-w", workdir or str(cfg.repo)]
+    for path in dict.fromkeys(same_path):
         cmd += ["-v", f"{path}:{path}"]
+    for path, target in (mounts or {}).items():
+        cmd += ["-v", f"{path}:{target}"]
     for key, value in env.items():
         cmd += ["-e", f"{key}={value}"]
-    cmd += [tag, *command]
+    # The end of podman (the client) does not stop the container.
+    name = f"mxh-{os.getpid()}-{uuid.uuid4().hex[:8]}"
+    # Test nodes and the work of the user go before a build.
+    cmd += ["--name", name, tag, "nice", "-n", "10", *command]
+    with _stop_container(name):
+        if log is None:
+            _check(subprocess.run(cmd))
+            return
+        with open(log, "ab") as logfile, subprocess.Popen(
+                cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as proc:
+            for line in proc.stdout:
+                logfile.write(line)
+                sys.stdout.buffer.write(line)
+                sys.stdout.flush()
+        _check(subprocess.CompletedProcess(cmd, proc.returncode))
 
-    if log is None:
-        _check(subprocess.run(cmd))
-        return
-    with open(log, "ab") as logfile, subprocess.Popen(
-            cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as proc:
-        for line in proc.stdout:
-            logfile.write(line)
-            sys.stdout.buffer.write(line)
-            sys.stdout.flush()
-    _check(subprocess.CompletedProcess(cmd, proc.returncode))
+
+@contextlib.contextmanager
+def _stop_container(name: str):
+    """Remove the container if the harness ends before its command: a build
+    that nobody waits for must not use the CPUs. SIGTERM (for example from
+    timeout(1)) ends the harness in the same way as Ctrl+C."""
+    def terminate(signum, frame):
+        raise SystemExit(128 + signum)
+
+    main = threading.current_thread() is threading.main_thread()
+    old = signal.signal(signal.SIGTERM, terminate) if main else None
+    try:
+        yield
+    except HarnessError:
+        raise  # the command ended
+    except BaseException:
+        subprocess.run(["podman", "rm", "-f", "-t", "0", "-i", name], capture_output=True)
+        raise
+    finally:
+        if main:
+            signal.signal(signal.SIGTERM, old)
 
 
 XSRC_URL = "https://github.com/Stichting-MINIX-Research-Foundation/xsrc.git"
@@ -145,6 +181,24 @@ def tool_env(obj: Path) -> dict[str, str]:
     return {"BUILDVARS": f"-T {tools}", "CROSS_TOOLS": str(tools / "bin")}
 
 
+# The prefix of the names of the cross tools.
+TRIPLETS = {"i386": "i586-elf32-minix-", "amd64": "x86_64-elf64-minix-"}
+
+
+def prepare(cfg: Config, obj: Path, arch: str) -> dict[str, str]:
+    """Get from the build cache what a build in obj can use: the tools and the
+    source archives. Return the environment of the build. Call this before
+    tool_env(): the tools can be in a new directory."""
+    container = ensure_container(cfg)
+    env = {}
+    if cache.ensure_tools(cfg, run_in_container, container, obj, arch):
+        env["MKTOOLS"] = "no"
+    if (tool_dir(obj) / "bin" / f"{TRIPLETS[arch]}clang").is_file():
+        env.update(cache.compiler_env(cfg, container, obj, tool_dir(obj), TRIPLETS[arch]))
+    cache.restore_distfiles(cfg, cfg.repo)
+    return env
+
+
 def flavor(arch: str, smp: bool = False) -> str:
     """The suffix of the snapshot names of a build: '', '-amd64', '-smp', ..."""
     return ("" if arch == "i386" else f"-{arch}") + ("-smp" if smp else "")
@@ -156,25 +210,27 @@ def latest_name(arch: str, smp: bool = False) -> str:
 
 
 def build(cfg: Config, image_only: bool = False, x11: bool = False,
-          arch: str = "i386", smp: bool = False) -> Path:
+          arch: str = "i386", smp: bool = False, full: bool = False) -> Path:
     """Build MINIX incrementally, make the disk image and keep it as a snapshot.
 
     With x11, also build X11 from cfg.xsrc and put the X sets in the image.
     With smp, build the kernel and the servers for SMP (CONFIG_SMP).
+    If only the kernel and the services changed, the build goes only to their
+    directories (see services.py). With full, it always goes to all.
     """
     obj = obj_dir(cfg, arch, smp)
     scratch_img = obj / ("minix_x86.img" if arch == "i386" else f"minix_{arch}.img")
+    cached = {} if image_only else prepare(cfg, obj, arch)
     env = {"OBJ": str(obj), "JOBS": str(cfg.jobs), "IMG": str(scratch_img),
            # The image build copies this file to /usr/etc/rc.local.
-           "RC": str(cfg.guest_dir / "rc.local")}
-    env.update(tool_env(obj))
+           "RC": str(cfg.guest_dir / "rc.local"), **cached, **tool_env(obj)}
     if arch == "amd64":
-        env.update(ARCH="amd64", TOOLCHAIN_TRIPLET="x86_64-elf64-minix-")
+        env.update(ARCH="amd64", TOOLCHAIN_TRIPLET=TRIPLETS[arch])
     if smp:
         # bsd.own.mk takes these variables from the environment.
         env.update(CONFIG_SMP="yes", CONFIG_MAX_CPUS=str(SMP_MAX_CPUS))
-    if image_only:
-        env["CREATE_IMAGE_ONLY"] = "1"
+    # The disk image goes to a node, not to a mirror: a fast compression.
+    env["SETS_GZIP"] = "-1n"
     log = cfg.state / f"build{flavor(arch, smp)}.log"
     log.unlink(missing_ok=True)
     print(f"mxh: building MINIX with {cfg.jobs} jobs (log: {log})")
@@ -182,7 +238,24 @@ def build(cfg: Config, image_only: bool = False, x11: bool = False,
     if x11:
         fetch_xsrc(cfg)
         options = ["-x", "-X", str(cfg.xsrc)]
-    run_in_container(cfg, ["bash", "releasetools/x86_hdimage.sh", *options], env, log)
+    image = ["bash", "releasetools/x86_hdimage.sh", *options]
+    if image_only:
+        run_in_container(cfg, image, {**env, "CREATE_IMAGE_ONLY": "1"}, log)
+        return snapshot(cfg, scratch_img, arch, smp)
+    sources = cache.source_tree(cfg)
+    flags = {"arch": arch, "smp": smp, "container": container_tag(cfg),
+             "x11": cache.source_tree(cfg, cfg.xsrc) if x11 else None}
+    reason = "--full" if full else services.full_build_needed(cfg, obj, flags, sources)
+    if reason:
+        print(f"mxh: complete build: {reason}")
+        services.forget(obj)
+        run_in_container(cfg, image, env, log)
+        services.remember(cfg, obj, flags, sources)
+    else:
+        print("mxh: building only the kernel and the services: nothing else changed")
+        run_in_container(cfg, ["bash", "-ec", services.commands(obj, arch, cfg.jobs)], env, log)
+        run_in_container(cfg, image, {**env, "CREATE_IMAGE_ONLY": "1"}, log)
+    cache.save_distfiles(cfg, cfg.repo)
     return snapshot(cfg, scratch_img, arch, smp)
 
 
@@ -228,7 +301,7 @@ def usb_files(cfg: Config, arch: str = "i386", smp: bool = False,
     env = {"OBJ": str(obj), "JOBS": str(cfg.jobs), "USB_DIR": str(usb_dir),
            "RC": str(cfg.guest_dir / "rc.local"), **tool_env(obj)}
     if arch == "amd64":
-        env.update(ARCH="amd64", TOOLCHAIN_TRIPLET="x86_64-elf64-minix-")
+        env.update(ARCH="amd64", TOOLCHAIN_TRIPLET=TRIPLETS[arch])
     if smp:
         env.update(CONFIG_SMP="yes", CONFIG_MAX_CPUS=str(SMP_MAX_CPUS))
     if x11:
@@ -377,17 +450,18 @@ def qcow2_image(cfg: Config, arch: str = "i386", smp: bool = False,
         raise HarnessError(f"no build in {obj}: run 'mxh build qcow2' without --image-only")
     raw = obj / f"minix_{arch}_qcow2.img"
     sizes = {k: v << 20 for k, v in QCOW2_SIZES_MB.items()}
+    cached = {} if image_only else prepare(cfg, obj, arch)
     # A work directory of its own, without the rc.local of the harness agent.
     work = obj / "work-qcow2"
     shutil.rmtree(work, ignore_errors=True)
-    env = {"OBJ": str(obj), "JOBS": str(cfg.jobs), "IMG": str(raw), **tool_env(obj),
+    env = {"OBJ": str(obj), "JOBS": str(cfg.jobs), "IMG": str(raw), **cached, **tool_env(obj),
            "WORK_DIR": str(work), "RC": "/nonexistent",
            "CREATE_IMAGE_ONLY": "1" if image_only else "0",
            "BOOTXX_SECS": str(QCOW2_GAP_SECTORS),
            "ROOT_SIZE": str(sizes["root"] - QCOW2_GAP_SECTORS * 512),
            "USR_SIZE": str(sizes["usr"]), "HOME_SIZE": str(sizes["home"])}
     if arch == "amd64":
-        env.update(ARCH="amd64", TOOLCHAIN_TRIPLET="x86_64-elf64-minix-")
+        env.update(ARCH="amd64", TOOLCHAIN_TRIPLET=TRIPLETS[arch])
     if smp:
         env.update(CONFIG_SMP="yes", CONFIG_MAX_CPUS=str(SMP_MAX_CPUS))
     if sets:

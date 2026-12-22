@@ -34,7 +34,7 @@ class JobsTest(unittest.TestCase):
 
     def test_times_are_saved(self):
         with tempfile.TemporaryDirectory() as tmp:
-            cfg = config.Config(self.cfg.repo, Path(tmp), 1, 1024, "x")
+            cfg = config.Config(self.cfg.repo, Path(tmp), 1, 1024, "x", Path(tmp) / "cache")
             ok = check.Job("smoke", status=0, seconds=4.04)
             bad = check.Job("posix", "3", status=1, seconds=9.0)
             check.save_times(cfg, [ok, bad])

@@ -449,9 +449,12 @@ TOOL_OBJC.gcc=		${TOOLDIR}/bin/${MACHINE_GNU_PLATFORM}-gcc
 .endif									#  }
 
 # Clang supports C, C++ and Objective C
-TOOL_CC.clang=		${TOOLDIR}/bin/${MACHINE_GNU_PLATFORM}-clang
+# TOOL_CC_DIR can give a directory with other commands of the same names that
+# run these compilers, for example through a compiler cache.
+TOOL_CC_DIR?=		${TOOLDIR}/bin
+TOOL_CC.clang=		${TOOL_CC_DIR}/${MACHINE_GNU_PLATFORM}-clang
 TOOL_CPP.clang=		${TOOLDIR}/bin/${MACHINE_GNU_PLATFORM}-clang-cpp
-TOOL_CXX.clang=		${TOOLDIR}/bin/${MACHINE_GNU_PLATFORM}-clang++
+TOOL_CXX.clang=		${TOOL_CC_DIR}/${MACHINE_GNU_PLATFORM}-clang++
 TOOL_OBJC.clang=	${TOOLDIR}/bin/${MACHINE_GNU_PLATFORM}-clang
 TOOL_OPT.clang=		${TOOLDIR}/bin/opt
 TOOL_LLC.clang=		${TOOLDIR}/bin/llc
@@ -483,7 +486,8 @@ DBSYM=		${TOOLDIR}/bin/${MACHINE_GNU_PLATFORM}-dbsym
 ELF2AOUT=	${TOOLDIR}/bin/${_TOOL_PREFIX}m68k-elf2aout
 ELF2ECOFF=	${TOOLDIR}/bin/${_TOOL_PREFIX}mips-elf2ecoff
 INSTALL=	${TOOLDIR}/bin/${MACHINE_GNU_PLATFORM}-install
-LEX=		${TOOLDIR}/bin/${_TOOL_PREFIX}lex
+# lex has the path of m4 from its own build: TOOLDIR can be a copy of the tools.
+LEX=		M4=${TOOL_M4:Q} ${TOOLDIR}/bin/${_TOOL_PREFIX}lex
 LINT=		CC=${CC:Q} ${TOOLDIR}/bin/${MACHINE_GNU_PLATFORM}-lint
 LORDER=		NM=${NM:Q} MKTEMP=${TOOL_MKTEMP:Q} ${TOOLDIR}/bin/${_TOOL_PREFIX}lorder
 MKDEP=		CC=${CC:Q} ${TOOLDIR}/bin/${_TOOL_PREFIX}mkdep
