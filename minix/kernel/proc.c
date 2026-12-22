@@ -171,6 +171,8 @@ void proc_init(void)
 		sp->s_bak_sig_mgr = NONE;
 	}
 
+	priv_top = BEG_PRIV_ADDR;
+
 	idle_priv.s_flags = IDL_F;
 	/* initialize IDLE structures for every CPU */
 	for (i = 0; i < CONFIG_MAX_CPUS; i++) {
@@ -1128,7 +1130,7 @@ static int fast_map_any(sys_map_t *map)
 {
   int id;
 
-  for (id = 0; id < NR_SYS_PROCS; id += BITCHUNK_BITS)
+  for (id = 0; id < NR_PRIV_USED; id += BITCHUNK_BITS)
 	if (get_sys_bits(*map, id) != 0)
 		return TRUE;
   return FALSE;
@@ -1716,7 +1718,7 @@ static int has_pending(sys_map_t *map, int src_p, int asynm)
  * available.
  */
 
-  int src_id;
+  int src_id, end = NR_PRIV_USED;
   sys_id_t id = NULL_PRIV_ID;
 #ifdef CONFIG_SMP
   struct proc * p;
@@ -1739,12 +1741,12 @@ static int has_pending(sys_map_t *map, int src_p, int asynm)
 	}
   } else {
 	/* Find a source with a pending message */
-	for (src_id = 0; src_id < NR_SYS_PROCS; src_id += BITCHUNK_BITS) {
+	for (src_id = 0; src_id < end; src_id += BITCHUNK_BITS) {
 		if (get_sys_bits(*map, src_id) != 0) {
 #ifdef CONFIG_SMP
-			while (src_id < NR_SYS_PROCS) {
+			while (src_id < end) {
 				while (!get_sys_bit(*map, src_id)) {
-					if (src_id == NR_SYS_PROCS)
+					if (src_id == end)
 						goto quit_search;
 					src_id++;
 				}
@@ -1770,7 +1772,7 @@ static int has_pending(sys_map_t *map, int src_p, int asynm)
 	}
 
 quit_search:
-	if (src_id < NR_SYS_PROCS)	/* Found one */
+	if (src_id < end)	/* Found one */
 		id = src_id;
   }
 
@@ -2852,7 +2854,7 @@ static int try_async(struct proc *dst_ptr, struct proc *into_ptr)
   map = &priv(dst_ptr)->s_asyn_pending;
 
   /* Try all privilege structures */
-  for (privp = BEG_PRIV_ADDR; privp < END_PRIV_ADDR; ++privp)  {
+  for (privp = BEG_PRIV_ADDR; privp < priv_top; ++privp)  {
 	if (privp->s_proc_nr == NONE)
 		continue;
 
@@ -3160,7 +3162,7 @@ static struct donation *best_donation(struct proc *rp)
 		best = d;
   if (best != NULL || !is_group(rp))
 	return best;
-  for (pp = BEG_PRIV_ADDR; pp < END_PRIV_ADDR; pp++) {
+  for (pp = BEG_PRIV_ADDR; pp < priv_top; pp++) {
 	if (pp->s_proc_nr == NONE)
 		continue;
 	tp = proc_addr(pp->s_proc_nr);
@@ -3192,7 +3194,7 @@ static void group_donations(struct proc *leader, int prio)
 
   if (prio >= leader->p_base_priority)
 	return;
-  for (pp = BEG_PRIV_ADDR; pp < END_PRIV_ADDR; pp++) {
+  for (pp = BEG_PRIV_ADDR; pp < priv_top; pp++) {
 	if (pp->s_proc_nr == NONE)
 		continue;
 	rp = proc_addr(pp->s_proc_nr);
@@ -3242,7 +3244,7 @@ static void count_donations(struct proc *counter)
   count_donations_to(counter, counter);
   if (!is_group(counter))
 	return;
-  for (pp = BEG_PRIV_ADDR; pp < END_PRIV_ADDR; pp++) {
+  for (pp = BEG_PRIV_ADDR; pp < priv_top; pp++) {
 	if (pp->s_proc_nr == NONE)
 		continue;
 	rp = proc_addr(pp->s_proc_nr);
@@ -3444,7 +3446,7 @@ void end_all_donations(struct proc *rp)
 
   end_donation(rp);
   if (rp->p_requests != 0)
-	for (xp = BEG_PROC_ADDR; xp < END_PROC_ADDR; xp++)
+	FOR_EACH_PROC_FROM(xp, BEG_PROC_ADDR)
 		end_requests(xp, rp);
   while ((d = rp->p_donations) != NULL) {
 	if (d->d_request)

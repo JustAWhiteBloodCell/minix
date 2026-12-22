@@ -390,6 +390,8 @@ int get_priv(
       }
       sp = &priv[priv_id];
   }
+  if (sp >= priv_top)
+	priv_top = sp + 1;
   rc->p_priv = sp;			    /* assign new slot */
   rc->p_priv->s_proc_nr = proc_nr(rc);	    /* set association */
 
@@ -664,7 +666,7 @@ void send_diag_sig(void)
   struct priv *privp;
   endpoint_t ep;
 
-  for (privp = BEG_PRIV_ADDR; privp < END_PRIV_ADDR; privp++) {
+  for (privp = BEG_PRIV_ADDR; privp < priv_top; privp++) {
 	if (privp->s_proc_nr != NONE && privp->s_diag_sig == TRUE) {
 		ep = proc_addr(privp->s_proc_nr)->p_endpoint;
 		send_sig(ep, SIGKMESS);
@@ -784,10 +786,7 @@ void clear_ipc_refs(
   while ((src_id = has_pending_asend(rc, ANY)) != NULL_PRIV_ID)
       cancel_async(proc_addr(id_to_nr(src_id)), rc);
 
-  for (rp = BEG_PROC_ADDR; rp < END_PROC_ADDR; rp++) {
-      if(isemptyp(rp))
-	continue;
-
+  FOR_EACH_PROC_FROM(rp, BEG_PROC_ADDR) {
       /* Unset pending notification bits. */
       unset_sys_bit(priv(rp)->s_notify_pending, priv(rc)->s_id);
 

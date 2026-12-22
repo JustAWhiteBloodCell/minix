@@ -45,6 +45,7 @@
 #include "kernel/profile.h"		/* system profiling */
 #include "kernel/ktrace.h"		/* kernel event trace */
 #include "kernel/proc.h"		/* process table */
+#include "kernel/slots.h"		/* process slots in use */
 #include "kernel/cpulocals.h"		/* CPU-local variables */
 #include "kernel/debug.h"		/* debugging, MUST be last kernel header */
 

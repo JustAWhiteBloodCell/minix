@@ -78,6 +78,13 @@ struct priv {
 #define BEG_DYN_PRIV_ADDR          END_STATIC_PRIV_ADDR
 #define END_DYN_PRIV_ADDR          END_PRIV_ADDR
 
+/* The end of the structures that had a process: a new process gets the first
+ * free one, thus the structures from here to END_PRIV_ADDR are free. A loop over
+ * the structures in use stops here.
+ */
+EXTERN struct priv *priv_top;
+#define NR_PRIV_USED	           ((int) (priv_top - priv))
+
 #define priv_addr(i)      (ppriv_addr)[(i)]
 #define priv_id(rp)	  ((rp)->p_priv->s_id)
 #define priv(rp)	  ((rp)->p_priv)

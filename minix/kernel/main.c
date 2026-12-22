@@ -273,6 +273,7 @@ void kmain(kinfo_t *local_cbi)
 
 	rp->p_rts_flags |= RTS_PROC_STOP;
 	rp->p_rts_flags &= ~RTS_SLOT_FREE;
+	proc_slot_use(rp);
 	DEBUGEXTRA(("done\n"));
   }
 

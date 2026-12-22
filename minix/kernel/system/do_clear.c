@@ -63,6 +63,7 @@ int do_clear(struct proc * caller, message * m_ptr)
    * and mark slot as FREE. Also mark saved fpu contents as not significant.
    */
   RTS_SETFLAGS(rc, RTS_SLOT_FREE);
+  proc_slot_free(rc);
   
   /* release FPU */
   release_fpu(rc);

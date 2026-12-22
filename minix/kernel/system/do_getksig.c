@@ -24,7 +24,7 @@ int do_getksig(struct proc * caller, message * m_ptr)
   register struct proc *rp;
 
   /* Find the next process with pending signals. */
-  for (rp = BEG_USER_ADDR; rp < END_PROC_ADDR; rp++) {
+  FOR_EACH_PROC_FROM(rp, BEG_USER_ADDR) {
       if (RTS_ISSET(rp, RTS_SIGNALED)) {
           if (caller->p_endpoint != priv(rp)->s_sig_mgr) continue;
 	  /* store signaled process' endpoint */

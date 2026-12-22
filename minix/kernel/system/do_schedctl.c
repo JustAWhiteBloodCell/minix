@@ -14,8 +14,8 @@ static void sched_threads(struct proc *p, int priority, int quantum)
  */
 	struct proc *t;
 
-	for (t = BEG_USER_ADDR; t < END_PROC_ADDR; t++) {
-		if (t == p || isemptyp(t) || priv(t) == NULL ||
+	FOR_EACH_PROC_FROM(t, BEG_USER_ADDR) {
+		if (t == p || priv(t) == NULL ||
 		    priv(t)->s_leader != proc_nr(p) || t->p_scheduler != NULL)
 			continue;
 		(void) sched_proc(t, priority, quantum, -1, FALSE);

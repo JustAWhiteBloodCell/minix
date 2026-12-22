@@ -56,8 +56,8 @@ static void vminhibit_space_set(struct proc *p)
 	vminhibit_set(p);
 	if (p->p_seg.p_cr3 == 0)
 		return;		/* p has no page table yet */
-	for (q = BEG_PROC_ADDR; q < END_PROC_ADDR; q++) {
-		if (q == p || isemptyp(q) ||
+	FOR_EACH_PROC_FROM(q, BEG_PROC_ADDR) {
+		if (q == p ||
 		    q->p_seg.p_cr3 != p->p_seg.p_cr3 ||
 		    RTS_ISSET(q, RTS_VMINHIBIT))
 			continue;
@@ -114,7 +114,7 @@ static void vminhibit_space_clear(struct proc *p)
 	struct proc *q;
 
 	vminhibit_clear(p);
-	for (q = BEG_PROC_ADDR; q < END_PROC_ADDR; q++) {
+	FOR_EACH_PROC_FROM(q, BEG_PROC_ADDR) {
 		if (!(q->p_misc_flags & MF_VMINHIBIT_SPACE) ||
 		    q->p_seg.p_cr3 != p->p_seg.p_cr3)
 			continue;
