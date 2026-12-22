@@ -463,6 +463,8 @@ void cstart(void)
   value = env_get("no_tickless");
   config_no_tickless = value ? atoi(value) : 0;
 #ifdef CONFIG_SMP
+  value = env_get("ipc_fast");
+  config_ipc_fast = value ? atoi(value) : 0;
   value = env_get("no_ipc_affinity");
   config_no_ipc_affinity = value ? atoi(value) : 0;
   value = env_get("idle_poll_us");

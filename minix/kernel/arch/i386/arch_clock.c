@@ -482,13 +482,18 @@ void context_stop(struct proc * p)
 }
 
 /*
- * The entry of an IPC trap: take the big kernel lock in shared mode, unless
- * another CPU waits for this CPU to do a request. do_ipc() changes to
- * exclusive mode for the calls that need it (docs/ipc-without-bkl.md).
+ * The entry of IPC trap 'call_nr' to 'e': take the big kernel lock in shared
+ * mode if the call can use the fast path, unless another CPU waits for this
+ * CPU to do a request. do_ipc() changes to exclusive mode if the fast path
+ * cannot do the call (docs/ipc-without-bkl.md).
  */
-void context_stop_ipc(struct proc * p)
+void context_stop_ipc(struct proc * p, int call_nr, endpoint_t e)
 {
-	context_stop_mode(p, TRUE);
+#ifdef CONFIG_SMP
+	context_stop_mode(p, ipc_may_fast(p, call_nr, e));
+#else
+	context_stop_mode(p, FALSE);
+#endif
 }
 
 static void context_stop_mode(struct proc * p, int shared)

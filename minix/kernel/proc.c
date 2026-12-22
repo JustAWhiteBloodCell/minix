@@ -1364,6 +1364,29 @@ bail:
 }
 
 /*
+ * Tell if IPC call 'call_nr' of 'caller' to 'e' can use the fast path. The
+ * entry of the IPC trap takes shared mode only for such a call: for other
+ * calls the change from shared mode to exclusive mode costs time. The test
+ * reads the destination without its lock: the fast path does all the checks
+ * again.
+ */
+int ipc_may_fast(struct proc *caller, int call_nr, endpoint_t e)
+{
+  struct proc *dst;
+  int dst_p;
+
+  if (!config_ipc_fast ||
+      (call_nr != SENDREC && call_nr != POOLREPLYREC) ||
+      (caller->p_misc_flags & FAST_MF_BAIL) || caller->p_cpu != cpuid ||
+      e == ANY || !isokendpt(e, &dst_p) || iskerneln(dst_p))
+	return FALSE;
+  dst = proc_addr(dst_p);
+  if (call_nr == SENDREC && dst->p_pool_waiting != NULL)
+	return TRUE;
+  return dst->p_cpu == cpuid;
+}
+
+/*
  * Try the fast path for IPC call 'call_nr' of 'caller'. Return TRUE if it did
  * the call, with its result in *result.
  */

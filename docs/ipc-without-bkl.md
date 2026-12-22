@@ -56,9 +56,18 @@ runs kernel code at the same time.
 
 ### 2. What the fast path does
 
-The entry of an IPC trap takes shared mode. `do_ipc()` tests if the call can
-use the fast path. If it cannot, the CPU changes from shared mode to
-exclusive mode and runs the slow path. The change is safe because the fast
+The boot option `ipc_fast=1` enables the fast path. It is off by default,
+because the fast path is slower than the slow path at this time (see
+"Measurements"). To test it, start a node with
+`mxh up --boot-opt ipc_fast=1`.
+
+The entry of an IPC trap takes shared mode only for a call that can use the
+fast path (`ipc_may_fast()`): a `SENDREC` or `POOLREPLYREC` of a process on
+this CPU to a destination on this CPU, or a `SENDREC` to a service whose
+receive pool has a thread that waits. For other calls the entry takes
+exclusive mode, because the change from shared mode to exclusive mode costs
+time. `do_ipc()` then tests if the fast path can do the call. If it cannot,
+the CPU changes from shared mode to exclusive mode and runs the slow path. The change is safe because the fast
 path changes no state before it decides.
 
 The fast path does these calls in their common form:
@@ -176,3 +185,22 @@ change can charge the wrong donor for one entry. The kernel accepts this.
 5. The fast path for `SENDREC`.
 6. The exit to user mode in shared mode.
 7. Measurements and the race check with `LOCK_TEST_BREAK_PLOCK`.
+
+## Measurements
+
+`vfsbench OP NPROC CALLS` (`harness/guest/tools/vfsbench.c`): the time of
+one call in microseconds, 200000 calls for each process. QEMU with KVM, the
+same host for all values.
+
+| Call | CPUs, processes | Exclusive mode only | Fast path (`ipc_fast=1`) |
+|---|---|---|---|
+| `getpid` | 1, 1 | 1.15 | 1.22 |
+| `lseek` | 1, 1 | 1.41 | 1.68 |
+| `fstat` | 1, 1 | 4.59 | 4.88 to 5.03 |
+| `lseek` | 4, 4 | 3.97 to 4.00 | 5.37 |
+| `fstat` | 4, 4 | 20.2 to 20.7 | 21.9 to 22.2 |
+
+With exclusive mode only, the times are the same as with the spin lock
+(the big-reader lock costs no measurable time). The fast path makes each
+call slower, also on one CPU, where each call finds its destination on its
+CPU. The cause is not known yet.
