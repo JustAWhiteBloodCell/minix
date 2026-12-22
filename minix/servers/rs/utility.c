@@ -463,7 +463,7 @@ int rs_is_idle()
 {
   int slot_nr;
   struct rproc *rp;
-  for (slot_nr = 0; slot_nr < NR_SYS_PROCS; slot_nr++) {
+  for (slot_nr = 0; slot_nr < NR_SERVICES; slot_nr++) {
       rp = &rproc[slot_nr];
       if (!(rp->r_flags & RS_IN_USE)) {
           continue;
@@ -531,7 +531,7 @@ void print_services_status()
   PRINT_SEP();
   printf("Printing information about all the system service instances:\n");
   PRINT_SEP();
-  for (slot_nr = 0; slot_nr < NR_SYS_PROCS; slot_nr++) {
+  for (slot_nr = 0; slot_nr < NR_SERVICES; slot_nr++) {
       rp = &rproc[slot_nr];
       if (!(rp->r_flags & RS_IN_USE)) {
           continue;

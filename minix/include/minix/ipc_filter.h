@@ -11,8 +11,10 @@
 #define ANY_SYS		_ENDPOINT(2, _ENDPOINT_P(ANY))
 #define ANY_TSK		_ENDPOINT(3, _ENDPOINT_P(ANY))
 
-/* IPC filter constants. */
-#define IPCF_MAX_ELEMENTS       (NR_SYS_PROCS * 2)
+/* The elements of one filter. The largest filter is that of VM in an update of
+ * several services: 4 elements for each service of the update.
+ */
+#define IPCF_MAX_ELEMENTS       512
 
 /* IPC filter flags. */
 #define IPCF_MATCH_M_SOURCE    0x1

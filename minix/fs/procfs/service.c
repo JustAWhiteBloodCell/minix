@@ -20,12 +20,12 @@ struct policies {
 };
 
 typedef struct {
-	struct rproc proc[NR_SYS_PROCS];
-	struct rprocpub pub[NR_SYS_PROCS];
+	struct rproc proc[NR_SERVICES];
+	struct rprocpub pub[NR_SERVICES];
 } ixfer_rproc_t;
 static ixfer_rproc_t rproc;
 
-static struct policies policies[NR_SYS_PROCS];
+static struct policies policies[NR_SERVICES];
 
 static struct inode *service_node;
 
@@ -229,7 +229,7 @@ service_update(void)
 	 * prevents problems in the hypothetical case that between updates, one
 	 * slot ends up with the label name of a previous, different slot.
 	 */
-	for (slot = 0; slot < NR_SYS_PROCS; slot++) {
+	for (slot = 0; slot < NR_SERVICES; slot++) {
 		if ((node = get_inode_by_index(service_node, slot)) == NULL)
 			continue;
 
@@ -247,7 +247,7 @@ service_update(void)
 	stat.uid = SUPER_USER;
 	stat.gid = SUPER_USER;
 
-	for (slot = 0; slot < NR_SYS_PROCS; slot++) {
+	for (slot = 0; slot < NR_SERVICES; slot++) {
 		if (!service_active(slot) ||
 		    get_inode_by_index(service_node, slot) != NULL)
 			continue;
@@ -277,7 +277,7 @@ service_init(void)
 	stat.gid = SUPER_USER;
 
 	service_node = add_inode(root, "service", NO_INDEX, &stat,
-	    NR_SYS_PROCS, NULL);
+	    NR_SERVICES, NULL);
 
 	if (service_node == NULL)
 		panic("unable to create service node");

@@ -1438,7 +1438,7 @@ struct rproc *rp;
 
   /* Search for some other slot sharing the same exec image. */
   has_shared_exec = FALSE;
-  for (slot_nr = 0; slot_nr < NR_SYS_PROCS; slot_nr++) {
+  for (slot_nr = 0; slot_nr < NR_SERVICES; slot_nr++) {
       other_rp = &rproc[slot_nr];		/* get pointer to slot */
       if (other_rp->r_flags & RS_IN_USE && other_rp != rp
           && other_rp->r_exec == rp->r_exec) {  /* found! */
@@ -1643,7 +1643,7 @@ endpoint_t source;
       if(rs_start->rss_flags & RSS_REUSE) {
           int i;
 
-          for(i = 0; i < NR_SYS_PROCS; i++) {
+          for(i = 0; i < NR_SERVICES; i++) {
               rp2 = &rproc[i];
               rpub2 = rproc[i].r_pub;
               if(strcmp(rpub->proc_name, rpub2->proc_name) == 0 &&
@@ -1947,7 +1947,7 @@ struct rproc* lookup_slot_by_label(char *label)
   struct rproc *rp;
   struct rprocpub *rpub;
 
-  for (slot_nr = 0; slot_nr < NR_SYS_PROCS; slot_nr++) {
+  for (slot_nr = 0; slot_nr < NR_SERVICES; slot_nr++) {
       rp = &rproc[slot_nr];
       if (!(rp->r_flags & RS_ACTIVE)) {
           continue;
@@ -1974,7 +1974,7 @@ struct rproc* lookup_slot_by_pid(pid_t pid)
       return NULL;
   }
 
-  for (slot_nr = 0; slot_nr < NR_SYS_PROCS; slot_nr++) {
+  for (slot_nr = 0; slot_nr < NR_SERVICES; slot_nr++) {
       rp = &rproc[slot_nr];
       if (!(rp->r_flags & RS_IN_USE)) {
           continue;
@@ -2001,7 +2001,7 @@ struct rproc* lookup_slot_by_dev_nr(dev_t dev_nr)
       return NULL;
   }
 
-  for (slot_nr = 0; slot_nr < NR_SYS_PROCS; slot_nr++) {
+  for (slot_nr = 0; slot_nr < NR_SERVICES; slot_nr++) {
       rp = &rproc[slot_nr];
       rpub = rp->r_pub;
       if (!(rp->r_flags & RS_IN_USE)) {
@@ -2029,7 +2029,7 @@ struct rproc* lookup_slot_by_domain(int domain)
       return NULL;
   }
 
-  for (slot_nr = 0; slot_nr < NR_SYS_PROCS; slot_nr++) {
+  for (slot_nr = 0; slot_nr < NR_SERVICES; slot_nr++) {
       rp = &rproc[slot_nr];
       rpub = rp->r_pub;
       if (!(rp->r_flags & RS_IN_USE)) {
@@ -2056,7 +2056,7 @@ struct rproc* lookup_slot_by_flags(int flags)
       return NULL;
   }
 
-  for (slot_nr = 0; slot_nr < NR_SYS_PROCS; slot_nr++) {
+  for (slot_nr = 0; slot_nr < NR_SERVICES; slot_nr++) {
       rp = &rproc[slot_nr];
       if (!(rp->r_flags & RS_IN_USE)) {
           continue;
@@ -2078,12 +2078,12 @@ struct rproc **rpp;
 /* Alloc a new system service slot. */
   int slot_nr;
 
-  for (slot_nr = 0; slot_nr < NR_SYS_PROCS; slot_nr++) {
+  for (slot_nr = 0; slot_nr < NR_SERVICES; slot_nr++) {
       *rpp = &rproc[slot_nr];			/* get pointer to slot */
       if (!((*rpp)->r_flags & RS_IN_USE)) 	/* check if available */
 	  break;
   }
-  if (slot_nr >= NR_SYS_PROCS) {
+  if (slot_nr >= NR_SERVICES) {
 	return ENOMEM;
   }
 

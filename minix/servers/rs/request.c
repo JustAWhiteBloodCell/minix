@@ -447,7 +447,7 @@ int do_shutdown(message *m_ptr)
   shutting_down = TRUE;
 
   /* Don't restart dead services. */
-  for (slot_nr = 0; slot_nr < NR_SYS_PROCS; slot_nr++) {
+  for (slot_nr = 0; slot_nr < NR_SERVICES; slot_nr++) {
       rp = &rproc[slot_nr];
       if (rp->r_flags & RS_IN_USE) {
           rp->r_flags |= RS_EXITING;
@@ -1117,12 +1117,12 @@ message *m_ptr;
   switch(m_ptr->m_lsys_getsysinfo.what) {
   case SI_PROC_TAB:
   	src_addr = (vir_bytes) rproc;
-  	len = sizeof(struct rproc) * NR_SYS_PROCS;
+  	len = sizeof(struct rproc) * NR_SERVICES;
   	break; 
   case SI_PROCALL_TAB:
 	/* Copy out both tables, one after the other. */
 	src_addr = (vir_bytes) rproc;
-	len = sizeof(struct rproc) * NR_SYS_PROCS;
+	len = sizeof(struct rproc) * NR_SERVICES;
 	if (len > size)
 		return EINVAL;
 	if ((s = sys_datacopy(SELF, src_addr, dst_proc, dst_addr, len)) != OK)
@@ -1132,7 +1132,7 @@ message *m_ptr;
 	/* FALLTHROUGH */
   case SI_PROCPUB_TAB:
   	src_addr = (vir_bytes) rprocpub;
-  	len = sizeof(struct rprocpub) * NR_SYS_PROCS;
+  	len = sizeof(struct rprocpub) * NR_SERVICES;
   	break; 
   default:
   	return(EINVAL);

@@ -18,7 +18,7 @@ struct pci_acl
 	struct rs_pci acl;
 };
 
-#define NR_DRIVERS	NR_SYS_PROCS
+#define NR_DRIVERS	NR_SERVICES
 
 #define PCI_IB_PIIX	1	/* Intel PIIX compatible ISA bridge */
 #define PCI_IB_VIA	2	/* VIA compatible ISA bridge */

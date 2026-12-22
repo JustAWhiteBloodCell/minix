@@ -49,8 +49,8 @@ struct ipc_filter_s {
 };
 typedef struct ipc_filter_s ipc_filter_t;
 
-/* IPC filter pool. */
-#define IPCF_POOL_SIZE          (2*NR_SYS_PROCS)
+/* The pool of filters: two for each service. A thread has no filter. */
+#define IPCF_POOL_SIZE          (2*NR_SERVICES)
 EXTERN ipc_filter_t ipc_filter_pool[IPCF_POOL_SIZE];
 
 /* IPC filter pool macros. */

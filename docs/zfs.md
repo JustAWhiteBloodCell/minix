@@ -108,15 +108,19 @@ Some symbols that the libraries have are functions that only stop the service
 
 ### 1. More process slots
 
-PM, the kernel, VFS and VM have a table of 256 slots (`_NR_PROCS`) for all
-processes and all threads. A user can have 160 of them. ZFS makes many threads,
-and more on a computer with more CPUs: with 1 CPU the proof works with this
-limit, with 4 CPUs `pthread_create(3)` fails.
+Done. PM, the kernel, VFS and VM have a table of 1024 slots (`_NR_PROCS`) for
+all processes and all threads. ZFS makes many threads, and more on a computer
+with more CPUs: with 1 CPU the proof works with 256 slots, with 4 CPUs
+`pthread_create(3)` fails.
 
-* `_NR_PROCS` must be larger (1024 or more).
-* The tables have a fixed size, and some code examines all slots, for example
-  at an exit. Measure the memory and the time of `fork`, `exec` and `exit`
-  before and after the change.
+* The tables have a fixed size. 1024 slots use approximately 28 MB more memory
+  after the start than 256 slots (node with 4 CPUs).
+* A loop over the processes in the kernel and in PM reads only the slots in
+  use (`minix/kernel/slots.h`, `FOR_EACH_PROC` in `minix/servers/pm/mproc.h`),
+  thus `fork`, `exec` and signals take no more time than with 256 slots. Without
+  this, `exec` takes almost two times as long.
+* RS, DS and the other tables of services have `_NR_SERVICES` entries (256).
+* The regress check `thread_many` makes 500 threads that wait at the same time.
 * Each thread of a service has a privilege structure (`kernel-threads.md`).
   `_NR_SYS_PROCS` must stay equal to `_NR_PROCS`. This makes the kernel
   larger.
@@ -203,7 +207,7 @@ Each step ends with a test in the harness, and is of use without the next one.
 | Step | Work | Test |
 |---|---|---|
 | 1 | Import OpenZFS. `libzpool`, `zdb` and `ztest` | `ztest` runs for a fixed time with 1 and 4 CPUs. The `zdb` of Linux finds no error in a pool from MINIX-CS, and the opposite |
-| 2 | More process slots | A program with 500 threads. `posix` and `threads` suites. The time of `fork` and `exec` stays the same |
+| 2 | More process slots (done) | A program with 500 threads. `posix` and `threads` suites. The time of `fork` and `exec` stays the same |
 | 3 | More than one mount for a server | A test server with 3 mounts: equal inode numbers, `stat`, rename between mounts, unmount |
 | 4 | The `zfs` service without mounts: `/dev/zfs`, `vdev_minix.c`, `zpool` | `zpool create`, `status`, `scrub`, `export`, `import` on virtual disks. A damaged disk of a mirror and of a RAID-Z |
 | 5 | Files and directories | The checks of the `ufs` suite on ZFS, snapshots, clones, `send` and `receive` |

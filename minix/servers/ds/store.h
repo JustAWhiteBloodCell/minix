@@ -9,8 +9,8 @@
 #include <minix/param.h>
 #include <regex.h>
 
-#define NR_DS_KEYS	(2*NR_SYS_PROCS)	/* number of entries */
-#define NR_DS_SUBS	(4*NR_SYS_PROCS)	/* number of subscriptions */
+#define NR_DS_KEYS	(2*NR_SERVICES)	/* number of entries */
+#define NR_DS_SUBS	(4*NR_SERVICES)	/* number of subscriptions */
 
 /* Base 'class' for the following 3 structs. */
 struct data_store {

@@ -918,7 +918,7 @@ void end_update_debug(char *file, int line,
   RUPDATE_CLEAR();
 
   /* Clear all the old/new endpoints and update flags in the public entries. */
-  for(slot_nr = 0; slot_nr < NR_SYS_PROCS; slot_nr++) {
+  for(slot_nr = 0; slot_nr < NR_SERVICES; slot_nr++) {
       rp = &rproc[slot_nr];
       rp->r_pub->old_endpoint = NONE;
       rp->r_pub->new_endpoint = NONE;

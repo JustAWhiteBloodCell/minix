@@ -14,8 +14,8 @@
 #include "../rs/const.h"
 #include "../rs/type.h"
 
-struct rprocpub rprocpub[NR_SYS_PROCS];
-struct rproc rproc[NR_SYS_PROCS];
+struct rprocpub rprocpub[NR_SERVICES];
+struct rproc rproc[NR_SERVICES];
 
 static char *s_flags_str(int flags, int sys_flags);
 
@@ -38,7 +38,7 @@ rproc_dmp(void)
 
   printf("Reincarnation Server (RS) system process table dump\n");
   printf("----label---- endpoint- -pid- flags- -dev- -T- alive_tm starts command\n");
-  for (i=prev_i; i<NR_SYS_PROCS; i++) {
+  for (i=prev_i; i<NR_SERVICES; i++) {
   	rp = &rproc[i];
   	rpub = &rprocpub[i];
   	if (! (rp->r_flags & RS_IN_USE)) continue;
@@ -52,7 +52,7 @@ rproc_dmp(void)
   	);
 	printf("\n");
   }
-  if (i >= NR_SYS_PROCS) i = 0;
+  if (i >= NR_SERVICES) i = 0;
   else printf("--more--\r");
   prev_i = i;
 }

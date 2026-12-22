@@ -5,12 +5,18 @@
  *		This section contains user-settable parameters		     *
  *===========================================================================*/
 
-#define _NR_PROCS	256
+/* The slots for all processes and for all threads of all processes. The kernel
+ * and the servers have tables of this size.
+ */
+#define _NR_PROCS	1024
 /* The system processes: the boot processes, the services and each thread
  * of a service (the kernel gives each a privilege structure). Each process
  * slot can be a system process.
  */
 #define _NR_SYS_PROCS	_NR_PROCS
+
+/* The services that RS can manage. A thread of a service uses none of these. */
+#define _NR_SERVICES	256
 
 /* Set the FP_FORMAT type based on the machine selected, either hw or sw    */
 #define _FP_NONE		  0	/* no floating point support                */

@@ -61,7 +61,7 @@ struct {
 
 static int map_service(struct rprocpub *rpub);
 
-static struct rprocpub rprocpub[NR_SYS_PROCS];
+static struct rprocpub rprocpub[NR_SERVICES];
 int __vm_init_fresh;
 
 /* SEF functions and variables. */
@@ -712,11 +712,11 @@ static int sef_cb_init_vm_multi_lu(int type, sef_init_info_t *info)
 	ipc_filter[num_elements].flags = IPCF_MATCH_M_SOURCE;
 	ipc_filter[num_elements++].m_source = RS_PROC_NR;
 	if((r = sys_safecopyfrom(RS_PROC_NR, info->rproctab_gid, 0,
-	    (vir_bytes) rprocpub, NR_SYS_PROCS*sizeof(struct rprocpub))) != OK) {
+	    (vir_bytes) rprocpub, NR_SERVICES*sizeof(struct rprocpub))) != OK) {
 	    panic("sys_safecopyfrom failed: %d", r);
 	}
 	m.m_source = VM_PROC_NR;
-	for(i=0;i < NR_SYS_PROCS;i++) {
+	for(i=0;i < NR_SERVICES;i++) {
 	    if(rprocpub[i].in_use && rprocpub[i].old_endpoint != NONE) {
 	        if(num_elements <= IPCF_MAX_ELEMENTS-5) {
                     /* VM_BRK is needed for normal operation during the live

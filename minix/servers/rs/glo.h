@@ -27,11 +27,10 @@ extern struct boot_image_dev boot_image_dev_table[];
 
 /* The system process table. This table only has entries for system
  * services (servers and drivers), and thus is not directly indexed by
- * slot number. The size of the table must match the size of the privilege
- * table in the kernel.
+ * slot number. The threads of a service have no entry.
  */
-EXTERN struct rprocpub rprocpub[NR_SYS_PROCS];  /* public entries */
-EXTERN struct rproc rproc[NR_SYS_PROCS];
+EXTERN struct rprocpub rprocpub[NR_SERVICES];  /* public entries */
+EXTERN struct rproc rproc[NR_SERVICES];
 EXTERN struct rproc *rproc_ptr[NR_PROCS];       /* mapping for fast access */
 
 /* Global init descriptor. This descriptor holds data to initialize system

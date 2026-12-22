@@ -48,7 +48,7 @@
     defined(_NETBSD_SOURCE)
 #define	ARG_MAX		 (256 * 1024)	/* max bytes for an exec function */
 #ifndef CHILD_MAX
-#define	CHILD_MAX		  160	/* max simultaneous processes */
+#define	CHILD_MAX		  800	/* max simultaneous processes */
 #endif
 #define	GID_MAX		   2147483647U	/* max value for a gid_t (2^31-2) */
 #define	LINK_MAX		32767	/* max file link count */
