@@ -469,7 +469,8 @@ server uses counts against the quantum of the client.
   its priority to the receiver when it sends the request, also when the
   receiver cannot receive it yet: the receiver then gets the CPU to
   receive it. The donation ends when the receiver sends a message to the
-  sender. There is one donation for each sender and receiver; the kernel
+  sender. The donation to a thread of a receive pool ends also when the
+  thread waits for new work: a different thread can send the reply. There is one donation for each sender and receiver; the kernel
   takes it from a pool of `2 * (NR_TASKS + NR_PROCS)` donations. When the
   pool is empty, a request gives no priority.
 * A process that uses all of its quantum waits for its scheduler: the

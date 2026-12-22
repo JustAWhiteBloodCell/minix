@@ -77,6 +77,8 @@ static int is_client(const struct proc *rp);
 static void donate(struct proc *caller, struct proc *server);
 static void end_requests(struct proc *server, struct proc *client);
 static void donate_request(struct proc *sender, struct proc *receiver);
+static int has_requests(const struct proc *rp);
+static void drop_requests(struct proc *rp);
 static void end_request(struct donation *d);
 #ifdef CONFIG_SMP
 static void follow_server(struct proc *caller, struct proc *server);
@@ -1230,15 +1232,16 @@ static void fast_deliver(struct proc *caller, struct proc *t,
 }
 
 /*
- * Tell if the next receive of pool thread 't' must block: nothing waits for it
- * or for its leader.
+ * Tell if the next receive of pool thread 't' only blocks: nothing waits for it
+ * or for its leader, and no donation of a request ends (mini_pool_receive()).
  */
 static int fast_pool_blocks(struct proc *t)
 {
   struct proc *leader = priv_leader(t);
 
   return !fast_receive_waits(t) && leader->p_caller_q == NULL &&
-	!fast_map_any(&priv(leader)->s_asyn_pending);
+	!fast_map_any(&priv(leader)->s_asyn_pending) &&
+	!has_requests(t) && !has_requests(leader);
 }
 
 /* The thread waits in its pool: the block of mini_pool_receive(). */
@@ -2132,6 +2135,12 @@ static int mini_receive(struct proc * caller_ptr,
           return(ELOCKED);
       }
 
+      /* The leader of a receive pool is done with its requests, as a thread
+       * in mini_pool_receive().
+       */
+      if (src_e == ANY && (caller_ptr->p_misc_flags & MF_POOL_LEADER))
+	drop_requests(caller_ptr);
+
       caller_ptr->p_getfrom_e = src_e;		
       RTS_SET(caller_ptr, RTS_RECEIVING);
       return(OK);
@@ -2452,6 +2461,12 @@ static int mini_pool_receive(struct proc *caller_ptr, message *m_buff_usr)
 	return EPERM;			/* not a thread of a service */
   leader->p_misc_flags |= MF_POOL_LEADER;
 
+  /* The thread is done with the requests that it received. A different thread
+   * can have sent the reply, or can send it later: VM lets a request wait for
+   * a page of a file, and the thread that receives the page goes on with it.
+   */
+  drop_requests(caller_ptr);
+
   /* An unpark came before the call (park.c). */
   if (park_take_unpark(caller_ptr))
 	return EINTR;
@@ -2510,7 +2525,13 @@ static int mini_pool_receive(struct proc *caller_ptr, message *m_buff_usr)
 	xpp = &sender->p_q_link;
   }
 
-  /* Nothing: wait for a message for the thread or for the leader. */
+  /* Nothing: wait for a message for the thread or for the leader. The leader
+   * has the donations of the requests that came when no thread waited. The
+   * threads have received all of them, thus these donations end, unless the
+   * leader itself does a request now.
+   */
+  if (RTS_ISSET(leader, RTS_RECEIVING) && leader->p_getfrom_e == ANY)
+	drop_requests(leader);
   caller_ptr->p_getfrom_e = ANY;
   pool_add(caller_ptr);
   RTS_SET(caller_ptr, RTS_RECEIVING);
@@ -3435,6 +3456,37 @@ static void end_requests(struct proc *server, struct proc *client)
   for (d = server->p_donations; d != NULL; d = next) {
 	next = d->d_next;
 	if (d->d_request && d->d_from == client)
+		end_request(d);
+  }
+}
+
+/*===========================================================================*
+ *				has_requests				     *
+ *===========================================================================*/
+static int has_requests(const struct proc *rp)
+{
+/* Tell if 'rp' has a donation of an asynchronous request. */
+  const struct donation *d;
+
+  for (d = rp->p_donations; d != NULL; d = d->d_next)
+	if (d->d_request)
+		return TRUE;
+  return FALSE;
+}
+
+/*===========================================================================*
+ *				drop_requests				     *
+ *===========================================================================*/
+static void drop_requests(struct proc *rp)
+{
+/* The leader or a thread of a receive pool waits for new work: it does not
+ * work on the requests that it received. End their donations.
+ */
+  struct donation *d, *next;
+
+  for (d = rp->p_donations; d != NULL; d = next) {
+	next = d->d_next;
+	if (d->d_request)
 		end_request(d);
   }
 }

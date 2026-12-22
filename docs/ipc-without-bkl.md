@@ -100,7 +100,8 @@ The fast path bails out in each of these cases:
   receiver, or the message is from the kernel.
 * A process has `RTS_VMINHIBIT`, `RTS_NO_ENDPOINT` or a flag other than the
   flags of the hand-off.
-* A request donation (`p_requests`) ends.
+* A request donation (`p_requests`) ends (`end_requests()`,
+  `drop_requests()`).
 * The copy of the message from the caller fails.
 * The threads of the pool that wait are all on other CPUs (see section 3).
 

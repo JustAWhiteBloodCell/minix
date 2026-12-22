@@ -1978,6 +1978,11 @@ def _vm_threads(cfg: Config, node: Node, log) -> int:
             f"./vm_space_race {VM_THREADS_SECONDS}", 120)
         check("threads that write to the same new page at the same time lose no "
               "word", result.status == 0, result.output.strip()[-300:])
+        result = _run_guest_check(
+            node, "/usr/tmp/regress",
+            "cc -o svc_stale_prio svc_stale_prio.c && sh svc_stale_prio.sh .", 120)
+        check("the threads of VM do not keep the priority of a request",
+              result.status == 0, result.output.strip()[-300:])
         out = node.run_checked("ps -axo time,comm | grep '(vm)'").output.split()[0]
         minutes, seconds = out.split(":")
         used = 60 * int(minutes) + float(seconds)
