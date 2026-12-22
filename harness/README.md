@@ -372,35 +372,36 @@ different port, select the shell, and type
 
 #### Tests on a real computer over the network
 
-The Intel NUC of the user cannot load a RAM disk of approximately 900 MB
-(the default sets): GRUB stops the download of `mod06_memory` at once,
-and the system does not start. A RAM disk of 806 MB starts. Use
-`--sets minix-base` (approximately 680 MB). That set has no C compiler.
-Thus `harness/netboot/hwkit.sh` compiles the test programs on the host
-into an overlay, and `harness/netboot/hwtest.py` runs them over SSH. Keep
-the key and the overlay outside the checkout. Do these steps one time:
+Some computers cannot load a RAM disk of approximately 900 MB (the
+default sets): GRUB stops the download of `mod06_memory` at once, and
+the system does not start. Then use `--sets minix-base` (approximately
+680 MB). That set has no C compiler. Thus `harness/netboot/hwkit.sh`
+compiles the test programs on the host into an overlay, and
+`harness/netboot/hwtest.py` runs them over SSH. Keep the key and the
+overlay outside the checkout. Do these steps one time (OVERLAY and KEY
+are paths of your choice):
 
-    mkdir -p ~/.mxh-nuc/overlay/root/.ssh
-    ssh-keygen -t ed25519 -N '' -f ~/.mxh-nuc/id_ed25519
-    cp ~/.mxh-nuc/id_ed25519.pub ~/.mxh-nuc/overlay/root/.ssh/authorized_keys
-    chmod 700 ~/.mxh-nuc/overlay/root/.ssh
+    mkdir -p OVERLAY/root/.ssh
+    ssh-keygen -t ed25519 -N '' -f KEY
+    cp KEY.pub OVERLAY/root/.ssh/authorized_keys
+    chmod 700 OVERLAY/root/.ssh
 
 For each build:
 
     harness/bin/mxh build --arch amd64 --smp
-    harness/netboot/hwkit.sh ~/.mxh-nuc/overlay
+    harness/netboot/hwkit.sh OVERLAY
     harness/bin/mxh build netboot --arch amd64 --smp --sets minix-base \
-        --overlay ~/.mxh-nuc/overlay --url http://HOST:8770/
+        --overlay OVERLAY --url http://HOST:8770/
     (cd .mxh/netboot && python3 -m http.server 8770)
 
-Then restart the computer. On a network power switch (for example a Kasa
-plug), turn the power off, wait 10 seconds, and turn it on. The NUC
-starts when it gets power. After approximately 3.5 minutes (2 minutes
-are the download of the RAM disk), the computer answers SSH. Find its
-address in the log of the web server (the address that got the files),
-or with `ip neigh` on the host. Then run:
+Then restart the computer. With a network power switch, turn the power
+off, wait 10 seconds, and turn it on (set the firmware of the computer
+to start when it gets power). After approximately 3.5 minutes (2
+minutes are the download of the RAM disk), the computer answers SSH.
+Find its address in the log of the web server (the address that got the
+files), or with `ip neigh` on the host. Then run:
 
-    harness/netboot/hwtest.py ADDRESS ~/.mxh-nuc/id_ed25519
+    harness/netboot/hwtest.py ADDRESS KEY
 
 The script writes a line for each failed regression check, the totals,
 and the time of `getpid`, `lseek` and `fstat` (`vfsbench`) for 1, 4 and
@@ -410,7 +411,15 @@ and the time of `getpid`, `lseek` and `fstat` (`vfsbench`) for 1, 4 and
 real computer for reasons of the test set-up: `devfs_newdisk` (no
 `vnconfig` in `minix-base`), `kint_window` (no disk, `disks=no`),
 `resolver` (no DNS server on the network of the test), and
-`locale_utf8` (it needs a dynamic program).
+`locale_utf8` (it needs a dynamic program). `aio`, `c11_libc` and
+`phdrs` fail as static programs, also in QEMU.
+
+`harness/netboot/hwloop.sh` does all of these steps with one command:
+the build, the files, the web server, the power cycle, the wait for SSH
+and the tests. It reads the settings of the network (the URL, the MAC
+address of the computer, the commands of the power switch, the key and
+the overlay) from the environment or from `~/.config/mxh/hw.env`. The
+comment at the top of the script gives the variables.
 
 To try the network boot in QEMU, start QEMU with `ipxe.usb` as a disk,
 an e1000 network card and 3 GB of memory. In the user network of QEMU,
