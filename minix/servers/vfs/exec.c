@@ -87,7 +87,7 @@ static const struct exec_loaders exec_loaders[] = {
  *				get_read_vp				     *
  *===========================================================================*/
 static int get_read_vp(struct vfs_exec_info *execi,
-  char *fullpath, int copyprogname, int sugid, struct lookup *resolve, struct fproc *fp)
+  char *fullpath, int copyprogname, int sugid, struct lookup *resolve, struct fproc *rfp)
 {
 /* Make the executable that we want to exec() into the binary pointed
  * to by 'fullpath.' This function fills in necessary details in the execi
@@ -118,7 +118,7 @@ static int get_read_vp(struct vfs_exec_info *execi,
 	}
 
 	/* Open executable */
-	if ((execi->vp = eat_path(resolve, fp)) == NULL)
+	if ((execi->vp = eat_path(resolve, rfp)) == NULL)
 		return err_code;
 
 	unlock_vmnt(execi->vmp);
@@ -126,7 +126,7 @@ static int get_read_vp(struct vfs_exec_info *execi,
 	/* POSIX: EACCES for a file that is not a regular file. */
 	if (!S_ISREG(execi->vp->v_mode))
 		return EACCES;
-	else if ((r = forbidden(fp, execi->vp, X_BIT)) != OK)
+	else if ((r = forbidden(rfp, execi->vp, X_BIT)) != OK)
 		return r;
 	else
 		r = req_stat(execi->vp->v_fs_e, execi->vp->v_inode_nr,
@@ -155,8 +155,8 @@ static int get_read_vp(struct vfs_exec_info *execi,
 }
 
 #define FAILCHECK(expr) do { if ((r = (expr)) != OK) goto pm_execfinal; } while (0)
-#define Get_read_vp(e,f,p,s,rs,fp) do { \
-	r=get_read_vp(&e,f,p,s,rs,fp); if(r != OK) { FAILCHECK(r); }	\
+#define Get_read_vp(e,f,p,s,rs,rfp) do { \
+	r=get_read_vp(&e,f,p,s,rs,rfp); if(r != OK) { FAILCHECK(r); }	\
 	} while(0)
 
 static int vfs_memmap(struct exec_info *execi,

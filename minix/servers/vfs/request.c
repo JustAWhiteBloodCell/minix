@@ -23,6 +23,73 @@
 #include "vmnt.h"
 #include "vnode.h"
 
+/* The grant table of libsys has one lock for the threads in shared mode
+ * (threads.h). The table can become larger under the lock.
+ */
+#define GRANT_SPINS	500
+static volatile int grant_busy;
+
+/*===========================================================================*
+ *				grant_enter, grant_leave		     *
+ *===========================================================================*/
+static void grant_enter(void)
+{
+/* Start a change of the grant table. As in tll_enter(), a thread that waits
+ * too long takes exclusive mode.
+ */
+  int i;
+
+  if (!thread_is_shared())
+	return;
+  for (i = 0; i < GRANT_SPINS; i++) {
+	if (!grant_busy && __sync_lock_test_and_set(&grant_busy, 1) == 0)
+		return;
+	cpu_pause();
+  }
+  (void) thread_exclusive();
+}
+
+static void grant_leave(void)
+{
+  if (thread_is_shared())
+	__sync_lock_release(&grant_busy);
+}
+
+/*===========================================================================*
+ *				req_grant_*, req_revoke			     *
+ *===========================================================================*/
+static cp_grant_id_t req_grant_magic(endpoint_t who_to, endpoint_t who_from,
+	vir_bytes addr, size_t bytes, int access)
+{
+  cp_grant_id_t g;
+
+  grant_enter();
+  g = cpf_grant_magic(who_to, who_from, addr, bytes, access);
+  grant_leave();
+  return(g);
+}
+
+static cp_grant_id_t req_grant_direct(endpoint_t who_to, vir_bytes addr,
+	size_t bytes, int access)
+{
+  cp_grant_id_t g;
+
+  grant_enter();
+  g = cpf_grant_direct(who_to, addr, bytes, access);
+  grant_leave();
+  return(g);
+}
+
+static int req_revoke(cp_grant_id_t grant)
+{
+  int r;
+
+  grant_enter();
+  r = cpf_revoke(grant);
+  grant_leave();
+  return(r);
+}
+
 
 /*===========================================================================*
  *			req_breadwrite_actual				     *
@@ -35,7 +102,7 @@ static int req_breadwrite_actual(endpoint_t fs_e, endpoint_t user_e, dev_t dev, 
   cp_grant_id_t grant_id;
   message m;
 
-  grant_id = cpf_grant_magic(fs_e, user_e, user_addr, num_of_bytes,
+  grant_id = req_grant_magic(fs_e, user_e, user_addr, num_of_bytes,
 			(rw_flag == READING ? CPF_WRITE : CPF_READ) | cpflag);
   if(grant_id == -1)
 	  panic("req_breadwrite: cpf_grant_magic failed");
@@ -50,7 +117,7 @@ static int req_breadwrite_actual(endpoint_t fs_e, endpoint_t user_e, dev_t dev, 
   /* Send/rec request */
   r = fs_sendrec(fs_e, &m);
 
-  if (cpf_revoke(grant_id) == GRANT_FAULTED) return(ERESTART);
+  if (req_revoke(grant_id) == GRANT_FAULTED) return(ERESTART);
 
   if (r != OK) return(r);
 
@@ -182,7 +249,7 @@ int req_create(
 //  vmp = find_vmnt(fs_e);
 
   len = strlen(path) + 1;
-  grant_id = cpf_grant_direct(fs_e, (vir_bytes) path, len, CPF_READ);
+  grant_id = req_grant_direct(fs_e, (vir_bytes) path, len, CPF_READ);
   if (grant_id == -1)
 	panic("req_create: cpf_grant_direct failed");
 
@@ -197,7 +264,7 @@ int req_create(
 
   /* Send/rec request */
   r = fs_sendrec(fs_e, &m);
-  cpf_revoke(grant_id);
+  req_revoke(grant_id);
   if (r != OK) return(r);
 
   /* Fill in response structure */
@@ -238,7 +305,7 @@ int req_statvfs(endpoint_t fs_e, struct statvfs *buf)
   cp_grant_id_t grant_id;
   message m;
 
-  grant_id = cpf_grant_direct(fs_e, (vir_bytes) buf, sizeof(struct statvfs),
+  grant_id = req_grant_direct(fs_e, (vir_bytes) buf, sizeof(struct statvfs),
 			CPF_WRITE);
   if(grant_id == GRANT_INVALID)
 	panic("req_statvfs: cpf_grant_direct failed");
@@ -249,7 +316,7 @@ int req_statvfs(endpoint_t fs_e, struct statvfs *buf)
 
   /* Send/rec request */
   r = fs_sendrec(fs_e, &m);
-  cpf_revoke(grant_id);
+  req_revoke(grant_id);
 
   return(r);
 }
@@ -305,9 +372,9 @@ static int req_getdents_actual(
   assert(vmp != NULL);
 
   if (direct) {
-	grant_id = cpf_grant_direct(fs_e, buf, size, CPF_WRITE);
+	grant_id = req_grant_direct(fs_e, buf, size, CPF_WRITE);
   } else {
-	grant_id = cpf_grant_magic(fs_e, who_e, buf, size,
+	grant_id = req_grant_magic(fs_e, who_e, buf, size,
 				   CPF_WRITE | cpflag);
   }
 
@@ -327,7 +394,7 @@ static int req_getdents_actual(
 
   r = fs_sendrec(fs_e, &m);
 
-  if (cpf_revoke(grant_id) == GRANT_FAULTED) return(ERESTART);
+  if (req_revoke(grant_id) == GRANT_FAULTED) return(ERESTART);
 
   if (r == OK) {
 	*new_pos = m.m_fs_vfs_getdents.seek_pos;
@@ -399,7 +466,7 @@ int req_link(
   const size_t len = strlen(lastc) + 1;
   message m;
 
-  grant_id = cpf_grant_direct(fs_e, (vir_bytes)lastc, len, CPF_READ);
+  grant_id = req_grant_direct(fs_e, (vir_bytes)lastc, len, CPF_READ);
   if(grant_id == -1)
 	  panic("req_link: cpf_grant_direct failed");
 
@@ -412,7 +479,7 @@ int req_link(
 
   /* Send/rec request */
   r = fs_sendrec(fs_e, &m);
-  cpf_revoke(grant_id);
+  req_revoke(grant_id);
 
   return(r);
 }
@@ -441,7 +508,7 @@ int req_lookup(
 
 //  vmp = find_vmnt(fs_e);
 
-  grant_id = cpf_grant_direct(fs_e, (vir_bytes) resolve->l_path, PATH_MAX,
+  grant_id = req_grant_direct(fs_e, (vir_bytes) resolve->l_path, PATH_MAX,
 			      CPF_READ | CPF_WRITE);
   if(grant_id == -1)
 	  panic("req_lookup: cpf_grant_direct failed");
@@ -467,7 +534,7 @@ int req_lookup(
 	for (i = 0; i < rfp->fp_ngroups; i++)
 		credentials.vu_sgroups[i] = rfp->fp_sgroups[i];
 
-	grant_id2 = cpf_grant_direct(fs_e, (vir_bytes) &credentials,
+	grant_id2 = req_grant_direct(fs_e, (vir_bytes) &credentials,
 				     sizeof(credentials), CPF_READ);
 	if(grant_id2 == -1)
 		panic("req_lookup: cpf_grant_direct failed");
@@ -486,8 +553,8 @@ int req_lookup(
 
   /* Send/rec request */
   r = fs_sendrec(fs_e, &m);
-  cpf_revoke(grant_id);
-  if(rfp->fp_ngroups > 0) cpf_revoke(grant_id2);
+  req_revoke(grant_id);
+  if(rfp->fp_ngroups > 0) req_revoke(grant_id2);
 
   /* Fill in response according to the return value */
   res->fs_e = m.m_source;
@@ -540,7 +607,7 @@ int req_mkdir(
   message m;
 
   len = strlen(lastc) + 1;
-  grant_id = cpf_grant_direct(fs_e, (vir_bytes)lastc, len, CPF_READ);
+  grant_id = req_grant_direct(fs_e, (vir_bytes)lastc, len, CPF_READ);
   if(grant_id == -1)
 	  panic("req_mkdir: cpf_grant_direct failed");
 
@@ -555,7 +622,7 @@ int req_mkdir(
 
   /* Send/rec request */
   r = fs_sendrec(fs_e, &m);
-  cpf_revoke(grant_id);
+  req_revoke(grant_id);
 
   return(r);
 }
@@ -580,7 +647,7 @@ int req_mknod(
   message m;
 
   len = strlen(lastc) + 1;
-  grant_id = cpf_grant_direct(fs_e, (vir_bytes)lastc, len, CPF_READ);
+  grant_id = req_grant_direct(fs_e, (vir_bytes)lastc, len, CPF_READ);
   if(grant_id == -1)
 	  panic("req_mknod: cpf_grant_direct failed");
 
@@ -596,7 +663,7 @@ int req_mknod(
 
   /* Send/rec request */
   r = fs_sendrec(fs_e, &m);
-  cpf_revoke(grant_id);
+  req_revoke(grant_id);
 
   return(r);
 }
@@ -674,7 +741,7 @@ int req_newdriver(
 
   /* Grant access to label */
   len = strlen(label) + 1;
-  grant_id = cpf_grant_direct(fs_e, (vir_bytes) label, len, CPF_READ);
+  grant_id = req_grant_direct(fs_e, (vir_bytes) label, len, CPF_READ);
   if (grant_id == -1)
 	panic("req_newdriver: cpf_grant_direct failed");
 
@@ -687,7 +754,7 @@ int req_newdriver(
   /* Issue request */
   r = fs_sendrec(fs_e, &m);
 
-  cpf_revoke(grant_id);
+  req_revoke(grant_id);
 
   return(r);
 }
@@ -724,9 +791,9 @@ static int req_rdlink_actual(endpoint_t fs_e, ino_t inode_nr,
   cp_grant_id_t grant_id;
 
   if (direct) {
-	grant_id = cpf_grant_direct(fs_e, buf, len, CPF_WRITE);
+	grant_id = req_grant_direct(fs_e, buf, len, CPF_WRITE);
   } else {
-	grant_id = cpf_grant_magic(fs_e, proc_e, buf, len, CPF_WRITE | cpflag);
+	grant_id = req_grant_magic(fs_e, proc_e, buf, len, CPF_WRITE | cpflag);
   }
   if (grant_id == -1)
 	  panic("req_rdlink: cpf_grant_magic failed");
@@ -740,7 +807,7 @@ static int req_rdlink_actual(endpoint_t fs_e, ino_t inode_nr,
   /* Send/rec request */
   r = fs_sendrec(fs_e, &m);
 
-  if (cpf_revoke(grant_id) == GRANT_FAULTED) return(ERESTART);
+  if (req_revoke(grant_id) == GRANT_FAULTED) return(ERESTART);
 
   if (r == OK) r = m.m_fs_vfs_rdlink.nbytes;
 
@@ -796,7 +863,7 @@ int req_readsuper(
   fs_e = vmp->m_fs_e;
 
   len = strlen(label)+1;
-  grant_id = cpf_grant_direct(fs_e, (vir_bytes) label, len, CPF_READ);
+  grant_id = req_grant_direct(fs_e, (vir_bytes) label, len, CPF_READ);
   if (grant_id == -1)
 	  panic("req_readsuper: cpf_grant_direct failed");
 
@@ -811,7 +878,7 @@ int req_readsuper(
 
   /* Send/rec request */
   r = fs_sendrec(fs_e, &m);
-  cpf_revoke(grant_id);
+  req_revoke(grant_id);
 
   if(r == OK) {
 	/* Fill in response structure */
@@ -843,7 +910,7 @@ static int req_readwrite_actual(endpoint_t fs_e, ino_t inode_nr, off_t pos,
 
   vmp = find_vmnt(fs_e);
 
-  grant_id = cpf_grant_magic(fs_e, user_e, user_addr, num_of_bytes,
+  grant_id = req_grant_magic(fs_e, user_e, user_addr, num_of_bytes,
 			     (rw_flag==READING ? CPF_WRITE:CPF_READ) | cpflag);
   if (grant_id == -1)
 	  panic("req_readwrite: cpf_grant_magic failed");
@@ -861,7 +928,7 @@ static int req_readwrite_actual(endpoint_t fs_e, ino_t inode_nr, off_t pos,
   /* Send/rec request */
   r = fs_sendrec(fs_e, &m);
 
-  if (cpf_revoke(grant_id) == GRANT_FAULTED) return(ERESTART);
+  if (req_revoke(grant_id) == GRANT_FAULTED) return(ERESTART);
 
   if (r == OK) {
 	/* Fill in response structure */
@@ -952,12 +1019,12 @@ req_rename(endpoint_t fs_e, ino_t old_dir, char *old_name, ino_t new_dir, char *
   message m;
 
   len_old = strlen(old_name) + 1;
-  gid_old = cpf_grant_direct(fs_e, (vir_bytes) old_name, len_old, CPF_READ);
+  gid_old = req_grant_direct(fs_e, (vir_bytes) old_name, len_old, CPF_READ);
   if(gid_old == -1)
 	  panic("req_rename: cpf_grant_direct failed");
 
   len_new = strlen(new_name) + 1;
-  gid_new = cpf_grant_direct(fs_e, (vir_bytes) new_name, len_new, CPF_READ);
+  gid_new = req_grant_direct(fs_e, (vir_bytes) new_name, len_new, CPF_READ);
   if(gid_new == -1)
 	  panic("req_rename: cpf_grant_direct failed");
 
@@ -973,8 +1040,8 @@ req_rename(endpoint_t fs_e, ino_t old_dir, char *old_name, ino_t new_dir, char *
 
   /* Send/rec request */
   r = fs_sendrec(fs_e, &m);
-  cpf_revoke(gid_old);
-  cpf_revoke(gid_new);
+  req_revoke(gid_old);
+  req_revoke(gid_new);
 
   return(r);
 }
@@ -992,7 +1059,7 @@ req_rmdir(endpoint_t fs_e, ino_t inode_nr, char *lastc)
   message m;
 
   len = strlen(lastc) + 1;
-  grant_id = cpf_grant_direct(fs_e, (vir_bytes) lastc, len, CPF_READ);
+  grant_id = req_grant_direct(fs_e, (vir_bytes) lastc, len, CPF_READ);
   if(grant_id == -1)
 	  panic("req_rmdir: cpf_grant_direct failed");
 
@@ -1004,7 +1071,7 @@ req_rmdir(endpoint_t fs_e, ino_t inode_nr, char *lastc)
 
   /* Send/rec request */
   r = fs_sendrec(fs_e, &m);
-  cpf_revoke(grant_id);
+  req_revoke(grant_id);
 
   return(r);
 }
@@ -1031,15 +1098,15 @@ static int req_slink_actual(
   message m;
 
   len = strlen(lastc) + 1;
-  gid_name = cpf_grant_direct(fs_e, (vir_bytes) lastc, len, CPF_READ);
+  gid_name = req_grant_direct(fs_e, (vir_bytes) lastc, len, CPF_READ);
   if (gid_name == GRANT_INVALID)
 	  panic("req_slink: cpf_grant_direct failed");
 
-  gid_buf = cpf_grant_magic(fs_e, proc_e, path_addr, path_length,
+  gid_buf = req_grant_magic(fs_e, proc_e, path_addr, path_length,
 	CPF_READ | cpflag);
 
   if (gid_buf == GRANT_INVALID) {
-	  cpf_revoke(gid_name);
+	  req_revoke(gid_name);
 	  panic("req_slink: cpf_grant_magic failed");
   }
 
@@ -1056,8 +1123,8 @@ static int req_slink_actual(
   /* Send/rec request */
   r = fs_sendrec(fs_e, &m);
 
-  cpf_revoke(gid_name);
-  if (cpf_revoke(gid_buf) == GRANT_FAULTED) return(ERESTART);
+  req_revoke(gid_name);
+  if (req_revoke(gid_buf) == GRANT_FAULTED) return(ERESTART);
 
   return(r);
 }
@@ -1105,7 +1172,7 @@ int req_stat_actual(endpoint_t fs_e, ino_t inode_nr, endpoint_t proc_e,
   message m;
 
   /* Grant FS access to copy straight into user provided buffer */
-  grant_id = cpf_grant_magic(fs_e, proc_e, buf, sizeof(struct stat),
+  grant_id = req_grant_magic(fs_e, proc_e, buf, sizeof(struct stat),
 	CPF_WRITE | cpflag);
 
   if (grant_id < 0)
@@ -1119,7 +1186,7 @@ int req_stat_actual(endpoint_t fs_e, ino_t inode_nr, endpoint_t proc_e,
   /* Send/rec request */
   r = fs_sendrec(fs_e, &m);
 
-  if (cpf_revoke(grant_id) == GRANT_FAULTED) return(ERESTART);
+  if (req_revoke(grant_id) == GRANT_FAULTED) return(ERESTART);
 
   return(r);
 }
@@ -1175,7 +1242,7 @@ req_unlink(endpoint_t fs_e, ino_t inode_nr, char *lastc)
   message m;
 
   len = strlen(lastc) + 1;
-  grant_id = cpf_grant_direct(fs_e, (vir_bytes) lastc, len, CPF_READ);
+  grant_id = req_grant_direct(fs_e, (vir_bytes) lastc, len, CPF_READ);
   if(grant_id == -1)
 	  panic("req_unlink: cpf_grant_direct failed");
 
@@ -1187,7 +1254,7 @@ req_unlink(endpoint_t fs_e, ino_t inode_nr, char *lastc)
 
   /* Send/rec request */
   r = fs_sendrec(fs_e, &m);
-  cpf_revoke(grant_id);
+  req_revoke(grant_id);
 
   return(r);
 }

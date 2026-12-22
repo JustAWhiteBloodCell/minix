@@ -5,6 +5,9 @@
 
 static int sendmsg(struct vmnt *vmp, endpoint_t dst, struct worker_thread *wp);
 static int queuemsg(struct vmnt *vmp);
+#ifdef VFS_KERNEL_THREADS
+static int fs_sendrec_direct(endpoint_t fs_e, message *reqmp);
+#endif
 
 /*===========================================================================*
  *				sendmsg					     *
@@ -144,6 +147,19 @@ int fs_sendrec(endpoint_t fs_e, message *reqmp)
   }
   if (fs_e == fp->fp_endpoint) return(EDEADLK);
 
+#ifdef VFS_KERNEL_THREADS
+  /* A file system with one thread does the requests in the order in which they
+   * come: the requests wait in the kernel. A file system with more threads can
+   * reply in any order, thus its replies come with do_reply(). VFS knows this
+   * only after the mount. A file system that is also a driver (devman) ends
+   * the SENDREC calls to it when it announces itself during the mount: the
+   * request for the mount does not use SENDREC.
+   */
+  if (!(vmp->m_fs_flags & RES_THREADED) && !(vmp->m_flags & VMNT_MOUNTING))
+	return(fs_sendrec_direct(fs_e, reqmp));
+#endif
+  (void) thread_exclusive();
+
   assert(self->w_sendrec == NULL);
   self->w_sendrec = reqmp;	/* Where to store request and reply */
 
@@ -169,6 +185,44 @@ int fs_sendrec(endpoint_t fs_e, message *reqmp)
   return(r);
 }
 
+#ifdef VFS_KERNEL_THREADS
+/*===========================================================================*
+ *				fs_sendrec_direct			     *
+ *===========================================================================*/
+static int fs_sendrec_direct(endpoint_t fs_e, message *reqmp)
+{
+/* Send a request to a file system and wait for the reply in one kernel call.
+ * The kernel gives the reply to this thread: no other thread has to receive it
+ * and wake this thread. The thread does not have the VFS lock in the meantime.
+ */
+  int r, shared, transid;
+
+  transid = self->w_tid + VFS_TRANSID;
+  reqmp->m_type = TRNS_ADD_ID(reqmp->m_type, transid);
+
+  shared = thread_leave();
+  self->w_fs_task = fs_e;
+  r = ipc_sendrec(fs_e, reqmp);
+  self->w_fs_task = NONE;
+  thread_enter(shared);
+
+  if (r != OK) {
+	/* The file system stopped. */
+	printf("VFS: request to file system %d failed: %d\n", fs_e, r);
+	return(EIO);
+  }
+  if (TRNS_GET_ID(reqmp->m_type) != transid)
+	panic("VFS: tid %d: file system %d sent message %x as its reply",
+	    self->w_tid, fs_e, reqmp->m_type);
+  reqmp->m_type = TRNS_DEL_ID(reqmp->m_type);
+
+  r = reqmp->m_type;
+  if (r == ERESTART)	/* see fs_sendrec() */
+	r = EIO;
+  return(r);
+}
+#endif /* VFS_KERNEL_THREADS */
+
 /*===========================================================================*
  *				vm_sendrec				     *
  *===========================================================================*/
@@ -178,6 +232,8 @@ int vm_sendrec(message *reqmp)
 
   assert(self);
   assert(reqmp);
+
+  (void) thread_exclusive();
 
   assert(self->w_sendrec == NULL);
   self->w_sendrec = reqmp;	/* Where to store request and reply */

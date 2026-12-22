@@ -21,7 +21,7 @@ same time.
 |---|---|---|---|---|
 | i915 (`libfbsdkpi`, `liblinuxkpi`, `libdrmkpi`) | Kernel threads (libpthread) | Pool workers (`CDEV_POOL_WORKERS`, 4) receive read, write and ioctl, run them and reply; the leader receives the other requests and gives them to a worker (condition variable) | Pool workers, `CDEV_WORKERS` (4), task queues (`mp_ncpus`, at least 4), callouts, interrupt threads | Yes |
 | ufs (`libfbsdvfs`, `ufs.md`) | Kernel threads (libpthread) | Pool threads (`POOL_THREADS`, 10) receive the requests of VFS, run them and reply; the leader does the mount, the unmount and the other messages | Pool threads, 4 disk threads, the threads of the buffer cache | Yes |
-| VFS | amd64: kernel threads (`threads.c`, made by PM, they wait with park and unpark); other architectures: libmthread | The main thread; it gives each request to a worker (`worker_start()`) | `NR_WTHREADS` (9) | No: a thread runs VFS code only with the VFS lock |
+| VFS | amd64: kernel threads (`threads.c`, made by PM, they wait with park and unpark); other architectures: libmthread | The main thread; it gives each request to a worker (`worker_start()`) | `NR_WTHREADS` (9) | Calls on open files: yes. Other calls: no, they need the VFS lock in exclusive mode (`lock-removal.md`, section 2.1) |
 | ahci, nvme, virtio_blk (`libblockdriver`, `driver_mt.c`) | libmthread | The master thread; it puts requests in a queue for the workers | One for each device and queue (`MAX_WORKERS` 32; nvme 8; virtio_blk 4) | No |
 | hdaudio (`libnbkpi`) | libmthread | The main thread; it gives each request to a worker | One for each request in progress | No |
 | usbd, usb_hub, usb_storage (DDEkit) | DDEkit threads (contexts) | The DDEkit main loop | Not fixed | No |
@@ -30,7 +30,7 @@ same time.
 | UDS, LWIP (`libsockdriver`) | One thread | The process | None | No |
 | All other drivers (tty, pty, network, audio, input, pci, acpi, xhci, and others) | One thread (`libchardriver`, `libblockdriver`, `libnetdriver`) | The process | None | No |
 
-Only i915 has threads that run in parallel. VFS and the block drivers have
+Only i915 and VFS have threads that run in parallel. The block drivers have
 threads only to wait for more than one request at a time.
 
 ## Problem
@@ -185,10 +185,13 @@ The state on amd64: items 1, 3, 4, 8 and 9 are done.
 * The workers are kernel threads (`threads.c`). VFS does not use
   libpthread, because the start of libpthread calls PM, and PM waits for
   VFS while the system starts. PM starts a thread of VFS at once.
-* One lock (the VFS lock) keeps the cooperative behavior: a thread runs
-  VFS code only while it has the lock, and releases it only when it waits.
-  The globals of item 1 are saved and restored when the lock changes
-  hands. Items 2, 5, 6 and 7 thus stay correct.
+* One lock (the VFS lock) keeps the cooperative behavior in its exclusive
+  mode: a thread runs VFS code only while it has the lock, and releases it
+  only when it waits. Items 2, 5, 6 and 7 thus stay correct. The calls on
+  open files run in the shared mode of the lock, on all CPUs at the same time
+  (`lock-removal.md`, section 2.1).
+* Each thread has its own globals of item 1 (`thread_cur()` finds them from
+  the address of the stack).
 * VFS has the privilege flag `LEADER_IPC`. The kernel sends each message
   of a VFS thread with the endpoint of VFS, with the send mask of VFS, and
   gives a reply to the thread that waits for it (`ipc_proc()`,

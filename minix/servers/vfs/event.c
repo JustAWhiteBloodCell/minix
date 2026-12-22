@@ -233,6 +233,20 @@ void kqueue_close(struct filp *f)
 }
 
 /*===========================================================================*
+ *				kqueue_fd_table				     *
+ *===========================================================================*/
+int kqueue_fd_table(struct fdtable *fdt)
+{
+/* Tell if a kqueue belongs to file descriptor table 'fdt'. */
+  struct kqueue *kq;
+
+  for (kq = &kqueues[0]; kq < &kqueues[NR_KQUEUES]; kq++)
+	if (kq->kq_in_use && kq->kq_fdt == fdt)
+		return(TRUE);
+  return(FALSE);
+}
+
+/*===========================================================================*
  *				kqueue_fd_close				     *
  *===========================================================================*/
 void kqueue_fd_close(struct fdtable *fdt, int fd)

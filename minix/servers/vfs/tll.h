@@ -15,6 +15,7 @@ typedef struct {
 				 * write-only */
   struct worker_thread *t_write;/* Write/read-only access requestors queue */
   struct worker_thread *t_serial;/* Read-serialized access requestors queue */
+  volatile int t_busy;		/* A thread in shared mode changes the lock */
 } tll_t;
 
 #endif

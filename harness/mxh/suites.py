@@ -794,6 +794,12 @@ REGRESS_CHECKS = [
     ("calls to VFS of processes on all CPUs take at most 4 times as long as "
      "in one process (a thread of VFS parks for its turn)",
      "cc -O2 -o vfs_turn vfs_turn.c", "./vfs_turn"),
+    ("calls to VFS that run at the same time on several CPUs keep the open "
+     "files, their counts and the locks of the vnodes correct",
+     "cc -O2 -o vfs_shared vfs_shared.c -lpthread", "./vfs_shared"),
+    ("a file system can call VFS while threads of VFS wait for its reply "
+     "(the kernel gave the call to a thread that waited for the reply)",
+     "cc -O2 -o vfs_callback vfs_callback.c", "./vfs_callback"),
     ("IPC affinity moves at most one user process to the CPU of a server",
      "cc -o ipc_guest ipc_guest.c", "./ipc_guest"),
     ("Ctrl+C stops the command of an interactive sh",

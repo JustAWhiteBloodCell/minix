@@ -200,6 +200,10 @@ int read_write(struct fproc *rfp, int rw_flag, int fd, struct filp *f,
   /* A kqueue gives its events through kevent(2) only. */
   if (f->filp_kqueue != NULL) return(ENXIO);
 
+  /* Pipes, devices and sockets use tables that need exclusive mode. */
+  if (!S_ISREG(vp->v_mode) && !S_ISDIR(vp->v_mode))
+	(void) thread_exclusive();
+
   if (S_ISFIFO(vp->v_mode)) {		/* Pipes */
 	if(rw_flag == PEEKING) {
 	  	printf("read_write: peek on pipe makes no sense\n");
@@ -302,6 +306,8 @@ int read_write(struct fproc *rfp, int rw_flag, int fd, struct filp *f,
   /* On write, update file size and access time. */
   if (rw_flag == WRITING) {
 	if (S_ISREG(vp->v_mode) || S_ISDIR(vp->v_mode)) {
+		if (kqueue_vnodes_watched())
+			(void) thread_exclusive();
 		if (cum_io > 0)
 			kqueue_vnode(vp, NOTE_WRITE |
 			    (position > vp->v_size ? NOTE_EXTEND : 0));

@@ -94,7 +94,7 @@ void invalidate_filp(struct filp *);
 void invalidate_filp_by_endpt(endpoint_t proc_e);
 void invalidate_filp_by_char_major(devmajor_t major);
 void invalidate_filp_by_sock_drv(unsigned int num);
-int close_filp(struct filp *fp, int may_suspend);
+int close_filp(struct filp *f, int may_suspend);
 int do_copyfd(void);
 
 /* fscall.c */
@@ -121,6 +121,7 @@ void lock_fdtable(struct fproc *rfp);
 void unlock_fdtable(struct fproc *rfp);
 void reply(message *m_out, endpoint_t whom, int result);
 void flush_reply(void);
+void do_work(void);
 void reply_failed(struct reply_slot *rs, int r);
 void worker_dispatch(message *m_ptr, int status);
 void worker_main_work(void);
@@ -147,7 +148,7 @@ int do_getsysinfo(void);
 int do_vm_call(void);
 int pm_dumpcore(int sig, vir_bytes exe_name);
 void ds_event(void);
-int dupvm(struct fproc *fp, int pfd, int *vmfd, struct filp **f);
+int dupvm(struct fproc *rfp, int pfd, int *vmfd, struct filp **f);
 int do_getrusage(void);
 
 /* mount.c */
@@ -422,6 +423,7 @@ int do_rlimit(void);
 void kqueue_ready(struct kqueue *kq);
 int kqueue_select(struct kqueue *kq, int ops);
 void kqueue_close(struct filp *f);
+int kqueue_fd_table(struct fdtable *fdt);
 void kqueue_fd_close(struct fdtable *fdt, int fd);
 void kevent_unpause(void);
 int kqueue_vnodes_watched(void);
@@ -460,6 +462,8 @@ int worker_available(void);
 void worker_allow(int allow);
 struct worker_thread *worker_get(thread_t worker_tid);
 void worker_dump(void);
+int worker_call_shared(const message *m_ptr);
+int worker_take_call(struct worker_thread *worker, const message *m_ptr);
 void worker_signal(struct worker_thread *worker);
 int worker_can_start(struct fproc *rfp);
 void worker_start(struct fproc *rfp, void (*func)(void), message *m_ptr,

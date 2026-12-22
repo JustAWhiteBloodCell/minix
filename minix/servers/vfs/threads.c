@@ -9,10 +9,22 @@
  * lost.
  *
  * All threads use one lock, the VFS lock. A thread holds it while it runs
- * VFS code. A thread that releases the lock gives it to the thread that
- * waited the longest for it. Before the main thread receives, it waits until
- * all workers wait (thread_yield()), and it does not hold the lock while it
- * receives (thread_release(), thread_acquire()).
+ * VFS code, in exclusive mode or in shared mode (threads.h). The main thread
+ * does not hold the lock while it receives (thread_release(),
+ * thread_acquire()).
+ *
+ * Exclusive mode is a ticket lock: a thread that releases the lock gives it to
+ * the thread that waited the longest for it. Shared mode is a flag of each
+ * thread ('vt_shared'). A thread sets its flag and then tests that no thread
+ * has or wants a ticket. A thread that wants exclusive mode takes a ticket and
+ * then waits until all flags are clear. One of the two sees the change of the
+ * other, thus shared mode and exclusive mode do not occur at the same time.
+ *
+ * If a thread has or wants a ticket, a thread that wants shared mode takes a
+ * ticket too. When its ticket has the lock, it sets its flag and gives the
+ * lock to the next ticket at once. Thus the threads get the lock in the order
+ * of their tickets, no mode stops the other, and threads in shared mode with
+ * successive tickets run at the same time.
  *
  * An idle worker waits for work in cond_wait_pool(): it receives with
  * POOLRECV, thus the kernel gives it a request for VFS when it waits, with
@@ -56,9 +68,6 @@
 #define MSG_SLOTS	16
 #define MSG_SLOT_FREE	(IPC_STATUS_SEQ_MASK + 1)	/* no delivery number */
 
-/* The stack of a worker. */
-#define TH_STACKSIZE	(64 * 1024)
-
 #ifdef VFS_KERNEL_THREADS
 
 /* The VFS lock is a ticket lock: a thread takes the next ticket, and has
@@ -91,13 +100,17 @@ static struct msg_slot {
 } msg_slots[MSG_SLOTS];
 __CTASSERT(MSG_SLOTS > NR_WTHREADS + 1);
 
-static struct vthread *cur;		/* the thread with the VFS lock */
-static struct vthread main_vt;
+static struct vthread *volatile lock_drainer;	/* the thread that has the
+						 * lock and waits for the end
+						 * of shared mode */
+
+struct vthread thread_main;		/* the main thread */
+struct vthread *thread_table[NR_WTHREADS]; /* the workers, by their stack */
+char thread_stacks[NR_WTHREADS][TH_STACKSIZE] __aligned(16);
+static int nr_threads;			/* the workers in thread_table */
+
 static struct vwait idle_wait;		/* the main thread in thread_yield() */
 static int running;			/* workers that do not wait */
-
-static char stacks[NR_WTHREADS][TH_STACKSIZE] __aligned(16);
-static int nr_stacks;
 
 /*===========================================================================*
  *				lock_take, lock_give			     *
@@ -131,7 +144,7 @@ static void msg_turn(struct vthread *t, int status)
   int i, r = OK;
 
   for (i = 0; i < MSG_TURN_SPINS && msg_waits(seq); i++)
-	__asm volatile("pause");
+	cpu_pause();
   if (!msg_waits(seq))
 	return;
 
@@ -180,14 +193,69 @@ static void msg_done(int status)
 	(void) _ipc_unpark(ms->ms_thread->vt_lid, NULL);
 }
 
+/*===========================================================================*
+ *				shared_enter, shared_leave		     *
+ *===========================================================================*/
+static void shared_leave(struct vthread *t)
+{
+/* Thread 't' releases the VFS lock in shared mode. */
+  struct vthread *d;
+
+  t->vt_shared = FALSE;
+  __sync_synchronize();
+  if ((d = lock_drainer) != NULL)
+	(void) _ipc_unpark(d->vt_lid, NULL);
+}
+
+static int shared_try(struct vthread *t)
+{
+/* Take the VFS lock in shared mode for thread 't', if no thread has a ticket.
+ * Return FALSE if a thread has one.
+ */
+  assert(!t->vt_shared);
+  if (lock_next != lock_serving)
+	return FALSE;
+  t->vt_shared = TRUE;
+  __sync_synchronize();
+  if (lock_next == lock_serving)
+	return TRUE;
+  shared_leave(t);
+  return FALSE;
+}
+
+static void shared_drain(struct vthread *t)
+{
+/* Thread 't' has the ticket of the VFS lock: wait until no thread is in
+ * shared mode.
+ */
+  struct vthread *u;
+  int i, n;
+
+  for (n = 0; n < nr_threads; n++) {
+	u = thread_table[n];
+	for (i = 0; i < LOCK_SPINS && u->vt_shared; i++)
+		cpu_pause();
+	if (!u->vt_shared)
+		continue;
+	/* shared_leave() clears the flag and then reads 'lock_drainer';
+	 * this thread writes 'lock_drainer' and then reads the flag.
+	 */
+	lock_drainer = t;
+	__sync_synchronize();
+	while (u->vt_shared)
+		park();
+	lock_drainer = NULL;
+  }
+}
+
 static void lock_wait(struct vthread *t, unsigned ticket)
 {
-/* Wait until 'ticket' has the VFS lock, and restore the globals of 't'. */
+/* Wait until 'ticket' has the VFS lock. Threads can be in shared mode. */
   struct lock_slot *ls;
   int i;
 
   for (i = 0; i < LOCK_SPINS && lock_serving != ticket; i++)
-	__asm volatile("pause");
+	cpu_pause();
   if (lock_serving != ticket) {
 	/* Park in the slot. lock_give() changes 'lock_serving' and then
 	 * reads the slot; this thread writes the slot and then reads
@@ -202,47 +270,16 @@ static void lock_wait(struct vthread *t, unsigned ticket)
 		park();
   }
   __sync_synchronize();
-  cur = t;
-  self = t->vt_self;
-  fp = t->vt_fp;
-  err_code = t->vt_err_code;
-  m_in = t->vt_m_in;
-  taker = t->vt_taker;
-}
-
-static void lock_take(struct vthread *t)
-{
-/* Take the VFS lock for thread 't'. */
-  lock_wait(t, __sync_fetch_and_add(&lock_next, 1));
-}
-
-static void lock_take_msg(struct vthread *t, int status)
-{
-/* Take the VFS lock for thread 't', which received a message with IPC status
- * 'status'.
- */
-  unsigned ticket;
-
-  msg_turn(t, status);
-  ticket = __sync_fetch_and_add(&lock_next, 1);
-  msg_done(status);
-  lock_wait(t, ticket);
 }
 
 static void lock_give(void)
 {
-/* Save the globals of the current thread, and give the VFS lock to the
- * thread with the next ticket. An unpark can come to a thread that does
- * not park: each wait tests its condition again.
+/* Give the VFS lock to the thread with the next ticket. An unpark can come to
+ * a thread that does not park: each wait tests its condition again.
  */
   struct lock_slot *ls;
   unsigned next;
 
-  cur->vt_self = self;
-  cur->vt_fp = fp;
-  cur->vt_err_code = err_code;
-  cur->vt_m_in = m_in;
-  cur->vt_taker = taker;
   next = lock_serving + 1;
   __sync_synchronize();
   lock_serving = next;
@@ -250,6 +287,83 @@ static void lock_give(void)
   ls = &lock_slots[next % LOCK_SLOTS];
   if (ls->ls_ticket == next)
 	(void) _ipc_unpark(ls->ls_thread->vt_lid, NULL);
+}
+
+static void lock_take(struct vthread *t)
+{
+/* Take the VFS lock in exclusive mode for thread 't'. */
+  lock_wait(t, __sync_fetch_and_add(&lock_next, 1));
+  shared_drain(t);
+}
+
+static void shared_enter(struct vthread *t)
+{
+/* Take the VFS lock in shared mode for thread 't'. */
+  if (shared_try(t))
+	return;
+  lock_wait(t, __sync_fetch_and_add(&lock_next, 1));
+  t->vt_shared = TRUE;
+  lock_give();
+}
+
+static void lock_take_msg(struct vthread *t, const message *msg, int status)
+{
+/* Take the VFS lock for thread 't', which received message 'msg' with IPC
+ * status 'status'. If the message is a call that can run in shared mode, take
+ * the lock in shared mode and give the call to the worker of the thread. The
+ * work of the messages starts in the order of the messages: the tickets are in
+ * this order, and shared mode without a ticket starts only when the messages
+ * with a ticket have started.
+ */
+  unsigned ticket;
+  int shared = (msg != NULL && worker_call_shared(msg));
+
+  msg_turn(t, status);
+  if (shared && shared_try(t)) {
+	if (worker_take_call(t->vt_self, msg)) {
+		msg_done(status);
+		return;
+	}
+	shared_leave(t);
+	shared = FALSE;
+  }
+  ticket = __sync_fetch_and_add(&lock_next, 1);
+  msg_done(status);
+  lock_wait(t, ticket);
+  if (shared) {
+	t->vt_shared = TRUE;
+	__sync_synchronize();
+	if (worker_take_call(t->vt_self, msg)) {
+		lock_give();
+		return;
+	}
+	t->vt_shared = FALSE;
+  }
+  shared_drain(t);
+}
+
+/*===========================================================================*
+ *				thread_exclusive			     *
+ *===========================================================================*/
+int thread_is_shared(void)
+{
+/* Tell if the current thread has the VFS lock in shared mode. */
+  return thread_cur()->vt_shared;
+}
+
+int thread_exclusive(void)
+{
+/* Change the VFS lock of the current thread to exclusive mode. Return TRUE if
+ * the thread was in shared mode: other threads can have changed the state of
+ * VFS.
+ */
+  struct vthread *t = thread_cur();
+
+  if (!t->vt_shared)
+	return FALSE;
+  shared_leave(t);
+  lock_take(t);
+  return TRUE;
 }
 
 /*===========================================================================*
@@ -277,19 +391,71 @@ static struct vthread *wait_take(struct vwait *w)
 }
 
 /*===========================================================================*
- *				block, wake				     *
+ *				wake					     *
  *===========================================================================*/
 static void wake(struct vthread *t)
 {
 /* End the wait of thread 't'. It runs when it gets the VFS lock. */
   assert(t->vt_blocked);
   if (t->vt_worker)
-	running++;
+	__sync_fetch_and_add(&running, 1);
   t->vt_blocked = FALSE;
   __sync_synchronize();
   (void) _ipc_unpark(t->vt_lid, NULL);
 }
 
+/*===========================================================================*
+ *				running_end				     *
+ *===========================================================================*/
+static void running_end(struct vthread *t)
+{
+/* Thread 't' starts to wait. If it is the last worker that runs, wake the main
+ * thread in thread_yield(). VFS uses thread_yield() only while it starts, and
+ * no thread is in shared mode then.
+ */
+  struct vthread *m;
+
+  if (t->vt_worker && __sync_sub_and_fetch(&running, 1) == 0 &&
+      !t->vt_shared && (m = wait_take(&idle_wait)) != NULL)
+	wake(m);
+}
+
+/*===========================================================================*
+ *				thread_leave, thread_enter		     *
+ *===========================================================================*/
+int thread_leave(void)
+{
+/* Release the VFS lock before a call that can wait. Return the mode for
+ * thread_enter(). The reply of the thread goes first, as in block().
+ */
+  struct vthread *t = thread_cur();
+
+  flush_reply();
+  running_end(t);
+  if (t->vt_shared) {
+	shared_leave(t);
+	return TRUE;
+  }
+  lock_give();
+  return FALSE;
+}
+
+void thread_enter(int shared)
+{
+/* Take the VFS lock again after thread_leave(), in the same mode. */
+  struct vthread *t = thread_cur();
+
+  if (t->vt_worker)
+	__sync_fetch_and_add(&running, 1);
+  if (shared)
+	shared_enter(t);
+  else
+	lock_take(t);
+}
+
+/*===========================================================================*
+ *				block				     *
+ *===========================================================================*/
 static void block(struct vwait *w)
 {
 /* Wait in 'w' until another thread calls wake() for the current thread. A
@@ -297,13 +463,13 @@ static void block(struct vwait *w)
  * the work for that call is done, thus the next call of the process can
  * come at once.
  */
-  struct vthread *t = cur, *m;
+  struct vthread *t = thread_cur();
 
+  assert(!t->vt_shared);
   flush_reply();
   wait_add(w, t);
   t->vt_blocked = TRUE;
-  if (t->vt_worker && --running == 0 && (m = wait_take(&idle_wait)) != NULL)
-	wake(m);
+  running_end(t);
   lock_give();
   while (t->vt_blocked)
 	park();
@@ -327,27 +493,31 @@ int mutex_destroy(mutex_t *m)
   return 0;
 }
 
-int mutex_lock(mutex_t *m)
-{
-  if (m->m_owner == NULL) {
-	m->m_owner = cur;
-	return 0;
-  }
-  if (m->m_owner == cur)
-	return -EDEADLK;
-  block(&m->m_wait);
-  /* mutex_unlock() gave the mutex to this thread. */
-  assert(m->m_owner == cur);
-  return 0;
-}
-
+/* A thread in shared mode changes only a mutex without waiting threads, with
+ * an atomic operation. The threads that wait change only in exclusive mode.
+ */
 int mutex_trylock(mutex_t *m)
 {
-  if (m->m_owner == cur)
+  struct vthread *t = thread_cur(), *owner;
+
+  owner = __sync_val_compare_and_swap(&m->m_owner, NULL, t);
+  if (owner == t)
 	return -EDEADLK;
-  if (m->m_owner != NULL)
-	return -EBUSY;
-  m->m_owner = cur;
+  return owner == NULL ? 0 : -EBUSY;
+}
+
+int mutex_lock(mutex_t *m)
+{
+  int r;
+
+  if ((r = mutex_trylock(m)) != -EBUSY)
+	return r;
+  /* The owner can release the mutex before this thread has exclusive mode. */
+  if (thread_exclusive() && (r = mutex_trylock(m)) != -EBUSY)
+	return r;
+  block(&m->m_wait);
+  /* mutex_unlock() gave the mutex to this thread. */
+  assert(m->m_owner == thread_cur());
   return 0;
 }
 
@@ -355,15 +525,25 @@ int mutex_unlock(mutex_t *m)
 {
   struct vthread *t;
 
-  if (m->m_owner != cur)
+  if (m->m_owner != thread_cur())
 	return -EPERM;
+  if (m->m_wait.vw_head != NULL)
+	(void) thread_exclusive();
   /* Give the mutex to the thread that waited the longest. */
   if ((t = wait_take(&m->m_wait)) != NULL) {
 	m->m_owner = t;
 	wake(t);
-  } else
+  } else {
+	__sync_synchronize();
 	m->m_owner = NULL;
+  }
   return 0;
+}
+
+int mutex_has_waiters(mutex_t *m)
+{
+/* Tell if mutex_unlock() needs exclusive mode. */
+  return m->m_wait.vw_head != NULL;
 }
 
 static void wait_remove(struct vwait *w, struct vthread *t)
@@ -409,9 +589,10 @@ int cond_wait_pool(cond_t *c, mutex_t *m, message *msg, int *status)
 {
 /* Wait as cond_wait(), and receive a request for VFS in the meantime.
  * Return 1 if a message came in 'msg', 0 if it did not. A message and a
- * signal of 'c' can both come.
+ * signal of 'c' can both come. If the thread is in shared mode after the wait,
+ * its worker has the call of the message (lock_take_msg()).
  */
-  struct vthread *t = cur, *w;
+  struct vthread *t = thread_cur();
   struct reply_slot rs;
   int r, got = 0, send_r = OK;
 
@@ -427,9 +608,11 @@ int cond_wait_pool(cond_t *c, mutex_t *m, message *msg, int *status)
 
   wait_add(&c->c_wait, t);
   t->vt_blocked = TRUE;
-  if (--running == 0 && (w = wait_take(&idle_wait)) != NULL)
-	wake(w);
-  lock_give();
+  running_end(t);
+  if (t->vt_shared)
+	shared_leave(t);
+  else
+	lock_give();
   for (;;) {
 	if (!t->vt_blocked && !got) {
 		/* cond_signal() came; an earlier park took its unpark. */
@@ -462,7 +645,7 @@ int cond_wait_pool(cond_t *c, mutex_t *m, message *msg, int *status)
 		break;		/* cond_signal() */
   }
   if (got)
-	lock_take_msg(t, *status);
+	lock_take_msg(t, msg, *status);
   else
 	lock_take(t);
   if (send_r != OK)
@@ -471,7 +654,7 @@ int cond_wait_pool(cond_t *c, mutex_t *m, message *msg, int *status)
 	/* The message came first: the thread does not wait now. */
 	wait_remove(&c->c_wait, t);
 	t->vt_blocked = FALSE;
-	running++;
+	__sync_fetch_and_add(&running, 1);
   }
   if ((r = mutex_lock(m)) != 0)
 	return r;
@@ -501,10 +684,10 @@ void thread_init_main(void)
       _minix_ipcvecs.pool_receive == NULL ||
       _minix_ipcvecs.pool_replyrec == NULL)
 	panic("VFS: the kernel has no park and pool calls");
-  main_vt.vt_lid = sef_self();
-  main_vt.vt_worker = FALSE;
-  main_vt.vt_reply.rs_dest = NONE;
-  lock_take(&main_vt);
+  thread_main.vt_lid = sef_self();
+  thread_main.vt_worker = FALSE;
+  thread_main.vt_reply.rs_dest = NONE;
+  lock_take(&thread_main);
 }
 
 /*===========================================================================*
@@ -537,9 +720,10 @@ int thread_start(struct vthread *vt, void *(*func)(void *), void *arg)
   uintptr_t sp;
   int r;
 
-  if (nr_stacks >= NR_WTHREADS)
+  if (nr_threads >= NR_WTHREADS)
 	return -ENOMEM;
   vt->vt_worker = TRUE;
+  vt->vt_shared = FALSE;
   vt->vt_blocked = FALSE;
   vt->vt_next = NULL;
   vt->vt_self = NULL;
@@ -551,10 +735,11 @@ int thread_start(struct vthread *vt, void *(*func)(void *), void *arg)
   /* The thread starts with a return address of 0 on its stack, at the
    * alignment of a function call.
    */
-  sp = ((uintptr_t) &stacks[nr_stacks][TH_STACKSIZE]) & ~(uintptr_t) 15;
+  sp = ((uintptr_t) &thread_stacks[nr_threads][TH_STACKSIZE]) & ~(uintptr_t) 15;
   sp -= sizeof(uintptr_t);
   *(uintptr_t *) sp = 0;
 
+  thread_table[nr_threads] = vt;
   start_vt = vt;
   start_func = func;
   start_arg = arg;
@@ -567,12 +752,12 @@ int thread_start(struct vthread *vt, void *(*func)(void *), void *arg)
   if ((r = _taskcall(PM_PROC_NR, PM_THREAD_CREATE, &m)) < 0)
 	return r;
   vt->vt_lid = r;
-  nr_stacks++;
-  running++;
+  nr_threads++;
+  __sync_fetch_and_add(&running, 1);
 
   /* The new thread takes its arguments before it waits for the lock. */
   while (start_vt != NULL)
-	__asm volatile("pause");
+	cpu_pause();
   return 0;
 }
 
@@ -594,7 +779,7 @@ void thread_end(void)
 void thread_yield(void)
 {
 /* The main thread waits until all workers wait. */
-  assert(cur == &main_vt);
+  assert(thread_cur() == &thread_main);
   while (running > 0)
 	block(&idle_wait);
 }
@@ -607,7 +792,7 @@ void thread_release(void)
 /* The main thread releases the VFS lock before it receives: the workers can
  * run in the meantime.
  */
-  assert(cur == &main_vt);
+  assert(thread_cur() == &thread_main);
   lock_give();
 }
 
@@ -616,7 +801,7 @@ void thread_acquire(int status)
 /* The main thread takes the VFS lock again after it received a message with
  * IPC status 'status'.
  */
-  lock_take_msg(&main_vt, status);
+  lock_take_msg(&thread_main, NULL, status);
 }
 
 void thread_msg_handled(int status)
@@ -624,7 +809,7 @@ void thread_msg_handled(int status)
 /* SEF handled the message with IPC status 'status' in the receive of the
  * main thread: the next messages need not wait for it.
  */
-  msg_turn(&main_vt, status);
+  msg_turn(&thread_main, status);
   msg_done(status);
 }
 
@@ -634,7 +819,7 @@ void thread_msg_handled(int status)
 struct reply_slot *thread_reply_slot(void)
 {
 /* The reply that waits for the current thread. */
-  return &cur->vt_reply;
+  return &thread_cur()->vt_reply;
 }
 
 #else /* !VFS_KERNEL_THREADS */
@@ -674,6 +859,16 @@ void thread_yield(void)
 
 void thread_release(void)
 {
+}
+
+int thread_is_shared(void)
+{
+  return FALSE;
+}
+
+int thread_exclusive(void)
+{
+  return FALSE;
 }
 
 void thread_acquire(int UNUSED(status))

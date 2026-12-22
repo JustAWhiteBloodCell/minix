@@ -129,6 +129,23 @@ int do_fcntl(void)
   fcntl_argx = job_m_in.m_lc_vfs_fcntl.arg_int;
   addr = job_m_in.m_lc_vfs_fcntl.arg_ptr;
 
+  /* These requests use only the filp and the file descriptor table; all others
+   * need exclusive mode.
+   */
+  switch (fcntl_req) {
+    case F_DUPFD:
+    case F_DUPFD_CLOEXEC:
+    case F_GETFD:
+    case F_SETFD:
+    case F_GETFL:
+    case F_SETFL:
+    case F_GETNOSIGPIPE:
+    case F_SETNOSIGPIPE:
+	break;
+    default:
+	(void) thread_exclusive();
+  }
+
   /* Is the file descriptor valid? */
   locktype = (fcntl_req == F_FREESP) ? VNODE_WRITE : VNODE_READ;
   if ((f = get_filp(fd, locktype)) == NULL)
@@ -756,6 +773,7 @@ void proc_dirs_sync(struct fproc *rfp)
   if (rfp->fp_dirgen == fdt->fd_dirgen || fdt->fd_wd == NULL ||
       fdt->fd_rd == NULL)
 	return;
+  (void) thread_exclusive();
   rfp->fp_dirgen = fdt->fd_dirgen;
   rfp->fp_umask = fdt->fd_umask;
 

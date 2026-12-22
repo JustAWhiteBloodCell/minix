@@ -6,7 +6,52 @@
 #include "threads.h"
 #include <assert.h>
 
+/* The rounds that a thread in shared mode waits for the change of a lock by
+ * another thread (tll_enter()).
+ */
+#define TLL_SPINS	500
+
+/* A thread in shared mode (threads.h) changes a lock only while it has
+ * 't_busy', and only if no thread waits or must wait for the lock. In all
+ * other cases it changes to exclusive mode: then no other thread changes a
+ * lock, and 't_busy' of all locks is 0.
+ */
 static int tll_append(tll_t *tllp, tll_access_t locktype);
+static int tll_grant(tll_t *tllp, tll_access_t locktype);
+
+static void tll_enter(tll_t *tllp)
+{
+/* Start a change of the lock. The thread that has 't_busy' can stop to run: a
+ * thread that waits too long takes exclusive mode, which waits for the end of
+ * the change without a spin.
+ */
+  int i;
+
+  if (!thread_is_shared())
+	return;
+  for (i = 0; i < TLL_SPINS; i++) {
+	if (!tllp->t_busy && __sync_lock_test_and_set(&tllp->t_busy, 1) == 0)
+		return;
+	cpu_pause();
+  }
+  (void) thread_exclusive();
+}
+
+static void tll_leave(tll_t *tllp)
+{
+/* End a change of the lock. */
+  if (thread_is_shared())
+	__sync_lock_release(&tllp->t_busy);
+}
+
+static void tll_exclusive(tll_t *tllp)
+{
+/* Take exclusive mode during a change of the lock. The state of the lock can
+ * be different after this call.
+ */
+  tll_leave(tllp);
+  (void) thread_exclusive();
+}
 
 static int tll_append(tll_t *tllp, tll_access_t locktype)
 {
@@ -84,6 +129,10 @@ void tll_downgrade(tll_t *tllp)
   assert(tllp != NULL);
   assert(tllp->t_owner == self);
 
+  tll_enter(tllp);
+  if (tll_haspendinglock(tllp))
+	tll_exclusive(tllp);
+
   switch(tllp->t_current) {
     case TLL_WRITE: tllp->t_current = TLL_READSER; break;
     case TLL_READSER:
@@ -108,6 +157,7 @@ void tll_downgrade(tll_t *tllp)
 
   if (tllp->t_current != TLL_WRITE && tllp->t_current != TLL_READSER)
 	assert(tllp->t_owner == NULL);
+  tll_leave(tllp);
 }
 
 void tll_init(tll_t *tllp)
@@ -121,6 +171,7 @@ void tll_init(tll_t *tllp)
   tllp->t_write = NULL;
   tllp->t_serial = NULL;
   tllp->t_owner = NULL;
+  tllp->t_busy = 0;
 }
 
 int tll_islocked(tll_t *tllp)
@@ -138,7 +189,27 @@ int tll_locked_by_me(tll_t *tllp)
 
 int tll_lock(tll_t *tllp, tll_access_t locktype)
 {
-/* Try to lock three-level-lock tll with type locktype */
+/* Lock three-level-lock tll with type locktype. Return EBUSY if the thread
+ * owns the lock already.
+ */
+  int r;
+
+  tll_enter(tllp);
+  if ((r = tll_grant(tllp, locktype)) == SUSPEND && thread_is_shared()) {
+	tll_exclusive(tllp);
+	r = tll_grant(tllp, locktype);
+  }
+  if (r == SUSPEND)
+	return tll_append(tllp, locktype);
+  tll_leave(tllp);
+  return(r);
+}
+
+static int tll_grant(tll_t *tllp, tll_access_t locktype)
+{
+/* Lock three-level-lock tll with type locktype, if that is possible at once.
+ * Return SUSPEND if the thread must wait.
+ */
 
   assert(self != NULL);
   assert(tllp >= (tll_t *) PAGE_SIZE);
@@ -151,7 +222,7 @@ int tll_lock(tll_t *tllp, tll_access_t locktype)
 
   /* If this locking has pending locks, we wait */
   if (tllp->t_status & TLL_PEND)
-	return tll_append(tllp, locktype);
+	return(SUSPEND);
 
   /* If we already own this lock don't lock it again and return immediately */
   if (tllp->t_owner == self) {
@@ -175,13 +246,13 @@ int tll_lock(tll_t *tllp, tll_access_t locktype)
   /* If the current lock is write-only, we have to wait for that lock to be
    * released (regardless of the value of locktype). */
   if (tllp->t_current == TLL_WRITE)
-	return tll_append(tllp, locktype);
+	return(SUSPEND);
 
   /* However, if it's not and we're requesting a write-only lock, we have to
    * wait until the last read access is released (additional read requests
    * after this write-only requests are to be queued) */
   if (locktype == TLL_WRITE)
-	return tll_append(tllp, locktype);
+	return(SUSPEND);
 
   /* We have to queue read and read-serialized requests if we have a write-only
    * request queued ("write bias") or when a read-serialized lock is trying to
@@ -189,7 +260,7 @@ int tll_lock(tll_t *tllp, tll_access_t locktype)
    * read-serialized. */
   if (tllp->t_write != NULL || (tllp->t_status & TLL_UPGR)) {
 	assert(!(tllp->t_status & TLL_PEND));
-	return tll_append(tllp, locktype);
+	return(SUSPEND);
   }
 
   /* If this lock is in read-serialized mode, we can allow read requests and
@@ -199,7 +270,7 @@ int tll_lock(tll_t *tllp, tll_access_t locktype)
 		tllp->t_readonly++;
 		return(OK);
 	} else
-		return tll_append(tllp, locktype);
+		return(SUSPEND);
   }
 
   /* Finally, if the current lock is read-only, we can change it to
@@ -234,6 +305,10 @@ int tll_unlock(tll_t *tllp)
 
   assert(self != NULL);
   assert(tllp != NULL);
+
+  tll_enter(tllp);
+  if (tll_haspendinglock(tllp) || tllp->t_status != TLL_DFLT)
+	tll_exclusive(tllp);
 
   if (tllp->t_owner == NULL || tllp->t_owner != self) {
 	/* This unlock must have been done by a read-only lock */
@@ -300,6 +375,7 @@ int tll_unlock(tll_t *tllp)
 	worker_signal(tllp->t_owner);
   }
 
+  tll_leave(tllp);
   return(OK);
 }
 
@@ -312,6 +388,9 @@ void tll_upgrade(tll_t *tllp)
   assert(tllp->t_owner == self);
   assert(tllp->t_current != TLL_READ); /* i.e., read-serialized or write-only*/
   if (tllp->t_current == TLL_WRITE) return;	/* Nothing to do */
+  tll_enter(tllp);
+  if (tllp->t_readonly != 0)
+	tll_exclusive(tllp);
   if (tllp->t_readonly != 0) {		/* Wait for readers to leave */
 	assert(!(tllp->t_status & TLL_UPGR));
 	tllp->t_status |= TLL_UPGR;
@@ -321,4 +400,5 @@ void tll_upgrade(tll_t *tllp)
 	assert(tllp->t_readonly == 0);
   }
   tllp->t_current = TLL_WRITE;
+  tll_leave(tllp);
 }

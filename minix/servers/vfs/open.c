@@ -751,6 +751,11 @@ close_fd(struct fproc * rfp, int fd_nr, int may_suspend)
 
   vp = rfilp->filp_vno;
 
+  /* In shared mode, only the count of the filp can change. */
+  if (rfilp->filp_count == 1 || S_ISFIFO(vp->v_mode) || nr_locks > 0 ||
+      kqueue_fd_table(rfp->fp_fdt))
+	(void) thread_exclusive();
+
   /* first, make all future get_filp2()'s fail; otherwise
    * we might try to close the same fd in different threads
    */

@@ -9,6 +9,7 @@
 #define NR_MNTS           16 	/* # slots in mount table */
 #define NR_VNODES       1024	/* # slots in vnode table */
 #define NR_WTHREADS	   9	/* # slots in worker thread table */
+#define NR_GRANTS	 256	/* # memory grants at the start */
 #define NR_SOCKDEVS	   8	/* # slots in smap table */
 
 #define NR_NONEDEVS	NR_MNTS	/* # slots in nonedev bitmap */

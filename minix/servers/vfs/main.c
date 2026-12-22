@@ -35,7 +35,6 @@ EXTERN unsigned long calls_stats[NR_VFS_CALLS];
 
 /* Thread related prototypes */
 static void do_reply(struct worker_thread *wp);
-static void do_work(void);
 static void do_init_root(void);
 static void handle_work(void (*func)(void));
 
@@ -74,7 +73,11 @@ int main(void)
 
   /* This is the main loop that gets work, processes it, and sends replies. */
   while (TRUE) {
+#ifdef VFS_KERNEL_THREADS
+	self = NULL;
+#else
 	worker_yield();	/* let other threads run */
+#endif
 
 	send_work();
 
@@ -324,7 +327,7 @@ static void do_pending_pipe(void)
 /*===========================================================================*
  *			       do_work					     *
  *===========================================================================*/
-static void do_work(void)
+void do_work(void)
 {
   unsigned int call_index;
   int error;
@@ -567,6 +570,7 @@ static int sef_cb_init_fresh(int UNUSED(type), sef_init_info_t *info)
   init_select();		/* init select() structures */
   init_kqueue();		/* init kqueue() structures */
   init_filps();			/* Init filp structures */
+  cpf_prealloc(NR_GRANTS);	/* No growth of the grant table in a call */
 
   /* Mount PFS and initial file system root. */
   worker_start(fproc_addr(VFS_PROC_NR), do_init_root, &mess /*unused*/,

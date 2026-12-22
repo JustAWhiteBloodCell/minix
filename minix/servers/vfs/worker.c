@@ -34,6 +34,7 @@ void worker_init(void)
 	wp->w_fp = NULL;		/* Mark not in use */
 	wp->w_next = NULL;
 	wp->w_task = NONE;
+	wp->w_fs_task = NONE;
 	if (mutex_init(&wp->w_event_mutex, NULL) != 0)
 		panic("failed to initialize mutex");
 	if (cond_init(&wp->w_event, NULL) != 0)
@@ -138,6 +139,77 @@ static void worker_assign(struct fproc *rfp)
   busy++;
 
   worker_wake(worker);
+}
+
+/*===========================================================================*
+ *				worker_call_shared			     *
+ *===========================================================================*/
+int worker_call_shared(const message *m_ptr)
+{
+/* Tell if the message is a call that can run in shared mode (threads.h). */
+
+  switch (m_ptr->m_type) {
+  case VFS_READ:
+  case VFS_WRITE:
+  case VFS_LSEEK:
+  case VFS_CLOSE:
+  case VFS_FSTAT:
+  case VFS_FCNTL:
+  case VFS_GETDENTS:
+  case VFS_RLIMIT:
+	return TRUE;
+  default:
+	return FALSE;
+  }
+}
+
+/*===========================================================================*
+ *				worker_take_call			     *
+ *===========================================================================*/
+int worker_take_call(struct worker_thread *worker, const message *m_ptr)
+{
+/* The worker received the call of a user process in shared mode. Give the call
+ * to the worker, as worker_start() does. Return FALSE if the call needs
+ * exclusive mode: the caller is a service, there is other work for the
+ * process, or no worker would stay free (worker_try_activate()).
+ */
+  struct fproc *rfp;
+  int slot;
+
+  slot = _ENDPOINT_P(m_ptr->m_source);
+  if (slot < 0 || slot >= NR_PROCS)
+	return FALSE;
+  rfp = &fproc[slot];
+  if (rfp->fp_endpoint != m_ptr->m_source || rfp->fp_pid == PID_FREE ||
+      (rfp->fp_flags & (FP_SRV_PROC | FP_PENDING | FP_PM_WORK | FP_REVIVED |
+      FP_SDEV_REPLY)) || rfp->fp_worker != NULL || rfp->fp_func != NULL)
+	return FALSE;
+  if (block_all || pending > 0 || worker->w_fp != NULL)
+	return FALSE;
+  if (__sync_add_and_fetch(&busy, 1) >= NR_WTHREADS) {
+	__sync_fetch_and_sub(&busy, 1);
+	return FALSE;
+  }
+  rfp->fp_msg = *m_ptr;
+  rfp->fp_func = do_work;
+  rfp->fp_worker = worker;
+  worker->w_fp = rfp;
+  return TRUE;
+}
+
+/*===========================================================================*
+ *				worker_needs_exclusive			     *
+ *===========================================================================*/
+static int worker_needs_exclusive(void)
+{
+/* The call of the worker is done. Tell if the work that comes next needs
+ * exclusive mode: work for the same process, a thread that waits for the
+ * process, or the work of a worker that becomes idle (worker_get_work(),
+ * worker_main_work()).
+ */
+  return ((fp->fp_flags & (FP_SDEV_REPLY | FP_PM_WORK)) ||
+	mutex_has_waiters(&fp->fp_lock) || pending > 0 || sending != 0 ||
+	reviving != 0);
 }
 
 /*===========================================================================*
@@ -283,6 +355,12 @@ static void *worker_main(void *arg)
 		fp->fp_func = NULL;	/* deliberately unset AFTER the call */
 	}
 
+	/* Change to exclusive mode now, if it is necessary: after this
+	 * point, no other thread can run until the worker is idle.
+	 */
+	if (worker_needs_exclusive())
+		(void) thread_exclusive();
+
 	/* Resume a socket call that a socket driver replied to. */
 	if (fp->fp_flags & FP_SDEV_REPLY)
 		sdev_reply_deferred();
@@ -308,7 +386,7 @@ static void *worker_main(void *arg)
 	fp->fp_worker = NULL;
 	self->w_fp = NULL;
 	assert(busy > 0);
-	busy--;
+	__sync_fetch_and_sub(&busy, 1);
   }
 
   thread_end();
@@ -512,7 +590,7 @@ static int worker_sleep_pool(void)
 	panic("could not wait on conditional variable: %d", r);
   if (mutex_unlock(&worker->w_event_mutex) != 0)
 	panic("unable to unlock event mutex");
-  if (r == 1) {
+  if (r == 1 && !thread_is_shared()) {
 	taker = worker;
 	self = NULL;
 	worker_dispatch(&m, status);
@@ -658,9 +736,10 @@ void worker_dump(void)
 	wp = &workers[i];
 	printf("VFS: worker %d: process %d, call 0x%x, waits for %d (%s)\n",
 	    wp->w_tid, wp->w_fp != NULL ? wp->w_fp->fp_endpoint : NONE,
-	    wp->w_fp != NULL ? wp->w_m_in.m_type : 0, wp->w_task,
+	    wp->w_fp != NULL ? wp->w_m_in.m_type : 0,
+	    wp->w_fs_task != NONE ? wp->w_fs_task : wp->w_task,
 	    wp->w_drv_sendrec != NULL ? "driver" :
-	    wp->w_sendrec != NULL ? "file system" : "-");
+	    wp->w_sendrec != NULL || wp->w_fs_task != NONE ? "file system" : "-");
   }
 }
 

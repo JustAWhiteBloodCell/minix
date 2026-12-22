@@ -65,7 +65,7 @@ static struct selectentry {
 } selecttab[MAXSELECTS];
 
 static int copy_fdsets(struct selectentry *se, int nfds, int direction);
-static void filp_status(struct filp *fp, int status);
+static void filp_status(struct filp *f, int status);
 static int is_deferred(struct selectentry *se);
 static void restart_proc(struct selectentry *se);
 static void ops2tab(int ops, int fd, struct selectentry *e);

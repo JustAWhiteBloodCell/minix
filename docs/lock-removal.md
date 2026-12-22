@@ -34,7 +34,7 @@ Measurements on 4 CPUs, QEMU with KVM:
 | Item | Value |
 |---|---|
 | CPUs of PM, VM, MFS, devfs, RS | CPU 0 only |
-| VFS | Kernel-thread workers on all CPUs, one ticket lock (the VFS lock) |
+| VFS | Kernel-thread workers on all CPUs, one lock with two modes (the VFS lock, section 2.1) |
 | 4-job compile | CPU 0 is busy all the time; CPUs 1 to 3 are approximately 75 % idle |
 | Kernel calls of VM in one cycle | Approximately 100: 48 `SYS_VMCTL` (23 `CLEAR_PAGEFAULT`, 12 pairs `VMINHIBIT_SET` and `VMINHIBIT_CLEAR`, 2 `SETADDRSPACE`), 24 `SYS_MEMSET`, 9 `SYS_PHYSCOPY` |
 | Page faults in one cycle | 22 |
@@ -48,7 +48,8 @@ The work is not parallel for these reasons:
 1. All services that a cycle uses have one thread, and they are all on
    CPU 0.
 2. The kernel runs only on one CPU at a time (the BKL).
-3. VFS runs VFS code only on one CPU at a time (the VFS lock).
+3. VFS runs the calls that need the VFS lock in exclusive mode on one CPU at a
+   time (section 2.1).
 4. Each kernel call of VM holds the BKL. VM makes many kernel calls that it
    does not need on amd64 (see "VM").
 
@@ -265,14 +266,39 @@ This protocol is also the protocol of PCID (`amd64.md`, D10).
 
 | Lock or state | Where | Protects |
 |---|---|---|
-| The VFS lock (ticket lock) | `lock_take()`, `lock_give()`, `lock_wait()` in `threads.c` | All VFS state. A thread holds it while it runs VFS code and releases it only when it waits. |
+| The VFS lock, exclusive mode (ticket lock) | `lock_take()`, `lock_give()`, `lock_wait()` in `threads.c` | All VFS state. A thread holds it while it runs VFS code and releases it only when it waits. |
+| The VFS lock, shared mode | `shared_enter()`, `shared_leave()`, `thread_exclusive()` in `threads.c` | The state that only exclusive mode changes. Threads in shared mode run at the same time; each changes only the objects that it has locked. |
+| The grant table | `grant_enter()` in `request.c` | The memory grants, in shared mode |
 | The message order | `msg_turn()`, `msg_done()` in `threads.c`; `IPC_STATUS_SEQ()` from `ipc_seq_add()` in the kernel | The order in which VFS handles the messages that the kernel gave |
 | Three-level locks | `tll.c`; `lock_vnode()` in `vnode.c`, `lock_vmnt()` in `vmnt.c` | Vnodes and mount points across a wait |
 | `fproc`, `filp` and `fdtable` mutexes | `lock_filp()` in `filedes.c`; the table lock of `kernel-threads.md` | One process, one open file, one file descriptor table |
 | `bsf_lock` | `glo.h` | Block special files |
 | `dmap` lock | `lock_dmap()`; `drv_sendrec()` in `comm.c` | One block driver, one request at a time |
 
-The global state that uses the VFS lock (from `service-threads.md`, items 2,
+**The two modes.** A thread in shared mode sets a flag of its own
+(`vt_shared`) and then tests that no thread has or wants a ticket. A thread
+that takes a ticket then waits until all flags are clear. Thus threads in
+shared mode do not write a common cache line for the lock. If a thread has or
+wants a ticket, a thread that wants shared mode takes a ticket too. When this
+ticket has the lock, the thread sets its flag and gives the lock to the next
+ticket at once. Thus the threads get the lock in order, and a call in
+exclusive mode does not make the calls after it exclusive.
+
+These calls of user processes start in shared mode
+(`worker_call_shared()`): `read`, `write`, `lseek`, `close`, `fstat`,
+`fcntl`, `getdents` and the limit calls. The thread takes the mode and gives
+the call to its worker during its turn (`msg_turn()`), thus the order of the
+messages stays.
+
+A call changes to exclusive mode (`thread_exclusive()`) before it does work
+that shared mode does not permit: work on pipes, devices, sockets and
+kqueues, the last close of an open file, file locks, and each wait for a
+mutex or a three-level lock. This change is a point where other threads can
+change the state of VFS, as a wait is. Thus a call that is not safe in shared
+mode needs only one call of `thread_exclusive()` before the unsafe part. To
+move more work to shared mode, give its state one of the replacements below.
+
+The global state that uses the VFS lock in exclusive mode (from `service-threads.md`, items 2,
 5, 6 and 7):
 
 | State | Where | Replacement |
@@ -315,21 +341,25 @@ thus their order stays.
 
 ### 2.3 Fewer hand-offs to file systems
 
-A worker sends a request to a file system with `asynsend3()`
+A worker sends a request to a file system with one thread with `SENDREC`
+(`fs_sendrec_direct()` in `comm.c`), and releases the VFS lock in the
+meantime. The requests wait in the kernel, in the order in which they came.
+
+A file system with more threads (`RES_THREADED`) can reply in any order. For
+such a file system, and for the request that mounts a file system, a worker sends a request with `asynsend3()`
 (`sendmsg()` in `comm.c`) and waits (`worker_wait()`). The reply comes to a
 receiving thread of VFS, which takes the VFS lock and wakes the worker
 (unpark). The worker then takes the VFS lock again. For each request to a
 file system this costs approximately 4 kernel entries and 2 changes of the
 lock holder.
 
-The kernel already gives a reply for a `LEADER_IPC` thread to the thread
-that waits for it (`rwait_add()` and `rwait_pick()` in `proc.c`). Thus a
-worker can send the request with `SENDREC` and receive the reply itself:
+The kernel gives a reply for a `LEADER_IPC` thread to the thread that waits
+for it (`rwait_add()` and `rwait_pick()` in `proc.c`):
 
-* The worker releases the VFS lock (or its object locks) before the
-  `SENDREC`, and takes it again after the reply.
-* The limit of requests for each file system (`c_max_reqs`) stays: the
-  worker waits in the queue of the `vmnt` when the limit is reached.
+* The kernel does not take a message of a `SENDREC` as a reply
+  (`is_thread_request()`): the request of a file system to VFS goes to a
+  thread of the pool, and the request of a thread of VFS waits while the file
+  system waits for a reply from VFS (regress check `vfs_callback`).
 * A file system that sends a request to VFS during the call
   (`VMNT_CALLBACK`) sends it to the leader. A thread of the pool receives
   it. The worker that waits does not block it.
@@ -547,9 +577,9 @@ commit, its test, and the `smoke` suite and the suites that apply.
 | 4 | Put the services with one thread on different CPUs (VM, MFS, PM), with the `cpu` configuration of SCHED and RS. Measure the compile benchmark of `service-threads.md` with and without. Done for PM, MFS and PFS: the boot option `svc_cpu` of RS, default `pm=1,mfs=2,pfs=3` on 4 or more CPUs (32 compiles with 4 jobs: 0.94 s instead of 1.07 s; no gain on 2 CPUs); the `apic` check "the boot option svc_cpu puts services on its CPUs". VM stays on the boot CPU. | Any | Low | CPU 0 is not the only busy CPU. Each crossing costs ~2 us, thus keep the result only if the benchmark is faster. |
 | 5 | Shrink the BKL: take it in the call handlers, not in `context_stop()`; no BKL for the time accounting, the local FPU trap, and the calls without process state. | Kernel | Low | ~100 fewer cycles under the BKL for each entry; `SYS_MEMSET` and `SYS_PHYSCOPY` of drivers on all CPUs |
 | 6 | libc keeps the process ID; PM does not wait for VM. | PM, libc | Low | Fewer calls to CPU 0; PM can do short calls during a fork |
-| 7 | VFS: a worker sends to a file system with `SENDREC` (section 2.3). | VFS session | Medium | ~4 fewer kernel entries and 2 fewer lock hand-offs for each request to a file system |
+| 7 | VFS: a worker sends to a file system with `SENDREC` (section 2.3). Done for the file systems with one thread; the regress check `vfs_callback`. | VFS session | Medium | ~4 fewer kernel entries and 2 fewer lock hand-offs for each request to a file system |
 | 8 | VFS: name and attribute cache (section 2.4). | VFS session | Medium | `stat(2)` of a cached path does not go to MFS: an estimate of 3 to 5 us instead of 16 us, on the CPU of the caller |
-| 9 | VFS: object locks for the global state (section 2.1); the VFS lock becomes the dispatch order only (section 2.2). | VFS session | Medium to high | VFS calls of different processes run at the same time |
+| 9 | VFS: object locks for the global state (section 2.1); the VFS lock becomes the dispatch order only (section 2.2). Part done: the shared mode of the VFS lock for calls on open files; the regress check `vfs_shared`. Next: `open(2)` and `stat(2)` (the vnode table and the path lookup). | VFS session | Medium to high | VFS calls of different processes run at the same time |
 | 10 | VM: threads with the space lock, magazines, the clear-page pool, the cache locks (section 3.3). | Main session (VM) | Medium to high | Page faults and `brk(2)` of different processes on all CPUs |
 | 11 | Kernel: `p_lock`, `rq_lock`, `space_lock`, `tmr_lock` under the BKL, with assertions and the lock order check. | Kernel | Medium | None alone: it prepares step 12. The assertions find the paths that change state without the fine lock. |
 | 12 | Kernel: the IPC fast path, park and unpark, and the kernel calls that change only one slot, without the BKL. | Kernel | High | IPC and park on all CPUs at the same time. The VFS workers and the pool threads do not wait for each other in the kernel. |
