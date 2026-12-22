@@ -135,8 +135,12 @@ see_replace(unsigned n)
 {
 	struct stat st;
 
-	return stat("replace", &st) == 0 && st.st_size >= n &&
-	    st.st_nlink >= 1;
+	if (stat("replace", &st) != 0 || st.st_size < n)
+		return 0;
+	/* Change k makes the file with k bytes. It can lose its name between the
+	 * lookup and the reply, but only when the next change has started.
+	 */
+	return st.st_nlink >= 1 || *count > 2 * (unsigned)st.st_size;
 }
 
 static int
