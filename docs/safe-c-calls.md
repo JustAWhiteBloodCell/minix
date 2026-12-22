@@ -2,8 +2,7 @@
 
 This document gives the design to replace C library calls that can write or
 read past the end of a buffer, where a safe call is better. The level to
-reach is OpenBSD. The status is "design done": no call is changed. The last
-section gives the stages.
+reach is OpenBSD. The stages at the end of the document give the status.
 
 ## Summary
 
@@ -94,8 +93,9 @@ to find the check, and the compiler can refuse the call in the directory.
 
 The review read the banned calls and the string code near them in the
 kernel, the servers, the file systems and the libraries, and in some
-commands. It read the code only: no defect was made to occur on a node.
-Each defect gets a regression test that fails before the fix (`AGENTS.md`).
+commands. The `regress` suite has a check for each defect: `vfs_path_len0.c`,
+`ds_publish.sh` (defects 2 and 3), `isofs_link.sh` and `mail_tmpfile.sh`.
+This list gives the code before the fix.
 
 1. **VFS, a path with the length 0** (`copy_path()` and `fetch_name()` in
    `minix/servers/vfs/utility.c`). The length comes from the user process.
@@ -114,15 +114,16 @@ Each defect gets a regression test that fails before the fix (`AGENTS.md`).
    names on the disk do not have a NUL at the end. `strlcpy` and `strlcat`
    read the source to its NUL, thus they read past the entry, and can read
    past the block. Also, the length check of a link component does not
-   count the 2 bytes of its header. This code has the "safe" calls and is
-   not safe.
+   count the 2 bytes of its header. And `readlink(2)` of a link that isofs
+   refused used a null pointer. This code has the "safe" calls and is not
+   safe.
 5. **`mail`, the temporary file** (`minix/commands/mail/mail.c`). The program
    is set-user-ID root. It makes a name with `mktemp`, and later opens it in
    `/tmp` with `fopen(name, "w")`. This open follows a link that another
    user made. The name is random, thus the attack is difficult, but
    `mkstemp` removes it.
 
-These items are not memory errors, but the same change repairs them:
+These items are not memory errors. They are open:
 
 * `minix_mount()` (`minix/lib/libc/sys/mount.c`) uses `strtok` on a static
   string. `strtok` changes the string, thus the second mount of a process
@@ -285,9 +286,9 @@ Each stage is one or more commits, and the tests pass after each stage. A
 commit changes one directory. The commit does not mix this work with other
 changes, so that a review can compare each site.
 
-1. **The defects.** Correct the five defects and the two other items above.
-   Each fix has a check in the `regress` suite. This stage does not need
-   the other stages.
+1. **The defects.** The five defects are corrected, with a check for each
+   in the `regress` suite. The two other items above are open. This stage
+   does not need the other stages.
 2. **The gate.** Add `SAFE_CALLS` and the declarations. Add a check that a
    file with `strcpy` does not compile. Add the functions to libc and
    `libminc`.
