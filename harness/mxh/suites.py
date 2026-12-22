@@ -991,6 +991,8 @@ REGRESS_CHECKS = [
     ("signals do not break the calls to PM that they come during, and no "
      "signal for sigsuspend(2) gets lost",
      "cc -Wall -o sig_calls sig_calls.c", "./sig_calls"),
+    ("short calls to PM of processes on all CPUs do not wait for one thread "
+     "of PM", "cc -O2 -o pm_scale pm_scale.c", "./pm_scale"),
     ("RS gives a static service the aux vector for its TLS (AT_PHDR)",
      "true", "sh rs_tls.sh"),
     ("the threads of VFS have the priority of VFS (threads that a "

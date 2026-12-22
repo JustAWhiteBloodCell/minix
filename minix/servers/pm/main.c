@@ -74,6 +74,66 @@ do_call(unsigned int call_index)
 }
 
 /*===========================================================================*
+ *				call_is_shared				     *
+ *===========================================================================*/
+static int
+call_is_shared(int nr)
+{
+/* Tell if PM can do call 'nr' in shared mode. Such a call reads the state of all
+ * processes and changes only the slot of the caller. For the last two calls,
+ * mask_call_is_quiet() must also be true.
+ */
+
+  switch (nr) {
+  case PM_GETPID:
+  case PM_GETUID:
+  case PM_GETGID:
+  case PM_GETGROUPS:
+  case PM_GETPGRP:
+  case PM_GETPGID:
+  case PM_GETSID:
+  case PM_ISSETUGID:
+  case PM_GETTIMEOFDAY:
+  case PM_CLOCK_GETRES:
+  case PM_CLOCK_GETTIME:
+  case PM_SIGPENDING:
+  case PM_THREAD_SELF:
+  case PM_SCHED_YIELD:
+  case PM_SIGPROCMASK:
+  case PM_SIGRETURN:
+	return TRUE;
+  default:
+	return FALSE;
+  }
+}
+
+/*===========================================================================*
+ *				lock_for_message			     *
+ *===========================================================================*/
+static void
+lock_for_message(void)
+{
+/* Take the PM lock in the mode that the message in 'm_in' needs. */
+  int slot;
+
+  if (call_is_shared(m_in.m_type)) {
+	srv_lock_shared(&pm_lock);
+	if (m_in.m_type != PM_SIGPROCMASK && m_in.m_type != PM_SIGRETURN)
+		return;
+
+	/* A signal can become pending only in exclusive mode. */
+	if (pm_isokendpt(m_in.m_source, &slot) != OK)
+		return;			/* handle_message() drops the call */
+	mp = &mproc[slot];
+	call_nr = m_in.m_type;
+	if (mask_call_is_quiet())
+		return;
+	srv_unlock(&pm_lock);
+  }
+  srv_lock_exclusive(&pm_lock);
+}
+
+/*===========================================================================*
  *				handle_message				     *
  *===========================================================================*/
 static endpoint_t
@@ -200,7 +260,7 @@ pool_thread(void *UNUSED(arg))
 	    is_ipc_notify(ipc_status))
 		continue;
 
-	srv_lock_exclusive(&pm_lock);
+	lock_for_message();
 	dest = handle_message(&m_reply);
 	srv_unlock(&pm_lock);
   }
@@ -242,12 +302,15 @@ main(void)
 		reply_error(dest, reply_r);
 	dest = NONE;
 
-	srv_lock_exclusive(&pm_lock);
-	if (!is_ipc_notify(ipc_status))
+	if (!is_ipc_notify(ipc_status)) {
+		lock_for_message();
 		dest = handle_message(&m_reply);
-	else if (_ENDPOINT_P(m_in.m_source) == CLOCK)
+		srv_unlock(&pm_lock);
+	} else if (_ENDPOINT_P(m_in.m_source) == CLOCK) {
+		srv_lock_exclusive(&pm_lock);
 		expire_timers(m_in.m_notify.timestamp);
-	srv_unlock(&pm_lock);
+		srv_unlock(&pm_lock);
+	}
   }
   return(OK);
 }

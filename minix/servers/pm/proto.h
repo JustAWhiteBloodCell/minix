@@ -112,6 +112,7 @@ int do_job_access(void);
 void job_discard(struct mproc *leader, int signo);
 int unpause(struct mproc *rmp);
 void thread_wakeup(struct mproc *rmp);
+int mask_call_is_quiet(void);
 void delay_done(struct mproc *rmp);
 void restart_sigs(struct mproc *rmp);
 

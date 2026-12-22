@@ -222,6 +222,43 @@ int do_sigprocmask(void)
 }
 
 /*===========================================================================*
+ *				mask_call_is_quiet			     *
+ *===========================================================================*/
+int
+mask_call_is_quiet(void)
+{
+/* Tell if the PM_SIGPROCMASK or PM_SIGRETURN call of 'mp' changes only the
+ * signal mask of 'mp': check_pending() finds no signal that the new mask lets
+ * through, and no other work. The caller has the PM lock, shared or exclusive.
+ */
+  struct mproc *leader;
+  const sigset_t *set = &m_in.m_lc_pm_sigset.set;
+  int i, blocked;
+
+  if (mp->mp_flags & (WAKEUP | DELAY_CALL))
+	return FALSE;
+  if (call_nr == PM_SIGPROCMASK && m_in.m_lc_pm_sigset.how != SIG_UNBLOCK &&
+      m_in.m_lc_pm_sigset.how != SIG_SETMASK)
+	return TRUE;
+
+  leader = group_leader(mp);
+  for (i = 1; i < _NSIG; i++) {
+	if (!sigismember(&mp->mp_sigpending, i) &&
+	    !sigismember(&leader->mp_sigpending, i))
+		continue;
+	if (call_nr == PM_SIGPROCMASK &&
+	    m_in.m_lc_pm_sigset.how == SIG_UNBLOCK)
+		blocked = sigismember(&mp->mp_sigmask, i) &&
+		    !sigismember(set, i);
+	else
+		blocked = sigismember(set, i) && i != SIGKILL && i != SIGSTOP;
+	if (!blocked)
+		return FALSE;
+  }
+  return TRUE;
+}
+
+/*===========================================================================*
  *				do_sigtimedwait				     *
  *===========================================================================*/
 int
