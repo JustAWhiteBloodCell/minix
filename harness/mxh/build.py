@@ -210,6 +210,19 @@ def latest_name(arch: str, smp: bool = False) -> str:
     return f"{LATEST}{flavor(arch, smp)}"
 
 
+# The record of the last complete build of an object directory: the commit of
+# the sources, and what the build has. The images for people take their names
+# from it (images.py).
+RECORD = "build.json"
+
+
+def start_record(cfg: Config, obj: Path, x11: bool) -> dict:
+    """Remove the record of the last build, and return that of the new one."""
+    (obj / RECORD).unlink(missing_ok=True)
+    return {"revision": git(cfg, "rev-parse", "HEAD"), "x11": x11,
+            "dirty": bool(git(cfg, "status", "--porcelain", "--untracked-files=no"))}
+
+
 def build(cfg: Config, image_only: bool = False, x11: bool = False,
           arch: str = "i386", smp: bool = False, full: bool = False) -> Path:
     """Build MINIX incrementally, make the disk image and keep it as a snapshot.
@@ -243,6 +256,7 @@ def build(cfg: Config, image_only: bool = False, x11: bool = False,
     if image_only:
         run_in_container(cfg, image, {**env, "CREATE_IMAGE_ONLY": "1"}, log)
         return snapshot(cfg, scratch_img, arch, smp)
+    record = start_record(cfg, obj, x11)
     sources = cache.source_tree(cfg)
     flags = {"arch": arch, "smp": smp, "container": container_tag(cfg),
              "x11": cache.source_tree(cfg, cfg.xsrc) if x11 else None}
@@ -256,6 +270,7 @@ def build(cfg: Config, image_only: bool = False, x11: bool = False,
         print("mxh: building only the kernel and the services: nothing else changed")
         run_in_container(cfg, ["bash", "-ec", services.commands(obj, arch, cfg.jobs)], env, log)
         run_in_container(cfg, image, {**env, "CREATE_IMAGE_ONLY": "1"}, log)
+    (obj / RECORD).write_text(json.dumps(record) + "\n")
     cache.save_distfiles(cfg, cfg.repo)
     return snapshot(cfg, scratch_img, arch, smp)
 
@@ -606,7 +621,10 @@ def qcow2_image(cfg: Config, arch: str = "i386", smp: bool = False,
             options += ["-X", str(cfg.xsrc)]
     print(f"mxh: {'making' if image_only else 'building MINIX and'} the file systems "
           f"of the disk image (log: {log})")
+    record = None if image_only else start_record(cfg, obj, x11)
     run_in_container(cfg, ["bash", "releasetools/x86_hdimage.sh", *options], env, log)
+    if record is not None:
+        (obj / RECORD).write_text(json.dumps(record) + "\n")
 
     with tempfile.TemporaryDirectory(dir=cfg.state) as tmp:
         if arch == "amd64":

@@ -383,6 +383,32 @@ For UEFI, add `-bios /usr/share/ovmf/OVMF.fd` to the command of QEMU, or
   and boots it again from a virtio disk and a SATA disk, and with UEFI from
   a virtio disk and an NVMe disk.
 
+### Images to keep
+
+`mxh share` makes images for people from the last build of the
+checkout. Build with `mxh build --arch amd64 --smp` first (with `--x11`
+for X11), then:
+
+```
+harness/bin/mxh share           # both images; "mxh share qcow2" makes one
+```
+
+* The images go to `minix-images` beside the main checkout, or to
+  `MXH_IMAGES`. A name has the date and the commit, for example
+  `minix-cs-amd64-smp-x11-20261222-c6981a45d.qcow2` and
+  `minix-cs-amd64-smp-x11-20261222-c6981a45d-usb.img`. Without X11, the name
+  does not have `-x11`. No image replaces a different image, because
+  the changes of its user are in the file. Delete old images yourself.
+* Then the command boots each image in QEMU, logs in, and starts X if the
+  image has it. The test does not change the image.
+* The links `minix-cs-amd64-smp-x11.qcow2` and
+  `minix-cs-amd64-smp-x11-usb.img` (and the same names without `-x11`) give
+  the latest good image. A link moves only if the image passed the test and
+  its commit is on `origin/master`, without uncommitted changes.
+* QEMU opens the file that the link gives at its start. A link that moves
+  does not change a system that runs. The new image does not have the files
+  that you made in the old image.
+
 ### Real computers with a JetKVM
 
 A JetKVM is a network KVM. It gives the screen of a computer (HDMI) in a

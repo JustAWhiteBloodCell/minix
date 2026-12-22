@@ -13,7 +13,8 @@ import time
 import tty
 from pathlib import Path
 
-from . import amd64, build, capture, check, config, core, fuse, inspect, ktrace, mfs, suites, turns
+from . import (amd64, build, capture, check, config, core, fuse, images, inspect, ktrace, mfs,
+               suites, turns)
 from .channel import SerialChannel
 from .config import MAX_NODES, Config, HarnessError
 from .node import FB_DISPLAY_ID, Node, run_root
@@ -42,6 +43,10 @@ def cmd_build(cfg: Config, args) -> int:
         return 0
     with turns.build_turn(cfg, f"mxh build {args.action or ''}".strip()):
         return _build(cfg, args)
+
+
+def cmd_share(cfg: Config, args) -> int:
+    return images.share(cfg, args.kinds or list(images.KINDS))
 
 
 def _build(cfg: Config, args) -> int:
@@ -496,6 +501,13 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--checks-only", action="store_true",
                    help="amd64: build only the kernel, the boot modules and the check "
                         "programs of the amd64-boot and amd64-init suites")
+
+    p = add("share", cmd_share,
+            "Make images for people from the last amd64 SMP build of this checkout, "
+            "keep them in the image directory, and boot them. For a build of master "
+            "that boots, the link to the latest image moves to the new image.")
+    p.add_argument("kinds", nargs="*", metavar="KIND",
+                   help="qcow2 (disk image) or usb (USB image); default: both")
 
     p = add("up", cmd_up, "Create and start nodes. Wait until each node is ready.")
     p.add_argument("nodes", nargs="*", help=f"{node_names}; default: node1")

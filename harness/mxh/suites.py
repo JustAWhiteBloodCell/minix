@@ -3778,6 +3778,91 @@ def _report(results: dict[str, bool], log) -> int:
     return sum(not ok for ok in results.values())
 
 
+def _command(vm: _SerialQemu, line: str, timeout: float = 60) -> tuple[bool, str]:
+    """Run a command on the serial console. Return its success and its output."""
+    start = len(vm.text)
+    # The echo of the command line does not have the text "status=0".
+    vm.type(f"{line}; echo status=$?")
+    return vm.wait_for("status=0", timeout), vm.text[start:]
+
+
+def _check_x11(vm: _SerialQemu, picture: Path, check, log) -> None:
+    """Log in on the second screen, type startx, and look for the xterm
+    "login" of its xinitrc. root is logged in on the serial console. Write
+    the screen to 'picture'."""
+    vm.keys(["alt-f2"])
+    time.sleep(2)
+    vm.keys([*"root", "ret"])
+    time.sleep(5)  # login(1) and the shell
+    vm.keys([*"startx", "ret"])
+    ok, _ = _command(vm, "n=0; until DISPLAY=:0 /usr/X11R7/bin/xwininfo -name login "
+                         "2>/dev/null | grep IsViewable || [ $n -ge 60 ]; "
+                         "do sleep 1; n=$((n + 1)); done; [ $n -lt 60 ]", 200)
+    if not check("X starts, and shows a terminal window", ok):
+        _command(vm, "tail -n 40 /var/log/Xorg.0.log")
+    dimensions, white, _ = _screen(vm.qmp, picture)
+    log(f"# screen: {dimensions}, white pixels: {white:.0%}\n")
+    # The terminal windows are white; a text console is black.
+    check("the screen shows the white windows of X", white > 0.2)
+
+
+def share_boot(cfg: Config, image: Path, usb: bool, x11: bool) -> bool:
+    """Boot an image for people (images.py) in QEMU, from an IDE disk or a USB
+    stick, log in, and start X if the image has it. The image does not change."""
+    results = cfg.state / "results"
+    results.mkdir(parents=True, exist_ok=True)
+    log_path = results / f"{_stamp()}-share-{image.name}.log"
+    passed = True
+    with open(log_path, "w") as f, tempfile.TemporaryDirectory(dir=cfg.state) as name:
+        def log(text: str) -> None:
+            f.write(text)
+            f.flush()
+
+        def check(title: str, ok: bool) -> bool:
+            nonlocal passed
+            passed = passed and ok
+            line = f"{'PASS' if ok else 'FAIL'}  {title}\n"
+            log(line)
+            print(line, end="", flush=True)
+            return ok
+
+        tmp = Path(name)
+        disk, qmp = tmp / "disk.qcow2", tmp / "qmp.sock"
+        subprocess.run(["qemu-img", "create", "-q", "-f", "qcow2",
+                        "-F", "raw" if usb else "qcow2", "-b", str(image), str(disk)],
+                       check=True)
+        cmd = ["qemu-system-x86_64", "-machine", "pc",
+               "-accel", "kvm" if kvm_available() else "tcg",
+               "-cpu", "host" if kvm_available() else "max", "-m", "4096", "-smp", "4",
+               "-display", "none", "-no-reboot", "-nic", "user,model=virtio-net-pci",
+               "-serial", "stdio", "-qmp", f"unix:{qmp},server=on,wait=off"]
+        if usb:
+            cmd += ["-drive", f"if=none,id=stick,file={disk},format=qcow2",
+                    "-device", "qemu-xhci",
+                    "-device", "usb-storage,drive=stick,bootindex=1"]
+        else:
+            cmd += ["-drive", f"file={disk},if=ide,format=qcow2"]
+        log(f"# {' '.join(cmd)}\n")
+        vm = _SerialQemu(cmd, qmp, log)
+        try:
+            if usb:
+                _select_usb_serial(vm, False)
+            else:
+                vm.wait_for("MINIX-CS amd64", 30)
+                _select_grub_entry(vm, build.QCOW2_SERIAL_ENTRY)
+            if check("the image boots to the login prompt", vm.wait_for("login:", 300)):
+                vm.type("root")
+                check("root logs in", vm.wait_for("# ", 30))
+                if x11:
+                    _check_x11(vm, results / f"share-{image.stem}.ppm", check, log)
+        finally:
+            vm.stop()
+        for word in CONSOLE_ERRORS:
+            check(f"no '{word}' on the console", word not in vm.text)
+    print(f"mxh: log {log_path}")
+    return passed
+
+
 def _usb_boot(cfg: Config, log) -> int:
     """Make the USB image of the last amd64 SMP build, and boot it in QEMU
     from a USB stick on an xHCI controller: with a BIOS (SeaBIOS), with UEFI
@@ -4061,35 +4146,6 @@ def _install_on(name: str, image: Path, tmp: Path, results: dict[str, bool], x11
         results[f"{name}: {title}"] = ok
         return ok
 
-    def command(vm: _SerialQemu, line: str, timeout: float = 60) -> tuple[bool, str]:
-        """Run a command on the console. Return its success and its output."""
-        start = len(vm.text)
-        # The echo of the command line does not have the text "status=0".
-        vm.type(f"{line}; echo status=$?")
-        if not vm.wait_for("status=0", timeout):
-            return False, vm.text[start:]
-        return True, vm.text[start:]
-
-    def start_x11(vm: _SerialQemu) -> None:
-        """Log in on the second screen, type startx, and look for the xterm
-        "login" of its xinitrc."""
-        vm.keys(["alt-f2"])
-        time.sleep(2)
-        vm.keys([*"root", "ret"])
-        time.sleep(5)  # login(1) and the shell
-        vm.keys([*"startx", "ret"])
-        ok, _ = command(vm, "n=0; until DISPLAY=:0 /usr/X11R7/bin/xwininfo -name login "
-                            "2>/dev/null | grep IsViewable || [ $n -ge 60 ]; "
-                            "do sleep 1; n=$((n + 1)); done; [ $n -lt 60 ]", 200)
-        if not check("X starts, and shows a terminal window", ok):
-            command(vm, "tail -n 40 /var/log/Xorg.0.log")
-        picture = tmp / "x11.ppm"
-        dimensions, white, _ = _screen(qmp, picture)
-        log(f"# screen: {dimensions}, white pixels: {white:.0%}\n")
-        shutil.copy2(picture, tmp.parent / "results" / f"install-x11-{name}.ppm")
-        # The terminal windows are white; a text console is black.
-        check("the screen shows the white windows of X", white > 0.2)
-
     def finish(vm: _SerialQemu, title: str) -> None:
         for word in CONSOLE_ERRORS:
             check(f"{title}: no '{word}' on the console", word not in vm.text)
@@ -4105,26 +4161,26 @@ def _install_on(name: str, image: Path, tmp: Path, results: dict[str, bool], x11
               "disks=no: no disk driver started." in vm.text)
         vm.type("root")
         vm.wait_for("# ", 30)
-        ok, text = command(vm, f"minix-install -n {disk}", 60)
+        ok, text = _command(vm, f"minix-install -n {disk}", 60)
         check("minix-install -n shows the partitions",
               ok and f"{disk}s2" in text and ("/home" in text) == has_home and
               "UEFI" in text)
         # -n must not change the disk: it has no partition table.
-        ok, text = command(vm, f"lsblk -n -o PTTYPE /dev/{disk}")
+        ok, text = _command(vm, f"lsblk -n -o PTTYPE /dev/{disk}")
         check("minix-install -n writes nothing", ok and "dos" not in text)
         # The first question is the sets (the default), the next one is the disk.
-        ok, _ = command(vm, f"printf '\\nwrong\\n' | minix-install {disk} | "
+        ok, _ = _command(vm, f"printf '\\nwrong\\n' | minix-install {disk} | "
                             "grep 'Nothing was changed'")
         check("minix-install stops if the name of the disk is wrong", ok)
-        ok, text = command(vm, f"lsblk -n -o PTTYPE /dev/{disk}")
+        ok, text = _command(vm, f"lsblk -n -o PTTYPE /dev/{disk}")
         check("the disk is then not changed", ok and "dos" not in text)
-        ok, _ = command(vm, f"minix-install -y -H mxhtest -z America/New_York {disk}", 900)
+        ok, _ = _command(vm, f"minix-install -y -H mxhtest -z America/New_York {disk}", 900)
         if not check("minix-install installs the system", ok):
-            command(vm, "tail -n 40 /tmp/minix-install.log")
+            _command(vm, "tail -n 40 /tmp/minix-install.log")
             return
         # Without -r, fsck_mfs repairs nothing and its exit status is 0 also
         # when it finds errors. A clean check prints only these lines.
-        ok, _ = command(vm, f"fsck_mfs /dev/{disk}s2 </dev/null >/tmp/fsck.out 2>&1 && "
+        ok, _ = _command(vm, f"fsck_mfs /dev/{disk}s2 </dev/null >/tmp/fsck.out 2>&1 && "
                             "! grep -Ev '^Checking |^ *$|^blocksize|^ *[0-9]+ +[A-Z][a-z]' "
                             "/tmp/fsck.out", 120)
         check("the new root file system has no errors", ok)
@@ -4147,28 +4203,29 @@ def _install_on(name: str, image: Path, tmp: Path, results: dict[str, bool], x11
             vm.type("root")
             vm.wait_for("# ", 30)
             if boot == "first boot":
-                ok, text = command(vm, "hostname; date +%Z; mount")
+                ok, text = _command(vm, "hostname; date +%Z; mount")
                 check("the host name and the time zone are set",
                       ok and "mxhtest" in text and re.search(r"^E[SD]T$", text, re.M) is not None)
                 check("the root file system is on the disk",
                       re.search(rf"/dev/c0d{disk[-1]}p1 (is mounted )?on / ", text) is not None)
                 check("/home is on UFS", (" on /home type ufs" in text) == has_home)
-                ok, _ = command(vm, "test ! -e /etc/rc.ramdisk && mount /boot && "
+                ok, _ = _command(vm, "test ! -e /etc/rc.ramdisk && mount /boot && "
                                     "cmp /boot/minix/kernel /usr/mdec/minix/kernel && "
                                     "umount /boot")
                 check("/boot has the kernel", ok)
-                ok, _ = command(vm, f"echo {token} >/root/persist && "
+                ok, _ = _command(vm, f"echo {token} >/root/persist && "
                                     f"echo {token} >/home/persist && sync")
                 check("files are written", ok)
-                ok, _ = command(vm, "echo 'int main(void) { return 0; }' >/tmp/t.c && "
+                ok, _ = _command(vm, "echo 'int main(void) { return 0; }' >/tmp/t.c && "
                                     "cc -o /tmp/t /tmp/t.c && /tmp/t", 120)
                 check("the compiler of the set minix-comp works", ok)
             else:
-                ok, _ = command(vm, f"grep {token} /root/persist && "
+                ok, _ = _command(vm, f"grep {token} /root/persist && "
                                     f"grep {token} /home/persist")
                 check("the files of the first boot are there", ok)
                 if x11:
-                    start_x11(vm)
+                    _check_x11(vm, tmp.parent / "results" / f"install-x11-{name}.ppm",
+                               check, log)
             vm.type("shutdown -h now")
             vm.wait_for("MINIX will now be shut down", 60)
             finish(vm, boot)
