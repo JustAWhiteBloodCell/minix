@@ -4,10 +4,21 @@
  * leader of the service, and reply as the leader. pool.sh starts one
  * server and two clients.
  *
- * Server: pool_drv server OUT. The leader makes POOL_THREADS threads that
- * receive with POOLRECV and reply with POOLSENDNB, or, for each second
- * SENDREC request, reply and receive with one POOLREPLYREC. The leader
- * receives with RECEIVE; it answers a request too, but marks the reply.
+ * Server: pool_drv server OUT. The leader makes a thread for each CPU. The
+ * threads receive with POOLRECV, and reply and receive the next request in
+ * one call (POOLREPLYREC), as VFS does: thus a thread waits again before
+ * the client can send its next request. The leader receives with RECEIVE;
+ * it answers a request too, but marks the reply.
+ *
+ * While the threads wait, the leader also calls VFS (LEADER_IPC): the
+ * reply of VFS must come to the leader. A thread that gets a message that
+ * is not a request reports it, and the leader writes "leader: VFS calls
+ * done" when it has its replies. Root cause of an issue: the kernel gave
+ * the reply of a VFS thread to a waiting pool thread. pool_pick() compared
+ * the endpoint that the leader waited for (VFS) with the endpoint of the
+ * sending thread of VFS, not with the source of the message (the VFS
+ * leader). The pool thread dropped the reply, and the leader waited
+ * forever.
  *
  * Client: pool_drv client OUT LABEL. It sends ROUNDS requests with SENDREC
  * and ROUNDS requests with SENDA to the server LABEL, and checks each
@@ -23,11 +34,6 @@
  * only messages to its own endpoint. Each request goes to the leader, and
  * the leader gives it to a worker thread and takes the reply back: two
  * hand-offs for each request (the i915 service).
- *
- * POOLREPLYREC must send as the leader, as POOLSENDNB does. If the message has
- * the endpoint of the thread, a client in SENDREC does not wait for it and
- * the call fails with ENOTREADY; VFS, which receives from ANY, gets a reply
- * from an endpoint that is not a file server (the ufs service).
  */
 #include <minix/drivers.h>
 #include <minix/ds.h>
@@ -35,13 +41,17 @@
 #include <sched.h>
 #include <lwp.h>
 #include <sys/lwpctl.h>
+#include <errno.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
+#include <sys/stat.h>
 
-#define POOL_THREADS	2
+#define MAX_THREADS	16
 #define ROUNDS		2000
+#define VFS_CALLS	200
 #define PT_REQ		0x7100
 #define PT_REPLY	0x7101
 
@@ -72,72 +82,102 @@ fail(const char *fmt, ...)
 	failures++;
 }
 
+/*
+ * Send the reply 'm' to 'dst' and receive the next message into 'm'. After
+ * SENDA, the client can still be on its way to its receive: then the send
+ * is not ready yet.
+ */
+static int
+reply_and_receive(endpoint_t dst, message *m, int *st)
+{
+	int r, tries;
+
+	for (tries = 0; (r = _ipc_pool_replyrec(dst, m, st)) == ENOTREADY &&
+	    tries < 100000; tries++)
+		sched_yield();
+	if (r != OK) {
+		fail("POOLREPLYREC to %d gave %d\n", dst, r);
+		r = _ipc_pool_receive(ANY, m, st);
+	}
+	return r;
+}
+
 static void *
 pool_thread(void *arg)
 {
 	struct lwpctl *lc;
 	message m;
-	int r, st, tries, have = FALSE, n = 0;
+	int r, st;
 
 	(void)arg;
 	if (_lwp_ctl(LWPCTL_FEATURE_CURCPU, &lc) != 0)
 		lc = NULL;
+	r = _ipc_pool_receive(ANY, &m, &st);
 	for (;;) {
-		if (!have && (r = _ipc_pool_receive(ANY, &m, &st)) != OK) {
+		if (r != OK) {
 			fail("POOLRECV gave %d\n", r);
 			return NULL;
 		}
-		have = FALSE;
-		if (m.m_type != PT_REQ)
+		if (m.m_type != PT_REQ) {
+			/* Other messages to the leader (from RS) can come to
+			 * a thread; a reply of VFS to the leader must not.
+			 */
+			if (m.m_source == VFS_PROC_NR)
+				fail("a pool thread got the reply of VFS to "
+				    "the leader\n");
+			r = _ipc_pool_receive(ANY, &m, &st);
 			continue;
+		}
 		m.m_type = PT_REPLY;
 		m.m_u32.data[0] = _lwp_self();
 		m.m_u32.data[1] = lc != NULL ? lc->lc_curcpu : -1;
-		if (IPC_STATUS_CALL(st) == SENDREC && n++ % 2 == 0) {
-			if ((r = _ipc_pool_replyrec(m.m_source, &m, &st)) ==
-			    OK) {
-				have = TRUE;
-				continue;
-			}
-			if (r == EINTR)
-				continue;	/* the reply is sent */
-			fail("POOLREPLYREC to %d gave %d\n", m.m_source, r);
-		}
-		/* After SENDA, the client can still be on its way to the
-		 * receive: then the send is not ready yet.
-		 */
-		for (tries = 0; (r = _ipc_pool_sendnb(m.m_source, &m)) ==
-		    ENOTREADY && tries < 100000; tries++)
-			sched_yield();
-		if (r != OK)
-			fail("POOLSENDNB to %d gave %d\n", m.m_source, r);
+		r = reply_and_receive(m.m_source, &m, &st);
 	}
 }
 
 static void
 server(void)
 {
+	struct stat sb;
 	pthread_t t;
 	message m;
-	int i, st;
+	endpoint_t src;
+	long ncpu;
+	int i, r, st, tries;
 
 	if (_minix_ipcvecs.pool_receive == NULL) {
 		fail("the kernel has no receive pool\n");
 		report("done\n");
 	}
-	for (i = 0; i < POOL_THREADS && _minix_ipcvecs.pool_receive != NULL;
-	    i++) {
+	ncpu = sysconf(_SC_NPROCESSORS_ONLN);
+	if (ncpu < 2)
+		ncpu = 2;
+	if (ncpu > MAX_THREADS)
+		ncpu = MAX_THREADS;
+	for (i = 0; i < ncpu && _minix_ipcvecs.pool_receive != NULL; i++) {
 		if (pthread_create(&t, NULL, pool_thread, NULL) != 0)
 			fail("pthread_create\n");
 	}
+	/* The threads are in POOLRECV soon: give them the CPUs. */
+	for (i = 0; i < 1000; i++)
+		sched_yield();
+	for (i = 0; i < VFS_CALLS; i++)
+		if (fstat(fileno(out), &sb) != 0)
+			fail("fstat: %d\n", errno);
+	report("leader: VFS calls done\n");
 	for (;;) {
 		if (sef_receive_status(ANY, &m, &st) != OK)
 			continue;
 		if (m.m_type != PT_REQ)
 			continue;
+		src = m.m_source;
 		m.m_type = PT_REPLY;
 		m.m_u32.data[0] = sef_self();
-		(void)ipc_sendnb(m.m_source, &m);
+		for (tries = 0; (r = ipc_sendnb(src, &m)) == ENOTREADY &&
+		    tries < 100000; tries++)
+			sched_yield();
+		if (r != OK)
+			fail("leader: send to %d gave %d\n", src, r);
 	}
 }
 
