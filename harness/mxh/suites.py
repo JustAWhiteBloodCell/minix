@@ -806,6 +806,9 @@ REGRESS_CHECKS = [
     ("calls to VFS that run at the same time on several CPUs keep the open "
      "files, their counts and the locks of the vnodes correct",
      "cc -O2 -o vfs_shared vfs_shared.c -lpthread", "./vfs_shared"),
+    ("messages and copies of processes on several CPUs, which the kernel "
+     "handles at the same time, go to the correct process",
+     "cc -O2 -o ipc_shared ipc_shared.c", "./ipc_shared"),
     ("lookups that run at the same time on several CPUs keep the vnodes, the "
      "file sizes and the references of the file system correct",
      "cc -O2 -o vfs_names vfs_names.c", "./vfs_names"),
@@ -1790,54 +1793,97 @@ def _watchdog_nmis(node: Node, log) -> int:
     return not ok
 
 
-# The check of the IPC fast path: the lseek calls of vfsbench, the seconds
-# after its start at which the capture reads the event trace, and the least
-# part of its SENDREC calls that the fast path must do.
+# The checks of the IPC fast path: the calls of vfsbench, the seconds after its
+# start at which the capture reads the event trace, and the least part of its
+# SENDREC calls and of its copies that must run in shared mode.
 FAST_PATH_CALLS = 3000000
 FAST_PATH_WAIT = 3
 MIN_FAST_PATH_RATIO = 0.8
+COPY_CALLS = ("VIRCOPY", "SAFECOPYFROM", "SAFECOPYTO")
+
+
+def _capture_vfsbench(cfg: Config, node: Node, tool: str, op: str):
+    """Run calls of vfsbench in one process, and capture the node while they
+    run. Return the events of the trace and the processes."""
+    from . import capture as capture_mod, inspect
+
+    node.run_checked(f"({tool} {op} 1 {FAST_PATH_CALLS} >/dev/null 2>&1 &) ; "
+                     f"sleep {FAST_PATH_WAIT}", timeout=120)
+    dest = capture_mod.capture(node, "check of the IPC fast path", resume=True)
+    try:
+        capture = inspect.Capture(cfg, dest)
+        return capture.ktrace()[0], capture.processes()
+    finally:
+        shutil.rmtree(dest, ignore_errors=True)
+        node.run("pkill vfsbench")
 
 
 def _ipc_fast_path(cfg: Config, node: Node, log) -> int:
-    """Check that the IPC fast path (boot option ipc_fast=1) does SENDREC
-    calls to VFS.
+    """Check the IPC fast path (boot option ipc_fast=1).
 
-    VFS always has asynchronous requests to other processes (for example
-    the reads of getty from the terminal). The fast path once refused a
-    SENDREC to a process with such requests, thus it did no call to VFS,
-    and each call paid for the fast path and the slow path. Start the node
-    again with ipc_fast=1 and the event trace of the calls, run lseek calls,
-    and count the KTR_EV_FAST events of SENDREC in a capture. Then start the
-    node again with its boot options. Return the number of failures.
+    1. The fast path does the SENDREC calls to VFS. VFS always has
+       asynchronous requests to other processes (for example the reads of
+       getty from the terminal). A fast path that refuses a SENDREC to a
+       process with such requests does no call to VFS, and each call pays for
+       the fast path and the slow path.
+    2. Each idle worker of VFS waits for requests. VFS starts its workers
+       before they can receive requests. A worker that waits for work of the
+       main thread (it is parked) takes no request: then there are CPUs
+       without a waiting worker, and the calls on them use the slow path.
+    3. The copies between processes run in shared mode.
+    4. Messages and copies on several CPUs go to the correct process
+       (ipc_shared.c).
+
+    Start the node again with ipc_fast=1 and the trace of the calls for these
+    checks, and then with its own boot options. Return the number of failures.
     """
-    from . import capture as capture_mod, inspect, ktrace
+    from . import ktrace
 
     opts, mask = node.boot_opts(), node.ktrace()
     tool = _guest_tool(cfg, node, "vfsbench")
-    sendrec = next(n for n, name in ktrace.IPC_CALLS.items() if name == "SENDREC")
-    dest = None
     node.machine.stop()
     node.set_boot_opts(opts + ["ipc_fast=1"])
     node.set_ktrace(ktrace.CLASSES["call"])
     try:
         node.start()
-        node.run_checked(f"({tool} lseek 1 {FAST_PATH_CALLS} >/dev/null 2>&1 &) ; "
-                         f"sleep {FAST_PATH_WAIT}", timeout=120)
-        dest = capture_mod.capture(node, "check of the IPC fast path", resume=True)
-        events, _ = inspect.Capture(cfg, dest).ktrace()
+        calls, procs = _capture_vfsbench(cfg, node, tool, "lseek")
+        copies, _ = _capture_vfsbench(cfg, node, tool, "fstat")
+        node.push([cfg.guest_dir / "regress/ipc_shared.c"], "/tmp")
+        race = node.run("cd /tmp && cc -O2 -o ipc_shared ipc_shared.c && ./ipc_shared",
+                        timeout=300)
     finally:
-        if dest is not None:
-            shutil.rmtree(dest, ignore_errors=True)
         node.machine.stop()
         node.set_boot_opts(opts)
         node.set_ktrace(mask)
         node.start()
-    fast = [e.b for e in events if e.kind == "FAST" and e.a == sendrec]
-    ratio = sum(fast) / len(fast) if fast else 0.0
-    ok = bool(fast) and ratio >= MIN_FAST_PATH_RATIO
-    log(f"{'PASS' if ok else 'FAIL'}  the IPC fast path does the SENDREC calls to VFS "
-        f"({sum(fast)} of {len(fast)}, at least {MIN_FAST_PATH_RATIO:.0%})\n")
-    return not ok
+
+    failures = 0
+
+    def report(ok: bool, text: str) -> None:
+        nonlocal failures
+        failures += not ok
+        log(f"{'PASS' if ok else 'FAIL'}  {text}\n")
+
+    def report_ratio(shared: list[int], text: str) -> None:
+        ok = bool(shared) and sum(shared) / len(shared) >= MIN_FAST_PATH_RATIO
+        report(ok, f"{text} ({sum(shared)} of {len(shared)}, "
+                   f"at least {MIN_FAST_PATH_RATIO:.0%})")
+
+    report_ratio([e.b for e in calls if e.kind == "FAST"
+                  and ktrace.IPC_CALLS.get(e.a) == "SENDREC"],
+                 "the IPC fast path does the SENDREC calls to VFS")
+    workers = [p for p in procs if p["name"] == "vfs"]
+    parked = [p for p in workers if p["rts"] & ktrace.RTS_FLAGS["PARKED"]]
+    report(len(workers) > 1 and not parked,
+           f"each idle worker of VFS waits for requests ({len(parked)} of "
+           f"{len(workers)} threads are parked)")
+    report_ratio([e.c for e in copies if e.kind == "KCALL"
+                  and ktrace.KERNEL_CALLS.get(e.a) in COPY_CALLS],
+                 "copies between processes run in shared mode")
+    report(race.ok, "messages and copies in shared mode go to the correct process")
+    if not race.ok:
+        log(race.output)
+    return failures
 
 
 # The check of the IPIs of a fork: the forks of fork_fpu, the seconds after its

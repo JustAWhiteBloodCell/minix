@@ -128,7 +128,8 @@ def describe(e: Event, who, us) -> str:
         case "IPC":
             return f"{who(e.b)} {IPC_CALLS.get(e.a, e.a)} {who(e.c)}"
         case "KCALL":
-            return f"{who(e.b)} kernel call {KERNEL_CALLS.get(e.a, e.a)}"
+            return (f"{who(e.b)} kernel call {KERNEL_CALLS.get(e.a, e.a)}"
+                    f"{' (shared mode)' if e.c else ''}")
         case "FAST":
             return (f"{IPC_CALLS.get(e.a, e.a)}: "
                     f"{'fast path' if e.b else 'slow path'}")
