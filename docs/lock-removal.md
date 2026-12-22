@@ -325,9 +325,38 @@ Two limits stay:
 
 * `lseek` of one process is 12 % slower. It does not go to a file system, thus
   it pays for the shared mode and gets no gain from it.
-* 4 processes do only 1.4 to 1.5 times the calls of one process, also for
-  `lseek`, which stays in VFS. The cause is not known. The big kernel lock is a
-  possible cause, because each call enters the kernel at least two times.
+* 4 processes do only 1.4 to 1.5 times the calls of one process. The next
+  paragraphs give the causes.
+
+**The limits with 4 processes.** The table has the kernel event trace
+(`mxh up --ktrace lock,sched,call`) of one call. The trace itself makes the
+times longer. The host had other load, thus the values are approximate.
+
+| Call, processes | Kernel entries | BKL held | Part of the time with the BKL held |
+|---|---|---|---|
+| `lseek`, 1 | 2 | 1.4 us | 47 % |
+| `lseek`, 4 | 2 | 1.9 us | 100 % |
+| `fstat`, 1 | 6 | 2.2 us | 50 % |
+| `fstat`, 4 | 7 | 3.8 us | 89 % |
+| `read`, 4 | 7 | 3.5 us | 87 % |
+| `stat`, 1 | 11 | 5.8 us | 48 % |
+
+* Calls that stay in VFS (`lseek`, `fcntl`): the BKL is the limit. With the
+  IPC fast path (`ipc_fast=1`, `ipc-without-bkl.md`), which takes the BKL in
+  shared mode, 4 processes do 2 to 3 times the calls of one process instead
+  of 1.3 to 1.6 times.
+* Calls that go to MFS (`fstat`, `read`): the fast path does not help. The BKL
+  is held almost all the time, and MFS has one thread, which does three kernel
+  entries for each `fstat`: the copy of the result, the reply and the next
+  receive. Its own work, its kernel entries and its waits for the BKL together
+  take 4.2 of the 4.3 us between two calls. Thus the calls go through MFS one
+  after the other.
+* The trace of `stat` with 4 processes is not usable. `stat` makes two
+  requests to MFS and has the most kernel entries.
+
+Thus fewer trips to the file system help more than a faster lock. The name and
+attribute cache (section 2.4) removes the requests to MFS from `stat` and
+`fstat`.
 
 The global state that uses the VFS lock in exclusive mode (from `service-threads.md`, items 2,
 5, 6 and 7):
