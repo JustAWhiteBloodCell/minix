@@ -649,13 +649,20 @@ leader_reply(message *m)
 		printf("%s: the reply to VFS gives %d\n", fs_type, r);
 }
 
+/*
+ * Handle a message that is not for a thread of the pool. The pool also
+ * receives the messages of SEF, for example the signal of RS that stops the
+ * file server: they change the state of SEF, which only the leader uses.
+ */
 static void
-leader_message(const message *m, int status)
+leader_message(message *m, int status)
 {
 	message out;
 
-	if (!is_request(m, status))
+	if (!is_request(m, status)) {
+		(void)sef_handle_message(m, status);
 		return;
+	}
 	if (is_mount_request(m))
 		pthread_rwlock_wrlock(&mount_lock);
 	else

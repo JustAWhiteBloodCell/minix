@@ -1150,6 +1150,9 @@ UFS_CHECKS = [
      "no error", "cc -o ufs_stress ufs_stress.c", "sh stress.sh"),
     ("UFS on the RAM disk; \"ramdisk SIZE\" uses /dev/md0",
      "true", "sh ramdisk.sh"),
+    ("an unmount stops the UFS file server at once (the leader dropped the "
+     "SIGTERM of RS, and RS killed the server after 3 s)",
+     "true", "sh umount_stop.sh"),
 ]
 
 # A check that deadlocks must not stop the guest agent: run the program in the

@@ -228,6 +228,7 @@ LIB${_lib:tu}=	${DESTDIR}/usr/lib/lib${_lib:S/xx/++/:S/atf_c/atf-c/}.a
 	elf \
 	exec \
 	fbsdkpi \
+	fbsdvfs \
 	fsdriver \
 	gpio \
 	hgfs \
