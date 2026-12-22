@@ -216,7 +216,7 @@ static void handle_work(void (*func)(void))
  * endpoint is an FS endpoint, take extra care not to get in deadlock. */
   struct vmnt *vmp = NULL;
   endpoint_t proc_e;
-  int use_spare = FALSE;
+  int is_srv = FALSE;
 
   proc_e = m_in.m_source;
 
@@ -240,11 +240,11 @@ static void handle_work(void (*func)(void))
 		}
 	}
 
-	/* Use the spare thread to handle this request if needed. */
-	use_spare = TRUE;
+	/* The request may use the worker threads for services. */
+	is_srv = TRUE;
   }
 
-  worker_start(fp, func, &m_in, use_spare);
+  worker_start(fp, func, &m_in, is_srv);
 }
 
 
@@ -575,7 +575,7 @@ static int sef_cb_init_fresh(int UNUSED(type), sef_init_info_t *info)
 
   /* Mount PFS and initial file system root. */
   worker_start(fproc_addr(VFS_PROC_NR), do_init_root, &mess /*unused*/,
-	FALSE /*use_spare*/);
+	FALSE /*is_srv*/);
 
   return(OK);
 }
@@ -1046,7 +1046,7 @@ static void service_pm(void)
 		 * system call that might be in progress for that proc has
 		 * finished. If the proc is not busy, we start a new thread.
 		 */
-		worker_start(rfp, NULL, &m_in, FALSE /*use_spare*/);
+		worker_start(rfp, NULL, &m_in, FALSE /*is_srv*/);
 
 		return;
 	}
@@ -1112,7 +1112,7 @@ static void service_pm(void)
 	 * once, or ever for that matter. :)
 	 */
 	worker_start(fproc_addr(PM_PROC_NR), pm_reboot, &m_in,
-		FALSE /*use_spare*/);
+		FALSE /*is_srv*/);
 
 	return;
 
@@ -1188,7 +1188,7 @@ unblock(struct fproc *rfp)
    * special resumption procedure.
    */
   if (blocked_on == FP_BLOCKED_ON_PIPE) {
-	worker_start(rfp, do_pending_pipe, &m_in, FALSE /*use_spare*/);
+	worker_start(rfp, do_pending_pipe, &m_in, FALSE /*is_srv*/);
 	return(FALSE);	/* Retrieve more work */
   }
 

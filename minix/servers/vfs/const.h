@@ -8,7 +8,8 @@
 #define NR_LOCKS           8	/* # slots in the file locking table */
 #define NR_MNTS           16 	/* # slots in mount table */
 #define NR_VNODES       1024	/* # slots in vnode table */
-#define NR_WTHREADS	   9	/* # slots in worker thread table */
+#define NR_SRV_WTHREADS	   8	/* # worker threads only for services */
+#define NR_WTHREADS	  (8 + NR_SRV_WTHREADS) /* # slots in worker thread table */
 #define NR_GRANTS	 256	/* # memory grants at the start */
 #define NR_SOCKDEVS	   8	/* # slots in smap table */
 

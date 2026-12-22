@@ -131,6 +131,7 @@ EXTERN struct fproc {
 #define FP_THREAD	 0100	/* Set if slot is a thread, not a leader */
 #define FP_KEVENT_RESUME 0200	/* kevent continues after a wake-up */
 #define FP_SDEV_REPLY	 0400	/* fp_sdev_reply waits for the worker to end */
+#define FP_PENDING_SRV	01000	/* The pending work may use each worker */
 
 /* Field values. */
 #define NOT_REVIVING       0xC0FFEEE	/* process is not being revived */

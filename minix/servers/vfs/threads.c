@@ -48,7 +48,7 @@
 /* The slots of the threads that wait for the VFS lock: more than the
  * threads of VFS.
  */
-#define LOCK_SLOTS	16
+#define LOCK_SLOTS	32
 
 /* The rounds that a thread waits on its CPU for its turn to take a ticket
  * for a message (msg_turn()) before it parks. The thread with the earlier
@@ -70,7 +70,7 @@
 /* The slots of the threads that wait for their turn: more than the threads
  * of VFS.
  */
-#define MSG_SLOTS	16
+#define MSG_SLOTS	32
 #define MSG_SLOT_FREE	(IPC_STATUS_SEQ_MASK + 1)	/* no delivery number */
 
 #ifdef VFS_KERNEL_THREADS

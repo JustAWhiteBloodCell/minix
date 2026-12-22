@@ -1124,7 +1124,7 @@ sdev_reply(void)
 		 */
 		assert(rfp->fp_func == NULL);
 
-		worker_start(rfp, do_accept_reply, &m_in, FALSE /*use_spare*/);
+		worker_start(rfp, do_accept_reply, &m_in, FALSE /*is_srv*/);
 
 		/*
 		 * TODO: I just introduced the notion of not using the fp_u

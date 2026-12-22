@@ -7,7 +7,18 @@ static void worker_sleep(void);
 static int worker_sleep_pool(void);
 static void worker_wake(struct worker_thread *worker);
 
-static unsigned int pending;
+/* The worker threads for services. A process that waits for a file system or a
+ * driver keeps its worker. That service can need VFS to continue: vnd reads and
+ * writes a file for each block. Thus the work of processes that are not services
+ * leaves NR_SRV_WTHREADS workers free. The call of a service can wait for a
+ * second service that needs VFS too (the file of vnd is on a disk of a second
+ * vnd): then each service needs a worker at the same time. A service makes one
+ * call at a time, and there are 8 instances of vnd: one worker for each is
+ * sufficient. If no worker is free, the work of a service goes first when one
+ * becomes free.
+ */
+static unsigned int pending;		/* processes with pending work */
+static unsigned int pending_srv;	/* those with FP_PENDING_SRV */
 static unsigned int busy;
 static int block_all;
 static int pool_wait;			/* idle workers receive requests */
@@ -24,6 +35,7 @@ void worker_init(void)
   int i;
 
   pending = 0;
+  pending_srv = 0;
   busy = 0;
   block_all = FALSE;
 
@@ -175,7 +187,7 @@ int worker_take_call(struct worker_thread *worker, const message *m_ptr)
 /* The worker received the call of a user process in shared mode. Give the call
  * to the worker, as worker_start() does. Return FALSE if the call needs
  * exclusive mode: the caller is a service, there is other work for the
- * process, or no worker would stay free (worker_try_activate()).
+ * process, or the free workers are for services (worker_try_activate()).
  */
   struct fproc *rfp;
   int slot;
@@ -190,7 +202,7 @@ int worker_take_call(struct worker_thread *worker, const message *m_ptr)
 	return FALSE;
   if (block_all || pending > 0 || worker->w_fp != NULL)
 	return FALSE;
-  if (__sync_add_and_fetch(&busy, 1) >= NR_WTHREADS) {
+  if (__sync_add_and_fetch(&busy, 1) > NR_WTHREADS - NR_SRV_WTHREADS) {
 	__sync_fetch_and_sub(&busy, 1);
 	return FALSE;
   }
@@ -234,13 +246,39 @@ void worker_pool(void)
 static int worker_may_do_pending(void)
 {
 /* Return whether there is a free thread that may do pending work. This is true
- * only if there is pending work at all, and there is a free non-spare thread
- * (the spare thread is never used for pending work), and VFS is currently
- * processing new requests at all (this may not be true during initialization).
+ * only if there is pending work at all, and there is a free thread for it (the
+ * work of a service can use each thread), and VFS is currently processing new
+ * requests at all (this may not be true during initialization).
  */
 
   /* Ordered by likelihood to be false. */
-  return (pending > 0 && worker_available() > 1 && !block_all);
+  return (pending > 0 &&
+	worker_available() > (pending_srv > 0 ? 0 : NR_SRV_WTHREADS) &&
+	!block_all);
+}
+
+/*===========================================================================*
+ *				worker_take_pending			     *
+ *===========================================================================*/
+static struct fproc *worker_take_pending(void)
+{
+/* Take a process with pending work: a process with work of a service, if there
+ * is one. The caller has tested worker_may_do_pending().
+ */
+  struct fproc *rfp;
+  int flag = (pending_srv > 0 ? FP_PENDING_SRV : FP_PENDING);
+
+  for (rfp = &fproc[0]; rfp < &fproc[NR_PROCS]; rfp++) {
+	if (!(rfp->fp_flags & flag))
+		continue;
+	assert(pending > 0);
+	pending--;
+	if (rfp->fp_flags & FP_PENDING_SRV)
+		pending_srv--;
+	rfp->fp_flags &= ~(FP_PENDING | FP_PENDING_SRV);
+	return rfp;
+  }
+  panic("Pending work inconsistency");
 }
 
 /*===========================================================================*
@@ -252,25 +290,11 @@ void worker_allow(int allow)
  * will be stored as pending, even when there are free worker threads. There is
  * no facility to stop active workers. To be used only during initialization!
  */
-  struct fproc *rfp;
-
   block_all = !allow;
 
-  if (!worker_may_do_pending())
-	return;
-
   /* Assign any pending work to workers. */
-  for (rfp = &fproc[0]; rfp < &fproc[NR_PROCS]; rfp++) {
-	if (rfp->fp_flags & FP_PENDING) {
-		rfp->fp_flags &= ~FP_PENDING; /* No longer pending */
-		assert(pending > 0);
-		pending--;
-		worker_assign(rfp);
-
-		if (!worker_may_do_pending())
-			return;
-	}
-  }
+  while (worker_may_do_pending())
+	worker_assign(worker_take_pending());
 }
 
 /*===========================================================================*
@@ -288,19 +312,11 @@ static int worker_get_work(void)
 
   /* Is there pending work, and should we do it? */
   if (worker_may_do_pending()) {
-	/* Find pending work */
-	for (rfp = &fproc[0]; rfp < &fproc[NR_PROCS]; rfp++) {
-		if (rfp->fp_flags & FP_PENDING) {
-			self->w_fp = rfp;
-			rfp->fp_worker = self;
-			busy++;
-			rfp->fp_flags &= ~FP_PENDING; /* No longer pending */
-			assert(pending > 0);
-			pending--;
-			return TRUE;
-		}
-	}
-	panic("Pending work inconsistency");
+	rfp = worker_take_pending();
+	self->w_fp = rfp;
+	rfp->fp_worker = self;
+	busy++;
+	return TRUE;
   }
 
   /* Wait for work to come to us */
@@ -320,7 +336,8 @@ static int worker_get_work(void)
  *===========================================================================*/
 int worker_available(void)
 {
-/* Return the number of threads that are available, including the spare thread.
+/* Return the number of threads that are available, including the threads for
+ * services.
  */
 
   return(NR_WTHREADS - busy);
@@ -436,29 +453,30 @@ int worker_can_start(struct fproc *rfp)
 /*===========================================================================*
  *				worker_try_activate			     *
  *===========================================================================*/
-static void worker_try_activate(struct fproc *rfp, int use_spare)
+static void worker_try_activate(struct fproc *rfp, int is_srv)
 {
 /* See if we can wake up a thread to do the work scheduled for the given
  * process. If not, mark the process as having pending work for later.
  */
   int needed;
 
-  /* Use the last available thread only if requested. Otherwise, leave at least
-   * one spare thread for deadlock resolution.
-   */
-  needed = use_spare ? 1 : 2;
+  /* Use the threads for services only for the work of a service. */
+  needed = is_srv ? 1 : 1 + NR_SRV_WTHREADS;
 
   /* Also make sure that doing new work is allowed at all right now, which may
    * not be the case during VFS initialization. We do always allow callback
-   * calls, i.e., calls that may use the spare thread. The reason is that we do
-   * not support callback calls being marked as pending, so the (entirely
-   * theoretical) exception here may (entirely theoretically) avoid deadlocks.
+   * calls, i.e., calls of services: the initialization can wait for the
+   * service.
    */
-  if (needed <= worker_available() && (!block_all || use_spare)) {
+  if (needed <= worker_available() && (!block_all || is_srv)) {
 	worker_assign(rfp);
   } else {
 	rfp->fp_flags |= FP_PENDING;
 	pending++;
+	if (is_srv) {
+		rfp->fp_flags |= FP_PENDING_SRV;
+		pending_srv++;
+	}
   }
 }
 
@@ -466,15 +484,15 @@ static void worker_try_activate(struct fproc *rfp, int use_spare)
  *				worker_start				     *
  *===========================================================================*/
 void worker_start(struct fproc *rfp, void (*func)(void), message *m_ptr,
-	int use_spare)
+	int is_srv)
 {
 /* Schedule work to be done by a worker thread. The work is bound to the given
  * process. If a function pointer is given, the work is considered normal work,
  * and the function will be called to handle it. If the function pointer is
  * NULL, the work is considered postponed PM work, and service_pm_postponed
  * will be called to handle it. The input message will be a copy of the given
- * message. Optionally, the last spare (deadlock-resolving) thread may be used
- * to execute the work immediately.
+ * message. 'is_srv' tells that this is the call of a service: it may use the
+ * worker threads for services.
  */
   int is_pm_work, is_pending, is_active, has_normal_work, has_pm_work;
 
@@ -528,11 +546,11 @@ void worker_start(struct fproc *rfp, void (*func)(void), message *m_ptr,
   }
 
   /* If we have not only added to existing work, go look for a free thread.
-   * Note that we won't be using the spare thread for normal work if there is
+   * Note that we won't be using a thread for services for normal work if there is
    * already PM work pending, but that situation will never occur in practice.
    */
   if (!is_pending && !is_active)
-	worker_try_activate(rfp, use_spare);
+	worker_try_activate(rfp, is_srv);
 }
 
 /*===========================================================================*

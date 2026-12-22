@@ -496,7 +496,7 @@ int worker_take_call(struct worker_thread *worker, const message *m_ptr);
 void worker_signal(struct worker_thread *worker);
 int worker_can_start(struct fproc *rfp);
 void worker_start(struct fproc *rfp, void (*func)(void), message *m_ptr,
-	int use_spare);
+	int is_srv);
 void worker_stop(struct worker_thread *worker);
 void worker_stop_by_endpt(endpoint_t proc_e);
 void worker_yield(void);

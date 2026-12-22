@@ -803,6 +803,9 @@ REGRESS_CHECKS = [
     ("stat and fstat never give a name or an attribute that is older than a "
      "change (VFS keeps them, and a reply can be older than a change)",
      "cc -O2 -o vfs_cache vfs_cache.c", "./vfs_cache"),
+    ("processes that wait for a disk in a file on a disk in a file leave worker "
+     "threads of VFS for the drivers of the two disks",
+     "cc -O2 -o vfs_nested vfs_nested.c", "sh vfs_nested.sh"),
     ("a file system can call VFS while threads of VFS wait for its reply "
      "(the kernel gave the call to a thread that waited for the reply)",
      "cc -O2 -o vfs_callback vfs_callback.c", "./vfs_callback"),
