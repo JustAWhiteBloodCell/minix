@@ -10,8 +10,9 @@
 # with the cross compiler and the sysroot of the last amd64 SMP build, as
 # static programs. They go to OVERLAY/root/kit. Give OVERLAY to
 # "mxh build netboot --overlay". The check of UFS on the RAM disk
-# (harness/guest/ufs/ramdisk.sh) is a script and goes there too. STATE is the state directory (default:
-# .mxh of this checkout). A program that does not compile is skipped
+# (harness/guest/ufs/ramdisk.sh) and the check of the nvme driver
+# (harness/netboot/nvme_read.sh) are scripts and go there too. STATE is the
+# state directory (default: .mxh of this checkout). A program that does not compile is skipped
 # (system services and programs with more than one source file).
 set -e
 [ $# -ge 1 ] || { echo "usage: $0 OVERLAY [STATE]" >&2; exit 2; }
@@ -32,5 +33,6 @@ do
 	fi
 done
 cp "$top/harness/guest/ufs/ramdisk.sh" "$kit/ufs_ramdisk.sh"
+cp "$top/harness/netboot/nvme_read.sh" "$kit/nvme_read.sh"
 echo "hwkit: $ok programs in $kit"
 echo "hwkit: not compiled:$skipped"

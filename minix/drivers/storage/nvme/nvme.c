@@ -78,7 +78,10 @@ struct nvme_queue {
 static volatile u8_t *regs;		/* registers of the controller */
 static unsigned int dstrd;		/* doorbell stride */
 static unsigned int timeout_ms;		/* time limit to become ready */
-static int irq, irq_hook;
+static int irq, irq_hook, irq_msi;
+static unsigned int pending;		/* I/O commands without a completion */
+static int alarm_set;			/* the watchdog alarm is set */
+static int lost_reported;		/* lost interrupts were reported */
 
 static struct nvme_queue adminq, ioq;
 
@@ -112,6 +115,7 @@ static int nvme_ioctl(devminor_t minor, unsigned long request,
 	endpoint_t endpt, cp_grant_id_t grant, endpoint_t user_endpt);
 static struct device *nvme_part(devminor_t minor);
 static void nvme_intr(unsigned int mask);
+static void nvme_alarm(clock_t stamp);
 static int nvme_device(devminor_t minor, device_id_t *id);
 
 static struct blockdriver nvme_dtab = {
@@ -122,6 +126,7 @@ static struct blockdriver nvme_dtab = {
 	.bdr_ioctl	= nvme_ioctl,
 	.bdr_part	= nvme_part,
 	.bdr_intr	= nvme_intr,
+	.bdr_alarm	= nvme_alarm,
 	.bdr_device	= nvme_device
 };
 
@@ -278,10 +283,11 @@ identify(u32_t nsid, u32_t cns)
 }
 
 /*
- * Find the PCI function of instance 'skip', and map its registers.
+ * Find the PCI function of instance 'skip', map its registers, and select its
+ * interrupt: an MSI if 'use_msi' and the device can, else its INTx line.
  */
 static void
-nvme_probe(int skip)
+nvme_probe(int skip, int use_msi)
 {
 	phys_bytes base, size;
 	int r, devind, ioflag;
@@ -308,9 +314,18 @@ nvme_probe(int skip)
 	if (regs == MAP_FAILED)
 		panic("nvme: unable to map the registers");
 
-	irq = pci_attr_r8(devind, PCI_ILR);
+	/*
+	 * Use a message signaled interrupt (MSI) if the device and the system
+	 * can. The INTx line of a controller can be shared with a device
+	 * without a driver, or stay quiet while the controller has
+	 * completions to report.
+	 */
+	irq_msi = use_msi && pci_msi_enable(devind, &irq) == OK;
+	if (!irq_msi)
+		irq = pci_attr_r8(devind, PCI_ILR);
 
-	printf("nvme: controller %04x:%04x, IRQ %d\n", vid, did, irq);
+	printf("nvme: controller %04x:%04x, IRQ %d%s\n", vid, did, irq,
+	    irq_msi ? " (MSI)" : "");
 }
 
 /*
@@ -474,6 +489,9 @@ io_command(struct nvme_sqe *sqe)
 	assert(tid < NVME_THREADS);
 	sqe->cid = tid;
 	sqe->nsid = 1;
+	pending++;
+	if (!alarm_set && sys_setalarm(sys_hz(), FALSE) == OK)
+		alarm_set = TRUE;
 	queue_submit(&ioq, sqe);
 
 	blockdriver_mt_sleep();
@@ -848,37 +866,72 @@ nvme_device(devminor_t minor, device_id_t *id)
 }
 
 /*
- * The interrupt: wake up the thread of each completed I/O command.
+ * Wake up the thread of each completed I/O command. Return the number of
+ * completions.
  */
-static void
-nvme_intr(unsigned int UNUSED(mask))
+static unsigned int
+complete_io(void)
 {
 	struct nvme_cqe cqe;
-	int any = FALSE;
+	unsigned int n = 0;
 
 	while (queue_complete(&ioq, &cqe)) {
-		any = TRUE;
+		n++;
 		if (cqe.cid >= NVME_THREADS) {
 			dprintf(("completion with unknown identifier %u",
 			    cqe.cid));
 			continue;
 		}
+		if (pending > 0)
+			pending--;
 		done_status[cqe.cid] = NVME_CQE_STATUS(&cqe);
 		blockdriver_mt_wakeup(cqe.cid);
 	}
-	if (any)
+	if (n > 0)
 		cq_doorbell(&ioq);
+	return n;
+}
+
+/*
+ * The interrupt: wake up the thread of each completed I/O command.
+ */
+static void
+nvme_intr(unsigned int UNUSED(mask))
+{
+	complete_io();
 	sys_irqenable(&irq_hook);
+}
+
+/*
+ * The watchdog: each second while I/O commands are pending, look for
+ * completions without an interrupt. Without it, a lost interrupt stops
+ * the threads of the driver, and the file systems and VFS wait for them.
+ */
+static void
+nvme_alarm(clock_t UNUSED(stamp))
+{
+	unsigned int n;
+
+	alarm_set = FALSE;
+	if ((n = complete_io()) > 0 && !lost_reported) {
+		printf("nvme: %u completions without an interrupt (IRQ %d%s)\n",
+		    n, irq, irq_msi ? ", MSI" : "");
+		lost_reported = TRUE;
+	}
+	if (pending > 0 && sys_setalarm(sys_hz(), FALSE) == OK)
+		alarm_set = TRUE;
 }
 
 static int
 sef_cb_init_fresh(int type, sef_init_info_t *UNUSED(info))
 {
-	long instance = 0;
+	long instance = 0, msi = 1;
 
 	env_parse("instance", "d", 0, &instance, 0, 255);
+	/* msi=0 keeps the INTx line, to examine it. */
+	env_parse("msi", "d", 0, &msi, 0, 1);
 
-	nvme_probe((int)instance);
+	nvme_probe((int)instance, (int)msi);
 	nvme_enable();
 	nvme_identify();
 	nvme_create_io_queues();

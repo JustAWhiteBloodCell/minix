@@ -67,7 +67,7 @@ if [ -n "$x11" ]
 then	overlay=$state/hw-overlay
 	rm -rf "$overlay"
 	cp -a "$HW_OVERLAY" "$overlay"
-	xfont=$(find "$state/obj.amd64-smp/releasedir" -name xfont.tgz | head -1)
+	xfont=$(find "$state/obj.amd64-smp/releasedir" -name xfont.tgz | sed -n 1p)
 	tar -xzf "$xfont" -C "$overlay" ./usr/X11R7/lib/X11/fonts/misc
 	sets="minix-base xbase xetc xserver"
 fi
@@ -80,7 +80,9 @@ then	awk -v o="$opts" '!d && /multiboot/ { $0 = $0 o; d = 1 } { print }' \
 	mv "$dir/grub.cfg.new" "$dir/grub.cfg"
 fi
 
-pid=$(ss -ltnpH "sport = :$port" | sed -n 's/.*pid=\([0-9]*\).*/\1/p' | head -1)
+# Each command reads all of its input: with pipefail, a command that
+# stops early (head -1) gives SIGPIPE to the command before it.
+pid=$(ss -ltnpH "sport = :$port" | sed -n 's/.*pid=\([0-9]*\).*/\1/p' | sed -n 1p)
 if [ -n "$pid" ] && [ "$(readlink /proc/$pid/cwd)" != "$dir" ]
 then	if tr '\0' ' ' < /proc/$pid/cmdline | grep -q 'http.server'
 	then	kill "$pid"; sleep 1; pid=
@@ -102,7 +104,7 @@ sleep 60
 addr=
 while [ $(( $(date +%s) - start )) -lt "${HW_WAIT:-600}" ]
 do
-	addr=$(ip neigh | awk -v m="$HW_MAC" 'tolower($0) ~ tolower(m) && $1 ~ /^[0-9.]+$/ { print $1; exit }')
+	addr=$(ip neigh | awk -v m="$HW_MAC" 'tolower($0) ~ tolower(m) && $1 ~ /^[0-9.]+$/ && !f { print $1; f = 1 }')
 	if [ -n "$addr" ] && timeout 3 bash -c "exec 3<>/dev/tcp/$addr/22" 2>/dev/null
 	then	break
 	fi

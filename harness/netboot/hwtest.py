@@ -7,7 +7,8 @@ HOST runs a network boot with the overlay of hwkit.sh (the programs in
 /root/kit, and the public half of KEY in /root/.ssh/authorized_keys).
 The script runs each check of REGRESS_CHECKS whose program is one C file
 in the kit, and the scripts of SCRIPT_CHECKS, with a time limit of 120 s
-each, and writes a line for each failure. Then it writes the time of getpid, lseek, fstat and stat (vfsbench)
+each, and writes a line for each failure. Then it writes the time of
+getpid, lseek, fstat and stat (vfsbench), and of fork and exec (pmbench),
 for 1, 4 and 8 processes. The checks that need a disk, the C compiler or
 a shell script of the harness are not run.
 """
@@ -23,11 +24,16 @@ TIME_LIMIT = 120
 # (title, script in the kit). A script must not write to a disk of the computer.
 SCRIPT_CHECKS = [
     ("UFS on the RAM disk /dev/md0", "ufs_ramdisk.sh"),
+    ("the nvme driver gets the interrupts of the controller (reads only)",
+     "nvme_read.sh"),
 ]
 SINGLE_FILE = re.compile(r"cc (?:-\S+ )*-o (\S+) \1\.c(?: -l\S+)*")
 
 
 def main() -> int:
+    # Each line at once, also through a pipe (hwloop.sh | tee): when the
+    # computer stops, the log shows the last check.
+    sys.stdout.reconfigure(line_buffering=True)
     if len(sys.argv) != 3:
         print(__doc__.strip().splitlines()[2], file=sys.stderr)
         return 2
@@ -51,6 +57,7 @@ def main() -> int:
         else:
             not_run += 1
     for title, name, run_cmd in checks:
+        print(f"run   {name}")
         try:
             r = subprocess.run(ssh + [f"cd /root/kit && {run_cmd}"], capture_output=True,
                                text=True, timeout=TIME_LIMIT)
@@ -70,6 +77,12 @@ def main() -> int:
             r = subprocess.run(ssh + [f"/root/kit/vfsbench {op} {nproc} 200000"],
                                capture_output=True, text=True, timeout=TIME_LIMIT)
             print("vfsbench:", r.stdout.strip().splitlines()[-1] if r.stdout.strip() else r.stderr)
+    for op, calls in (("fork", 5000), ("exec", 1000)):
+        for nproc in (1, 4, 8):
+            r = subprocess.run(ssh + [f"/root/kit/pmbench {op} {nproc} {calls}"],
+                               capture_output=True, text=True, timeout=TIME_LIMIT)
+            print(f"pmbench: {op} n={nproc}",
+                  r.stdout.strip().splitlines()[-1] if r.stdout.strip() else r.stderr)
     return 1 if failed else 0
 
 
