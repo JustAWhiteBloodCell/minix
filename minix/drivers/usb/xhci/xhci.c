@@ -1,22 +1,30 @@
 /*
- * xhci: a driver for USB 3 host controllers (xHCI) with USB keyboards and
- * pointers.
+ * xhci: a driver for USB 3 host controllers (xHCI).
  *
  * The driver takes the controller from the BIOS, resets it, and finds the
  * devices on the ports of the root hub. For each device it reads the device
- * and configuration descriptors, and for each HID interface with an
- * interrupt IN endpoint it configures the endpoint. Keyboards use the boot
- * protocol; pointers use the report protocol (see hid.c). The driver sends
- * the input events to the input server through libinputdriver.
+ * and configuration descriptors and configures all the endpoints of
+ * alternate setting 0.
  *
- * Commands and control transfers are synchronous: the driver polls the
- * event ring until the completion event comes. Interrupt transfers are
- * asynchronous: the interrupt handler takes their events from the event
- * ring and queues the next transfer. A timer also polls the event ring, so
- * that input works when the interrupt does not come, and repeats keys.
+ * The driver itself serves the HID interfaces with an interrupt IN
+ * endpoint. Keyboards use the boot protocol; pointers use the report
+ * protocol (see hid.c). The driver sends the input events to the input
+ * server through libinputdriver.
+ *
+ * For the other interfaces (for example USB mass storage), the driver adds
+ * the device to devman, and devmand starts a driver for it. That driver
+ * sends its transfers with the USB driver protocol of libusb (server.c).
+ *
+ * Commands, control transfers and bulk transfers are synchronous: the
+ * driver polls the event ring until the completion event comes. Interrupt
+ * transfers of HID interfaces are asynchronous: the interrupt handler takes
+ * their events from the event ring and queues the next transfer. A timer
+ * also polls the event ring, so that input works when the interrupt does
+ * not come, and repeats keys.
  *
  * Limits: no external hubs, one configuration, alternate setting 0, one
- * interrupter, no MSI.
+ * interrupter, no MSI, no isochronous endpoints, and no interrupt
+ * transfers for other drivers.
  */
 
 #include <minix/drivers.h>
@@ -26,40 +34,16 @@
 #include <sys/mman.h>
 
 #include "xhci.h"
+#include "usbdev.h"
 #include "hid.h"
 
 #define MAX_SLOTS	32
-#define MAX_DEVS	16
 #define MAX_HIDS	16
 #define RING_TRBS	64		/* the last TRB is the link */
 #define EVENT_TRBS	256
-#define PAGE		4096
 #define WAIT_MS		1000		/* time limit of a command */
+#define XFER_MS		10000		/* time limit of a bulk transfer */
 #define POLL_MS		100		/* poll interval of the event ring */
-
-struct ring {
-	volatile struct xhci_trb *trb;
-	phys_bytes phys;
-	unsigned int enq;
-	u32_t cycle;
-};
-
-struct usbdev {
-	int used;
-	int slot;
-	int port;
-	int speed;
-	u8_t *in_ctx;		/* input context */
-	phys_bytes in_phys;
-	u8_t *out_ctx;		/* device context */
-	phys_bytes out_phys;
-	struct ring ep0;
-	u8_t *buf;		/* buffer of the control transfers */
-	phys_bytes buf_phys;
-	volatile int ctl_done;
-	volatile int ctl_cc;
-	phys_bytes ctl_wait;	/* the TRB of the status stage */
-};
 
 enum { HID_NONE, HID_KBD, HID_PTR };
 
@@ -71,7 +55,6 @@ struct hidif {
 	int mps;
 	int interval;		/* bInterval */
 	int rdesc_len;		/* length of the report descriptor */
-	struct ring ring;
 	u8_t *buf;
 	phys_bytes buf_phys;
 	struct hid_kbd kbd;
@@ -93,7 +76,7 @@ static u32_t ev_cycle;
 static volatile int cmd_done, cmd_cc, cmd_slot;
 static phys_bytes cmd_wait;
 
-static struct usbdev devs[MAX_DEVS];
+struct usbdev devs[MAX_DEVS];
 static struct usbdev *slot_dev[MAX_SLOTS + 1];
 static struct hidif hids[MAX_HIDS];
 static u8_t port_pending[256];
@@ -214,14 +197,15 @@ ring_doorbell(int slot, int target)
 }
 
 /*
- * Wait until *flag is set, and take the events from the event ring.
+ * Wait until *flag is set, at most ms milliseconds, and take the events
+ * from the event ring.
  */
 static int
-wait_flag(volatile int *flag)
+wait_flag(volatile int *flag, unsigned int ms)
 {
 	unsigned int us;
 
-	for (us = 0; us < WAIT_MS * 1000; us += 50) {
+	for (us = 0; us < ms * 1000; us += 50) {
 		process_events();
 		if (*flag)
 			return OK;
@@ -236,7 +220,7 @@ command(u64_t param, u32_t control, int *slot)
 	cmd_done = FALSE;
 	cmd_wait = ring_push(&cmd_ring, param, 0, control);
 	ring_doorbell(0, 0);
-	if (wait_flag(&cmd_done) != OK) {
+	if (wait_flag(&cmd_done, WAIT_MS) != OK) {
 		printf("xhci: command %u: no completion\n",
 		    TRB_GET_TYPE(control));
 		return ETIMEDOUT;
@@ -252,40 +236,148 @@ command(u64_t param, u32_t control, int *slot)
 }
 
 /*
- * A control transfer on endpoint 0, with the data in dev->buf.
+ * After an error or a time-out, make the endpoint usable again: reset a
+ * halted endpoint or stop a running endpoint, and move its dequeue pointer
+ * after the TRBs that are in the ring.
  */
+static void
+ep_restart(struct usbdev *dev, int dci, int halted)
+{
+	struct ring *r = &dev->ep[dci].ring;
+	u32_t target = TRB_SLOT(dev->slot) | TRB_EP(dci);
+
+	(void)command(0, TRB_TYPE(halted ? TRB_RESET_EP : TRB_STOP_EP) |
+	    target, NULL);
+	(void)command((r->phys + r->enq * sizeof(*r->trb)) | r->cycle,
+	    TRB_TYPE(TRB_SET_TR_DEQ) | target, NULL);
+}
+
+/*
+ * Wait for the end of the transfer on an endpoint. Give the number of
+ * bytes that were not transferred in *residue.
+ */
+static int
+ep_wait(struct usbdev *dev, int dci, unsigned int ms, unsigned int *residue)
+{
+	struct endpoint *e = &dev->ep[dci];
+
+	if (wait_flag(&e->done, ms) != OK) {
+		printf("xhci: port %d endpoint %d: no completion\n",
+		    dev->port, dci);
+		ep_restart(dev, dci, FALSE);
+		return ETIMEDOUT;
+	}
+	*residue = e->residue;
+	switch (e->cc) {
+	case CC_SUCCESS:
+	case CC_SHORT_PACKET:
+		return OK;
+	case CC_STALL:
+		ep_restart(dev, dci, TRUE);
+		return EPIPE;
+	default:
+		printf("xhci: port %d endpoint %d: completion code %d\n",
+		    dev->port, dci, e->cc);
+		ep_restart(dev, dci, TRUE);
+		return EIO;
+	}
+}
+
+/*
+ * The event of a transfer on an endpoint that the driver does not serve
+ * itself. A short packet in the data stage of a control transfer gives the
+ * residue; the status stage then ends the transfer.
+ */
+static void
+ep_event(struct endpoint *e, u64_t param, int cc, unsigned int len)
+{
+	if (e->data != 0 && param == e->data) {
+		if (cc == CC_SHORT_PACKET)
+			e->residue = len;
+		if (cc == CC_SUCCESS || cc == CC_SHORT_PACKET)
+			return;
+	} else if (param != e->wait && cc == CC_SUCCESS)
+		return;
+	if (e->data == 0)
+		e->residue = len;
+	e->cc = cc;
+	e->done = TRUE;
+}
+
+/*
+ * A control transfer on endpoint 0, with the data in dev->buf. Give the
+ * length of the data stage in *actual, if actual is not NULL.
+ */
+int
+control_xfer(struct usbdev *dev, const struct usb_setup *setup,
+	size_t *actual)
+{
+	struct endpoint *e = &dev->ep[1];
+	u64_t param;
+	unsigned int len = setup->wLength, residue;
+	int r, in = (setup->bmRequestType & 0x80) != 0;
+	u32_t trt = len == 0 ? 0 : in ? TRB_TRT_IN : TRB_TRT_OUT;
+
+	if (len > PAGE)
+		return EINVAL;
+	memcpy(&param, setup, sizeof(param));
+	if (in)
+		memset(dev->buf, 0, PAGE);
+	e->done = FALSE;
+	e->residue = 0;
+	e->data = 0;
+	ring_push(&e->ring, param, 8, TRB_TYPE(TRB_SETUP) | TRB_IDT | trt);
+	if (len > 0)
+		e->data = ring_push(&e->ring, dev->buf_phys, len,
+		    TRB_TYPE(TRB_DATA) | TRB_ISP | (in ? TRB_DIR_IN : 0));
+	e->wait = ring_push(&e->ring, 0, 0, TRB_TYPE(TRB_STATUS) |
+	    TRB_IOC | (len > 0 && in ? 0 : TRB_DIR_IN));
+	ring_doorbell(dev->slot, 1);
+	if ((r = ep_wait(dev, 1, WAIT_MS, &residue)) != OK)
+		return r;
+	if (actual != NULL)
+		*actual = residue < len ? len - residue : 0;
+	return OK;
+}
+
 static int
 control(struct usbdev *dev, u8_t type, u8_t req, u16_t value, u16_t index,
 	u16_t len)
 {
 	struct usb_setup setup;
-	u64_t param;
-	int in = (type & 0x80) != 0;
-	u32_t trt = len == 0 ? 0 : in ? TRB_TRT_IN : TRB_TRT_OUT;
 
 	setup.bmRequestType = type;
 	setup.bRequest = req;
 	setup.wValue = value;
 	setup.wIndex = index;
 	setup.wLength = len;
-	memcpy(&param, &setup, sizeof(param));
+	return control_xfer(dev, &setup, NULL);
+}
 
-	if (in)
-		memset(dev->buf, 0, PAGE);
-	dev->ctl_done = FALSE;
-	ring_push(&dev->ep0, param, 8, TRB_TYPE(TRB_SETUP) | TRB_IDT | trt);
-	if (len > 0)
-		ring_push(&dev->ep0, dev->buf_phys, len,
-		    TRB_TYPE(TRB_DATA) | (in ? TRB_DIR_IN : 0));
-	dev->ctl_wait = ring_push(&dev->ep0, 0, 0, TRB_TYPE(TRB_STATUS) |
-	    TRB_IOC | (len > 0 && in ? 0 : TRB_DIR_IN));
-	ring_doorbell(dev->slot, 1);
-	if (wait_flag(&dev->ctl_done) != OK) {
-		printf("xhci: port %d: request %u: no completion\n",
-		    dev->port, req);
-		return ETIMEDOUT;
-	}
-	return dev->ctl_cc == CC_SUCCESS ? OK : EIO;
+/*
+ * A bulk transfer on the endpoint with the index dci, with the data in
+ * dev->xbuf. The buffer is aligned to 64 KB, thus one TRB is sufficient.
+ */
+int
+bulk_xfer(struct usbdev *dev, int dci, size_t len, size_t *actual)
+{
+	struct endpoint *e = &dev->ep[dci];
+	unsigned int residue;
+	int r;
+
+	if (dci < 2 || dci >= MAX_EPS || (e->type != EP_TYPE_BULK_IN &&
+	    e->type != EP_TYPE_BULK_OUT) || len > XFER_MAX)
+		return EINVAL;
+	e->done = FALSE;
+	e->residue = 0;
+	e->data = 0;
+	e->wait = ring_push(&e->ring, dev->xbuf_phys, len,
+	    TRB_TYPE(TRB_NORMAL) | TRB_IOC | TRB_ISP);
+	ring_doorbell(dev->slot, dci);
+	if ((r = ep_wait(dev, dci, XFER_MS, &residue)) != OK)
+		return r;
+	*actual = residue < len ? len - residue : 0;
+	return OK;
 }
 
 /*
@@ -304,7 +396,7 @@ in_ctx(struct usbdev *dev, int n)
 static void
 hid_queue(struct hidif *h)
 {
-	ring_push(&h->ring, h->buf_phys, h->mps,
+	ring_push(&h->dev->ep[h->dci].ring, h->buf_phys, h->mps,
 	    TRB_TYPE(TRB_NORMAL) | TRB_IOC | TRB_ISP);
 	ring_doorbell(h->dev->slot, h->dci);
 }
@@ -335,7 +427,7 @@ static void
 process_events(void)
 {
 	volatile struct xhci_trb *ev;
-	int moved = FALSE, i;
+	int moved = FALSE, i, dci;
 
 	while (((ev = &events[ev_deq])->control & TRB_CYCLE) == ev_cycle) {
 		u64_t param = ev->param;
@@ -354,23 +446,18 @@ process_events(void)
 			if (slot < 1 || slot > MAX_SLOTS ||
 			    slot_dev[slot] == NULL)
 				break;
-			if (TRB_GET_EP(ctl) == 1) {
-				struct usbdev *dev = slot_dev[slot];
-
-				/* The status stage, or an error. */
-				if (param == dev->ctl_wait ||
-				    cc != CC_SUCCESS) {
-					dev->ctl_cc = cc;
-					dev->ctl_done = TRUE;
-				}
-				break;
-			}
+			dci = TRB_GET_EP(ctl);
 			for (i = 0; i < MAX_HIDS; i++)
 				if (hids[i].kind != HID_NONE &&
 				    hids[i].dev == slot_dev[slot] &&
-				    hids[i].dci == (int)TRB_GET_EP(ctl))
-					hid_complete(&hids[i], cc,
-					    TRB_GET_LEN(status));
+				    hids[i].dci == dci)
+					break;
+			if (i < MAX_HIDS)
+				hid_complete(&hids[i], cc,
+				    TRB_GET_LEN(status));
+			else
+				ep_event(&slot_dev[slot]->ep[dci], param, cc,
+				    TRB_GET_LEN(status));
 			break;
 		case TRB_EV_PORT:
 			port_pending[(param >> 24) & 0xff] = TRUE;
@@ -420,15 +507,18 @@ hid_alloc(void)
 }
 
 /*
- * Read the configuration descriptor, and add the HID interfaces that
- * have an interrupt IN endpoint.
+ * Read the configuration descriptor and keep a copy of it. Record the
+ * endpoints of alternate setting 0 of each interface. Add the HID
+ * interfaces that have an interrupt IN endpoint, and record the other
+ * interfaces for a driver.
  */
 static int
-find_hids(struct usbdev *dev, int *config)
+parse_config(struct usbdev *dev)
 {
 	struct hidif *h = NULL;
+	struct endpoint *e;
 	unsigned int total, off;
-	int cls = 0, sub = 0, proto = 0, iface = 0, alt = 0, n = 0;
+	int cls = 0, sub = 0, proto = 0, iface = 0, alt = 0, n = 0, dci, in;
 	unsigned int rdesc_len = 0;
 	u8_t *d;
 
@@ -441,11 +531,17 @@ find_hids(struct usbdev *dev, int *config)
 	if (control(dev, 0x80, UR_GET_DESCRIPTOR, UDESC_CONFIG << 8, 0,
 	    total) != OK)
 		return EIO;
-	*config = dev->buf[5];
+	free(dev->config);
+	if ((dev->config = malloc(total)) == NULL)
+		return ENOMEM;
+	memcpy(dev->config, dev->buf, total);
+	dev->config_len = total;
+	dev->config_value = dev->buf[5];
+	dev->ifaces = 0;
 
-	for (off = 0; off + 2 <= total && dev->buf[off] >= 2;
-	    off += dev->buf[off]) {
-		d = &dev->buf[off];
+	for (off = 0; off + 2 <= total && dev->config[off] >= 2;
+	    off += dev->config[off]) {
+		d = &dev->config[off];
 		if (d[1] == UDESC_INTERFACE && d[0] >= 9) {
 			iface = d[2];
 			alt = d[3];
@@ -454,24 +550,49 @@ find_hids(struct usbdev *dev, int *config)
 			proto = d[7];
 			rdesc_len = 0;
 			h = NULL;
+			if (alt == 0 && cls != UICLASS_HID && iface < 32) {
+				dev->ifaces |= 1U << iface;
+				n++;
+			}
 		} else if (d[1] == UDESC_HID && d[0] >= 9) {
 			rdesc_len = d[7] | (d[8] << 8);
-		} else if (d[1] == UDESC_ENDPOINT && d[0] >= 7 &&
-		    cls == UICLASS_HID && alt == 0 && h == NULL &&
-		    (d[2] & 0x80) && (d[3] & 3) == 3) {
-			if ((h = hid_alloc()) == NULL)
+		} else if (d[1] == UDESC_ENDPOINT && d[0] >= 7 && alt == 0) {
+			in = (d[2] & 0x80) != 0;
+			dci = (d[2] & 0xf) * 2 + in;
+			if (dci < 2)
+				continue;
+			e = &dev->ep[dci];
+			switch (d[3] & 3) {
+			case 2:
+				e->type = in ? EP_TYPE_BULK_IN :
+				    EP_TYPE_BULK_OUT;
 				break;
+			case 3:
+				e->type = in ? EP_TYPE_INT_IN :
+				    EP_TYPE_INT_OUT;
+				break;
+			default:
+				continue;	/* isochronous */
+			}
+			e->mps = (d[4] | (d[5] << 8)) & 0x7ff;
+			if (e->mps == 0 || e->mps > PAGE)
+				e->mps = 8;
+			e->interval = d[6];
+
+			if (cls != UICLASS_HID || h != NULL ||
+			    e->type != EP_TYPE_INT_IN)
+				continue;
+			if ((h = hid_alloc()) == NULL)
+				continue;
 			memset(&h->kbd, 0, sizeof(h->kbd));
 			h->dev = dev;
 			h->iface = iface;
-			h->dci = (d[2] & 0xf) * 2 + 1;
-			h->mps = (d[4] | (d[5] << 8)) & 0x7ff;
-			h->interval = d[6];
+			h->dci = dci;
+			h->mps = e->mps;
+			h->interval = e->interval;
 			h->rdesc_len = rdesc_len;
 			h->kind = (sub == UISUBCLASS_BOOT &&
 			    proto == UIPROTO_KEYBOARD) ? HID_KBD : HID_PTR;
-			if (h->mps > PAGE || h->mps == 0)
-				h->mps = 8;
 			n++;
 		}
 	}
@@ -479,33 +600,34 @@ find_hids(struct usbdev *dev, int *config)
 }
 
 /*
- * Configure the interrupt endpoints of the HID interfaces of a device.
+ * Configure the endpoints of a device, other than endpoint 0.
  */
 static int
-configure_hids(struct usbdev *dev)
+configure_endpoints(struct usbdev *dev)
 {
+	struct endpoint *e;
 	u32_t add = 1, *ctx;
-	int i, max_dci = 1;
+	int dci, max_dci = 1, periodic;
 
 	memset(dev->in_ctx, 0, PAGE);
-	for (i = 0; i < MAX_HIDS; i++) {
-		struct hidif *h = &hids[i];
-
-		if (h->dev != dev || h->kind == HID_NONE)
+	for (dci = 2; dci < MAX_EPS; dci++) {
+		e = &dev->ep[dci];
+		if (e->type == 0)
 			continue;
-		ring_init(&h->ring);
-		if (h->buf == NULL)
-			h->buf = dma_alloc(PAGE, &h->buf_phys);
-		ctx = in_ctx(dev, 1 + h->dci);
-		ctx[0] = EP_INTERVAL(ep_interval(dev->speed, h->interval));
-		ctx[1] = EP_CERR(3) | EP_TYPE(EP_TYPE_INT_IN) |
-		    EP_MPS(h->mps);
-		ctx[2] = (u32_t)h->ring.phys | 1;
-		ctx[3] = (u32_t)((u64_t)h->ring.phys >> 32);
-		ctx[4] = h->mps | ((u32_t)h->mps << 16);
-		add |= 1U << h->dci;
-		if (h->dci > max_dci)
-			max_dci = h->dci;
+		periodic = e->type == EP_TYPE_INT_IN ||
+		    e->type == EP_TYPE_INT_OUT;
+		ring_init(&e->ring);
+		ctx = in_ctx(dev, 1 + dci);
+		ctx[0] = periodic ?
+		    EP_INTERVAL(ep_interval(dev->speed, e->interval)) : 0;
+		ctx[1] = EP_CERR(3) | EP_TYPE(e->type) | EP_MPS(e->mps);
+		ctx[2] = (u32_t)e->ring.phys | 1;
+		ctx[3] = (u32_t)((u64_t)e->ring.phys >> 32);
+		/* The average TRB length, and the payload of an interval. */
+		ctx[4] = periodic ? e->mps | ((u32_t)e->mps << 16) : 3072;
+		add |= 1U << dci;
+		if (dci > max_dci)
+			max_dci = dci;
 	}
 	in_ctx(dev, 0)[1] = add;
 	ctx = in_ctx(dev, 1);
@@ -522,6 +644,8 @@ hid_start(struct hidif *h)
 	unsigned int len;
 	int i;
 
+	if (h->buf == NULL)
+		h->buf = dma_alloc(PAGE, &h->buf_phys);
 	if (h->kind == HID_KBD) {
 		/* The boot protocol, and a report only on a change. */
 		if (control(dev, 0x21, UR_HID_SET_PROTOCOL, 0, h->iface, 0) !=
@@ -574,7 +698,7 @@ attach(int port, int speed)
 	struct usb_device_desc *dd;
 	struct usbdev *dev = NULL;
 	u32_t *ctx;
-	int i, slot, mps, config;
+	int i, slot, mps;
 
 	for (i = 0; i < MAX_DEVS; i++)
 		if (!devs[i].used) {
@@ -598,7 +722,12 @@ attach(int port, int speed)
 	}
 	memset(dev->in_ctx, 0, PAGE);
 	memset(dev->out_ctx, 0, PAGE);
-	ring_init(&dev->ep0);
+	for (i = 0; i < MAX_EPS; i++)
+		dev->ep[i].type = 0;
+	dev->ep[1].type = EP_TYPE_CONTROL;
+	ring_init(&dev->ep[1].ring);
+	dev->ifaces = 0;
+	dev->driver = NONE;
 	dev->used = TRUE;
 	dev->slot = slot;
 	dev->port = port;
@@ -619,8 +748,8 @@ attach(int port, int speed)
 	ctx[1] = SLOT_ROOT_PORT(port);
 	ctx = in_ctx(dev, 2);
 	ctx[1] = EP_CERR(3) | EP_TYPE(EP_TYPE_CONTROL) | EP_MPS(mps);
-	ctx[2] = (u32_t)dev->ep0.phys | 1;
-	ctx[3] = (u32_t)((u64_t)dev->ep0.phys >> 32);
+	ctx[2] = (u32_t)dev->ep[1].ring.phys | 1;
+	ctx[3] = (u32_t)((u64_t)dev->ep[1].ring.phys >> 32);
 	ctx[4] = 8;
 	if (command(dev->in_phys, TRB_TYPE(TRB_ADDRESS_DEVICE) |
 	    TRB_SLOT(slot), NULL) != OK)
@@ -652,10 +781,17 @@ attach(int port, int speed)
 		return;
 	}
 
-	if (find_hids(dev, &config) != OK)
-		return;			/* not an input device */
-	if (control(dev, 0x00, UR_SET_CONFIGURATION, config, 0, 0) != OK ||
-	    configure_hids(dev) != OK)
+	memcpy(&dev->desc, dd, sizeof(dev->desc));
+	if (parse_config(dev) != OK)
+		return;			/* no interface to serve */
+	if (dev->ifaces != 0 && dev->xbuf == NULL &&
+	    (dev->xbuf = alloc_contig(XFER_MAX, AC_ALIGN64K,
+	    &dev->xbuf_phys)) == NULL) {
+		printf("xhci: port %d: out of DMA memory\n", port);
+		dev->ifaces = 0;
+	}
+	if (control(dev, 0x00, UR_SET_CONFIG, dev->config_value, 0, 0) !=
+	    OK || configure_endpoints(dev) != OK)
 		goto fail;
 	for (i = 0; i < MAX_HIDS; i++)
 		if (hids[i].dev == dev && hids[i].kind != HID_NONE) {
@@ -663,6 +799,8 @@ attach(int port, int speed)
 			if (hids[i].kind == HID_KBD)
 				set_leds(&hids[i]);
 		}
+	if (dev->ifaces != 0)
+		server_attach(dev);
 	return;
 
 fail:
@@ -681,6 +819,7 @@ detach(struct usbdev *dev)
 			hids[i].kind = HID_NONE;
 			hids[i].dev = NULL;
 		}
+	server_detach(dev);
 	(void)command(0, TRB_TYPE(TRB_DISABLE_SLOT) | TRB_SLOT(dev->slot),
 	    NULL);
 	dcbaa[dev->slot] = 0;
@@ -781,6 +920,7 @@ xhci_alarm(clock_t stamp)
 
 	process_events();
 	service_ports();
+	server_poll();
 	for (i = 0; i < MAX_HIDS; i++)
 		if (hids[i].kind == HID_KBD)
 			hid_kbd_repeat(&hids[i].kbd, stamp);
@@ -813,10 +953,21 @@ xhci_leds(unsigned int mask)
 			set_leds(&hids[i]);
 }
 
+static void
+xhci_other(message *m, int ipc_status)
+{
+	if (is_ipc_notify(ipc_status))
+		return;
+	server_message(m);
+	process_events();
+	service_ports();
+}
+
 static struct inputdriver xhci_tab = {
 	.idr_leds	= xhci_leds,
 	.idr_intr	= xhci_intr,
 	.idr_alarm	= xhci_alarm,
+	.idr_other	= xhci_other,
 };
 
 /*

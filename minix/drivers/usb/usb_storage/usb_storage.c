@@ -1153,6 +1153,11 @@ mass_storage_open(devminor_t minor, int UNUSED(access))
 	if (NULL == (mass_storage_part(minor)))
 		return ENXIO;
 
+	/* The xhci driver did not give a device yet */
+	if ((NULL == driver_state.cur_periph) ||
+		(NULL == driver_state.cur_periph->dev))
+		return ENXIO;
+
 	/* Copy evaluated current drive for simplified dereference */
 	d = driver_state.cur_drive;
 
@@ -1546,6 +1551,9 @@ usb_driver_connect(struct ddekit_usb_dev * dev,
 	driver_state.cur_periph->interfaces = interfaces;
 	driver_state.cur_periph->ep_in.ep_num = URB_INVALID_EP;
 	driver_state.cur_periph->ep_out.ep_num = URB_INVALID_EP;
+
+	/* Tell devfs to probe the drives */
+	blockdriver_changed();
 }
 
 
@@ -1776,10 +1784,11 @@ mass_storage_parse_descriptors(char * desc_buf, unsigned int buf_len,
 					break;
 				}
 
-				default: {
-					MASS_MSG("Wrong descriptor type");
-					return EXIT_FAILURE;
-				}
+				default:
+					/* Class descriptors, and the endpoint
+					 * companions of USB 3 devices: the
+					 * driver does not use them */
+					break;
 			}
 
 		} else {

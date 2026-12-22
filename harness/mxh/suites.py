@@ -3011,6 +3011,120 @@ def _usb(cfg: Config, node: Node, log) -> int:
     return failures
 
 
+# The USB stick of the usb suite: an MBR with one partition at sector
+# USB_DISK_PART, a marker in the first sector of the partition, and a
+# sector that the guest writes.
+USB_DISK_MB = 32
+USB_DISK_PART = 2048
+USB_DISK_MARK = b"MINIX-CS USB DISK MARKER"
+USB_DISK_WRITE = 3000
+USB_DISK_WRITTEN = b"WRITTEN BY THE GUEST"
+
+
+def _usb_disk(cfg: Config, node: Node, log) -> int:
+    """Check USB mass storage with hotplug.
+
+    Start the node again with an xHCI controller and no device. Add a QEMU
+    USB stick with QMP: xhci adds the device to devman, devmand starts
+    usb_storage for the interface of class 8, and devfs makes the node
+    /dev/daN when usb_storage has the device. Read the marker, write a
+    sector, and remove the stick: the node must go. Then add the stick
+    again: the node must come again, and the host must see the sector that
+    the guest wrote. Return the number of failures.
+    """
+    def disk_names() -> list[str]:
+        out = node.run("ls /dev", timeout=60).output
+        return sorted(n for n in out.split() if re.fullmatch(r"da\d+", n))
+
+    def wait_disk(present: bool, seconds: int) -> list[str]:
+        deadline = time.monotonic() + seconds
+        while True:
+            names = disk_names()
+            if bool(names) == present or time.monotonic() > deadline:
+                return names
+            time.sleep(1)
+
+    def read_mark(name: str) -> str:
+        return node.run(f"dd if=/dev/{name} bs=512 skip={USB_DISK_PART} count=1 "
+                        f"2>/dev/null | head -c {len(USB_DISK_MARK)}", timeout=60).output
+
+    def qmp(command: str, **args) -> None:
+        with Qmp(node.machine.qmp_sock) as monitor:
+            monitor.execute(command, **args)
+
+    node.machine.stop()
+    start = node.machine.console_log.stat().st_size \
+        if node.machine.console_log.exists() else 0
+    first = gone = again = []
+    mark = mark_again = parts = ""
+    driver_gone = None
+    written = b""
+    with tempfile.TemporaryDirectory(dir=cfg.state) as tmp:
+        image = Path(tmp) / "stick.img"
+        with open(image, "wb") as f:
+            f.truncate(USB_DISK_MB << 20)
+            mbr = bytearray(512)
+            mbr[446:462] = struct.pack("<B3sB3sII", 0, b"\0\0\0", 0x83, b"\0\0\0",
+                                       USB_DISK_PART, 4096)
+            mbr[510:512] = b"\x55\xaa"
+            f.write(mbr)
+            f.seek(USB_DISK_PART * 512)
+            f.write(USB_DISK_MARK)
+        try:
+            # A -blockdev stays when its device goes (a -drive does not).
+            node.start(extra=["-device", "qemu-xhci,id=xhci", "-blockdev",
+                              f"driver=file,filename={image},node-name=stickfile",
+                              "-blockdev", "driver=raw,file=stickfile,node-name=stick"])
+            qmp("device_add", driver="usb-storage", id="ustick", drive="stick",
+                bus="xhci.0")
+            first = wait_disk(True, 30)
+            if first:
+                mark = read_mark(first[0])
+                parts = node.run(f"ls /dev | grep '^{first[0]}'", timeout=60).output
+                node.run(f"echo '{USB_DISK_WRITTEN.decode()}' | dd of=/dev/{first[0]} "
+                         f"bs=512 seek={USB_DISK_WRITE} count=1 conv=sync 2>&1; sync",
+                         timeout=60)
+            qmp("device_del", id="ustick")
+            gone = wait_disk(False, 30)
+            driver_gone = node.run("ps ax | grep -c '[u]sb_storage'", timeout=60).output.strip()
+            with open(image, "rb") as f:
+                f.seek(USB_DISK_WRITE * 512)
+                written = f.read(len(USB_DISK_WRITTEN))
+            qmp("device_add", driver="usb-storage", id="ustick", drive="stick",
+                bus="xhci.0")
+            again = wait_disk(True, 30)
+            if again:
+                mark_again = read_mark(again[0])
+            time.sleep(1)
+            with open(node.machine.console_log, "rb") as f:
+                f.seek(start)
+                console = f.read().decode(errors="replace")
+        finally:
+            node.machine.stop()
+            node.start()
+    log("".join(f"      {line}\n" for line in console.splitlines()
+                if re.match(r"(xhci|usb|devmand|New USB)", line)))
+    log(f"      disks: {first}, after the removal: {gone}, again: {again}\n")
+    log(f"      partition nodes: {parts.split()}\n")
+    checks = [
+        ("a USB stick that is added gives a disk node /dev/daN", bool(first)),
+        ("the disk gives the data of the stick", mark == USB_DISK_MARK.decode()),
+        ("devfs reads the partition table of the stick",
+         bool(first) and f"{first[0]}s1" in parts.split()),
+        ("the stick gets the data that the guest writes", written == USB_DISK_WRITTEN),
+        ("the disk node goes when the stick is removed", bool(first) and not gone),
+        ("devmand stops usb_storage when the stick is removed", driver_gone == "0"),
+        ("a stick that is added again works",
+         bool(again) and mark_again == USB_DISK_MARK.decode()),
+        ("no panic", "panic" not in console),
+    ]
+    failures = 0
+    for title, ok in checks:
+        log(f"{'PASS' if ok else 'FAIL'}  {title}\n")
+        failures += not ok
+    return failures
+
+
 def _guest_tool(cfg: Config, node: Node, name: str, libs: str = "") -> str:
     """Build the tool harness/guest/tools/NAME.c in the guest. Return its path.
 
@@ -3403,7 +3517,7 @@ def run_tests(cfg: Config, node: Node, suite: str, only: str | None,
         elif suite == "nvme":
             status = _nvme(cfg, node, log)
         elif suite == "usb":
-            status = _usb(cfg, node, log)
+            status = _usb(cfg, node, log) + _usb_disk(cfg, node, log)
         elif suite == "posix":
             # Some tests need a controlling terminal (tests 3 and 36), as
             # when a user runs them from a terminal.

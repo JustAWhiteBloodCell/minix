@@ -123,11 +123,13 @@ int usb_init(char *name)
 	int res;
 	message msg;
 
-	/* get the endpoint of the HCD */
+	/* Get the endpoint of the HCD: usbd on ARM, xhci on x86. */
 	res = ds_retrieve_label_endpt("usbd", &hcd_ep);
+	if (res != 0)
+		res = ds_retrieve_label_endpt("xhci", &hcd_ep);
 
 	if (res != 0) {
-		panic("usb_init: ds_retrieve_label_endpt failed for 'usb': %d", res);
+		panic("usb_init: no USB host controller driver: %d", res);
 	}
 
 	msg.m_type = USB_RQ_INIT;

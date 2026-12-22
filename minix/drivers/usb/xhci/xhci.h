@@ -3,8 +3,11 @@
 
 /*
  * Definitions of the eXtensible Host Controller Interface (xHCI 1.2) and of
- * USB 2.0 that the xhci driver uses.
+ * USB 2.0 that the xhci driver uses. <minix/usb_ch9.h> has the standard
+ * requests and descriptors.
  */
+
+#include <minix/usb_ch9.h>
 
 /* Capability registers. */
 #define XHCI_CAPLENGTH		0x00	/* 8 bits */
@@ -87,6 +90,7 @@ struct xhci_trb {
 #define TRB_GET_TYPE(c)		(((c) >> 10) & 0x3f)
 #define TRB_SLOT(s)		((u32_t)(s) << 24)
 #define TRB_GET_SLOT(c)		(((c) >> 24) & 0xff)
+#define TRB_EP(e)		((u32_t)(e) << 16)
 #define TRB_GET_EP(c)		(((c) >> 16) & 0x1f)
 #define TRB_GET_CC(s)		(((s) >> 24) & 0xff)
 #define TRB_GET_LEN(s)		((s) & 0xffffff)
@@ -103,12 +107,16 @@ struct xhci_trb {
 #define TRB_ADDRESS_DEVICE	11
 #define TRB_CONFIGURE_EP	12
 #define TRB_EVALUATE_CONTEXT	13
+#define TRB_RESET_EP		14
+#define TRB_STOP_EP		15
+#define TRB_SET_TR_DEQ		16
 #define TRB_EV_TRANSFER		32
 #define TRB_EV_COMMAND		33
 #define TRB_EV_PORT		34
 
 /* Completion codes. */
 #define CC_SUCCESS		1
+#define CC_STALL		6
 #define CC_SHORT_PACKET		13
 
 /* Event ring segment table entry. */
@@ -126,7 +134,10 @@ struct xhci_erst {
 #define EP_CERR(n)		((u32_t)(n) << 1)
 #define EP_TYPE(t)		((u32_t)(t) << 3)
 #define EP_MPS(m)		((u32_t)(m) << 16)
+#define EP_TYPE_BULK_OUT	2
+#define EP_TYPE_INT_OUT		3
 #define EP_TYPE_CONTROL		4
+#define EP_TYPE_BULK_IN		6
 #define EP_TYPE_INT_IN		7
 
 /* USB 2.0 requests and descriptors. */
@@ -138,16 +149,10 @@ struct usb_setup {
 	u16_t wLength;
 } __packed;
 
-#define UR_GET_DESCRIPTOR	6
-#define UR_SET_CONFIGURATION	9
 #define UR_HID_SET_REPORT	9
 #define UR_HID_SET_IDLE		10
 #define UR_HID_SET_PROTOCOL	11
 
-#define UDESC_DEVICE		1
-#define UDESC_CONFIG		2
-#define UDESC_INTERFACE		4
-#define UDESC_ENDPOINT		5
 #define UDESC_HID		0x21
 #define UDESC_HID_REPORT	0x22
 

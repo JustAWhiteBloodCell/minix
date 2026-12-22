@@ -1,8 +1,8 @@
 # Makefile for the USB 3 host controller driver (xhci)
 PROG=	xhci
-SRCS=	xhci.c hid.c
+SRCS=	xhci.c hid.c server.c
 
-DPADD+=	${LIBINPUTDRIVER} ${LIBSYS}
-LDADD+=	-linputdriver -lsys
+DPADD+=	${LIBINPUTDRIVER} ${LIBDEVMAN} ${LIBSYS}
+LDADD+=	-linputdriver -ldevman -lsys
 
 .include <minix.service.mk>
