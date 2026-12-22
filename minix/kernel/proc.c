@@ -540,7 +540,7 @@ check_misc_flags:
 
 		assert(proc_is_runnable(p));
 		FAST_EXIT_UPGRADE(p->p_misc_flags & (MF_KCALL_RESUME |
-		    MF_SC_DEFER | MF_SC_TRACE | MF_SC_ACTIVE));
+		    MF_SC_DEFER | MF_SC_TRACE | MF_SC_ACTIVE | MF_SIG_DELAY));
 		if (p->p_misc_flags & MF_KCALL_RESUME) {
 			kernel_call_resume(p);
 		}
@@ -548,6 +548,15 @@ check_misc_flags:
 			TRACE(VF_SCHEDULING, printf("delivering to %s / %d\n",
 				p->p_name, p->p_endpoint););
 			delivermsg(p);
+
+			/* The process has the reply for which a stop with
+			 * RC_DELAY_REPLY waited (do_runctl.c): inform the
+			 * signal manager before the process runs.
+			 */
+			if ((p->p_misc_flags & MF_SIG_DELAY) &&
+			    !(p->p_misc_flags & MF_DELIVERMSG) &&
+			    !RTS_ISSET(p, RTS_SENDING))
+				sig_delay_done(p);
 		}
 		else if (p->p_misc_flags & MF_SC_DEFER) {
 			/* Perform the system call that we deferred earlier. */

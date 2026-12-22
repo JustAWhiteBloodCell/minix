@@ -46,6 +46,8 @@ int sys_schedctl(unsigned flags, endpoint_t proc_ep, int priority, int
 /* Shorthands for sys_runctl() system call. */
 #define sys_stop(proc_ep) sys_runctl(proc_ep, RC_STOP, 0)
 #define sys_delay_stop(proc_ep) sys_runctl(proc_ep, RC_STOP, RC_DELAY)
+#define sys_delay_reply_stop(proc_ep) \
+	sys_runctl(proc_ep, RC_STOP, RC_DELAY | RC_DELAY_REPLY)
 #define sys_resume(proc_ep) sys_runctl(proc_ep, RC_RESUME, 0)
 int sys_runctl(endpoint_t proc_ep, int action, int flags);
 

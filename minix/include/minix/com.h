@@ -422,6 +422,7 @@
 #  define RC_RESUME         1	/* clear the stop flag */
 #define RC_FLAGS	m1_i3	/* request flags */
 #  define RC_DELAY          1	/* delay stop if process is sending */
+#  define RC_DELAY_REPLY    2	/* RC_DELAY also until process has its reply */
 
 /* Field names for SYS_UPDATE. */
 #define SYS_UPD_SRC_ENDPT	m1_i1	/* source endpoint */

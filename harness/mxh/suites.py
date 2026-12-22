@@ -965,6 +965,10 @@ REGRESS_CHECKS = [
     ("a thread of a service can send to a service that starts later (the kernel "
      "cleared the send permission of the threads)",
      "true", "sh svc_late.sh"),
+    ("a server can delay the stop of a process until the process has the reply "
+     "of its call (a thread of the server can have a call that it has not "
+     "handled yet)",
+     "true", "sh svc_stopcall.sh"),
     ("RS gives a static service the aux vector for its TLS (AT_PHDR)",
      "true", "sh rs_tls.sh"),
     ("the threads of VFS have the priority of VFS (threads that a "

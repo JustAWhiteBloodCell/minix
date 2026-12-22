@@ -13,13 +13,29 @@
 #if USE_RUNCTL
 
 /*
- * With RC_DELAY, a process that is queued sending or that is stopped for
- * system call tracing must not get RTS_PROC_STOP. Then set MF_SIG_DELAY and
- * return TRUE.
+ * Tell if process 'rp' waits for the reply of a call to 'server', which has
+ * received the call.
  */
-static int delay_stop(struct proc *rp)
+static int waits_for_reply(struct proc *rp, struct proc *server)
 {
-  if (RTS_ISSET(rp, RTS_SENDING) || (rp->p_misc_flags & MF_SC_DEFER))
+  return !RTS_ISSET(rp, RTS_SENDING) && RTS_ISSET(rp, RTS_RECEIVING) &&
+	(rp->p_misc_flags & MF_REPLY_PEND) &&
+	rp->p_getfrom_e == ipc_proc(server)->p_endpoint;
+}
+
+/*
+ * With RC_DELAY, a process that is queued sending or that is stopped for
+ * system call tracing must not get RTS_PROC_STOP. With RC_DELAY_REPLY, this is
+ * also true for a process that waits for a reply of the caller. Then set
+ * MF_SIG_DELAY and return TRUE.
+ */
+static int delay_stop(struct proc *caller, struct proc *rp, int flags)
+{
+  if (!(flags & RC_DELAY))
+	return FALSE;
+
+  if (RTS_ISSET(rp, RTS_SENDING) || (rp->p_misc_flags & MF_SC_DEFER) ||
+      ((flags & RC_DELAY_REPLY) && waits_for_reply(rp, caller)))
 	rp->p_misc_flags |= MF_SIG_DELAY;
 
   return (rp->p_misc_flags & MF_SIG_DELAY) != 0;
@@ -35,6 +51,11 @@ int do_runctl(struct proc * caller, message * m_ptr)
  * tracing, and the RC_DELAY request flag is given, set MF_SIG_DELAY instead
  * of RTS_PROC_STOP, and send a SIGSNDELAY signal later when the process is done
  * sending (ending the delay). Used by PM for safe signal delivery.
+ *
+ * With RC_DELAY_REPLY, the same applies to a process that waits for the reply
+ * of the caller. A server with threads uses this flag: a thread can have
+ * received a call of the process that it has not handled yet. The signal then
+ * comes when the process has the reply (switch_to_user()).
  */
   int proc_nr, action, flags;
   register struct proc *rp;
@@ -54,7 +75,7 @@ int do_runctl(struct proc * caller, message * m_ptr)
    * should not also install signal handlers *and* expect POSIX compliance.
    */
 
-  if (action == RC_STOP && (flags & RC_DELAY) && delay_stop(rp))
+  if (action == RC_STOP && delay_stop(caller, rp, flags))
 	return (EBUSY);
 
   /* Either set or clear the stop flag. */
@@ -70,7 +91,7 @@ int do_runctl(struct proc * caller, message * m_ptr)
 		   * process can enter the kernel and start to send. Thus do
 		   * the RC_DELAY check again.
 		   */
-		  if ((flags & RC_DELAY) && delay_stop(rp)) {
+		  if (delay_stop(caller, rp, flags)) {
 			  RTS_UNSET(rp, RTS_PROC_STOP);
 			  return (EBUSY);
 		  }
