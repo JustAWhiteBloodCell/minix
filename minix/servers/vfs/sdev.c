@@ -916,15 +916,29 @@ sdev_stop(struct fproc * rfp)
 
 	assert(rfp->fp_blocked_on == FP_BLOCKED_ON_SDEV);
 
-	rfp->fp_blocked_on = FP_BLOCKED_ON_NONE;
-
 	/*
 	 * We use one single approach both here and when stopping worker
 	 * threads: the reply message's m_type is set to an error code (always
 	 * EIO for now) instead of an actual SDEV_ reply code.  We test for
 	 * this case in non-suspending calls as well as in sdev_finish().
 	 */
+	memset(&m, 0, sizeof(m));
 	m.m_type = EIO;
+
+	/*
+	 * If the worker thread of the call still runs, it must resume the call
+	 * when it ends, as for a reply of the driver: see sdev_reply().  If the
+	 * driver gave its reply before it died, that reply is already there.
+	 */
+	if (rfp->fp_worker != NULL) {
+		if (!(rfp->fp_flags & FP_SDEV_REPLY)) {
+			rfp->fp_sdev_reply = m;
+			rfp->fp_flags |= FP_SDEV_REPLY;
+		}
+		return;
+	}
+
+	rfp->fp_blocked_on = FP_BLOCKED_ON_NONE;
 	sdev_finish(rfp, &m);
 }
 

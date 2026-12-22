@@ -712,8 +712,14 @@ void worker_stop_by_endpt(endpoint_t proc_e)
 
   for (i = 0; i < NR_WTHREADS; i++) {
 	worker = &workers[i];
-	if (worker->w_fp != NULL && worker->w_task == proc_e)
-		worker_stop(worker);
+	if (worker->w_fp == NULL || worker->w_task != proc_e)
+		continue;
+	/* A worker keeps 'w_task' after its reply until it runs again. If it
+	 * waits for no reply, there is nothing to stop.
+	 */
+	if (worker->w_drv_sendrec == NULL && worker->w_sendrec == NULL)
+		continue;
+	worker_stop(worker);
   }
 }
 
