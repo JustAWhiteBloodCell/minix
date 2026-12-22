@@ -670,6 +670,7 @@ static int w_identify(void)
   unsigned long size;
   int prev_wakeup;
   int r;
+  u32_t status;
 
   /* Try to identify the device. */
   cmd.ldh     = wn->ldhpref;
@@ -682,6 +683,20 @@ static int w_identify(void)
   prev_wakeup = wakeup_ticks;
   wakeup_ticks = w_identify_wakeup_ticks;
   r = com_simple(&cmd);
+
+  /* A drive that is there has a status that is not zero after a command: an
+   * ATA drive gives the data, and an ATAPI drive gives an error. The status
+   * of an empty position on the cable is zero. Do not wait for its data.
+   */
+  if (r == OK) {
+	if ((s=sys_inb(wn->base_cmd + REG_STATUS, &status)) != OK)
+		panic("Couldn't read register: %d", s);
+	if (status == 0) {
+		wakeup_ticks = prev_wakeup;
+		w_testing = 0;
+		return(ERR);
+	}
+  }
 
   if (r == OK && w_waitfor(STATUS_DRQ, STATUS_DRQ) &&
 	!(wn->w_status & (STATUS_ERR|STATUS_WF))) {
@@ -1066,12 +1081,11 @@ static ssize_t w_transfer(
 
 	if (do_dma) {
 		stop_dma(wn);
-		if (!setup_dma(&nbytes, proc_nr, iov, addr_offset, do_write)) {
+		r = setup_dma(&nbytes, proc_nr, iov, addr_offset, do_write);
+		if (r < 0)
+			return(r);
+		if (r == 0)
 			do_dma = 0;
-		}
-#if 0
-		printf("nbytes = %d\n", nbytes);
-#endif
 	}
 
 	/* Tell the controller to transfer nbytes bytes. */
@@ -1338,93 +1352,83 @@ static int setup_dma(
   endpoint_t proc_nr,
   iovec_t *iov,
   size_t addr_offset,
-  int UNUSED(do_write)
+  int do_write
 )
 {
-	phys_bytes user_phys;
-	unsigned n, offset, size;
-	int i, j, r;
+/* Fill the PRD table with the physical memory of the first *sizep bytes of the
+ * I/O vector, starting at addr_offset in the first element. Return 1 if the
+ * table is ready, 0 if the caller must use PIO, or a negative error code if
+ * the memory is not valid.
+ *
+ * sys_vumap() gives the physical ranges of each element: an element can be in
+ * more than one range. For a read from the disk, it also allocates the pages
+ * of the buffer that are not there yet.
+ */
+	struct vumap_vir vir;
+	struct vumap_phys phys[MAPVEC_NR];
+	phys_bytes base;
+	size_t offset, len, left;
+	unsigned n, size;
+	int i, j, k, r, pcount;
 	u32_t v;
 	struct wini *wn = w_wn;
 
-	/* First try direct scatter/gather to the supplied buffers */
 	size= *sizep;
-	i= 0;	/* iov index */
 	j= 0;	/* prdt index */
-	offset= 0;	/* Offset in current iov */
 
-#if VERBOSE_DMA
-	printf("at_wini: setup_dma: proc_nr %d\n", proc_nr);
-#endif
-
-	while (size > 0)
-	{
-#if VERBOSE_DMA
-		printf(
-	"at_wini: setup_dma: iov[%d]: addr 0x%lx, size %ld offset %d, size %d\n",
-			i, iov[i].iov_addr, iov[i].iov_size, offset, size);
-#endif
-			
-		n= iov[i].iov_size-offset;
-		if (n > size)
-			n= size;
-		if (n == 0 || (n & 1))
+	for (i = 0; size > 0; i++, addr_offset = 0) {
+		left = iov[i].iov_size;	/* what is left of this element */
+		if (left > size)
+			left = size;
+		if (left == 0 || (left & 1))
 			panic("bad size in iov: 0x%lx", iov[i].iov_size);
-		if(proc_nr != SELF) {
-			r= sys_umap(proc_nr, VM_GRANT, iov[i].iov_addr, n,
-				&user_phys);
-			if (r != 0)
-				panic("can't map user buffer (VM_GRANT): %d", r);
-			user_phys += offset + addr_offset;
-		} else {
-			r= sys_umap(proc_nr, VM_D,
-				iov[i].iov_addr+offset+addr_offset, n,
-				&user_phys);
-			if (r != 0)
-				panic("can't map user buffer (VM_D): %d", r);
+		size -= left;
+
+		if (proc_nr != SELF)
+			vir.vv_grant = (cp_grant_id_t) iov[i].iov_addr;
+		else
+			vir.vv_addr = iov[i].iov_addr;
+		offset = addr_offset;
+		vir.vv_size = offset + left;
+
+		while (left > 0) {
+			pcount = MAPVEC_NR;
+			r = sys_vumap(proc_nr, &vir, 1, offset,
+				do_write ? VUA_READ : VUA_WRITE, phys, &pcount);
+			if (r != OK) {
+				printf("%s: cannot map the buffer of %d: %d\n",
+					w_name(), proc_nr, r);
+				return r;
+			}
+
+			for (k = 0; k < pcount; k++) {
+				base = phys[k].vp_addr;
+				len = phys[k].vp_size;
+				offset += len;
+				left -= len;
+
+				/* The controller needs aligned memory below
+				 * 4 GB.
+				 */
+				if ((base & 1) || (len & 1) ||
+					!dma_addr_ok(base, len))
+					return 0;
+
+				/* An entry must not cross a 64K boundary. */
+				for (; len > 0; base += n, len -= n) {
+					n = 0x10000 - (base & 0xFFFF);
+					if (n > len)
+						n = len;
+					if (j >= N_PRDTE)
+						return 0;
+					prdt[j].prdte_base= base;
+					prdt[j].prdte_count= n;
+					prdt[j].prdte_reserved= 0;
+					prdt[j].prdte_flags= 0;
+					j++;
+				}
+			}
 		}
-		if (user_phys & 1)
-		{
-			/* Buffer is not aligned */
-			printf("setup_dma: user buffer is not aligned\n");
-			return 0;
-		}
-		if (!dma_addr_ok(user_phys, n))
-		{
-			/* The caller uses PIO for this request. */
-			return 0;
-		}
-
-		/* vector is not allowed to cross a 64K boundary */
-		if (user_phys/0x10000 != (user_phys+n-1)/0x10000)
-			n= ((user_phys/0x10000)+1)*0x10000 - user_phys;
-
-		/* vector is not allowed to be bigger than 64K, but we get that
-		 * for free.
-		 */
-
-		if (j >= N_PRDTE)
-		{
-			/* Too many entries */
-			printf("setup_dma: user buffer has too many entries\n");
-			return 0;
-		}
-
-		prdt[j].prdte_base= user_phys;
-		prdt[j].prdte_count= n;
-		prdt[j].prdte_reserved= 0;
-		prdt[j].prdte_flags= 0;
-		j++;
-
-		offset += n;
-		if (offset >= iov[i].iov_size)
-		{
-			i++;
-			offset= 0;
-			addr_offset= 0;
-		}
-
-		size -= n;
 	}
 
 	if (j <= 0 || j > N_PRDTE)
@@ -1868,7 +1872,10 @@ static int atapi_transfer(
 
 	if(do_dma) {
 		stop_dma(wn);
-		if (!setup_dma(&nbytes, proc_nr, iov, addr_offset, 0)) {
+		r = setup_dma(&nbytes, proc_nr, iov, addr_offset, 0);
+		if (r < 0)
+			return(r);
+		if (r == 0) {
 			do_dma = 0;
 		} else if(nbytes != nblocks * CD_SECTOR_SIZE) {
 			stop_dma(wn);
@@ -2118,6 +2125,8 @@ static int w_ioctl(devminor_t minor, unsigned long request, endpoint_t endpt,
 		if (!(w_wn->state & INITIALIZED) && w_specify() != OK)
 			return EIO;
 
+		memset(&cmd, 0, sizeof(cmd));
+		cmd.ldh = w_wn->ldhpref;	/* the drive to flush */
 		cmd.command = CMD_FLUSH_CACHE;
 
 		if (com_simple(&cmd) != OK || !w_waitfor(STATUS_BSY, 0))

@@ -111,7 +111,7 @@ const size_t nr_rules = sizeof(rules) / sizeof(rules[0]);
 const struct disk_kind disk_kinds[] = {
 	{ "virtio_blk",	"vtbd",	1 },
 	{ "ahci",	"ada",	8 },
-	{ "at_wini",	"ada",	2 },
+	{ "at_wini",	"ada",	4 },	/* two channels, two drives each */
 	{ "nvme",	"nda",	1 },
 	{ "mmc",	"mmcsd", 1 },
 	{ "vnd",	"vnd",	1 },
