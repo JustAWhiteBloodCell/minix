@@ -216,7 +216,7 @@ int start_driver(struct devmand_driver_instance *inst)
 
 	/* generate label */
 	ret = snprintf(inst->label, 32,  "%s%d", inst->drv->devprefix,
-		inst->dev_id);
+		inst->unit);
 	if (ret < 0 || ret > DEVMAND_DRIVER_LABEL_LEN) {
 		dbg("label too long");
 		return ENOMEM;
@@ -733,6 +733,26 @@ err:
 }
 
 /*===========================================================================*
+ *            free_unit                                                      *
+ *===========================================================================*/
+static int free_unit(struct devmand_usb_driver *drv)
+{
+	/* The lowest number that no instance of the driver uses: the label
+	 * (and the name of a disk in devfs) starts at 0 for each driver. */
+	struct devmand_driver_instance *inst;
+	int unit, used;
+
+	for (unit = 0; ; unit++) {
+		used = 0;
+		LIST_FOREACH(inst, &instances, list)
+			if (inst->drv == drv && inst->unit == unit)
+				used = 1;
+		if (!used)
+			return unit;
+	}
+}
+
+/*===========================================================================*
  *            usb_intf_add_even                                              *
  *===========================================================================*/
 static void usb_intf_add_event(char *path, int dev_id)
@@ -782,6 +802,7 @@ static void usb_intf_add_event(char *path, int dev_id)
 	drv_inst->major  = major;
 	drv_inst->drv    = drv;
 	drv_inst->dev_id = dev_id;
+	drv_inst->unit   = free_unit(drv);
 
 
 	/* start driver (invoke minix-service) */
