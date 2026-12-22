@@ -198,6 +198,7 @@ phys_bytes pg_roundup(phys_bytes b);
 void pg_info(reg_t *, u64_t **);
 void pg_clear(void);
 void pg_directmap(kinfo_t *);
+void *pg_framebuffer(void);
 void pg_vmdirectmap(kinfo_t *);
 phys_bytes pg_load(void);
 void pg_map(phys_bytes phys, vir_bytes vaddr, vir_bytes vaddr_end, kinfo_t *cbi);

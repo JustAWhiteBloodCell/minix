@@ -72,6 +72,9 @@ starts the 32-bit stub:
 * A computer with UEFI has no VGA text mode and no BIOS data. If
   `kinfo.efi_systab` is not 0, the TTY service keeps the text of the consoles
   in normal memory, and `fbcons.c` draws it on the frame buffer.
+* The kernel has a map of the frame buffer in the last 2 GB of its direct map.
+  After a panic it draws its messages there (`direct_fb.c`). The TTY service
+  and the kernel draw characters with the same code (`kernel/fbtext.h`).
 * The multiboot structures use `uint32_t` fields, not `vaddr_t` and
   `paddr_t`, so that their layout is the same on both architectures.
 

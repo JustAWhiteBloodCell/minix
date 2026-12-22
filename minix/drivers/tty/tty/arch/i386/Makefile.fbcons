@@ -1,15 +1,5 @@
-# The text on the frame buffer (fbcons.c), and its font as C data: the first
-# 4096 bytes of the font file are the glyphs with 16 lines.
-FBCONS_FONT=	${NETBSDSRCDIR}/etc/fonts/cp437.fnt
+# The text on the frame buffer (fbcons.c).
+.include "${NETBSDSRCDIR}/etc/fonts/Makefile.fbfont"
 
 SRCS+=		fbcons.c
-CPPFLAGS+=	-I.
-DPSRCS+=	fbcons_font.h
-CLEANFILES+=	fbcons_font.h
-
-fbcons_font.h: ${FBCONS_FONT}
-	${_MKTARGET_CREATE}
-	od -An -v -tu1 -N4096 ${FBCONS_FONT} | \
-	    ${TOOL_SED} -e 's/[0-9][0-9]*/&,/g' >${.TARGET}.tmp && \
-	    mv -f ${.TARGET}.tmp ${.TARGET}
-fbcons.o: fbcons_font.h
+fbcons.o: fbfont.h

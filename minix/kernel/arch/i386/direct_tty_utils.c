@@ -13,8 +13,11 @@ static int print_line = 1, print_col = 1;
 #include <sys/video.h>
 
 extern char *video_mem;
-#define VIDOFFSET(line, col) ((line) * MULTIBOOT_CONSOLE_COLS * 2 + (col) * 2)
-#define VIDSIZE VIDOFFSET(MULTIBOOT_CONSOLE_LINES-1,MULTIBOOT_CONSOLE_COLS-1)
+
+/* The size of the screen: of the VGA text mode, or of direct_fb.c. */
+static int cols = MULTIBOOT_CONSOLE_COLS, lines = MULTIBOOT_CONSOLE_LINES;
+
+#define VIDOFFSET(line, col) ((line) * cols * 2 + (col) * 2)
 
 void direct_put_char(char c, int line, int col) 
 {
@@ -31,13 +34,21 @@ static char direct_get_char(int line, int col)
 void direct_cls(void)
 {
 	/* Clear screen */
-	int i,j;
+	int i,j,vga = 1;
 
-	for(i = 0; i < MULTIBOOT_CONSOLE_COLS; i++)
-		for(j = 0; j < MULTIBOOT_CONSOLE_LINES; j++)
+#ifdef __x86_64__
+	if (direct_fb_init(&video_mem, &cols, &lines))
+		vga = 0;
+#endif
+
+	for(i = 0; i < cols; i++)
+		for(j = 0; j < lines; j++)
 			direct_put_char(' ', j, i);
 
 	print_line = print_col = 0;
+
+	if (!vga)
+		return;
 
 	/* Tell video hardware origin is 0. */
 	outb(C_6845+INDEX, VID_ORG);
@@ -46,28 +57,28 @@ void direct_cls(void)
 	outb(C_6845+DATA, 0);
 }
 
-static void direct_scroll_up(int lines) 
+static void direct_scroll_up(int count) 
 {
 	int i, j;
-	for (i = 0; i < MULTIBOOT_CONSOLE_LINES; i++ ) {
-		for (j = 0; j < MULTIBOOT_CONSOLE_COLS; j++ ) {
+	for (i = 0; i < lines; i++ ) {
+		for (j = 0; j < cols; j++ ) {
 			char c = 0;
-			if(i < MULTIBOOT_CONSOLE_LINES-lines)
-				c = direct_get_char(i + lines, j);
+			if(i < lines-count)
+				c = direct_get_char(i + count, j);
 			direct_put_char(c, i, j);
 		}
 	}
-	print_line-= lines;
+	print_line-= count;
 }
 
 void direct_print_char(char c)
 {
-	while (print_line >= MULTIBOOT_CONSOLE_LINES)
+	while (print_line >= lines)
 		direct_scroll_up(1);
 
 #define TABWIDTH 8
 	if(c == '\t') {
-		if(print_col >= MULTIBOOT_CONSOLE_COLS - TABWIDTH) {
+		if(print_col >= cols - TABWIDTH) {
 			c = '\n';
 		} else {
 			do {
@@ -78,7 +89,7 @@ void direct_print_char(char c)
 	}
 
 	if (c == '\n') {
-		while (print_col < MULTIBOOT_CONSOLE_COLS)
+		while (print_col < cols)
 			direct_put_char(' ', print_line, print_col++);
 		print_line++;
 		print_col = 0;
@@ -87,12 +98,12 @@ void direct_print_char(char c)
 
 	direct_put_char(c, print_line, print_col++);
 
-	if (print_col >= MULTIBOOT_CONSOLE_COLS) {
+	if (print_col >= cols) {
 		print_line++;
 		print_col = 0;
 	}
 
-	while (print_line >= MULTIBOOT_CONSOLE_LINES)
+	while (print_line >= lines)
 		direct_scroll_up(1);
 }
 
@@ -102,6 +113,9 @@ void direct_print(const char *str)
 		direct_print_char(*str);
 		str++;
 	}
+#ifdef __x86_64__
+	direct_fb_update();
+#endif
 }
 
 /* Standard and AT keyboard.  (PS/2 MCA implies AT throughout.) */

@@ -28,6 +28,10 @@ SRCS+=	head.S mpx.S klib.S pre_init.c protect.c memory.c pg_utils.c \
 SRCS+=	arch_clock.c direct_tty_utils.c arch_reset.c do_iopenable.c \
 	do_readbios.c do_sdevio.c i8259.c oxpcie.c usermapped_data_arch.c
 
+.include "${NETBSDSRCDIR}/etc/fonts/Makefile.fbfont"
+SRCS+=	direct_fb.c
+direct_fb.o: fbfont.h
+
 .ifdef CONFIG_SMP
 SRCS += arch_smp.c trampoline.S
 .endif

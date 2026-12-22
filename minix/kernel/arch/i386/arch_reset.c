@@ -133,7 +133,8 @@ __dead void arch_shutdown(int how)
 		direct_cls();
 		direct_print("Minix panic. System diagnostics buffer:\n\n");
 		direct_print(kmess.kmess_buf);
-		direct_print("\nSystem has panicked, press any key to reboot");
+		direct_print("\nSystem has panicked. To reboot, press a key of a "
+		    "PS/2 keyboard, or the reset button.");
 		while (!direct_read_char(&unused_ch))
 			;
 		reset();

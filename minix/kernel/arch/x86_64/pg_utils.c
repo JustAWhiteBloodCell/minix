@@ -40,6 +40,10 @@ typedef u64_t pt_t[X86_64_VM_PT_ENTRIES];
 static pt_t pml4 __aligned(I386_PAGE_SIZE);
 static pt_t pdpt_direct __aligned(I386_PAGE_SIZE);
 static pt_t pd_direct[DIRECT_MAP_LOW_GB] __aligned(I386_PAGE_SIZE);
+/* The map of the frame buffer: it can start at the end of a GB. */
+#define FB_WINDOW_GB	2
+static pt_t pd_fb[FB_WINDOW_GB] __aligned(I386_PAGE_SIZE);
+static void *framebuffer;
 static pt_t pdpt_vmdirect __aligned(I386_PAGE_SIZE);
 static pt_t pd_vmdirect[DIRECT_MAP_LOW_GB] __aligned(I386_PAGE_SIZE);
 
@@ -272,9 +276,45 @@ static void fill_directmap(kinfo_t *cbi, pt_t *pd, pt_t pdpt, vir_bytes base,
 		vir2phys(pdpt) | PTE_TABLE | user;
 }
 
+/*
+ * Map the frame buffer of the boot loader, which can be at any physical
+ * address, in the last part of the direct map (above X86_64_PHYS_MEM_MAX).
+ * The kernel draws a panic message on it (direct_fb.c), and cannot change page
+ * tables at that time.
+ */
+static void map_framebuffer(const struct kinfo_fb *fb)
+{
+	phys_bytes phys;
+	int i, part, first = X86_64_VM_PT_ENTRIES - FB_WINDOW_GB;
+
+	assert(first >= DIRECT_MAP_MAX_GB);
+
+	if(fb->addr == 0)
+		return;
+
+	phys = fb->addr & ~(((phys_bytes)1 << X86_64_VM_PDPT_SHIFT) - 1);
+	for(part = 0; part < FB_WINDOW_GB; part++) {
+		for(i = 0; i < X86_64_VM_PT_ENTRIES; i++) {
+			pd_fb[part][i] = phys | PTE_KERN_BIG | I386_VM_PWT |
+			    I386_VM_PCD;
+			phys += (phys_bytes)1 << X86_64_VM_PD_SHIFT;
+		}
+		pdpt_direct[first + part] = vir2phys(pd_fb[part]) | PTE_TABLE;
+	}
+	framebuffer = PHYS_TO_VIR(((phys_bytes)first << X86_64_VM_PDPT_SHIFT) +
+	    fb->addr % ((phys_bytes)1 << X86_64_VM_PDPT_SHIFT));
+}
+
+/* Give the address of the frame buffer in the kernel, or NULL. */
+void *pg_framebuffer(void)
+{
+	return framebuffer;
+}
+
 void pg_directmap(kinfo_t *cbi)
 {
 	fill_directmap(cbi, pd_direct, pdpt_direct, X86_64_DIRECT_MAP_BASE, 0);
+	map_framebuffer(&cbi->fb);
 }
 
 /*

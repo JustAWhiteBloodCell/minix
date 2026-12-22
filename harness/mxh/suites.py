@@ -3654,6 +3654,28 @@ def _screen(qmp: Path, picture: Path) -> tuple[str, float, float]:
     return size.decode(), white / count, 1 - black / count
 
 
+def _screen_text(cfg: Config, picture: Path) -> str:
+    """Read the text on a PPM picture of a text console on the frame buffer: 8
+    by 16 pixels for each character, in the font of the console. A cell that
+    is not a character of the font gives "?"."""
+    data = (cfg.repo / "etc" / "fonts" / "cp437.fnt").read_bytes()
+    glyphs = {data[c * 16:c * 16 + 16]: chr(c) for c in range(255, 31, -1)}
+    _, size, _, pixels = picture.read_bytes().split(b"\n", 3)
+    width, height = map(int, size.split())
+    # The green part of each pixel is sufficient.
+    green = pixels[1::3]
+    text = []
+    for top in range(0, height - 15, 16):
+        line = ""
+        for left in range(0, width - 7, 8):
+            glyph = bytes(sum(0x80 >> x for x in range(8)
+                              if green[(top + y) * width + left + x])
+                          for y in range(16))
+            line += glyphs.get(glyph, "?")
+        text.append(line.rstrip())
+    return "\n".join(text)
+
+
 def _report(results: dict[str, bool], log) -> int:
     """Write the results of a host suite, and return the number of failures."""
     log("\n")
@@ -3699,7 +3721,8 @@ def _usb_boot(cfg: Config, log) -> int:
                     vm.wait_for("login:", 300)
                 vm.wait_for("no such text", 2)  # the messages after the prompt
                 if uefi:
-                    _check_uefi_system(vm, tmp / "screen.ppm", boot, results, log)
+                    _check_uefi_system(cfg, vm, tmp / "screen.ppm", boot, results, log)
+                    _check_uefi_panic(cfg, vm, tmp, boot, results, log)
             finally:
                 vm.stop()
             for title, text in [
@@ -3713,7 +3736,7 @@ def _usb_boot(cfg: Config, log) -> int:
     return _report(results, log)
 
 
-def _check_uefi_system(vm: _SerialQemu, picture: Path, boot: str,
+def _check_uefi_system(cfg: Config, vm: _SerialQemu, picture: Path, boot: str,
                        results: dict[str, bool], log) -> None:
     """Check the parts of a system that are different with UEFI: the clock,
     which has no BIOS that tells the type of the computer, and the screen,
@@ -3730,12 +3753,60 @@ def _check_uefi_system(vm: _SerialQemu, picture: Path, boot: str,
     # person types.
     vm.keys(["alt-f2"])
     time.sleep(2)
-    size, _, before = _screen(vm.qmp, picture)
     vm.keys([*"root", "ret"])
     time.sleep(5)
-    _, _, after = _screen(vm.qmp, picture)
-    log(f"\n# screen: {size}, {before:.2%} not black before the login, {after:.2%} after it\n")
-    results[f"{boot}: the screen shows a login on the second console"] = 0 < before < after
+    _screen(vm.qmp, picture)
+    text = _screen_text(cfg, picture)
+    log(f"\n# screen:\n{text}\n")
+    results[f"{boot}: the screen shows a login on the second console"] = \
+        "login: root" in text and "# " in text
+
+
+def _write_kernel(vm: _SerialQemu, tmp: Path, address: int, data: bytes) -> None:
+    """Write to the memory of the kernel, through the GDB server of QEMU."""
+    path = tmp / "gdb.sock"
+    with Qmp(vm.qmp) as monitor:
+        monitor.execute("human-monitor-command", **{
+            "command-line": f"gdbserver unix:{path},server=on,wait=off"})
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as gdb:
+        gdb.settimeout(10)
+        gdb.connect(str(path))
+        # The connection stops the machine, and "D" (detach) starts it again.
+        for packet in (f"M{address:x},{len(data):x}:{data.hex()}", "D"):
+            gdb.sendall(f"${packet}#{sum(packet.encode()) % 256:02x}".encode())
+            reply = b""
+            while b"#" not in reply:
+                part = gdb.recv(256)
+                if not part:
+                    raise HarnessError("the GDB server of QEMU closed the connection")
+                reply += part
+            gdb.sendall(b"+")
+            if b"$OK#" not in reply:
+                raise HarnessError(f"the GDB server of QEMU answers {reply!r} to {packet}")
+
+
+def _check_uefi_panic(cfg: Config, vm: _SerialQemu, tmp: Path, boot: str,
+                      results: dict[str, bool], log) -> None:
+    """Make the kernel panic, and read the message on the screen. A computer
+    with UEFI has no text mode, thus the kernel must draw the message. An
+    instruction that is not valid, in a function that only the first CPU
+    calls at each clock tick, causes the panic."""
+    kernel = cfg.state / "builds" / f"latest{build.flavor('amd64', True)}" / "kernel"
+    symbols = subprocess.run(["nm", str(kernel)], check=True, capture_output=True, text=True)
+    address = re.search(r"^([0-9a-f]+) \w clock_advance$", symbols.stdout, re.M)
+    if address is None:
+        raise HarnessError(f"{kernel} has no function clock_advance")
+    _write_kernel(vm, tmp, int(address[1], 16), b"\x0f\x0b")  # ud2
+    time.sleep(5)
+    _screen(vm.qmp, tmp / "panic.ppm")
+    text = _screen_text(cfg, tmp / "panic.ppm")
+    log(f"\n# screen after the panic:\n{text}\n")
+    for title, words in [
+            ("the title", "Minix panic. System diagnostics buffer:"),
+            ("the cause", "kernel panic: "),
+            ("the stack trace", "kernel on CPU 0: 0x"),
+            ("how to reboot", "System has panicked. To reboot")]:
+        results[f"{boot}: a kernel panic shows {title} on the screen"] = words in text
 
 
 def _check_cd_drive(vm: _SerialQemu, disc: Path, results: dict[str, bool]) -> None:
