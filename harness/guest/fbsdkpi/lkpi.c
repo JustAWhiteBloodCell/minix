@@ -113,7 +113,7 @@ check_jiffies(void)
 static DEFINE_SPINLOCK(count_lock);
 static DEFINE_MUTEX(count_mutex);
 static int spin_count, mutex_count;
-static atomic_t task_found;
+static atomic_t task_found, threads_done;
 
 static int
 counter_thread(void *arg __unused)
@@ -136,6 +136,7 @@ counter_thread(void *arg __unused)
 		atomic_inc(&task_found);
 	if (t != NULL)
 		put_task_struct(t);
+	atomic_inc(&threads_done);
 	while (!kthread_should_stop())
 		msleep(1);
 	return (0);
@@ -152,6 +153,9 @@ check_kthreads(void)
 		t[i] = kthread_run(counter_thread, NULL, "lkpi%d", i);
 		CHECK(!IS_ERR(t[i]), "kthread_run %d failed", i);
 	}
+	/* A kthread that is stopped before it runs does not call its function. */
+	for (i = 0; i < 10000 && atomic_read(&threads_done) < NTHREADS; i++)
+		msleep(1);
 	for (i = 0; i < NTHREADS; i++)
 		if (!IS_ERR(t[i]))
 			kthread_stop(t[i]);
