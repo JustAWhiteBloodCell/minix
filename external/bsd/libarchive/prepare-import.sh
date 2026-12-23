@@ -1,22 +1,24 @@
 #!/bin/sh
-# $NetBSD: prepare-import.sh,v 1.2 2010/02/20 02:55:53 joerg Exp $
 #
-# Extract the new tarball and rename the libarchive-X.Y.Z directory
-# to dist.  Run this script and check for additional files and
-# directories to prune, only relevant content is included.
+# Prepare a new release of libarchive for the import. Extract the archive,
+# rename the directory libarchive-X.Y.Z to dist and run this script. It keeps
+# only the files that MINIX builds.
+#
+# Then do these steps by hand:
+# - Compare the version and the options of include/config_minix.h with the
+#   output of the configure script of the release.
+# - Compare the SRCS and MAN lists in lib/libarchive/Makefile with
+#   Makefile.am of the release, and update the set lists.
+# - Give the functions be32dec and le32dec in
+#   dist/libarchive/archive_read_support_format_cpio.c the prefix cpio_:
+#   <sys/endian.h> of MINIX has functions with the same names.
 
 set -e
 
-mkdir tmp
-cd tmp
-../dist/configure --without-xml2 --without-expat
-mv config.h ../include/config_netbsd.h
-cd ..
-rm -rf tmp
-
 cd dist
 
-rm -rf build contrib doc examples
-rm INSTALL Makefile.am Makefile.in aclocal.m4 config.h.in
-rm configure configure.ac CMakeLists.txt */CMakeLists.txt */config_freebsd.h
-
+rm -rf build contrib doc examples cat unzip test_utils */test
+rm -f INSTALL Makefile.am Makefile.in aclocal.m4 config.h.in configure
+rm -f configure.ac CMakeLists.txt CTestConfig.cmake SECURITY.md
+rm -f */CMakeLists.txt */config_freebsd.h */*windows* */*.rc */*.manifest
+rm -f libarchive/archive_disk_acl_*.c libarchive/archive_entry_copy_bhfi.c

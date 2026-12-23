@@ -22,7 +22,7 @@ must select.
 | Base system | NetBSD sets (`minix-base`, `minix-comp`, `xbase` and others). `minix-install` copies the running system and adds sets from a USB stick or a web server. An installed system has no update |
 | Other software | `pkg_add` of 2013 is in the tree, and old scripts for `pkgin` (`etc/usr/Makefile`). No build in the harness makes pkgsrc packages |
 | Large programs in the base build | X11, LLVM, OpenSSL, bash and others. Qt and LXQt will come |
-| Libraries that `pkg` needs | zlib, bzip2, xz and OpenSSL 3.5 are there. libarchive is 2.8.4, too old. zstd is not there |
+| Libraries that `pkg` needs | zlib, bzip2, xz, zstd 1.6, libarchive 3.8 and OpenSSL 3.5 are in the base |
 
 The sets do not know their dependencies, and nothing records which files a
 computer has. This is why they cannot give an update.
@@ -48,7 +48,7 @@ needs:
 
 | Work | Reason |
 |---|---|
-| libarchive 3.x and zstd in the base | `pkg` compresses with zstd. `tar` and `cpio` of the base use libarchive too: test them |
+| libarchive 3.x and zstd in the base | `pkg` compresses with zstd. `unzip` and `pkg_add` use libarchive too: test them. `tar` and `cpio` of the base are `pax`, which does not use it |
 | An entry for MINIX-CS in the ABI code of `pkg` | `pkg_abi.c` and `pkg_elf.c` have a fixed list of systems. The change is small. Offer it to the `pkg` project |
 | CA certificates in the base | The base has none, and `https` needs them |
 | `pkg` as a static program | An update can replace the C library while `pkg` runs |
@@ -445,7 +445,7 @@ are done, and `pkg` runs on the build host (a part of step 2).
 | Step | Work | Test |
 |---|---|---|
 | 1 | Equal builds: one source path, the date of the commit | Two worktrees with the same commit give the same files |
-| 2 | libarchive 3.x, zstd, CA certificates, then `pkg` on Linux and on MINIX-CS | `pkg` installs, updates and removes a test package on a node. The tests of `tar` and `cpio` |
+| 2 | libarchive 3.x, zstd, CA certificates, then `pkg` on Linux and on MINIX-CS | `pkg` installs, updates and removes a test package on a node. The tests of `unzip` and `pkg_add` |
 | 3 | Package rules, `mxh build packages` | Each file is in one package. A system from packages is equal to a system from sets |
 | 4 | Images and `minix-install` with packages | The `install` suite. `pkg check` finds no changed file |
 | 5 | `minix-update`, the interface number, the kernel in `/boot` | Updates between two builds with the same and with a new interface. A power failure during an update |

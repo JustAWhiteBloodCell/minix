@@ -1,0 +1,4 @@
+#	Remember to update distrib/sets/lists/minix-base/mi when changing
+#
+major=1
+minor=6

@@ -3163,7 +3163,10 @@
 ./usr/include/wctype.h                                  minix-comp
 ./usr/include/wordexp.h                                 minix-comp
 ./usr/include/zconf.h                                   minix-comp
+./usr/include/zdict.h                                   minix-comp
 ./usr/include/zlib.h                                    minix-comp
+./usr/include/zstd.h                                    minix-comp
+./usr/include/zstd_errors.h                             minix-comp
 ./usr/lib                                               minix-comp
 ./usr/lib/bc                                            minix-comp
 ./usr/lib/bc/libacpi.a                                  minix-comp      bitcode
@@ -3260,6 +3263,7 @@
 ./usr/lib/bc/libvtreefs.a                               minix-comp      bitcode
 ./usr/lib/bc/libwrap.a                                  minix-comp      bitcode
 ./usr/lib/bc/libz.a                                     minix-comp      bitcode
+./usr/lib/bc/libzstd.a                                  minix-comp      bitcode
 ./usr/lib/i18n/bc                                       minix-comp      bitcode
 ./usr/lib/i18n/bc/libBIG5.a                             minix-comp      bitcode
 ./usr/lib/i18n/bc/libDECHanyu.a                         minix-comp      bitcode
@@ -3483,6 +3487,8 @@
 ./usr/lib/liby.a                                        minix-comp
 ./usr/lib/libz.a                                        minix-comp
 ./usr/lib/libz_pic.a                                    minix-comp
+./usr/lib/libzstd.a                                     minix-comp
+./usr/lib/libzstd_pic.a                                 minix-comp
 ./usr/libexec/cc1                                       minix-comp      gcccmds
 ./usr/libexec/cc1obj                                    minix-comp      gcccmds
 ./usr/libexec/cc1plus                                   minix-comp      gcccmds

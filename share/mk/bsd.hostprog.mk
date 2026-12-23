@@ -66,6 +66,7 @@ LIBWRAP?=	/usr/lib/libwrap.a
 LIBUKFS?=	/usr/lib/libukfs.a
 LIBY?=		/usr/lib/liby.a
 LIBZ?=		/usr/lib/libz.a
+LIBZSTD?=	/usr/lib/libzstd.a
 
 ##### rump file system modules
 LIBRUMPFS_CD9660FS?=	/usr/lib/librumpfs_cd9660fs.a

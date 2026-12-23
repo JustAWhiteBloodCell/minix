@@ -7,7 +7,9 @@
 LIBISPRIVATE=	yes
 
 LIB=		archive_fe
-SRCS=		err.c line_reader.c matching.c pathmatch.c
+SRCS=		lafe_err.c lafe_explicit_bzero.c lafe_fnmatch.c lafe_getline.c \
+		lafe_setmode.c line_reader.c passphrase.c
+CPPFLAGS+=	-I${LIBARCHIVEDIR}/libarchive
 NOMAN=		yes
 
 .include <bsd.lib.mk>

@@ -22,4 +22,4 @@ DPADD+=		${LIBZ} ${LIBBZ2}
 LDADD+=		-lz -lbz2
 
 DPADD+=		${LIBLZMA}
-LDADD+=		-llzma
+LDADD+=		-llzma -lzstd

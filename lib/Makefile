@@ -217,6 +217,8 @@ SUBDIR+=	../crypto/external/${EXTERNAL_OPENSSL_SUBDIR}/lib # depends on libcrypt
 
 SUBDIR+=	../external/bsd/file/lib	# depends on libz
 
+SUBDIR+=	../external/bsd/zstd/lib
+
 .if (${MKISCSI} != "no")
 SUBDIR+=	../external/bsd/iscsi/lib	# depends on libpthread
 .endif
@@ -251,7 +253,7 @@ SANITIZER_DIR=../external/gpl3/${EXTERNAL_GCC_SUBDIR}/lib/libasan
 #SUBDIR+=	${SANITIZER_DIR}
 .endif
 
-SUBDIR+=	../external/bsd/libarchive/lib	# depends on libxz
+SUBDIR+=	../external/bsd/libarchive/lib	# depends on libxz and libzstd
 
 .if (${MKNPF} != "no")
 SUBDIR+=	npf		# depends on libnpf

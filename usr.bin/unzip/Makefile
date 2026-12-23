@@ -2,8 +2,8 @@
 
 PROG=	unzip
 
-DPADD+=		${LIBARCHIVE} ${LIBZ} ${LIBBZ2}
-LDADD+=		-larchive -lz -lbz2
+DPADD+=		${LIBARCHIVE} ${LIBBZ2} ${LIBLZMA} ${LIBZSTD} ${LIBZ}
+LDADD+=		-larchive -lbz2 -llzma -lzstd -lz
 
 COPTS.unzip.c += -Wno-format-y2k
 
