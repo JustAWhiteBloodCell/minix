@@ -56,9 +56,10 @@ runs kernel code at the same time.
 
 ### 2. What the fast path does
 
-The boot option `ipc_fast=1` enables the fast path. It is off by default (see
-"Open items"). To test it, start a node with `mxh up --boot-opt ipc_fast=1`, or
-run suites with `mxh check --boot-opt ipc_fast=1`.
+The fast path is on by default. The boot option `ipc_fast=0` stops it: then all
+calls use the slow path. To test this, start a node with
+`mxh up --boot-opt ipc_fast=0`, or run suites with
+`mxh check --boot-opt ipc_fast=0`.
 
 The entry of an IPC trap takes shared mode only for a call that can use the
 fast path (`ipc_may_fast()`): a `SENDREC` or `POOLREPLYREC` of a process on
@@ -220,7 +221,7 @@ kernel stack.
 
 * `harness/guest/regress/ipc_shared.c`: 8 processes make calls and copies at
   the same time, and check that each reply and each copy is their own. The
-  `apic` suite runs it with `ipc_fast=1`, and checks with the event trace that
+  `apic` suite runs it without the boot option, and checks with the event trace that
   the calls and the copies run in shared mode and that each idle worker of VFS
   waits for requests. It also checks that a thread of VFS that does not run for
   some time does not make the later calls park.
@@ -260,9 +261,7 @@ time.
 
 ## Open items
 
-1. The fast path is off by default. The measurements above are a reason to set it
-   on by default. Run all suites with `ipc_fast=1` before that change.
-2. Only `SENDREC` to a service, the reply of a pool thread and page faults that
+1. Only `SENDREC` to a service, the reply of a pool thread and page faults that
    a thread of VM handles use the fast path.
    The other calls use exclusive mode, and a CPU in exclusive mode stops the
    fast paths of all CPUs.

@@ -2028,7 +2028,7 @@ def _vm_threads(cfg: Config, node: Node, log) -> int:
 
 
 def _ipc_fast_path(cfg: Config, node: Node, log) -> int:
-    """Check the IPC fast path (boot option ipc_fast=1).
+    """Check the IPC fast path, which is on without a boot option.
 
     1. The fast path does the SENDREC calls to VFS. VFS always has
        asynchronous requests to other processes (for example the reads of
@@ -2050,15 +2050,15 @@ def _ipc_fast_path(cfg: Config, node: Node, log) -> int:
     5. Messages and copies on several CPUs go to the correct process
        (ipc_shared.c).
 
-    Start the node again with ipc_fast=1 and the trace of the calls for these
-    checks, and then with its own boot options. Return the number of failures.
+    Start the node again without the boot option ipc_fast and with the trace of
+    the calls for these checks, and then with its own boot options. Return the number of failures.
     """
     from . import ktrace
 
     opts, mask = node.boot_opts(), node.ktrace()
     tool = _guest_tool(cfg, node, "vfsbench")
     node.machine.stop()
-    node.set_boot_opts(opts + ["ipc_fast=1"])
+    node.set_boot_opts([o for o in opts if not o.startswith("ipc_fast=")])
     node.set_ktrace(ktrace.CLASSES["call"])
     try:
         node.start()

@@ -344,7 +344,7 @@ times longer. The host had other load, thus the values are approximate.
 | `stat`, 1 | 11 | 5.8 us | 48 % |
 
 * Calls that stay in VFS (`lseek`, `fcntl`): the BKL is the limit. With the
-  IPC fast path (`ipc_fast=1`, `ipc-without-bkl.md`), which takes the BKL in
+  IPC fast path (`ipc-without-bkl.md`), which takes the BKL in
   shared mode, 4 processes do 2 to 3 times the calls of one process instead
   of 1.3 to 1.6 times.
 * Calls that go to MFS (`fstat`, `read`): the fast path does not help. The BKL

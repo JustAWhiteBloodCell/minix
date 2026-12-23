@@ -14,7 +14,7 @@ important than a small gain in the time of one call.
 | Order | Lesson from seL4 | Change for MINIX-CS | Helps |
 |---|---|---|---|
 | 1 | A passive server runs on the scheduling context of its caller (MCS) | The donation of a call goes with the request, not with the server: one donation in each pending call, no donation pool | Principle 1, correct accounting, fewer bail-outs of the fast path |
-| 2 | The fast path is short, has one combined test, and has the same effect as the slow path | Find the loss of `ipc_fast=1`, a check mode that compares the two paths, blocked processes out of the run queue | The fast path on by default |
+| 2 | The fast path is short, has one combined test, and has the same effect as the slow path | A check mode that compares the two paths, blocked processes out of the run queue | The fast path on by default |
 | 3 | The kernel has invariants that a proof shows | A debug kernel checks the invariants of the slots, the queues and the donations; a model check of the lock-free protocols | Fewer SMP races, safe removal of the BKL |
 | 4 | Bulk data goes through shared queues; IPC is only a signal (sDDF) | Block I/O and network data through single-producer single-consumer rings, with a signal only when a ring was empty | ZFS and UFS throughput, network |
 | 5 | The kernel never allocates memory that the caller did not give (untyped memory) | Reserve before commit: no fixed pools that fail silently, no panic of VM when memory is full | Stability under load, ZFS ARC |
@@ -159,34 +159,26 @@ change a run queue.
 
 ### What MINIX-CS does
 
-The fast path is off by default (`ipc_fast=1`). With the option, `lseek`,
-`fstat` and `getpid` are 5 to 20 % slower on one process, also on one CPU.
-The cause is not known. With 4 and 8 processes the fast path is much
-faster (`ipc-without-bkl.md`, "Measurements"). The running process stays in
+The fast path is on by default (`ipc_fast=0` stops it). One process makes
+`getpid`, `lseek`, `fstat` and `stat` calls in the same time as on the slow path
+(at most 4 % difference). With 8 processes the fast path does 3 to 4 times as many
+calls (`ipc-without-bkl.md`, "Measurements"). The running process stays in
 its run queue, thus `enqueue()` and `dequeue()` run on each switch
 (`amd64.md` D12, step 3: 150 to 200 cycles with `mini_send()` and
 `mini_receive()`).
 
 ### Recommendation
 
-1. Find the loss on one process before other work on the fast path.
-   Measure each part with the kernel event trace as D12 did: the test in
-   `ipc_may_fast()`, the change to shared mode, the tests in `do_ipc()`,
-   the work, and the exit. Look first for work that the fast path does
-   twice (two tests of the same flags, a test and then a bail-out to the
-   slow path, a cache line of another CPU that the test reads).
-2. Make a check mode (boot option, debug builds only): after each fast
+1. Make a check mode (boot option, debug builds only): after each fast
    path, the kernel compares the state of the changed slots with the state
    that the slow path makes. The `apic` suite and the `stress` suite run
    with it. This is the test form of the seL4 proof that the fast path has
    the same effect.
-3. Remove the running process and the blocked processes from the run
+2. Remove the running process and the blocked processes from the run
    queue (Benno scheduling). Then an IPC that blocks the caller and makes
    the server runnable on the same CPU changes no run queue. Measure
    again: D12 found no gain from a direct switch only because the run
    queue work stayed.
-4. When the fast path is faster on one process and on 8 processes on the
-   NUC and in QEMU, make it the default.
 
 ## 3. Invariants and checks of lock-free code
 

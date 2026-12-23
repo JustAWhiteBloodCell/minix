@@ -249,7 +249,7 @@ fault from the start in exclusive mode.
 ### The kernel part of a page fault
 
 A page fault enters the kernel two times: the exception, and the `FAULTREC` of
-the thread of VM. With the boot option `ipc_fast=1` both run with the big kernel
+the thread of VM. Both run with the big kernel
 lock in shared mode, as the fast path of IPC (`ipc-without-bkl.md`), if a thread
 of VM waits on the CPU of the process. Else they use exclusive mode, and the
 CPUs wait for each other.
@@ -259,8 +259,8 @@ CPUs, QEMU with KVM on a host that did other work):
 
 | Boot options | 1 process | 4 processes |
 |---|---|---|
-| none | 2.1 to 2.6 | 5.4 to 7.3 |
-| `vm_threads=4 ipc_fast=1` | 2.0 to 2.6 | 3.5 to 4.1 |
+| `ipc_fast=0` | 2.1 to 2.6 | 5.4 to 7.3 |
+| `vm_threads=4` | 2.0 to 2.6 | 3.5 to 4.1 |
 
 If memory is low, VM takes pages from the cache (`cache_freepages()`). A thread
 in shared mode that finds no free page changes to exclusive mode and starts the
