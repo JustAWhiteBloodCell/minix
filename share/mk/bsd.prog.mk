@@ -218,6 +218,7 @@ LIB${_lib:tu}=	${DESTDIR}/usr/lib/lib${_lib:S/xx/++/:S/atf_c/atf-c/}.a
 	audiodriver \
 	bdev \
 	blockdriver \
+	bochskpi \
 	chardriver \
 	clkconf \
 	ddekit \

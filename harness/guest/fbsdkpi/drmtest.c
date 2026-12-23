@@ -5,6 +5,11 @@
  *
  * - DRM_IOCTL_VERSION gives the name of the driver, DRM_IOCTL_GET_CAP
  *   gives dumb buffers.
+ * - DRM_IOCTL_GET_PCIINFO (of OpenBSD, which libdrm uses for
+ *   drmGetDevice2()) gives the PCI IDs of the edu device and the address
+ *   that /proc/pci gives for it. The DRM core of drm-kmod does not have
+ *   this ioctl: libdrmkpi does it (drm_minix.c). Without it, Mesa and the
+ *   X server cannot find the PCI device of a DRM device.
  * - KMS: the resources (one CRTC, one encoder, one connector), the
  *   connector is connected and has the preferred mode 1024x768.
  * - A dumb buffer: create, map (the fake offset of GEM), mmap(2), write,
@@ -244,6 +249,43 @@ prime_check(int fd, uint32_t handle, size_t size)
 	}
 }
 
+/*
+ * DRM_IOCTL_GET_PCIINFO gives the edu device of QEMU (1234:11e8, revision
+ * 0x10) and the address of its line in /proc/pci
+ * ("domain.bus.dev.func classes VENDOR:DEVICE:...").
+ */
+static void
+pciinfo_check(int fd)
+{
+	struct drm_pciinfo pi;
+	char line[256], want[32];
+	FILE *f;
+	int found = 0;
+
+	memset(&pi, 0, sizeof(pi));
+	if (xioctl(fd, DRM_IOCTL_GET_PCIINFO, &pi, "DRM_IOCTL_GET_PCIINFO"))
+		return;
+	if (pi.vendor_id != 0x1234 || pi.device_id != 0x11e8 ||
+	    pi.revision_id != 0x10)
+		FAIL("GET_PCIINFO gives %04x:%04x revision %02x, not the edu "
+		    "device 1234:11e8 revision 10\n", pi.vendor_id,
+		    pi.device_id, pi.revision_id);
+	snprintf(want, sizeof(want), "%u.%u.%u.%u ", pi.domain, pi.bus, pi.dev,
+	    pi.func);
+	if ((f = fopen("/proc/pci", "r")) == NULL) {
+		FAIL("open /proc/pci: %s\n", strerror(errno));
+		return;
+	}
+	while (fgets(line, sizeof(line), f) != NULL)
+		if (strncmp(line, want, strlen(want)) == 0 &&
+		    strstr(line, " 1234:11E8:") != NULL)
+			found = 1;
+	fclose(f);
+	if (!found)
+		FAIL("GET_PCIINFO gives the address %s, /proc/pci has no edu "
+		    "device there\n", want);
+}
+
 int
 main(void)
 {
@@ -284,6 +326,8 @@ main(void)
 	if (xioctl(fd, DRM_IOCTL_GET_CAP, &cap, "DRM_IOCTL_GET_CAP") == 0 &&
 	    cap.value != 1)
 		FAIL("no dumb buffers (%ju)\n", (uintmax_t)cap.value);
+
+	pciinfo_check(fd);
 
 	/* The resources: the counts, then the identifiers. */
 	memset(&res, 0, sizeof(res));

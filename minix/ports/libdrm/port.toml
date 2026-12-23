@@ -1,0 +1,24 @@
+# libdrm: the user library of the DRM interface (KMS, GEM, PRIME), and
+# libdrm_intel. Mesa and the X server need it.
+version = "2.4.134"
+url = "https://dri.freedesktop.org/libdrm/libdrm-{version}.tar.xz"
+sha256 = "ac5e74d157830eb8bee44c6a6bf3ad49774ef0dd2a72bdad74a8f20308b52a95"
+build = "meson"
+options = [
+    "-Dintel=enabled",
+    "-Dradeon=disabled",
+    "-Damdgpu=disabled",
+    "-Dnouveau=disabled",
+    "-Dvmwgfx=disabled",
+    "-Domap=disabled",
+    "-Dexynos=disabled",
+    "-Dfreedreno=disabled",
+    "-Dtegra=disabled",
+    "-Dvc4=disabled",
+    "-Detnaviv=disabled",
+    "-Dvalgrind=disabled",
+    "-Dcairo-tests=disabled",
+    "-Dman-pages=disabled",
+    "-Dinstall-test-programs=true",
+    "-Dtests=true",
+]

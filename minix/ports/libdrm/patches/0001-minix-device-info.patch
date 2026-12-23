@@ -1,0 +1,50 @@
+--- a/xf86drm.c	2026-12-23 09:13:13.933773730 -0800
++++ b/xf86drm.c	2026-12-23 09:13:13.955602932 -0800
+@@ -89,6 +89,10 @@
+ #define DRM_MAJOR 34
+ #endif
+ 
++#ifdef __minix
++#define DRM_MAJOR 140
++#endif
++
+ #ifdef __OpenBSD__
+ #ifdef __i386__
+ #define DRM_MAJOR 88
+@@ -101,7 +105,7 @@
+ #define DRM_MAJOR 226 /* Linux */
+ #endif
+ 
+-#if defined(__OpenBSD__) || defined(__DragonFly__)
++#if defined(__OpenBSD__) || defined(__DragonFly__) || defined(__minix)
+ struct drm_pciinfo {
+ 	uint16_t	domain;
+ 	uint8_t		bus;
+@@ -3639,7 +3643,8 @@
+             return DRM_BUS_VIRTIO;
+      }
+     return subsystem_type;
+-#elif defined(__OpenBSD__) || defined(__DragonFly__) || defined(__FreeBSD__)
++#elif defined(__OpenBSD__) || defined(__DragonFly__) || defined(__FreeBSD__) || \
++      defined(__minix)
+     return DRM_BUS_PCI;
+ #else
+ #warning "Missing implementation of drmParseSubsystemType"
+@@ -3747,7 +3752,7 @@
+     info->func = func;
+ 
+     return 0;
+-#elif defined(__OpenBSD__) || defined(__DragonFly__)
++#elif defined(__OpenBSD__) || defined(__DragonFly__) || defined(__minix)
+     struct drm_pciinfo pinfo;
+     int fd, type;
+ 
+@@ -3918,7 +3923,7 @@
+         return parse_config_sysfs_file(maj, min, device);
+ 
+     return 0;
+-#elif defined(__OpenBSD__) || defined(__DragonFly__)
++#elif defined(__OpenBSD__) || defined(__DragonFly__) || defined(__minix)
+     struct drm_pciinfo pinfo;
+     int fd, type;
+ 

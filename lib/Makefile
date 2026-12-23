@@ -30,6 +30,7 @@ SUBDIR+=	../minix/lib/libasyn \
 		../minix/lib/libddekit \
 		../minix/lib/libdevman \
 		../minix/lib/libdrmkpi \
+		../minix/lib/libbochskpi \
 		../minix/lib/libexec \
 		../minix/lib/libfbsdkpi \
 		../minix/lib/libfsdriver \

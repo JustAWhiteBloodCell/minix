@@ -269,6 +269,27 @@ amd64 build; give the object directory with `MINIX_OBJDIR`:
 libraries, headers and packages only in the sysroot. The `cmake` suite
 builds `harness/guest/cmake` in this way and runs its programs on the node.
 
+### Ports
+
+`mxh build ports --arch amd64 --smp` cross-builds the ports in
+`minix/ports`: packages that build with meson or autoconf, for example
+libdrm, the X server and Mesa (`docs/xorg-update.md`). Each port is a
+directory with `port.toml` (version, source archive and its SHA-256, build
+system, dependencies, options) and a `patches` directory.
+
+* The ports build in their own container (`harness/build/ports`), because
+  meson and Mesa need Python 3.9 or later.
+* They use the cross tools and a copy of the destdir of the last amd64 SMP
+  build as the sysroot (`.mxh/ports/sysroot`). Each port goes into the
+  sysroot for the ports that depend on it. The meson cross file is
+  `.mxh/ports/cross-amd64.ini`.
+* The prefix is `/usr/X11R7`. The result is in `.mxh/ports/stage` and
+  `.mxh/ports/ports.tgz`. The `xorg` suite installs it on a node; to
+  install it yourself, push the archive and extract it in `/`.
+* `--port NAME` builds only that port and its dependencies. A port
+  builds again when its `port.toml` or its patches change. The logs are
+  in `.mxh/ports/logs`.
+
 ### USB images
 
 `mxh build usb --arch amd64 --smp` makes an image for a USB stick from the
@@ -846,6 +867,7 @@ Speed on KVM (`mxh bench`, median of 3 runs, 64 MiB with `dd bs=64k`):
 | `bash` | GNU bash (`external/gpl3/bash`): language features with system support (process substitution, coprocesses, `read -t`), and an interactive shell on a pseudo-terminal with Ctrl+C, Ctrl+Z, `bg`, `fg` and SIGTTIN. The programs are in `harness/guest/bash`. | 1 minute |
 | `libs` | Libraries for LXQt (amd64): libffi calls, structures, variadic calls and closures; the xcb-util 0.4 libraries; libxkbcommon keymaps. The programs are in `harness/guest/libs`. | 1 minute |
 | `fbsdkpi` | Checks of the FreeBSD driver shim `libfbsdkpi` (amd64, `harness/guest/fbsdkpi`). The check program is FreeBSD kernel code: a bus driver on the root bus with three devices. It checks the kobj dispatch from a device to its bus (`BUS_READ_IVAR`), the attach and detach of the devices, mutexes between four kernel threads, a task on the taskqueue thread of newbus, and callouts (the time, `callout_stop` and `callout_drain`). The suite starts the node again with the `edu` PCI device of QEMU. A FreeBSD driver for it runs in a service (`edu_main.c`) on the PCI bus of the shim: the configuration space, a memory BAR with `bus_space`, an interrupt in an interrupt thread, `bus_dma` with the DMA engine of the device (in the two directions, and through a bounce buffer), and the detach. A thread that starts before the shim reserves the device maps the BAR and sets a policy for the IRQ line. | 1 minute |
+| `xorg` | The graphics ports (amd64, see "Ports"): the suite installs `.mxh/ports/ports.tgz` on the node, stops the `fb` driver and starts the `bochs` KMS driver on the Bochs display. `drmdevice` of libdrm must find the PCI address and IDs of the device, and `modetest` must set 1024x768; the harness reads the test pattern from the screen. | 1 minute |
 | `vmthreads` | VM with threads (boot option `vm_threads=4`, `docs/vm-threads.md`): processes end in their page faults on all CPUs, the threads do the work of VM, and RS refuses a live update of VM. | 1 minute |
 | `apic` | APIC checks: the guest clock keeps the host time, the kernel runs on each CPU, the local APIC vectors, the I/O APIC entries of the PCI interrupts are level triggered, and a system call causes few VM exits (the KVM statistics of the vCPUs, through QMP). | 1 minute |
 | `clock` | Boot test of the clock under host load. The suite starts QEMU on one host CPU (`taskset`), with busy loops on that CPU while the node boots. Then it compares the TSC frequency of the kernel (from the time page, `harness/guest/tools/tscfreq.c`) with the rate of the TSC in host time. The kernel must not measure the frequency with a count of timer interrupts: these come late when the host is busy. | 1 minute |

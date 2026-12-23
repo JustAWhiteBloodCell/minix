@@ -14,7 +14,7 @@ import tty
 from pathlib import Path
 
 from . import (amd64, build, capture, check, config, core, fuse, images, inspect, ktrace, mfs,
-               packages, suites, turns)
+               packages, ports, suites, turns)
 from .channel import SerialChannel
 from .config import MAX_NODES, Config, HarnessError
 from .node import FB_DISPLAY_ID, Node, run_root
@@ -60,6 +60,12 @@ def _build(cfg: Config, args) -> int:
         return 0
     if args.action == "packages":
         packages.make(cfg, args.arch, args.smp)
+        return 0
+    if args.action == "ports":
+        if args.arch != "amd64":
+            raise HarnessError("the ports need --arch amd64")
+        ports.build_ports(cfg, args.port or [], smp=args.smp)
+        print(f"mxh: the ports are in {ports.stage_archive(cfg)}")
         return 0
     if args.action == "netboot":
         if not args.url:
@@ -469,7 +475,7 @@ def parser() -> argparse.ArgumentParser:
 
     p = add("build", cmd_build, "Build MINIX and the disk image in the build container.")
     p.add_argument("action", nargs="?", choices=["run", "list", "shell", "usb", "qcow2", "netboot",
-                                                "packages"],
+                                                "packages", "ports"],
                    default="run",
                    help="run: build (default); list: show snapshots; shell: open the "
                         "container; usb: make a USB image from the last build "
@@ -479,7 +485,12 @@ def parser() -> argparse.ArgumentParser:
                         "netboot: make the "
                         "files of the network boot from the last build and the iPXE "
                         "loader (.mxh/netboot); packages: make the packages that "
-                        "changed from the last build (.mxh/packages)")
+                        "changed from the last build (.mxh/packages); ports: build the ports of "
+                        "minix/ports (meson and autoconf packages) with the last amd64 "
+                        "build into .mxh/ports/stage and .mxh/ports/ports.tgz")
+    p.add_argument("--port", action="append", metavar="NAME",
+                   help="ports: build only this port and its dependencies (repeat as "
+                        "needed; default: all ports)")
     p.add_argument("--url", metavar="URL",
                    help="netboot: the address of the web server of the host that gives "
                         ".mxh/netboot (for example http://192.168.0.10:8770/)")

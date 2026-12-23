@@ -1,4 +1,4 @@
-# X server update: X.Org 21.1, modesetting and Mesa
+# X server update: a current X.Org server, modesetting and Mesa
 
 This document gives the plan to replace the X stack of MINIX-CS with
 current releases. The goal is the generic `modesetting` driver of the X
@@ -13,10 +13,10 @@ the reachover makefiles in `external/mit/xorg`.
 
 | Component | In the tree | Current release |
 |---|---|---|
-| X server | 1.10.6 (2012) | 21.1.22 |
+| X server | 1.10.6 (2012) | 26.1.0 (2026-12-16); 21.1.26 in the old series |
 | Mesa | 10.3.5 (2014) | 26.x |
-| libdrm | 2.4.62 (2015) | 2.4.12x |
-| pixman | 0.32 | 0.46 |
+| libdrm | 2.4.62 (2015) | 2.4.134 |
+| pixman | 0.32 | 0.46.4 |
 | Intel X driver | xf86-video-intel 2.99.917 (SNA) | not maintained upstream |
 | Protocol headers | separate `*proto` packages | `xorgproto` |
 
@@ -33,8 +33,8 @@ to the old tree.
 
 | Component | Version | Use |
 |---|---|---|
-| X server | 21.1.x (latest) | Xorg with `modesetting`, DRI3, Present, glamor |
-| libdrm | latest 2.4.x | KMS, GEM, `libdrm_intel` |
+| X server | 26.1.0 (fallback: 21.1.26) | Xorg with `modesetting`, DRI3, Present, glamor |
+| libdrm | 2.4.134 (done) | KMS, GEM, `libdrm_intel` |
 | Mesa | latest 26.x | `iris` (Intel gen8 and later; the T480 is gen9), `softpipe`, EGL, GBM, GLX |
 | pixman | latest | software drawing |
 | New dependencies | latest | `xorgproto`, `xtrans`, `libXfont2`, `libxcvt`, `libepoxy`, `libxshmfence`, `libpciaccess`, `libXau`, `libxcb`, `libX11` and the other client libraries as Mesa and the server need them |
@@ -43,6 +43,12 @@ to the old tree.
 The `iris` driver replaces the `i965` driver: Mesa 22 and later do not
 have `i965`. `iris` supports Broadwell (gen8) and later.
 
+X.Org 26.1 is the first feature release after 21.1. It builds only with
+meson, needs libpciaccess 0.19 or later, and has the `modesetting`
+driver. The ports use the build system of the packages (below), thus
+26.1 is the target. If 26.1 has a problem that 21.1 does not have, the
+port uses 21.1.26.
+
 ## Build method
 
 The new components use meson (Mesa, the X server, libdrm, pixman,
@@ -50,21 +56,24 @@ libepoxy) or autoconf. The reachover makefiles of NetBSD for X.Org 21.1
 pin Mesa at 21.3 and need a large merge of the NetBSD makefile tree.
 Thus the plan uses the build systems of the packages:
 
-* A meson cross file for MINIX-CS (`minix/meson/minix-amd64.ini`), next
-  to the CMake toolchain file (`minix/cmake`). It uses the cross tools
-  and the sysroot of the object directory of an amd64 build.
-* A new build container, because meson and Mesa need Python 3.9 or later
-  with `mako` and `PyYAML`, and the current container (Ubuntu 18.04) has
-  Python 3.6. The cross tools of the object directory run in the new
-  container.
-* A recipe for each package (version, SHA-256, configure options), and
-  `mxh build xorg`, which builds the packages in order of dependency into
-  a staging directory, then makes the `xbase`, `xcomp` and `xserver`
-  sets from it. Later the same recipes make `pkg` packages
+* `mxh build ports` (`harness/mxh/ports.py`, see "Ports" in
+  `harness/README.md`) builds the ports of `minix/ports` in order of
+  dependency. Each port has a recipe (`port.toml`: version, SHA-256,
+  build system, options) and its patches.
+* The harness writes the meson cross file. It uses the cross tools of an
+  amd64 build and a copy of its destdir as the sysroot.
+* The ports build in their own container (`harness/build/ports`, Ubuntu
+  24.04), because meson and Mesa need Python 3.9 or later with `mako`
+  and `PyYAML`, and the main container (Ubuntu 18.04) has Python 3.6.
+  The cross tools of the main container run in it.
+* The result goes to the nodes (the `xorg` suite). Later it goes into
+  the X sets of the images, and the same recipes make `pkg` packages
   (`packaging.md`).
-* The MINIX changes of each package are patches in the recipe, and go
-  upstream where possible. A change goes into the system (a capability)
-  and not into the package where this is possible.
+* Upstream software stays unmodified where possible. MINIX-CS supplies
+  the interfaces that the packages already use on other systems (a
+  capability in the system, not a patch in the package). A patch that
+  cannot be avoided is in the `patches` directory of the port, is as small
+  as possible, and is in the list below.
 
 The old `xsrc` build stays until the new stack replaces it on the T480.
 
@@ -74,16 +83,23 @@ These items need work in MINIX-CS or in the packages:
 
 1. **OS layer of the X server.** The `bsd` code of
    `hw/xfree86/os-support` has MINIX changes in 1.10 (`__minix`):
-   I/O access through `/dev/mem`, the console, and PCI. These move to
-   21.1. The `modesetting` driver needs little of this layer, because
+   I/O access through `/dev/mem`, the console, and PCI. The new server
+   needs the same functions. The first choice is a MINIX-CS interface
+   that the BSD code already uses (for example the console ioctls of
+   FreeBSD), not a patch. The `modesetting` driver needs little of this layer, because
    the DRM device sets the mode.
-2. **libpciaccess.** The MINIX back end (`minix_pci.c`) moves to the
-   current release.
+2. **libpciaccess.** The old tree has a MINIX back end (`minix_pci.c`).
+   Upstream does not have it. The X server 26.1 needs libpciaccess 0.19.
+   The options are the back end as a patch, or the generic x86 back end
+   of upstream (`x86_pci.c`, configuration space through I/O ports).
 3. **libdrm device discovery.** Mesa and the X server find the PCI
-   address of a DRM device with `drmGetDevice2()`. Linux uses sysfs and
-   FreeBSD uses `sysctl`. MINIX-CS needs a method; the first choice is the
-   bus ID of the DRM device (`DRM_IOCTL_GET_UNIQUE`, which drm-kmod
-   supplies) and `/proc/pci`.
+   address and the PCI IDs of a DRM device with `drmGetDevice2()`. Linux
+   uses sysfs, FreeBSD uses `sysctl`, and OpenBSD and DragonFly use the
+   ioctl `DRM_IOCTL_GET_PCIINFO` of the DRM device, which works also on a
+   render node. The DRM core of MINIX-CS (`libdrmkpi`) supplies this
+   ioctl (`drm_minix.c`, through the ioctl hook of the shim,
+   `fbsdkpi_cdev_ioctl_hook()`). Then libdrm needs only to know
+   MINIX-CS: the DRM major (140) and the OpenBSD method. Done.
 4. **DRI3.** The X server and Mesa share buffers as dma-buf descriptors
    over `SCM_RIGHTS` (works), and share fences through `libxshmfence`
    on `memfd_create` (works). The i915 shim supplies PRIME.
@@ -91,21 +107,41 @@ These items need work in MINIX-CS or in the packages:
    `I915_GEM_MMAP_OFFSET`, contexts with VM, sync objects and
    `I915_QUERY`. The shim runs the drm-kmod code for them, but no
    program used them on MINIX-CS. Each gap gets a regression test.
-6. **Input.** The keyboard and mouse drivers of 21.1 need the MINIX
+6. **Input.** The keyboard and mouse drivers (`xf86-input-keyboard`
+   2.1.1, `xf86-input-mouse` 2.0.1) need the functions of the MINIX
    changes of the old drivers (`harness/build/xsrc-patches`).
 7. **A DRM device in QEMU.** `modesetting` needs a KMS device. The
-   harness nodes have none: the i915 service needs an Intel GPU. A small
-   KMS driver for the Bochs display of QEMU (`-vga std`) on `libdrmkpi`
-   gives the nodes a KMS device and dumb buffers. The harness then checks
-   the screen with `screendump`. Mesa `softpipe` gives GL on it.
+   i915 service needs an Intel GPU. The service `bochs`
+   (`minix/drivers/video/bochs`, driver `minix/lib/libbochskpi`) is a KMS
+   driver for the Bochs display of QEMU on `libdrmkpi`, with dumb
+   buffers and damage clips. The harness checks the screen with
+   `screendump`. Mesa `softpipe` gives GL on it. Done.
+
+## Local patches
+
+Each patch that a port needs, with the reason. The goal is an empty list.
+
+| Port | Patch | Reason |
+|---|---|---|
+| libdrm | `0001-minix-device-info.patch` | libdrm must know the DRM major of MINIX-CS (140) and use the OpenBSD method (`DRM_IOCTL_GET_PCIINFO`) for the PCI information. 4 `#if` lines and 3 lines for the major. |
+
+The old tree has these patches (`harness/build/xsrc-patches`). The new
+stack must not need them:
+
+| Patch | Use in the old tree |
+|---|---|
+| `0001-pthread` | libpthread for the X server. |
+| `0002-minix-mouse-absolute` | Absolute mouse positions (the tablet of QEMU) in `xf86-input-mouse`. |
+| `0003-intel-sna-clear-ioctl-arguments` | A fix of SNA in `xf86-video-intel`: clear the ioctl arguments. The new stack does not use that driver. |
+| `0004-devfs-input-names` | The names of the input devices of devfs. |
 
 ## Stages
 
 | No. | Stage | Test | Estimate |
 |---|---|---|---|
-| 0 | Build container with meson, the meson cross file, `mxh build xorg` with the first package (libdrm) | `drmdevice` of libdrm on a node with the DRM test driver | 1 to 2 days |
-| 1 | Bochs KMS driver for QEMU | `modetest` sets a mode and draws; `screendump` shows it | 1 to 2 days |
-| 2 | pixman, the protocol headers, the client libraries, the X server 21.1 with `modesetting` (no glamor), the input drivers | Xorg starts on the Bochs device and on i915, and answers `xdpyinfo`; `screendump`; the input smoke check | 4 to 6 days |
+| 0 | Build container with meson, the meson cross file, `mxh build ports` with the first package (libdrm) | `drmdevice` of libdrm on a node (`xorg` suite) | Done |
+| 1 | Bochs KMS driver for QEMU | `modetest` sets a mode and draws; `screendump` shows it (`xorg` suite) | Done |
+| 2 | pixman, the protocol headers, the client libraries, the X server 26.1 with `modesetting` (no glamor), the input drivers | Xorg starts on the Bochs device and on i915, and answers `xdpyinfo`; `screendump`; the input smoke check | 4 to 6 days |
 | 3 | Mesa with `softpipe`, GLX, EGL and GBM | `glxinfo` and `glxgears` on a node | 2 to 3 days |
 | 4 | Mesa `iris`, glamor and DRI3 on the T480 | `glxinfo` shows `iris`; `glxgears`; Xorg with glamor | 3 to 7 days; most of the risk is in the i915 shim |
 | 5 | The new stack becomes the default; LXQt work continues on it | all suites with `--x11` | 1 to 2 days |
@@ -118,9 +154,13 @@ time.
 ## Tests
 
 * A regression check for each gap that the work finds (AGENTS.md).
-* An `xorg` suite: the X server starts with `modesetting` on the Bochs
-  device, a client connects, `screendump` shows the root window, and
-  `glxinfo` shows the GL renderer.
+* The `xorg` suite: the `bochs` service, libdrm (`drmdevice`) and a
+  mode set with `modetest`, which the harness reads from the screen.
+  Next: the X server starts with `modesetting` on the Bochs device, a
+  client connects, `screendump` shows the root window, and `glxinfo`
+  shows the GL renderer.
+* The `fbsdkpi` suite checks `DRM_IOCTL_GET_PCIINFO` with the DRM test
+  driver.
 * On the T480: the same checks with i915, plus `iris` and glamor. Tests
   on the T480 are made with the T480 work, because that computer is
   shared.

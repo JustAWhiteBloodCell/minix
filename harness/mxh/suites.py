@@ -26,7 +26,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import agent, amd64, build, packages, qemu
+from . import agent, amd64, build, packages, ports, qemu
 from .channel import Qmp
 from .config import Config, HarnessError
 from .node import FB_DISPLAY_ID, SHARE_MOUNTPOINT, Node, kvm_available
@@ -374,6 +374,78 @@ def _smoke_framebuffer(node: Node, log) -> int:
     return not passed
 
 
+def _install_ports(cfg: Config, node: Node, log) -> bool:
+    """Install the ports of 'mxh build ports' (.mxh/ports/ports.tgz) on the node.
+
+    Return False if no ports are built.
+    """
+    archive = ports.work_dir(cfg) / "ports.tgz"
+    if not archive.is_file():
+        log("SKIP  no ports: run 'mxh build ports --arch amd64 --smp'\n")
+        return False
+    node.push([archive], "/tmp")
+    node.run_checked("cd / && tar xzf /tmp/ports.tgz && rm /tmp/ports.tgz")
+    return True
+
+
+def _xorg(cfg: Config, node: Node, log) -> int:
+    """Check the graphics stack of the ports on the Bochs display of the node.
+
+    The service bochs (the KMS driver of minix/lib/libbochskpi) takes the
+    Bochs display from the fb driver. The checks: the DRM device comes,
+    drmdevice of libdrm finds its PCI address and IDs
+    (DRM_IOCTL_GET_PCIINFO), and modetest sets a mode and draws its test
+    pattern, which the harness reads from the screen.
+    """
+    failures = 0
+    env = "LD_LIBRARY_PATH=/usr/X11R7/lib PATH=/usr/X11R7/bin:$PATH"
+    node.run("minix-service down fb 2>/dev/null; minix-service down bochs 2>/dev/null")
+    result = node.run("minix-service up /usr/service/bochs -major 140 && "
+                      "n=0; while [ ! -c /dev/dri/card0 ] && [ $n -lt 20 ]; do "
+                      "sleep 1; n=$((n+1)); done; ls -l /dev/dri/card0")
+    passed = result.ok
+    failures += not passed
+    log(f"{'PASS' if passed else 'FAIL'}  the bochs service makes /dev/dri/card0 for the "
+        f"Bochs display\n{result.output}\n")
+    if not passed or not _install_ports(cfg, node, log):
+        node.run("minix-service down bochs 2>/dev/null")
+        return failures
+    try:
+        result = node.run(f"{env} drmdevice")
+        passed = (result.ok and "vendor_id     1234" in result.output
+                  and "device_id     1111" in result.output
+                  and "nodes[0] /dev/dri/card0" in result.output)
+        failures += not passed
+        log(f"{'PASS' if passed else 'FAIL'}  libdrm: drmGetDevices2() finds the Bochs "
+            f"display 1234:1111 and its node\n{result.output}\n")
+
+        # modetest waits for a key while the mode is set: its input is a
+        # pipe that stays open for 20 seconds.
+        result = node.run(f"conn=$({env} modetest -M bochs-drm -c | "
+                          "awk '$3 == \"connected\" {print $1; exit}'); "
+                          f"(sleep 20 | {env} modetest -M bochs-drm "
+                          "-s $conn:1024x768 > /tmp/modetest.log 2>&1 &); "
+                          "sleep 4; cat /tmp/modetest.log")
+        with tempfile.TemporaryDirectory() as tmp:
+            screen = Path(tmp, "screen.ppm")
+            node.screenshot(screen, fmt="ppm", device=FB_DISPLAY_ID)
+            width, height, pixels = _read_ppm(screen)
+        # The SMPTE bars of modetest: light gray at the left, blue at the
+        # right of the top line.
+        right = (width - 1) * 3
+        passed = ((width, height) == (1024, 768) and pixels[:3] == b"\xc0\xc0\xc0"
+                  and pixels[right:right + 3] == b"\x00\x00\xc0")
+        failures += not passed
+        log(f"{'PASS' if passed else 'FAIL'}  modetest sets 1024x768 on the Bochs display "
+            f"and its test pattern is on the screen ({width}x{height}, first pixel "
+            f"{pixels[:3].hex()}, last pixel of the line {pixels[right:right + 3].hex()})\n"
+            f"{result.output}\n")
+    finally:
+        node.run("ps ax | awk '/[m]odetest -M/ {print $1}' | xargs kill 2>/dev/null; "
+                 "sleep 1; minix-service down bochs")
+    return failures
+
+
 def _smoke_virtiofs(node: Node, share: Path, log) -> int:
     """Check the virtiofs mount of the node in both directions."""
     work = share / ".mxh_smoke"
@@ -612,7 +684,8 @@ FBSDKPI_CHECKS = [
      "shmem pages) with mmap through a fault handler, PRIME (a dma-buf "
      "descriptor, an import in a child process), select of a dma-buf and "
      "of its sync_file, a frame buffer and a "
-     "mode set with the atomic helpers",
+     "mode set with the atomic helpers; DRM_IOCTL_GET_PCIINFO (libdrmkpi) "
+     "gives the PCI address and IDs",
      f"{DRMKPI_CC} -c drmtest_drv.c && cc -static -D_MINIX_SYSTEM=1 -o "
      "drmtest_drv drmtest_main.c drmtest_drv.o -ldrmkpi -llinuxkpi -lfbsdkpi "
      "-lchardriver -lsys -lpthread && cc -o drmtest drmtest.c",
@@ -3767,6 +3840,8 @@ SUITES = {
     "bash": "Run the checks of GNU bash in harness/guest/bash.",
     "libs": "Run the checks of the libraries for LXQt in harness/guest/libs (amd64).",
     "fbsdkpi": "Run the checks of the FreeBSD driver shim in harness/guest/fbsdkpi (amd64).",
+    "xorg": "Check the graphics ports (libdrm, the X server, Mesa) on the Bochs display "
+            "with the bochs KMS driver; installs .mxh/ports/ports.tgz (amd64).",
     "clock": "Boot the node under host load, and check the TSC frequency of the kernel.",
     "vmthreads": "Start VM with threads (vm_threads=4) and end processes in their page "
                  "faults on all CPUs.",
@@ -4628,6 +4703,8 @@ def run_tests(cfg: Config, node: Node, suite: str, only: str | None,
             status = _guest_checks(cfg, node, log, "libs", LIBS_CHECKS)
         elif suite == "fbsdkpi":
             status = _fbsdkpi(cfg, node, log)
+        elif suite == "xorg":
+            status = _xorg(cfg, node, log)
         elif suite == "vmthreads":
             status = _vm_threads(cfg, node, log)
         elif suite == "apic":

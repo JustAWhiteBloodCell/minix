@@ -39,9 +39,11 @@ package minix-zfs: ZFS file system
 	sbin/{zfs,zpool,zdb,ztest}
 	usr/lib/{libzfs,libzpool,libnvpair,libuutil,libzutil,libspl,libzfs_core,libavl,libicp}*
 
-package minix-drm: Graphics driver for Intel GPUs
+package minix-drm: Graphics drivers: Intel GPUs, the Bochs display of QEMU
 	{service,usr/service}/i915
 	etc/system.conf.d/i915
+	usr/service/bochs
+	etc/system.conf.d/bochs
 
 package minix-audio: Sound drivers and programs
 	service/{als4000,cmi8738,cs4281,es1370,es1371,hdaudio,sb16,trident}
@@ -188,7 +190,7 @@ package minix-cxx-devel: C++ headers and libraries for development
 
 package minix-kpi-devel: Headers and libraries for drivers of FreeBSD
 	usr/include/{fbsdkpi,linuxkpi,fbsdvfs,libdde,ddekit}/**
-	usr/lib/{libfbsdkpi,libfbsdvfs,liblinuxkpi,libdrmkpi,libi915kpi,libnbkpi,libddekit*}*.a
+	usr/lib/{libfbsdkpi,libfbsdvfs,liblinuxkpi,libdrmkpi,libbochskpi,libi915kpi,libnbkpi,libddekit*}*.a
 
 package minix-openssl-devel: OpenSSL headers and static libraries
 	usr/include/openssl/**

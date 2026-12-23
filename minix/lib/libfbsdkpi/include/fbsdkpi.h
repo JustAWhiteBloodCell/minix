@@ -74,6 +74,18 @@ const char *fbsdkpi_cdev_minor_name(int minor);
 void	fbsdkpi_cdev_ioctl_abi(void (*in)(unsigned long cmd, void *data));
 
 /*
+ * Set the function that does the ioctls of the MINIX-CS part of a driver
+ * (for example an ioctl that other systems give and the driver does not
+ * have). The function gets each ioctl before the driver, with the file
+ * operations and the data of the open file (f_ops and f_data of struct
+ * file). It gives ENOIOCTL if the driver must do the ioctl, else 0 or an
+ * error number.
+ */
+struct fileops;
+void	fbsdkpi_cdev_ioctl_hook(int (*fn)(const struct fileops *ops,
+	    void *f_data, unsigned long cmd, void *data));
+
+/*
  * Run the character driver of the process: VFS sends the requests of the
  * devices (make_dev(9)) to the process. The calling thread receives the
  * messages of the process; call it after the start of SEF. It does not

@@ -8,6 +8,7 @@ SUBDIR+=	libasyn
 SUBDIR+=	libaudiodriver
 SUBDIR+=	libbdev
 SUBDIR+=	libblockdriver
+SUBDIR+=	libbochskpi
 SUBDIR+=	libchardriver
 SUBDIR+=	libddekit
 SUBDIR+=	libdevman

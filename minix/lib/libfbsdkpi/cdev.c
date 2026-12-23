@@ -1347,6 +1347,18 @@ fbsdkpi_cdev_ioctl_abi(void (*in)(unsigned long cmd, void *data))
 	cdev_ioctl_abi = in;
 }
 
+/* The ioctls of the MINIX-CS part of the driver, or NULL. */
+static int (*cdev_ioctl_hook)(const struct fileops *ops, void *f_data,
+    unsigned long cmd, void *data);
+
+void
+fbsdkpi_cdev_ioctl_hook(int (*fn)(const struct fileops *ops, void *f_data,
+    unsigned long cmd, void *data))
+{
+
+	cdev_ioctl_hook = fn;
+}
+
 static long
 cdev_do_ioctl(struct fbsdkpi_cdev_req *req, struct thread *td, struct file *fp)
 {
@@ -1368,9 +1380,15 @@ cdev_do_ioctl(struct fbsdkpi_cdev_req *req, struct thread *td, struct file *fp)
 			atomic_set_int(&fp->f_flag, FNONBLOCK);
 		else
 			atomic_clear_int(&fp->f_flag, FNONBLOCK);
-		cdev_copyctx = &copy;
-		error = fo_ioctl(fp, req->cmd, data, NULL, td);
-		cdev_copyctx = NULL;
+		error = ENOIOCTL;
+		if (cdev_ioctl_hook != NULL)
+			error = cdev_ioctl_hook(fp->f_ops, fp->f_data,
+			    req->cmd, data);
+		if (error == ENOIOCTL) {
+			cdev_copyctx = &copy;
+			error = fo_ioctl(fp, req->cmd, data, NULL, td);
+			cdev_copyctx = NULL;
+		}
 	}
 	if (error == 0 && (req->flags & FBSDKPI_CDEV_OUT))
 		error = cdev_host->copy_grant(req->endpt, req->grant, 0,

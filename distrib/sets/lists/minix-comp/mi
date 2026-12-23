@@ -3198,6 +3198,7 @@
 ./usr/lib/bc/libfsdriver.a                              minix-comp      bitcode
 ./usr/lib/bc/libgcc_s.a                                 minix-comp      bitcode
 ./usr/lib/bc/libhgfs.a                                  minix-comp      bitcode
+./usr/lib/bc/libbochskpi.a                              minix-comp      bitcode
 ./usr/lib/bc/libi915kpi.a                               minix-comp      bitcode
 ./usr/lib/bc/libiberty.a                                minix-comp      bitcode,binutils
 ./usr/lib/bc/libinputdriver.a                           minix-comp      bitcode
@@ -3371,6 +3372,8 @@
 ./usr/lib/libgcc_s.a                                    minix-comp
 ./usr/lib/libgcc_s_pic.a                                minix-comp      obsolete
 ./usr/lib/libgcov.a                                     minix-comp      gcc=45,!gcccmds
+./usr/lib/libbochskpi.a                                 minix-comp
+./usr/lib/libbochskpi_pic.a                             minix-comp
 ./usr/lib/libi915kpi.a                                  minix-comp
 ./usr/lib/libi915kpi_pic.a                              minix-comp
 ./usr/lib/libinputdriver.a                              minix-comp

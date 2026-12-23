@@ -1,0 +1,38 @@
+# Build environment for the ports (harness/mxh/ports.py): packages that
+# build with meson or autoconf, cross-compiled for MINIX-CS with the cross
+# tools of an amd64 build.
+#
+# Meson and Mesa need Python 3.9 or later with Mako and PyYAML. The main
+# build container (Ubuntu 18.04) has Python 3.6. The cross tools that the
+# main container makes run also here.
+FROM docker.io/library/ubuntu:24.04
+
+RUN apt-get update \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+      autoconf \
+      automake \
+      bison \
+      bzip2 \
+      ca-certificates \
+      ccache \
+      curl \
+      flex \
+      gettext \
+      git \
+      libtool \
+      make \
+      ninja-build \
+      patch \
+      pkg-config \
+      python3 \
+      python3-mako \
+      python3-packaging \
+      python3-pip \
+      python3-yaml \
+      xz-utils \
+      zlib1g \
+ && rm -rf /var/lib/apt/lists/*
+
+# Mesa needs a newer meson than Ubuntu 24.04 has.
+ARG MESON_VERSION=1.7.2
+RUN pip3 install --break-system-packages --no-cache-dir meson==${MESON_VERSION}

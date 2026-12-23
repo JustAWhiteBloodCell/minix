@@ -30,19 +30,25 @@ MANIFEST = "manifest.json"
 LATEST = "latest"
 
 
-def container_tag(cfg: Config) -> str:
-    """Return the tag of the build container. It changes when the Containerfile changes."""
-    if "MXH_CONTAINER" in os.environ:
-        return os.environ["MXH_CONTAINER"]
-    digest = hashlib.sha256((cfg.containerfile_dir / "Containerfile").read_bytes())
-    return "localhost/mxh-build:" + digest.hexdigest()[:12]
+def container_tag(cfg: Config, directory: Path | None = None) -> str:
+    """Return the tag of the container of the Containerfile in directory
+    (default: the main build container). It changes when the Containerfile
+    changes."""
+    if directory is None:
+        if "MXH_CONTAINER" in os.environ:
+            return os.environ["MXH_CONTAINER"]
+        directory = cfg.containerfile_dir
+    digest = hashlib.sha256((directory / "Containerfile").read_bytes())
+    name = "mxh-build" if directory == cfg.containerfile_dir else f"mxh-{directory.name}"
+    return f"localhost/{name}:" + digest.hexdigest()[:12]
 
 
-def ensure_container(cfg: Config) -> str:
-    tag = container_tag(cfg)
+def ensure_container(cfg: Config, directory: Path | None = None) -> str:
+    tag = container_tag(cfg, directory)
     if subprocess.run(["podman", "image", "exists", tag]).returncode != 0:
         print(f"mxh: making build container {tag}")
-        _check(subprocess.run(["podman", "build", "-t", tag, str(cfg.containerfile_dir)]))
+        _check(subprocess.run(["podman", "build", "-t", tag,
+                               str(directory or cfg.containerfile_dir)]))
     return tag
 
 
@@ -59,14 +65,17 @@ def git(cfg: Config, *args: str) -> str:
 
 def run_in_container(cfg: Config, command: list[str], env: dict[str, str],
                      log: Path | None = None, mounts: dict[Path, str] | None = None,
-                     workdir: str | None = None) -> None:
+                     workdir: str | None = None,
+                     containerfile_dir: Path | None = None) -> None:
     """Run a command in the build container, with the source tree at its host path.
 
     If log is given, write the output to the log and to the terminal. mounts
     gives more host directories and their paths in the container, and
     workdir the directory where the command starts (default: the source tree).
+    containerfile_dir selects a different container (default: the main build
+    container).
     """
-    tag = ensure_container(cfg)
+    tag = ensure_container(cfg, containerfile_dir)
     cfg.state.mkdir(parents=True, exist_ok=True)
     cfg.cache.mkdir(parents=True, exist_ok=True)
     same_path = [cfg.repo, cfg.state, cfg.cache]

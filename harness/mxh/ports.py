@@ -1,0 +1,300 @@
+"""Ports: packages that build with meson or autoconf, cross-compiled for MINIX-CS.
+
+Each port is a directory minix/ports/NAME with a file port.toml and an
+optional directory patches. port.toml gives:
+
+    version = "2.4.134"
+    url = "https://example.org/NAME-{version}.tar.xz"
+    sha256 = "..."
+    build = "meson"            # or "autotools"
+    depends = ["other-port"]   # ports to build first
+    options = ["-Dfoo=bar"]    # options of meson setup or of configure
+
+The ports use the cross tools and the installed system (destdir) of an amd64
+build. The harness copies the destdir to a sysroot (<state>/ports/sysroot)
+and installs each port into it, so that a port finds the ports that it
+depends on. Each port also goes into its own directory below
+<state>/ports/dest; the set of all of them (<state>/ports/stage) goes on
+the nodes and into the images.
+
+The ports build in a container of their own (harness/build/ports), because
+meson and Mesa need a newer Python than the main build container has.
+"""
+
+import hashlib
+import shutil
+import subprocess
+import tarfile
+import tomllib
+import urllib.request
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from . import build
+from .config import Config, HarnessError
+
+PREFIX = "/usr/X11R7"
+ARCH = "amd64"
+
+
+@dataclass
+class Port:
+    name: str
+    version: str
+    url: str
+    sha256: str
+    build: str
+    depends: list[str] = field(default_factory=list)
+    options: list[str] = field(default_factory=list)
+    directory: Path = Path()
+
+    @property
+    def archive(self) -> str:
+        return self.url.rsplit("/", 1)[-1]
+
+    @property
+    def patches(self) -> list[Path]:
+        return sorted((self.directory / "patches").glob("*.patch"))
+
+    def digest(self) -> str:
+        """A digest of the recipe and the patches: a change builds the port again."""
+        h = hashlib.sha256((self.directory / "port.toml").read_bytes())
+        for patch in self.patches:
+            h.update(patch.name.encode())
+            h.update(patch.read_bytes())
+        return h.hexdigest()[:16]
+
+
+def ports_dir(cfg: Config) -> Path:
+    return cfg.repo / "minix" / "ports"
+
+
+def containerfile_dir(cfg: Config) -> Path:
+    return cfg.repo / "harness" / "build" / "ports"
+
+
+def work_dir(cfg: Config) -> Path:
+    return cfg.state / "ports"
+
+
+def load(cfg: Config, name: str) -> Port:
+    directory = ports_dir(cfg) / name
+    recipe = directory / "port.toml"
+    if not recipe.is_file():
+        raise HarnessError(f"no port {name} ({recipe} is missing)")
+    data = tomllib.loads(recipe.read_text())
+    version = data["version"]
+    if data.get("build") not in ("meson", "autotools"):
+        raise HarnessError(f"{recipe}: build must be meson or autotools")
+    return Port(name=name, version=version, url=data["url"].format(version=version),
+                sha256=data["sha256"], build=data["build"],
+                depends=list(data.get("depends", [])),
+                options=[o.format(prefix=PREFIX) for o in data.get("options", [])],
+                directory=directory)
+
+
+def all_names(cfg: Config) -> list[str]:
+    return sorted(p.name for p in ports_dir(cfg).iterdir() if (p / "port.toml").is_file())
+
+
+def order(cfg: Config, names: list[str]) -> list[Port]:
+    """The ports of names and their dependencies, each after its dependencies."""
+    result: list[Port] = []
+    done: set[str] = set()
+    active: set[str] = set()
+
+    def visit(name: str) -> None:
+        if name in done:
+            return
+        if name in active:
+            raise HarnessError(f"the dependencies of port {name} make a loop")
+        active.add(name)
+        port = load(cfg, name)
+        for dep in port.depends:
+            visit(dep)
+        active.discard(name)
+        done.add(name)
+        result.append(port)
+
+    for name in names:
+        visit(name)
+    return result
+
+
+def fetch(cfg: Config, port: Port) -> Path:
+    """Download the source archive of port into the build cache and check it."""
+    distfiles = cfg.cache / "distfiles" / "ports"
+    distfiles.mkdir(parents=True, exist_ok=True)
+    path = distfiles / port.archive
+    if not path.is_file():
+        print(f"mxh: downloading {port.url}")
+        part = path.with_suffix(path.suffix + ".part")
+        with urllib.request.urlopen(port.url) as response, open(part, "wb") as out:
+            shutil.copyfileobj(response, out)
+        part.rename(path)
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    if digest != port.sha256:
+        path.unlink()
+        raise HarnessError(f"{port.archive}: the SHA-256 sum is {digest}, "
+                           f"port.toml gives {port.sha256}")
+    return path
+
+
+def extract(cfg: Config, port: Port, archive: Path) -> Path:
+    """Extract the archive into <state>/ports/src and apply the patches."""
+    src_root = work_dir(cfg) / "src"
+    src_root.mkdir(parents=True, exist_ok=True)
+    src = src_root / f"{port.name}-{port.version}"
+    stamp = src / ".mxh-port"
+    if stamp.is_file() and stamp.read_text() == port.digest():
+        return src
+    shutil.rmtree(src, ignore_errors=True)
+    tmp = src_root / f".{port.name}.tmp"
+    shutil.rmtree(tmp, ignore_errors=True)
+    tmp.mkdir()
+    with tarfile.open(archive) as tar:
+        tar.extractall(tmp, filter="tar")
+    entries = list(tmp.iterdir())
+    top = entries[0] if len(entries) == 1 and entries[0].is_dir() else tmp
+    top.rename(src)
+    shutil.rmtree(tmp, ignore_errors=True)
+    for patch in port.patches:
+        result = subprocess.run(["patch", "-p1", "-s", "-d", str(src), "-i", str(patch)])
+        if result.returncode != 0:
+            raise HarnessError(f"port {port.name}: patch {patch.name} does not apply")
+    stamp.write_text(port.digest())
+    return src
+
+
+def sysroot(cfg: Config) -> Path:
+    return work_dir(cfg) / "sysroot"
+
+
+def prepare_sysroot(cfg: Config, obj: Path) -> Path:
+    """Copy the destdir of the build to the sysroot of the ports.
+
+    A copy, not hard links: an install of a port can write a file in place.
+    rsync copies only the files that changed since the last copy, and does
+    not delete the files of the ports.
+    """
+    dest = obj / f"destdir.{ARCH}"
+    if not dest.is_dir():
+        raise HarnessError(f"{dest} is missing: run 'mxh build --arch amd64 --smp' first")
+    root = sysroot(cfg)
+    root.mkdir(parents=True, exist_ok=True)
+    build._check(subprocess.run(["rsync", "-a", f"{dest}/", f"{root}/"]))
+    return root
+
+
+def cross_file(cfg: Config, obj: Path, root: Path) -> Path:
+    """Write the meson cross file for the tools of obj and the sysroot root."""
+    tools = build.tool_dir(obj) / "bin"
+    prefix = tools / build.TRIPLETS[ARCH]
+    flags = f"'--sysroot={root}'"
+    text = f"""\
+[binaries]
+c = ['ccache', '{prefix}clang']
+cpp = ['ccache', '{prefix}clang++']
+ar = '{prefix}ar'
+nm = '{prefix}nm'
+strip = '{prefix}strip'
+ranlib = '{prefix}ranlib'
+objcopy = '{prefix}objcopy'
+pkg-config = 'pkg-config'
+
+[built-in options]
+c_args = [{flags}]
+cpp_args = [{flags}]
+c_link_args = [{flags}, '-L{root}{PREFIX}/lib', '-Wl,-rpath-link,{root}{PREFIX}/lib']
+cpp_link_args = [{flags}, '-L{root}{PREFIX}/lib', '-Wl,-rpath-link,{root}{PREFIX}/lib']
+
+[properties]
+sys_root = '{root}'
+pkg_config_libdir = ['{root}{PREFIX}/lib/pkgconfig', '{root}{PREFIX}/share/pkgconfig', '{root}/usr/lib/pkgconfig', '{root}/usr/share/pkgconfig']
+
+[host_machine]
+system = 'minix'
+cpu_family = 'x86_64'
+cpu = 'x86_64'
+endian = 'little'
+"""
+    path = work_dir(cfg) / f"cross-{ARCH}.ini"
+    path.write_text(text)
+    return path
+
+
+def _script(cfg: Config, port: Port, src: Path, out: Path, dest: Path, cross: Path,
+            obj: Path, root: Path) -> str:
+    """The shell commands that configure, build and install port."""
+    jobs = cfg.jobs
+    if port.build == "meson":
+        options = " ".join(f"'{o}'" for o in port.options)
+        return (f"set -e; rm -rf {out}; "
+                f"meson setup {out} {src} --cross-file {cross} --prefix {PREFIX} "
+                f"--buildtype release -Ddefault_library=shared {options}; "
+                f"ninja -C {out} -j {jobs}; "
+                f"DESTDIR={dest} meson install -C {out} --no-rebuild --quiet")
+    tools = build.tool_dir(obj) / "bin"
+    prefix = tools / build.TRIPLETS[ARCH]
+    options = " ".join(f"'{o}'" for o in port.options)
+    pc = (f"{root}{PREFIX}/lib/pkgconfig:{root}{PREFIX}/share/pkgconfig:"
+          f"{root}/usr/lib/pkgconfig:{root}/usr/share/pkgconfig")
+    return (f"set -e; rm -rf {out}; mkdir -p {out}; cd {out}; "
+            f"export PKG_CONFIG_LIBDIR={pc} PKG_CONFIG_SYSROOT_DIR={root}; "
+            f"CC='ccache {prefix}clang --sysroot={root}' "
+            f"CXX='ccache {prefix}clang++ --sysroot={root}' "
+            f"AR={prefix}ar RANLIB={prefix}ranlib NM={prefix}nm STRIP={prefix}strip "
+            f"LDFLAGS='-L{root}{PREFIX}/lib -Wl,-rpath-link,{root}{PREFIX}/lib' "
+            f"{src}/configure --host=x86_64-elf64-minix --build=x86_64-pc-linux-gnu "
+            f"--prefix={PREFIX} --disable-static {options}; "
+            f"make -j {jobs}; make install DESTDIR={dest}")
+
+
+def build_ports(cfg: Config, names: list[str], smp: bool = True) -> Path:
+    """Build the ports of names and their dependencies. Return the stage directory."""
+    obj = build.obj_dir(cfg, ARCH, smp)
+    work = work_dir(cfg)
+    work.mkdir(parents=True, exist_ok=True)
+    root = prepare_sysroot(cfg, obj)
+    cross = cross_file(cfg, obj, root)
+    stage = work / "stage"
+    ccache = cfg.cache / "ccache"
+    for port in order(cfg, names or all_names(cfg)):
+        src = extract(cfg, port, fetch(cfg, port))
+        out = work / "build" / port.name
+        dest = work / "dest" / port.name
+        stamp = dest / ".mxh-port"
+        key = f"{port.digest()} {port.version}"
+        if stamp.is_file() and stamp.read_text() == key:
+            print(f"mxh: port {port.name} {port.version} is up to date")
+        else:
+            print(f"mxh: building port {port.name} {port.version}")
+            shutil.rmtree(dest, ignore_errors=True)
+            dest.mkdir(parents=True)
+            log = work / "logs" / f"{port.name}.log"
+            log.parent.mkdir(exist_ok=True)
+            log.write_text("")
+            build.run_in_container(
+                cfg, ["sh", "-c", _script(cfg, port, src, out, dest, cross, obj, root)],
+                {"CCACHE_DIR": str(ccache), "CCACHE_BASEDIR": str(work)},
+                log=log, containerfile_dir=containerfile_dir(cfg))
+            stamp.write_text(key)
+        # The port goes into the sysroot for the ports that depend on it,
+        # and into the stage for the nodes.
+        for target in (root, stage):
+            target.mkdir(parents=True, exist_ok=True)
+            build._check(subprocess.run(["rsync", "-a", "--exclude", ".mxh-port",
+                                         f"{dest}/", f"{target}/"]))
+    return stage
+
+
+def stage_archive(cfg: Config) -> Path:
+    """A tar archive of the stage, for 'mxh push' and the images."""
+    stage = work_dir(cfg) / "stage"
+    if not stage.is_dir():
+        raise HarnessError("no ports are built: run 'mxh build ports' first")
+    path = work_dir(cfg) / "ports.tgz"
+    with tarfile.open(path, "w:gz", format=tarfile.GNU_FORMAT) as tar:
+        for entry in sorted(stage.iterdir()):
+            tar.add(entry, arcname=entry.name)
+    return path

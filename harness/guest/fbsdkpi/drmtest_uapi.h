@@ -24,6 +24,19 @@ struct drm_version {
 	char		*desc;
 };
 
+/* The PCI information of a device (OpenBSD, DragonFly, MINIX-CS). */
+struct drm_pciinfo {
+	uint16_t	domain;
+	uint8_t		bus;
+	uint8_t		dev;
+	uint8_t		func;
+	uint16_t	vendor_id;
+	uint16_t	device_id;
+	uint16_t	subvendor_id;
+	uint16_t	subdevice_id;
+	uint8_t		revision_id;
+};
+
 /* PRIME: DRM_CLOEXEC and DRM_RDWR are the open(2) flags of the program. */
 struct drm_prime_handle {
 	uint32_t	handle;
@@ -185,9 +198,11 @@ struct drm_event_vblank {
 
 #define DRM_IOCTL_BASE		'd'
 #define DRM_IOWR(nr, type)	_IOWR(DRM_IOCTL_BASE, nr, type)
+#define DRM_IOR(nr, type)	_IOR(DRM_IOCTL_BASE, nr, type)
 
 #define DRM_IOCTL_VERSION		DRM_IOWR(0x00, struct drm_version)
 #define DRM_IOCTL_GET_CAP		DRM_IOWR(0x0c, struct drm_get_cap)
+#define DRM_IOCTL_GET_PCIINFO		DRM_IOR(0x15, struct drm_pciinfo)
 #define DRM_IOCTL_PRIME_HANDLE_TO_FD	DRM_IOWR(0x2d, struct drm_prime_handle)
 #define DRM_IOCTL_PRIME_FD_TO_HANDLE	DRM_IOWR(0x2e, struct drm_prime_handle)
 #define DRM_IOCTL_MODE_GETRESOURCES	DRM_IOWR(0xA0, struct drm_mode_card_res)
