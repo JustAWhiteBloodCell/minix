@@ -4,6 +4,7 @@
  */
 
 #include <sys/cdefs.h>			/* __CTASSERT() */
+#include <stdint.h>
 #include <sys/ioc_disk.h>		/* cases for mass_storage_ioctl */
 #ifdef USB_STORAGE_SIGNAL
 #include <sys/signal.h>			/* signal handling */
@@ -722,8 +723,8 @@ mass_storage_check_error(void)
 static int
 mass_storage_try_first_open()
 {
-	unsigned int llba;
-	unsigned int blen;
+	uint32_t llba;
+	uint32_t blen;
 	unsigned char inquiry[SCSI_INQUIRY_DATA_LEN];
 	unsigned char capacity[SCSI_READ_CAPACITY_DATA_LEN];
 
@@ -780,9 +781,14 @@ mass_storage_try_first_open()
 	if (SECTOR_SIZE != blen)
 		panic("Invalid block size used by USB device!");
 
-	/* Get information about capacity from reply */
+	/* READ CAPACITY (10) gives the address of the last block, thus the
+	 * disk has llba + 1 blocks. Calculate the size in 64 bits: a disk of
+	 * 4 GiB or more does not fit in 32 bits. The value 0xFFFFFFFF tells
+	 * that the disk has more blocks than READ CAPACITY (10) can give. */
+	if (llba == UINT32_MAX)
+		MASS_MSG("Disk larger than 2 TiB: only 2 TiB can be used");
 	driver_state.cur_drive->disk.dv_base = 0;
-	driver_state.cur_drive->disk.dv_size = llba * blen;
+	driver_state.cur_drive->disk.dv_size = ((u64_t)llba + 1) * blen;
 
 	return EXIT_SUCCESS;
 }

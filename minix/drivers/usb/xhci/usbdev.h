@@ -54,6 +54,7 @@ struct usbdev {
 	int config_value;
 	u32_t ifaces;		/* the interfaces for a driver (not HID) */
 	endpoint_t driver;	/* the driver of the interfaces, or NONE */
+	int boot_tried;		/* a boot driver had the device (server.c) */
 	void *devman;		/* the devman device, or NULL */
 };
 

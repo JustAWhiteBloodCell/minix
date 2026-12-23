@@ -74,6 +74,12 @@ PROGRAMS+=		xhci
 dir.xhci:=	minix/drivers/usb/xhci
 PROGRAMS+=		cdprobe
 dir.cdprobe:=	minix/commands/cdprobe
+PROGRAMS+=		rootprobe
+dir.rootprobe:=	minix/commands/rootprobe
+# The driver of a USB disk with the root file system, and its configuration.
+PROGRAMS+=		usb_storage
+dir.usb_storage:=	minix/drivers/usb/usb_storage
+SERVICE_CONF+=		usb_storage
 PROGRAMS+=		pwd_mkdb
 dir.pwd_mkdb:=	usr.sbin/pwd_mkdb
 PROGRAMS+=		isofs
@@ -173,6 +179,13 @@ ${lib}.so.0:${PROGROOT}/minix/lib/${lib}/${lib}.so.0
 #	${MAKE} -C ${NETBSDSRCDIR}/minix/lib/${lib} all
 .endfor
 
+# The configuration files of services that are not in /etc/system.conf
+.for conf in ${SERVICE_CONF}
+CLEANFILES += ${conf}.conf
+${conf}.conf: ${NETBSDSRCDIR}/${dir.${conf}}/${conf}.conf
+	${INSTALL} $> $@
+.endfor
+
 # Generate dependencies rules for binaries
 .for prog in ${PROGRAMS}
 ${prog}: ${PROGROOT}/${dir.${prog}}/${prog}
@@ -192,7 +205,7 @@ MKFS_EXTRA_PERCENT?=	50
 MKFS_EXTRA_PERCENT?=	0
 .endif
 
-realall image:	proto.gen ${ETC:C/^/etc\//} ${EXTRA} \
+realall image:	proto.gen ${ETC:C/^/etc\//} ${EXTRA} ${SERVICE_CONF:C/$/.conf/} \
 		etc/master.passwd etc/pwd.db etc/spwd.db etc/passwd etc/group
 	${_MKMSG_CREATE} "Generating ramdisk image"
 	# -d: the files have the date of mkfs, not of this build.

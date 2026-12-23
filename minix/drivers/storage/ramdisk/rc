@@ -6,6 +6,15 @@ PATH=/sbin:/usr/sbin:/bin:/usr/bin
 FSCK=/bin/fsck_mfs
 ACPI=/service/acpi
 
+# Start the driver $disk_driver of the disk controller $disk_instance as
+# controller 0 (/dev/c0d0), with the label $disk_label.
+start_disk_driver()
+{
+	disk_label=${disk_driver}_$disk_instance
+	minix-service -c up /service/$disk_driver -dev /dev/c0d0 \
+	    -label $disk_label -args instance=$disk_instance
+}
+
 if [ X`sysenv arch` = Xi386 ]
 then	if [ -e $ACPI -a -n "`sysenv acpi`" ]
 	then
@@ -22,7 +31,7 @@ then	if [ -e $ACPI -a -n "`sysenv acpi`" ]
 	# USB keyboards and pointers on an xHCI controller (PCI class
 	# C/3/30). Many computers have no PS/2 keyboard controller.
 	if grep '^[^ ]* c/3/30/' /proc/pci >/dev/null
-	then	minix-service -c up /service/xhci || :
+	then	minix-service -c up /service/xhci && usb=yes || :
 	fi
 
 	# Do we want to use the virtio block device?
@@ -70,17 +79,19 @@ then	if [ -e $ACPI -a -n "`sysenv acpi`" ]
 		echo "disks=no: no disk driver started."
 	elif [ X"$ahci" = Xyes ]
 	then
-		minix-service -c up /service/ahci -dev /dev/c0d0 -label ahci_$disk_instance -args instance=$disk_instance
+		disk_driver=ahci
 	elif [ X"$nvme" = Xyes ]
 	then
-		minix-service -c up /service/nvme -dev /dev/c0d0 -label nvme_$disk_instance -args instance=$disk_instance
+		disk_driver=nvme
 	elif [ X"$virtio_blk" = Xyes ]
 	then
-		minix-service -c up /service/virtio_blk -dev /dev/c0d0 -label virtio_blk_$disk_instance -args instance=$disk_instance
+		disk_driver=virtio_blk
 	else
-		minix-service -c up /service/at_wini -dev /dev/c0d0 -label at_wini_0
+		disk_driver=at_wini
+		disk_instance=0
 		minix-service -cr up /service/at_wini -dev /dev/c1d0 -label at_wini_1 -args instance=1 2>/dev/null || :
 	fi
+	[ -z "$disk_driver" ] || start_disk_driver
 	umount /proc >/dev/null
 fi
 
@@ -128,7 +139,74 @@ then
 	rootdevname=imgrd
 fi
 
+# The disks of the disk controllers 0 and 1.
+DISKS="/dev/c0d0 /dev/c0d1 /dev/c0d2 /dev/c0d3 /dev/c0d4 /dev/c0d5 /dev/c0d6
+    /dev/c0d7 /dev/c1d0 /dev/c1d1 /dev/c1d2 /dev/c1d3"
+
+# The boot option rootdisksig gives the disk signature in the MBR of the disk
+# with the root file system (rootprobe(8)), and rootdevname gives the
+# partition on that disk. Thus a system on a USB stick does not take the
+# internal disk of the computer, which is c0d0 there. If the driver of
+# controller 0 has no disk with the signature, the root disk can be a USB
+# disk: usb_storage then replaces that driver on controller 0, thus the names
+# of the partitions (/etc/fstab) do not change. The xhci driver gives each new
+# usb_storage the next USB disk (minix/drivers/usb/xhci/server.c), and a new
+# USB disk comes some seconds after the start of the system.
+find_root_disk()	# SIGNATURE
+{
+	part=${rootdevname#/dev/c0d[0-7]}
+	if [ "$part" = "$rootdevname" ]
+	then	echo "rootdisksig: the root device $rootdevname is not on controller 0"
+		return 1
+	fi
+	if disk=$(rootprobe -s $1 $DISKS)
+	then	rootdevname=$disk$part
+		return 0
+	fi
+	[ X"$usb" = Xyes ] || return 1
+	echo "No disk of $disk_label has the disk signature $1: trying the USB disks."
+	[ -z "$disk_label" ] || minix-service down $disk_label || :
+	disk_label=
+	seconds=20
+	for try in 0 1 2 3
+	do
+		minix-service -c up /service/usb_storage -dev /dev/c0d0 \
+		    -label usb_disk$try || return 1
+		if rootprobe -t $seconds -s $1 /dev/c0d0 >/dev/null
+		then	rootdevname=/dev/c0d0$part
+			disk_label=usb_disk$try
+			return 0
+		fi
+		minix-service down usb_disk$try || :
+		seconds=3
+	done
+	# rootprobe -l can then show the disks of the controller.
+	[ -z "$disk_driver" ] || start_disk_driver || :
+	return 1
+}
+
+if rootdisksig=`sysenv rootdisksig` && [ X`sysenv arch` = Xi386 ] &&
+    ! sysenv bootramdisk >/dev/null && ! sysenv cdproberoot >/dev/null
+then
+	if ! find_root_disk $rootdisksig
+	then	echo "No disk has the disk signature $rootdisksig of rootdisksig."
+	fi
+fi
+
 echo "Root device name is $rootdevname"
+
+# A root device without a MINIX 3 file system: tell which device it is, and
+# which disks and partitions there are, then stop.
+if [ X`sysenv arch` = Xi386 ] && ! sysenv bootramdisk >/dev/null &&
+    ! sysenv cdproberoot >/dev/null && [ "$rootdevname" != /dev/ram ] &&
+    ! rootprobe -m $rootdevname
+then
+	echo "The root file system is not on $rootdevname. The disks:"
+	rootprobe -l $DISKS
+	echo "Give the root partition with the boot option rootdevname (for"
+	echo "example rootdevname=c0d1p0), or its disk with rootdisksig."
+	exit 1
+fi
 
 if ! sysenv cdproberoot >/dev/null
 then
@@ -154,7 +232,10 @@ devfs_name()	# MINIX-NAME
 	n=${1#c}; controller=${n%%d*}
 	n=${n#*d}; drive=${n%%p*}
 	n=${n#*p}; part=${n%%s*}
-	if [ X"$ahci" = Xyes ]
+	if [ "$controller" = 0 ] && [ -n "$disk_label" ] &&
+	    [ "${disk_label#usb_disk}" != "$disk_label" ]
+	then	disk=da${disk_label#usb_disk}
+	elif [ X"$ahci" = Xyes ]
 	then	disk=ada$((disk_instance * 8 + drive))
 	elif [ X"$nvme" = Xyes ]
 	then	disk=nda$((disk_instance + drive))

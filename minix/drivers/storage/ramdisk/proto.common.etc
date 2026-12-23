@@ -1,6 +1,11 @@
 	etc d--755 0 0
 		mtab    s--555 2 1      /proc/mounts
 		system.conf ---644 0 0 etc/system.conf
+#if defined(__i386__) || defined(__x86_64__)
+		system.conf.d d--755 0 0
+			usb_storage ---644 0 0 usb_storage.conf
+		$
+#endif
 		passwd ---644 0 0 etc/passwd
 		pwd.db ---644 0 0 etc/pwd.db
 		spwd.db ---600 0 0 etc/spwd.db

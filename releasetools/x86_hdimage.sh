@@ -57,6 +57,15 @@ menu=Start MINIX 3 ($RELEASE_VERSION):load_mods /boot/minix/$RELEASE_VERSION/mod
 END_BOOT_CFG
 add_file_spec "boot.cfg" extra.boot
 
+# The disk signature in the MBR of the image (8 hexadecimal digits, not 0). The
+# boot option rootdisksig gives it to the boot RAM disk, which then finds the
+# root file system on this disk, also if a different disk is c0d0 (for
+# example the internal disk of a computer that starts from a USB stick).
+DISK_SIG=00000000
+while [ ${DISK_SIG} = 00000000 ]
+do	DISK_SIG=$(od -An -N4 -tx4 /dev/urandom | tr -d ' ')
+done
+
 # GRUB_DIR has the modules of GRUB for BIOS (i386-pc). GRUB reads the root file
 # system: its files, the kernel and the boot modules are in /boot.
 if [ -n "${GRUB_DIR}" ]
@@ -75,7 +84,8 @@ then
 	menuentry()
 	{
 		grub_menuentry "MINIX-CS ${ARCH}$1" ${GRUB_KERNEL} \
-		    "rootdevname=c0d0p0 $2" /boot/minix_default ${MODDIR}
+		    "rootdevname=c0d0p0 rootdisksig=${DISK_SIG} $2" \
+		    /boot/minix_default ${MODDIR}
 	}
 	{
 		# The menu is on the screen and on the first serial port.
@@ -138,6 +148,10 @@ _HOME_SIZE=$(($_HOME_SIZE / 512))
 # minix partition utility
 #
 ${CROSS_TOOLS}/nbpartition -m ${IMG} ${BOOTXX_SECS} 81:${_ROOT_SIZE}* 81:${_USR_SIZE} 81:${_HOME_SIZE}
+
+# The disk signature: a 32-bit number at byte 440 of the MBR, little-endian.
+printf "\\x${DISK_SIG:6:2}\\x${DISK_SIG:4:2}\\x${DISK_SIG:2:2}\\x${DISK_SIG:0:2}" |
+    dd of=${IMG} bs=1 seek=440 conv=notrunc status=none
 
 # The boot blocks are i386 code (see workdir_add_hdd_files).
 if [ ${ARCH} = i386 ]

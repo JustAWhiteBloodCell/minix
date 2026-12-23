@@ -16,7 +16,7 @@ SUBDIR=	at backup \
 	loadkeys loadramdisk look lp \
 	lpd lsblk lspci mail MAKEDEV \
 	minix-install minix-service mount mt netconf \
-	prep printroot \
+	prep printroot rootprobe \
 	profile progressbar \
 	ramdisk rawspeed readclock \
 	remsync \

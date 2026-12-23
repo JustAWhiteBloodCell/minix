@@ -3766,8 +3766,8 @@ SUITES = {
     "usb-boot": "Make the USB image of the last amd64 SMP build and boot it from a USB stick "
                 "with a BIOS and with UEFI (no node).",
     "qcow2-boot": "Boot the writable disk image of the last 'mxh build qcow2 --arch amd64 --smp' "
-                  "from an IDE disk, write a file, and boot again from other disks and with "
-                  "UEFI (no node).",
+                  "from an IDE disk, write a file, and boot again from other disks, with "
+                  "UEFI, and from a USB stick beside a SATA disk with ext4 (no node).",
     "install": "Boot the USB image, install the system on an IDE, SATA, NVMe and virtio disk "
                "with minix-install, and boot from each disk (no node).",
     "packages": "Make the packages of the last amd64 SMP build, and install them in an empty "
@@ -4232,12 +4232,27 @@ def _check_cd_drive(vm: _SerialQemu, disc: Path, results: dict[str, bool]) -> No
     results["ide: the CD can be read"] = "MINIX-CS" in vm.text[start:]
 
 
+def _ext4_disk(path: Path) -> None:
+    """Make a disk image with an MBR and one ext4 partition: the internal disk
+    of a computer, with a different system."""
+    subprocess.run(["truncate", "-s", "256M", str(path)], check=True)
+    subprocess.run(["sfdisk", "-q", str(path)], input=b"label: dos\nstart=2048, type=83\n",
+                   check=True)
+    subprocess.run(["mkfs.ext4", "-q", "-F", "-E", "offset=1048576", str(path), "200M"],
+                   check=True)
+
+
 def _qcow2_boot(cfg: Config, log) -> int:
     """Boot the writable disk image (mxh build qcow2) in QEMU with SeaBIOS and
     GRUB: from an IDE disk (at_wini), a virtio disk (virtio_blk) and a SATA
     disk (ahci; QEMU gives no PCS interrupt for the disk). Then boot it with
     UEFI (OVMF) from a virtio disk and an NVMe disk. In the first boot, write
-    a file; in the other boots, the file must be there."""
+    a file; in the other boots, the file must be there.
+
+    The last boot is from a USB stick on a computer whose SATA disk (c0d0 of
+    the boot RAM disk) has an ext4 file system: the RAM disk must find the
+    root file system on the stick by the disk signature of its MBR (boot
+    option rootdisksig), not take c0d0."""
     image = cfg.state / "qcow2" / f"minix-cs{build.flavor('amd64', True)}.qcow2"
     if not image.is_file():
         raise HarnessError(f"no {image}: run 'mxh build qcow2 --arch amd64 --smp' first")
@@ -4245,25 +4260,34 @@ def _qcow2_boot(cfg: Config, log) -> int:
     results: dict[str, bool] = {}
     with tempfile.TemporaryDirectory(dir=cfg.state) as tmp:
         disk = Path(tmp) / "disk.qcow2"
+        ext4 = Path(tmp) / "ext4.img"
         qmp = Path(tmp) / "qmp.sock"
         subprocess.run(["qemu-img", "create", "-q", "-f", "qcow2", "-F", "qcow2", "-b",
                         str(image), str(disk)], check=True)
+        _ext4_disk(ext4)
+        size = int(json.loads(subprocess.run(
+            ["qemu-img", "info", "--output=json", str(disk)], check=True,
+            capture_output=True, text=True).stdout)["virtual-size"])
         for boot, root, machine, drive in [
-                ("ide", "ada0s1", "pc", [f"file={disk},if=ide,format=qcow2"]),
-                ("virtio", "vtbd0s1", "pc", [f"file={disk},if=none,id=d0,format=qcow2",
-                                  "virtio-blk-pci,drive=d0,disable-legacy=on"]),
-                ("sata", "ada0s1", "q35", [f"file={disk},if=ide,format=qcow2"]),
-                ("uefi-virtio", "vtbd0s1", "q35", [f"file={disk},if=none,id=d0,format=qcow2",
-                                        "virtio-blk-pci,drive=d0"]),
-                ("uefi-nvme", "nda0s1", "q35", [f"file={disk},if=none,id=d0,format=qcow2",
-                                      "nvme,drive=d0,serial=d0"])]:
+                ("ide", "ada0s1", "pc", ["-drive", f"file={disk},if=ide,format=qcow2"]),
+                ("virtio", "vtbd0s1", "pc", ["-drive", f"file={disk},if=none,id=d0,format=qcow2",
+                                  "-device", "virtio-blk-pci,drive=d0,disable-legacy=on"]),
+                ("sata", "ada0s1", "q35", ["-drive", f"file={disk},if=ide,format=qcow2"]),
+                ("uefi-virtio", "vtbd0s1", "q35", ["-drive", f"file={disk},if=none,id=d0,format=qcow2",
+                                        "-device", "virtio-blk-pci,drive=d0"]),
+                ("uefi-nvme", "nda0s1", "q35", ["-drive", f"file={disk},if=none,id=d0,format=qcow2",
+                                      "-device", "nvme,drive=d0,serial=d0"]),
+                ("usb-with-sata", "da0s1", "q35",
+                 ["-drive", f"file={ext4},if=none,id=sata,format=raw",
+                  "-device", "ide-hd,drive=sata,bus=ide.0,bootindex=1",
+                  "-device", "qemu-xhci,id=xhci",
+                  "-drive", f"file={disk},if=none,id=stick,format=qcow2",
+                  "-device", "usb-storage,drive=stick,bus=xhci.0,bootindex=0"])]:
             cmd = ["qemu-system-x86_64", "-machine", machine,
                    "-accel", "kvm" if kvm_available() else "tcg",
                    "-cpu", "host" if kvm_available() else "max", "-m", "2048", "-smp", "2",
                    "-display", "none", "-no-reboot", "-nic", "none", "-serial", "stdio",
-                   "-qmp", f"unix:{qmp},server=on,wait=off", "-drive", drive[0]]
-            if len(drive) > 1:
-                cmd += ["-device", drive[1]]
+                   "-qmp", f"unix:{qmp},server=on,wait=off", *drive]
             if boot.startswith("uefi"):
                 cmd += _uefi_options(Path(tmp))
             log(f"# {' '.join(cmd)}\n")
@@ -4287,6 +4311,19 @@ def _qcow2_boot(cfg: Config, log) -> int:
                 vm.type("lsblk -l -n -o NAME,TYPE,FSTYPE,MOUNTPOINT; echo lsblk-$?")
                 results[f"{boot}: lsblk shows the EFI system partition"] = \
                     vm.wait_for("vfat", 30) and vm.wait_for("lsblk-0", 10)
+                if boot == "usb-with-sata":
+                    # The stick has more than 4 GiB: its size must not be
+                    # cut to 32 bits (usb_storage).
+                    vm.type("lsblk -b -d -n -o SIZE /dev/da0; echo size-$?")
+                    results[f"{boot}: the stick has its full size ({size} bytes)"] = \
+                        vm.wait_for(f"{size}\nsize-0", 30)
+                    vm.type("lsblk -l -n -o NAME,MOUNTPOINT | awk '$2 == \"/usr\" || "
+                            "$2 == \"/home\" { printf \"on-%s \", $1 } END { print \"\" }'")
+                    results[f"{boot}: /usr and /home are on the stick"] = \
+                        vm.wait_for("on-da0s2 on-da0s3", 30)
+                    vm.type("lsblk -l -n -o NAME | grep -c '^ada0s1$'; echo sata-$?")
+                    results[f"{boot}: the system also starts the driver of the SATA disk"] = \
+                        vm.wait_for("1\nsata-0", 30)
                 if boot == "ide":
                     _check_cd_drive(vm, Path(tmp) / "cd.img", results)
                 # A sync before the stop: QEMU stops without the shutdown.

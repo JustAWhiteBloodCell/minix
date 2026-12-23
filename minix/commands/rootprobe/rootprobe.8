@@ -1,0 +1,60 @@
+.Dd December 22, 2026
+.Dt ROOTPROBE 8
+.Os
+.Sh NAME
+.Nm rootprobe
+.Nd find the disk of the root file system by its disk signature
+.Sh SYNOPSIS
+.Nm
+.Op Fl t Ar seconds
+.Fl s Ar signature
+.Ar disk ...
+.Nm
+.Fl g Ar disk
+.Nm
+.Fl m Ar device
+.Nm
+.Fl l Ar disk ...
+.Sh DESCRIPTION
+The boot RAM disk uses
+.Nm
+to find the disk of the root file system.
+The boot option
+.Va rootdisksig
+gives the disk signature in the master boot record (MBR) of that disk,
+as a hexadecimal number.
+The root file system is then on a partition of the disk with that
+signature, also if a different disk is the first disk of the computer.
+.Pp
+The options are:
+.Bl -tag -width Ds
+.It Fl s Ar signature
+Write the name of the first
+.Ar disk
+whose MBR has the signature.
+A disk that cannot be read is not the root disk.
+.It Fl t Ar seconds
+With
+.Fl s ,
+try again each second until the time is over.
+A USB disk comes some time after its driver starts.
+.It Fl g Ar disk
+Write the signature of the disk.
+.Xr minix-install 8
+gives it to the boot option
+.Va rootdisksig .
+.It Fl m Ar device
+Exit with 0 if the device has a MINIX 3 file system.
+If not, write what the device has.
+.It Fl l
+For each
+.Ar disk
+that can be read, write its signature and, for each partition, its type,
+its size and its file system.
+.El
+.Sh EXIT STATUS
+0 if the disk is found or the device has a MINIX 3 file system,
+1 if not, and 2 for an incorrect command.
+.Sh SEE ALSO
+.Xr boot 8 ,
+.Xr minix-install 8

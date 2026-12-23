@@ -4417,6 +4417,7 @@
 ./usr/man/man8/resolvconf.8                             minix-man
 ./usr/man/man8/rndc-confgen.8                           minix-man
 ./usr/man/man8/rndc.8                                   minix-man
+./usr/man/man8/rootprobe.8                              minix-man
 ./usr/man/man8/rotate.8                                 minix-man
 ./usr/man/man8/route.8                                  minix-man
 ./usr/man/man8/rshd.8                                   minix-man

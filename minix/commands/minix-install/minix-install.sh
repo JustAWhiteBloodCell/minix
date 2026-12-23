@@ -411,11 +411,30 @@ make_partitions()
 	set -- $GAP_SECTORS "83:$((BOOT_MB * 2048))*" 81:$((root_mb * 2048))
 	[ $home_mb -eq 0 ] || set -- "$@" a5:$((home_mb * 2048))
 	run partition -m /dev/$disk "$@" ef:$((ESP_MB * 2048))
+	set_disk_sig
 
 	# A lookup makes devfs add the nodes of the new partitions.
 	for n in $(seq 1 $esp)
 	do	run test -b /dev/${disk}s$n
 	done
+}
+
+# Give the MBR a random disk signature (4 bytes at byte 440), and set disk_sig.
+# The boot option rootdisksig gives it to the boot RAM disk, which then finds
+# the root file system on this disk also if a different disk is c0d0.
+set_disk_sig()
+{
+	mbr=/tmp/minix-install.mbr
+	disk_sig=00000000
+	while [ $disk_sig = 00000000 ]
+	do
+		run dd if=/dev/$disk of=$mbr bs=512 count=1
+		run dd if=/dev/random of=$mbr bs=1 seek=440 count=4 conv=notrunc
+		run dd if=$mbr of=/dev/$disk bs=512 count=1
+		disk_sig=$(rootprobe -g /dev/$disk) ||
+		    die "cannot read the disk signature of $disk"
+	done
+	rm -f $mbr
 }
 
 mount_target()	# TYPE PARTITION DIRECTORY
@@ -510,7 +529,7 @@ configure()
 menuentry()	# TITLE OPTIONS
 {
 	echo "menuentry \"$1\" {"
-	echo "	\$multiboot /minix/kernel rootdevname=${minix_disk}p1 $disk_opts $2"
+	echo "	\$multiboot /minix/kernel rootdevname=${minix_disk}p1 rootdisksig=$disk_sig $disk_opts $2"
 	for module in $KERNEL/mod*
 	do
 		module=$(basename $module)

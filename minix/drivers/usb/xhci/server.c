@@ -16,6 +16,15 @@
  * 5. When the device goes, the xhci driver sends USB_WITHDRAW_DEV and
  *    removes the device from devman. devmand then stops the driver.
  *
+ * The boot RAM disk starts usb_storage for the disk with the root file
+ * system before devman runs (minix/drivers/storage/ramdisk/rc). This "boot
+ * driver" sends USB_RQ_INIT without a bind of devman. The xhci driver gives
+ * it the mass storage device on the lowest port that no earlier boot driver
+ * had, now or when such a device comes. If that disk is not the root disk,
+ * the RAM disk stops the boot driver and starts a new one: the device of the
+ * stopped driver is free again. devman does not get the device of a boot
+ * driver.
+ *
  * The transfers are synchronous, thus there is no URB to cancel. The
  * direction of a URB has the values of DDEkit: 1 is IN.
  */
@@ -31,7 +40,10 @@
 
 #define URB_DIR_IN	1	/* DDEKIT_USB_IN */
 
+#define UICLASS_MASS	0x08	/* the mass storage interface class */
+
 static int devman_up;		/* devman_init() was done */
+static endpoint_t boot_driver = NONE;	/* the last boot driver */
 static unsigned int next_urb_id = 1;
 
 static struct usbdev *
@@ -134,8 +146,84 @@ server_poll(void)
 	}
 	for (i = 0; i < MAX_DEVS; i++)
 		if (devs[i].used && devs[i].ifaces != 0 &&
-		    devs[i].devman == NULL)
+		    devs[i].devman == NULL && devs[i].driver == NONE)
 			add_to_devman(&devs[i]);
+}
+
+/*
+ * Tell if an interface for a driver is a mass storage interface.
+ */
+static int
+is_mass_storage(const struct usbdev *dev)
+{
+	unsigned int off;
+	const u8_t *d;
+
+	for (off = 0; off + 2 <= dev->config_len && dev->config[off] >= 2;
+	    off += dev->config[off]) {
+		d = &dev->config[off];
+		if (d[1] == UDESC_INTERFACE && d[0] >= 9 && d[3] == 0 &&
+		    d[2] < 32 && (dev->ifaces & (1U << d[2])) &&
+		    d[5] == UICLASS_MASS)
+			return TRUE;
+	}
+	return FALSE;
+}
+
+static void
+announce(struct usbdev *dev)
+{
+	message a;
+
+	memset(&a, 0, sizeof(a));
+	a.m_type = USB_ANNOUCE_DEV;
+	a.USB_DEV_ID = dev - devs;
+	a.USB_INTERFACES = dev->ifaces;
+	(void)asynsend3(dev->driver, &a, AMF_NOREPLY);
+}
+
+/*
+ * Give the boot driver the free mass storage device on the lowest port that
+ * no boot driver had, if it has no device.
+ */
+static void
+boot_bind(void)
+{
+	struct usbdev *dev = NULL;
+	int i;
+
+	if (boot_driver == NONE || devman_up || dev_of_driver(boot_driver))
+		return;
+	for (i = 0; i < MAX_DEVS; i++)
+		if (devs[i].used && devs[i].ifaces != 0 &&
+		    devs[i].driver == NONE && !devs[i].boot_tried &&
+		    is_mass_storage(&devs[i]) &&
+		    (dev == NULL || devs[i].port < dev->port))
+			dev = &devs[i];
+	if (dev == NULL)
+		return;
+	printf("xhci: port %d: the disk is for the boot\n", dev->port);
+	dev->driver = boot_driver;
+	dev->boot_tried = TRUE;
+	announce(dev);
+}
+
+/*
+ * A driver that devman did not bind sends USB_RQ_INIT before devman runs: a
+ * new boot driver. The RAM disk stopped the boot driver before it.
+ */
+static int
+boot_start(endpoint_t ep)
+{
+	int i;
+
+	if (devman_up)
+		return EPERM;
+	for (i = 0; i < MAX_DEVS; i++)
+		if (devs[i].used && devs[i].driver == boot_driver)
+			devs[i].driver = NONE;
+	boot_driver = ep;
+	return OK;
 }
 
 void
@@ -143,6 +231,8 @@ server_attach(struct usbdev *dev)
 {
 	dev->driver = NONE;
 	dev->devman = NULL;
+	dev->boot_tried = FALSE;
+	boot_bind();
 	server_poll();
 }
 
@@ -183,16 +273,14 @@ static void
 do_init(message *m)
 {
 	struct usbdev *dev = dev_of_driver(m->m_source);
-	message a;
 
-	reply(m->m_source, dev != NULL ? OK : EPERM, 0);
-	if (dev == NULL)
+	if (dev != NULL) {
+		reply(m->m_source, OK, 0);
+		announce(dev);
 		return;
-	memset(&a, 0, sizeof(a));
-	a.m_type = USB_ANNOUCE_DEV;
-	a.USB_DEV_ID = dev - devs;
-	a.USB_INTERFACES = dev->ifaces;
-	(void)asynsend3(m->m_source, &a, AMF_NOREPLY);
+	}
+	reply(m->m_source, boot_start(m->m_source), 0);
+	boot_bind();
 }
 
 /*

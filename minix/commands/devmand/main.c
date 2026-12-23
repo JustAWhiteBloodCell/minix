@@ -2,6 +2,7 @@
 #include <stdlib.h>
 #include <getopt.h>
 #include <errno.h>
+#include <limits.h>
 #include <string.h>
 #include <lib.h>
 #include <sys/stat.h>
@@ -738,8 +739,12 @@ err:
 static int free_unit(struct devmand_usb_driver *drv)
 {
 	/* The lowest number that no instance of the driver uses: the label
-	 * (and the name of a disk in devfs) starts at 0 for each driver. */
+	 * (and the name of a disk in devfs) starts at 0 for each driver. A
+	 * service that devmand did not start can also have the label: the boot
+	 * RAM disk starts usb_storage for a USB disk with the root file system.
+	 */
 	struct devmand_driver_instance *inst;
+	char path[PATH_MAX];
 	int unit, used;
 
 	for (unit = 0; ; unit++) {
@@ -747,6 +752,10 @@ static int free_unit(struct devmand_usb_driver *drv)
 		LIST_FOREACH(inst, &instances, list)
 			if (inst->drv == drv && inst->unit == unit)
 				used = 1;
+		snprintf(path, sizeof(path), "/proc/service/%s%d",
+		    drv->devprefix, unit);
+		if (access(path, F_OK) == 0)
+			used = 1;
 		if (!used)
 			return unit;
 	}
