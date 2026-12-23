@@ -94,6 +94,7 @@ do_thread_create(void)
 	rmc->mp_flags = IN_USE | THREAD |
 	    (leader->mp_flags & (TAINTED | PRIV_PROC));
 	rmc->mp_endpoint = ep;
+	rmc->mp_busy = FALSE;
 	rmc->mp_leader = (int) (leader - mproc);
 	rmc->mp_parent = rmc->mp_leader;
 	rmc->mp_reaper = FALSE;
@@ -254,8 +255,8 @@ void
 thread_end(struct mproc *rmp)
 {
 /* Start to end thread slot 'rmp'. VFS replies with VFS_PM_EXIT_REPLY, and
- * then exit_restart() calls thread_done(). If the thread waits for VFS, end
- * it after the reply.
+ * then exit_restart() calls thread_done(). If VFS or VM works on the thread, end
+ * it after that.
  */
 	message m;
 	int r;
@@ -278,7 +279,7 @@ thread_end(struct mproc *rmp)
 		rmp->mp_flags |= PROC_STOPPED;
 	}
 
-	if (rmp->mp_flags & (VFS_CALL | EVENT_CALL)) {
+	if (call_pending(rmp)) {
 		rmp->mp_flags |= THREAD_END;
 		return;
 	}
@@ -328,8 +329,8 @@ thread_done(struct mproc *rmp)
 		return;
 
 	if (leader->mp_flags & GROUP_EXIT) {
-		/* Exit after a VFS call of the leader: see restart_sigs(). */
-		if (!(leader->mp_flags & (VFS_CALL | EVENT_CALL)))
+		/* Exit after a call of the leader: see restart_sigs(). */
+		if (!call_pending(leader))
 			exit_proc(leader, leader->mp_exitstatus,
 			    !!(leader->mp_flags & GROUP_CORE));
 	} else if (leader->mp_flags & THREAD_WAIT) {

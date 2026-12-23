@@ -686,8 +686,8 @@ static void try_resume_proc(struct mproc *rmp)
    * VFS or event call is replied to.  If the process has died, do not resume
    * it either.
    */
-  if (rmp->mp_flags & (VFS_CALL | EVENT_CALL | EXITING | THREAD_END |
-      EXEC_WAIT))
+  if (call_pending(rmp) || (rmp->mp_flags & (EXITING | THREAD_END |
+      EXEC_WAIT)))
 	return;
   if (group_leader(rmp)->mp_flags & GROUP_EXIT)
 	return;
@@ -720,7 +720,7 @@ void delay_done(struct mproc *rmp)
    * that case, we must wait with further signal processing until VFS has
    * replied. Stop the process.
    */
-  if (rmp->mp_flags & (VFS_CALL | EVENT_CALL)) {
+  if (call_pending(rmp)) {
 	stop_proc(rmp, FALSE /*may_delay*/);
 
 	return;
@@ -926,7 +926,7 @@ sig_deliver(
   /* During an exec that waits for the end of the threads, the signal waits
    * as during a VFS call.
    */
-  if (rmp->mp_flags & (VFS_CALL | EVENT_CALL | EXEC_WAIT)) {
+  if (call_pending(rmp) || (rmp->mp_flags & EXEC_WAIT)) {
 	sigaddset(&rmp->mp_sigpending, signo);
 	if(ksig)
 		sigaddset(&rmp->mp_ksigpending, signo);
@@ -1217,7 +1217,7 @@ check_pending(register struct mproc *rmp)
 		sigdelset(&rmp->mp_ksigpending, i);
 		sig_deliver(rmp, i, FALSE /*trace*/, ksig);
 
-		if (rmp->mp_flags & (VFS_CALL | EVENT_CALL)) {
+		if (call_pending(rmp)) {
 			/* Signals must be rechecked upon return from the new
 			 * VFS call, unless the process was killed. In both
 			 * cases, the process is stopped.
@@ -1245,14 +1245,14 @@ check_pending(register struct mproc *rmp)
 		sig_deliver(rmp, i, FALSE /*trace*/, FALSE /*ksig*/);
 
 		if ((rmp->mp_flags & (IN_USE | EXITING)) != IN_USE ||
-		    (rmp->mp_flags & (VFS_CALL | EVENT_CALL)))
+		    call_pending(rmp))
 			return;
 	}
   }
 
   /* A wake-up of thread_wakeup() that had to wait. */
   if ((rmp->mp_flags & (IN_USE | EXITING | WAKEUP)) == (IN_USE | WAKEUP) &&
-      !(rmp->mp_flags & (VFS_CALL | EVENT_CALL | DELAY_CALL | PM_SUSPENDED))) {
+      !call_pending(rmp) && !(rmp->mp_flags & (DELAY_CALL | PM_SUSPENDED))) {
 	if (unpause(rmp, FALSE))
 		rmp->mp_flags &= ~WAKEUP;
   }
@@ -1280,7 +1280,7 @@ thread_wakeup(struct mproc *rmp)
   /* During a VFS call, a process event, a delay call or a stop, the
    * check_pending() call at the end of that work does the wake-up.
    */
-  if (rmp->mp_flags & (VFS_CALL | EVENT_CALL | DELAY_CALL | PROC_STOPPED))
+  if (call_pending(rmp) || (rmp->mp_flags & (DELAY_CALL | PROC_STOPPED)))
 	return;
 
   check_pending(rmp);
@@ -1292,10 +1292,10 @@ thread_wakeup(struct mproc *rmp)
 void
 restart_sigs(struct mproc *rmp)
 {
-/* VFS has replied to a request from us; do signal-related work.
+/* VFS or VM has replied to a request from us; do signal-related work.
  */
 
-  if (rmp->mp_flags & (VFS_CALL | EVENT_CALL | EXITING)) return;
+  if (call_pending(rmp) || (rmp->mp_flags & EXITING)) return;
 
   /* A thread or a process that had to wait for VFS before its exit. */
   if (rmp->mp_flags & THREAD_END) {
@@ -1378,7 +1378,7 @@ unpause(
  */
   message m;
 
-  assert(!(rmp->mp_flags & (VFS_CALL | EVENT_CALL)));
+  assert(!call_pending(rmp));
 
   if (signals_itself(rmp))
 	return TRUE;
@@ -1682,7 +1682,7 @@ job_continue(struct mproc *leader)
 	if (!(rmp->mp_flags & IN_USE) || (rmp != leader &&
 	    (!(rmp->mp_flags & THREAD) || &mproc[rmp->mp_leader] != leader)))
 		continue;
-	if (!(rmp->mp_flags & (VFS_CALL | EVENT_CALL | EXITING)))
+	if (!call_pending(rmp) && !(rmp->mp_flags & EXITING))
 		check_pending(rmp);
   }
 

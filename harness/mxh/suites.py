@@ -1425,6 +1425,11 @@ REGRESS_CHECKS = [
      "cc -Wall -o sig_calls sig_calls.c", "./sig_calls"),
     ("short calls to PM of processes on all CPUs do not wait for one thread "
      "of PM", "cc -O2 -o pm_scale pm_scale.c", "./pm_scale"),
+    ("PM handles other calls during the fork and the exit of a large process",
+     "cc -O2 -o pm_fork_block pm_fork_block.c", "./pm_fork_block"),
+    ("the child of a fork(2) has no pending signals, and signals and exits do "
+     "not break the forks that they come during",
+     "cc -Wall -o fork_pending fork_pending.c -lpthread", "./fork_pending"),
     ("RS gives a static service the aux vector for its TLS (AT_PHDR)",
      "true", "sh rs_tls.sh"),
     ("the threads of VFS have the priority of VFS (threads that a "

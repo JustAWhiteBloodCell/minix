@@ -131,8 +131,12 @@ error of PM.
   `VM_WILLEXIT`, it does not end a page fault or a call of the process. No
   other thread of PM can do one of these steps for the process in between.
 * PM gets the reply to `VM_FORK` (or to the call that makes a thread) before
-  it sends `VM_WILLEXIT` for the parent. If PM releases its lock during such a
-  call, an exit of the parent waits until the call has its reply.
+  it sends `VM_WILLEXIT` for the parent. PM releases its lock during `VM_FORK`:
+  an exit, an exec or a signal of the parent waits until the parent has the reply
+  to its `fork(2)` (`mp_busy`, `call_pending()`). PM reserves the slot of the
+  child before it releases the lock (`slot_reserve()`).
+* PM also releases its lock during `VM_EXIT`. The slot stays in use until VM
+  replies.
 * PM can wait for VM, SCHED and the kernel while it has the lock, because they
   do not wait for PM. PM does not wait for VFS, for RS or for a driver while it
   has the lock: they call PM. For example, VFS waits for PM when the signals
@@ -154,5 +158,5 @@ CPUs, and has its own commit.
 | 3 | The threads, the receive pool and the lock. All calls use exclusive mode. | A regress check that sends signals to processes that call `sigsuspend(2)`, `sigreturn(2)` and `fork(2)` all the time (`sig_calls`). It fails without step 2. `fork_sigdelay`: the child of a `fork(2)` can catch signals. |
 | 4 | Shared mode for the shared calls | `pm_scale` measures the calls of 4 processes against the calls of 1 process. It fails with one thread in PM; it does not show the shared mode |
 | 5 | Signals with fewer kernel calls in exclusive mode: a process that sends a signal to itself, or that unblocks a pending signal with `sigreturn(2)`, waits for the reply of PM, thus PM does not stop it and does not ask VFS to interrupt a call (`signals_itself()`) | `sig_self` checks the state after the handler; `pmbench signal` |
-| 6 | PM releases the lock while it waits for VM in `fork(2)` and in an exit | A regress check that calls `getpid(2)` during forks of a large process |
+| 6 | PM releases the lock while it waits for VM in `fork(2)` and in an exit | `pm_fork_block` measures `getpgid(2)` during the forks and the exits of a large process. `fork_pending` sends signals to processes that fork, and ends them |
 | 7 | No default CPU for PM in RS | The `apic` check of `svc_cpu`; the compile benchmark of `service-threads.md` must not become slower |

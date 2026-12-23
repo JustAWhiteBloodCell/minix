@@ -12,6 +12,7 @@ void check_vtimer(int proc_nr, int sig);
 /* event.c */
 int do_proceventmask(void);
 int do_proc_event_reply(void);
+int event_is_nested(void);
 void publish_event(struct mproc *rmp);
 
 /* exec.c */
@@ -139,6 +140,11 @@ pid_t get_free_pid(void);
 char *find_param(const char *key);
 void slot_use(int slot);
 void slot_free(int slot);
+void slot_reserve(int slot);
+void slot_unreserve(int slot);
+int slot_is_free(int slot);
+void vm_call_begin(struct mproc *rmp);
+void vm_call_end(struct mproc *rmp);
 struct mproc *proc_next(const struct mproc *rmp);
 struct mproc *proc_prev(const struct mproc *rmp);
 struct mproc *find_proc(pid_t lpid);

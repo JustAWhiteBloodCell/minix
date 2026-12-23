@@ -32,6 +32,9 @@
 /* A bit for each slot in use: finds these slots without a read of 'mproc'. */
 static bitchunk_t slots_used[BITMAP_CHUNKS(NR_PROCS)];
 
+/* The slots that a fork has chosen and does not use yet. */
+static bitchunk_t slots_reserved[BITMAP_CHUNKS(NR_PROCS)];
+
 /*===========================================================================*
  *				slot_use, slot_free			     *
  *===========================================================================*/
@@ -49,6 +52,54 @@ void slot_free(int slot)
   assert(GET_BIT(slots_used, slot));
   UNSET_BIT(slots_used, slot);
   procs_in_use--;
+}
+
+/*===========================================================================*
+ *			slot_reserve, slot_unreserve, slot_is_free	     *
+ *===========================================================================*/
+void slot_reserve(int slot)
+{
+/* Keep free slot 'slot' for a fork while PM does not have its lock. A reserved
+ * slot is not in use: FOR_EACH_PROC() does not find it.
+ */
+  assert(slot_is_free(slot));
+  SET_BIT(slots_reserved, slot);
+  procs_in_use++;
+}
+
+void slot_unreserve(int slot)
+{
+  assert(GET_BIT(slots_reserved, slot));
+  UNSET_BIT(slots_reserved, slot);
+  procs_in_use--;
+}
+
+int slot_is_free(int slot)
+{
+  return !GET_BIT(slots_used, slot) && !GET_BIT(slots_reserved, slot);
+}
+
+/*===========================================================================*
+ *				vm_call_begin, vm_call_end		     *
+ *===========================================================================*/
+void vm_call_begin(struct mproc *rmp)
+{
+/* Release the PM lock for a call to VM that can take a long time. As long as
+ * 'mp_busy' is set, the other threads of PM do not end slot 'rmp' and do not
+ * deliver its signals: VM must not get VM_WILLEXIT for a process that it copies.
+ */
+  assert(!call_pending(rmp));
+  rmp->mp_busy = TRUE;
+  srv_unlock(&pm_lock);
+}
+
+void vm_call_end(struct mproc *rmp)
+{
+/* Take the lock again. All state of PM can be different now, but 'rmp' is still
+ * the same process. The caller clears 'mp_busy' at the end of the work.
+ */
+  srv_lock_exclusive(&pm_lock);
+  assert(rmp->mp_busy);
 }
 
 /*===========================================================================*
@@ -185,7 +236,7 @@ message *m_ptr;
  */
   int r;
 
-  if (rmp->mp_flags & (VFS_CALL | EVENT_CALL))
+  if (call_pending(rmp))
 	panic("tell_vfs: not idle: %d", m_ptr->m_type);
 
   r = asynsend3(VFS_PROC_NR, m_ptr, AMF_NOREPLY);

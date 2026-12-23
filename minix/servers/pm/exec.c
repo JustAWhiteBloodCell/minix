@@ -101,7 +101,7 @@ exec_try(struct mproc *rmp)
 	if ((rmp->mp_flags & (IN_USE | EXEC_WAIT | EXITING | GROUP_EXIT)) !=
 	    (IN_USE | EXEC_WAIT) || rmp->mp_exec_check)
 		return;
-	if (rmp->mp_flags & (VFS_CALL | EVENT_CALL | DELAY_CALL))
+	if (call_pending(rmp) || (rmp->mp_flags & DELAY_CALL))
 		return;
 
 	if (!rmp->mp_exec_ready) {

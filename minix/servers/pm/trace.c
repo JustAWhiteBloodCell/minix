@@ -147,7 +147,7 @@ do_trace(void)
 	child->mp_flags |= TRACE_EXIT;
 
 	/* Defer the exit if the traced process has a call pending. */
-	if (child->mp_flags & (VFS_CALL | EVENT_CALL))
+	if (call_pending(child))
 		child->mp_exitstatus = m_in.m_lc_pm_ptrace.data; /* save it */
 	else
 		exit_proc(child, m_in.m_lc_pm_ptrace.data,

@@ -63,7 +63,7 @@ get_free_slot(struct mproc *caller)
   do {
         next_child = (next_child+1) % NR_PROCS;
 	n++;
-  } while((mproc[next_child].mp_flags & IN_USE) && n <= NR_PROCS);
+  } while (!slot_is_free(next_child) && n <= NR_PROCS);
   if(n > NR_PROCS)
 	panic("get_free_slot can't find a slot");
   if(next_child >= NR_PROCS || (mproc[next_child].mp_flags & IN_USE))
@@ -95,7 +95,18 @@ do_fork(void)
   /* Memory part of the forking. VM copies the registers of the calling
    * thread and the address space of its process.
    */
-  if((s=vm_fork(mp->mp_endpoint, next_child, &child_ep)) != OK) {
+  slot_reserve(next_child);
+  vm_call_begin(mp);
+  s = vm_fork(mp->mp_endpoint, next_child, &child_ep);
+  vm_call_end(mp);
+  slot_unreserve(next_child);
+  if (s != OK) {
+	/* A signal that came during the call can end the caller. */
+	mp->mp_busy = FALSE;
+	restart_sigs(mp);
+	if ((mp->mp_flags & (IN_USE | EXITING)) != IN_USE ||
+	    (group_leader(mp)->mp_flags & GROUP_EXIT))
+		return SUSPEND;
 	return s;
   }
 
@@ -141,6 +152,9 @@ do_fork(void)
   rmc->mp_exitstatus = 0;
   rmc->mp_sigstatus = 0;
   (void) sigemptyset(&rmc->mp_kqsigs);	/* the child has no kqueues */
+  (void) sigemptyset(&rmc->mp_sigpending);	/* nor pending signals */
+  (void) sigemptyset(&rmc->mp_ksigpending);
+  rmc->mp_busy = FALSE;
   rmc->mp_endpoint = child_ep;		/* passed back by VM */
   for (i = 0; i < NR_ITIMERS; i++)
 	rmc->mp_interval[i] = 0;	/* reset timer intervals */
@@ -166,9 +180,9 @@ do_fork(void)
   if (rmc->mp_tracer != NO_TRACER)
 	sig_proc(rmc, SIGSTOP, TRUE /*trace*/, FALSE /* ksig */);
 
-  /* Do not reply until VFS is ready to process the fork
-  * request
-  */
+  /* Do not reply until VFS is ready to process the fork request. The caller
+   * stays busy until then: a signal frame must not come before the reply.
+   */
   return SUSPEND;
 }
 
@@ -183,8 +197,7 @@ do_srv_fork(void)
   register struct mproc *rmc;	/* pointer to child */
   int s;
   pid_t new_pid;
-  static unsigned int next_child = 0;
-  int i, n = 0;
+  int i, next_child;
   endpoint_t child_ep;
   message m;
 
@@ -196,22 +209,8 @@ do_srv_fork(void)
   * way through is such a nuisance.
   */
   rmp = mp;
-  if ((procs_in_use == NR_PROCS) ||
-  		(procs_in_use >= NR_PROCS-LAST_FEW && rmp->mp_effuid != 0))
-  {
-  	printf("PM: warning, process table is full!\n");
-  	return(EAGAIN);
-  }
-
-  /* Find a slot in 'mproc' for the child process.  A slot must exist. */
-  do {
-        next_child = (next_child+1) % NR_PROCS;
-	n++;
-  } while((mproc[next_child].mp_flags & IN_USE) && n <= NR_PROCS);
-  if(n > NR_PROCS)
-	panic("do_fork can't find child slot");
-  if(next_child >= NR_PROCS || (mproc[next_child].mp_flags & IN_USE))
-	panic("do_fork finds wrong child slot: %d", next_child);
+  if ((next_child = get_free_slot(rmp)) < 0)
+	return(EAGAIN);
 
   if((s=vm_fork(rmp->mp_endpoint, next_child, &child_ep)) != OK) {
 	return s;
@@ -239,6 +238,9 @@ do_srv_fork(void)
   rmc->mp_exitstatus = 0;
   rmc->mp_sigstatus = 0;
   (void) sigemptyset(&rmc->mp_kqsigs);	/* the child has no kqueues */
+  (void) sigemptyset(&rmc->mp_sigpending);	/* nor pending signals */
+  (void) sigemptyset(&rmc->mp_ksigpending);
+  rmc->mp_busy = FALSE;
   rmc->mp_endpoint = child_ep;		/* passed back by VM */
   rmc->mp_threads = 0;
   rmc->mp_execed = FALSE;
@@ -508,7 +510,7 @@ void exit_restart(struct mproc *rmp)
 /* VFS replied to our exit or coredump request. Perform the second half of the
  * exit code.
  */
-  int r;
+  int r, unlock;
 
   if((r = sched_stop(rmp->mp_scheduler, rmp->mp_endpoint)) != OK) {
  	/* If the scheduler refuses to give up scheduling, there is
@@ -535,9 +537,18 @@ void exit_restart(struct mproc *rmp)
 		panic("exit_restart: sys_clear failed: %d", r);
   }
 
-  /* Release the memory occupied by the child. */
+  /* Release the memory of the process. This takes long for a large process: let
+   * the other threads of PM work. They do not release the slot.
+   */
+  unlock = !event_is_nested();
+  if (unlock)
+	vm_call_begin(rmp);
   if((r=vm_exit(rmp->mp_endpoint)) != OK) {
   	panic("exit_restart: vm_exit failed: %d", r);
+  }
+  if (unlock) {
+	vm_call_end(rmp);
+	rmp->mp_busy = FALSE;
   }
 
   if (rmp->mp_flags & THREAD) {
@@ -655,7 +666,7 @@ do_wait4(void)
 			waited_for = tell_parent(rp, mp, addr);
 
 			if (waited_for &&
-			    !(rp->mp_flags & (VFS_CALL | EVENT_CALL)))
+			    !call_pending(rp))
 				cleanup(rp);
 			return(SUSPEND);
 		}
@@ -771,7 +782,7 @@ check_parent(
 	/* The 'try_cleanup' flag merely saves us from having to be really
 	 * careful with statement ordering in exit_proc() and exit_restart().
 	 */
-	if (try_cleanup && !(child->mp_flags & (VFS_CALL | EVENT_CALL)))
+	if (try_cleanup && !call_pending(child))
 		cleanup(child);
   }
   else {

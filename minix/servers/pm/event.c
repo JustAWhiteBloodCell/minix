@@ -126,6 +126,17 @@ resume_event(struct mproc * rmp)
 }
 
 /*
+ * Tell if the caller runs in the loop of remove_sub(). The state of the
+ * subscribers is then not complete, and PM must keep its lock.
+ */
+int
+event_is_nested(void)
+{
+
+	return nested != 0;
+}
+
+/*
  * Remove a subscriber from the set, forcefully if we have to.  Ensure that
  * any processes currently subject to process event notification are updated
  * accordingly, in a way that no services are skipped for process events.

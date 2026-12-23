@@ -187,8 +187,9 @@ handle_message(message *m_reply)
 		/* The caller gets its reply later. A delay call would end
 		 * only with that reply, but now PM knows the call.
 		 */
-		if (result == SUSPEND && (mproc[who_p].mp_flags &
-		    (IN_USE | EXITING | DELAY_CALL)) == (IN_USE | DELAY_CALL))
+		if (result == SUSPEND && mproc[who_p].mp_endpoint == who_e &&
+		    (mproc[who_p].mp_flags & (IN_USE | EXITING | DELAY_CALL)) ==
+		    (IN_USE | DELAY_CALL))
 			delay_done(&mproc[who_p]);
 	} else
 		result = ENOSYS;
@@ -519,7 +520,7 @@ get_nice_value(
 static void
 handle_vfs_reply(void)
 {
-  struct mproc *rmp;
+  struct mproc *rmp, *creator;
   endpoint_t proc_e;
   int r, proc_n, new_parent;
 
@@ -601,6 +602,8 @@ handle_vfs_reply(void)
 	return; /* do not take the default action */
 
   case VFS_PM_FORK_REPLY:
+	creator = &mproc[rmp->mp_creator];
+
 	/* Schedule the newly created process ... */
 	r = OK;
 	if (rmp->mp_scheduler != KERNEL && rmp->mp_scheduler != NONE) {
@@ -614,18 +617,23 @@ handle_vfs_reply(void)
 		rmp->mp_scheduler = NONE; /* don't try to stop scheduling */
 		exit_proc(rmp, -1, FALSE /*dump_core*/);
 
-		/* Wake up the parent with a failed fork (unless dead) */
-		if (!new_parent)
-			reply(rmp->mp_creator, -1);
+		/* Wake up the parent with a failed fork */
+		reply((int) (creator - mproc), -1);
 	}
 	else {
 		/* Wake up the child */
 		reply(proc_n, OK);
 
-		/* Wake up the parent, unless the parent is already dead */
-		if (!new_parent)
-			reply(rmp->mp_creator, rmp->mp_pid);
+		/* Wake up the parent */
+		reply((int) (creator - mproc), rmp->mp_pid);
 	}
+
+	/* The parent could not end before this. Do the work that waited: a
+	 * signal, an exit or an exec.
+	 */
+	assert(creator->mp_busy);
+	creator->mp_busy = FALSE;
+	restart_sigs(creator);
 
 	break;
 

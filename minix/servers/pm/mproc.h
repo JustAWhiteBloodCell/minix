@@ -94,6 +94,8 @@ EXTERN struct mproc {
   clock_t mp_started;		/* when the process was started, for ps(1) */
 
   unsigned mp_flags;		/* flag bits */
+  int mp_busy;			/* a fork or the end of the memory is not
+				 * complete; see vm_call_begin() */
   unsigned mp_trace_flags;	/* trace options */
   message mp_reply;		/* reply message to be sent to one */
 
@@ -166,6 +168,13 @@ EXTERN struct mproc {
 #define JOB_STOPPED	0x20000000 /* leader: a stop signal stopped the process */
 #define JOB_REPORT	0x40000000 /* leader: the parent did not see the stop */
 #define EXEC_WAIT	0x80000000U /* leader: exec waits for the end of the threads */
+
+/* Tell if a different service works for slot 'rmp'. PM must not end or exec the
+ * slot, and must not make a signal frame for it. restart_sigs() does the work that
+ * waited.
+ */
+#define call_pending(rmp) \
+	(((rmp)->mp_flags & (VFS_CALL | EVENT_CALL)) || (rmp)->mp_busy)
 
 /* The calls that wait in PM. A signal interrupts them with EINTR. */
 #define PM_SUSPENDED	(WAITING | SIGSUSPENDED | THREAD_WAIT | PARKED | SIGWAITING)
