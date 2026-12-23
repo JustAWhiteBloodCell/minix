@@ -3,10 +3,12 @@
  * on a real computer to see that a KMS driver (i915) shows a picture and
  * gets the interrupts of the display.
  *
- *   drmshow [-s SECONDS] [DEVICE]
+ *   drmshow [-s SECONDS] [-c CONNECTOR] [DEVICE]
  *
- * The program takes the first connected connector and its first mode
- * (the preferred mode comes first), a CRTC that its encoder can use, and
+ * The program writes a line for each connector: its ID, its type, its
+ * state and its first mode. It takes the connector with the ID CONNECTOR,
+ * or else the first connected connector, and its first mode (the
+ * preferred mode comes first), a CRTC that its encoder can use, and
  * two dumb buffers with colour bars (the second has the bars in reverse
  * order). It sets the mode with the first buffer, then flips between the
  * buffers with page flip events (DRM_MODE_PAGE_FLIP_EVENT): each event
@@ -162,11 +164,26 @@ wait_flip(int fd, uint32_t crtc_id, uint64_t user_data)
 	return 0;
 }
 
-/* The connector, its first mode and a CRTC for it. */
-static int
-find_output(int fd, uint32_t *conn_id, struct drm_mode_modeinfo *mode,
-    uint32_t *crtc_id)
+/* The name of a connector type (DRM_MODE_CONNECTOR_*). */
+static const char *
+connector_type(uint32_t type)
 {
+	static const char *names[] = { "Unknown", "VGA", "DVI-I", "DVI-D",
+	    "DVI-A", "Composite", "S-Video", "LVDS", "Component", "DIN",
+	    "DP", "HDMI-A", "HDMI-B", "TV", "eDP", "Virtual" };
+
+	return type < sizeof(names) / sizeof(names[0]) ? names[type] : "?";
+}
+
+/*
+ * The connector WANT (or the first connected connector if WANT is 0), its
+ * first mode and a CRTC for it.
+ */
+static int
+find_output(int fd, uint32_t want, uint32_t *conn_id,
+    struct drm_mode_modeinfo *mode, uint32_t *crtc_id)
+{
+	int found = 0;
 	struct drm_mode_card_res res;
 	struct drm_mode_get_connector conn;
 	struct drm_mode_get_encoder enc;
@@ -197,7 +214,17 @@ find_output(int fd, uint32_t *conn_id, struct drm_mode_modeinfo *mode,
 		if (xioctl(fd, DRM_IOCTL_MODE_GETCONNECTOR, &conn,
 		    "GETCONNECTOR"))
 			continue;
-		if (conn.connection != DRM_MODE_CONNECTED ||
+		printf("connector %u: %s-%u, %s", conns[i],
+		    connector_type(conn.connector_type),
+		    conn.connector_type_id,
+		    conn.connection == DRM_MODE_CONNECTED ? "connected" :
+		    "not connected");
+		if (conn.count_modes > 0)
+			printf(", %u modes, first %s %u Hz", conn.count_modes,
+			    modes[0].name, modes[0].vrefresh);
+		printf("\n");
+		if (found || (want != 0 && conns[i] != want) ||
+		    conn.connection != DRM_MODE_CONNECTED ||
 		    conn.count_modes == 0)
 			continue;
 		for (j = 0; j < conn.count_encoders && j < MAX_IDS; j++) {
@@ -207,14 +234,17 @@ find_output(int fd, uint32_t *conn_id, struct drm_mode_modeinfo *mode,
 			    "GETENCODER"))
 				continue;
 			for (k = 0; k < res.count_crtcs && k < MAX_IDS; k++)
-				if (enc.possible_crtcs & (1U << k)) {
+				if (!found &&
+				    (enc.possible_crtcs & (1U << k))) {
 					*conn_id = conns[i];
 					*mode = modes[0];
 					*crtc_id = crtcs[k];
-					return 0;
+					found = 1;
 				}
 		}
 	}
+	if (found)
+		return 0;
 	FAIL("no connected connector with a mode and a CRTC\n");
 	return -1;
 }
@@ -227,21 +257,24 @@ main(int argc, char **argv)
 	struct drm_mode_crtc_page_flip flip;
 	struct buffer b[2];
 	struct timeval t0, t1;
-	uint32_t conn_id, crtc_id, w, h;
+	uint32_t conn_id, crtc_id, w, h, want = 0;
 	const char *path = "/dev/dri/card0";
 	int c, fd, i, seconds = 5;
 	double ms;
 
 	/* Each line goes out at once, also if the program stops. */
 	setvbuf(stdout, NULL, _IOLBF, 0);
-	while ((c = getopt(argc, argv, "s:")) != -1)
+	while ((c = getopt(argc, argv, "c:s:")) != -1)
 		switch (c) {
+		case 'c':
+			want = strtoul(optarg, NULL, 10);
+			break;
 		case 's':
 			seconds = atoi(optarg);
 			break;
 		default:
 			fprintf(stderr, "usage: drmshow [-s SECONDS] "
-			    "[DEVICE]\n");
+			    "[-c CONNECTOR] [DEVICE]\n");
 			return 2;
 		}
 	if (optind < argc)
@@ -252,7 +285,7 @@ main(int argc, char **argv)
 		return 1;
 	}
 	memset(b, 0, sizeof(b));
-	if (find_output(fd, &conn_id, &mode, &crtc_id) != 0)
+	if (find_output(fd, want, &conn_id, &mode, &crtc_id) != 0)
 		return 1;
 	w = mode.hdisplay;
 	h = mode.vdisplay;

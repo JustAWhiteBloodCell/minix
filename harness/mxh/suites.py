@@ -624,8 +624,9 @@ FBSDKPI_CHECKS = [
      "(no check on a node with no Intel GPU)",
      "true", "sh i915hw.sh"),
     ("Xorg with the intel driver (SNA) on i915 starts and answers a client: "
-     "the GEM mmap ioctl (vm_map_find) with a cleared argument (no check on "
-     "a node with no Intel GPU or no X11 sets)",
+     "the GEM mmap ioctl (vm_map_find) with a cleared argument; the driver "
+     "knows the GPU (Kaby Lake IDs) (no check on a node with no Intel GPU "
+     "or no X11 sets)",
      "true", "sh xintel.sh"),
     ("a GTT map of an i915 GEM object: the pages of the GTT aperture are "
      "fictitious pages of the shim; the data of the map and of PREAD are "

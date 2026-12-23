@@ -10,6 +10,9 @@
 #     stopped with SIGSEGV at address 0.
 #   - The GEM mmap ioctl uses vm_map_find(9). The shim did not map the
 #     object and i915 gave the address 0 with success (see vmmap_test.c).
+#   - The driver had no Kaby Lake IDs (for example 8086:5917, the T480).
+#     It used its entry for an unknown GPU, with the generation -1, and not
+#     the gen9 code paths (xsrc patch 0005).
 log=/var/log/messages
 X=/usr/X11R7
 if ! grep -q "drmn0: \[drm\] Found " $log; then
@@ -44,6 +47,11 @@ done
 if ! grep -q "SNA initialized" $xlog; then
 	echo "FAIL: SNA did not start:"
 	grep -e "(EE)" -e "Fatal" -e "signal" -e "failed to mmap" $xlog | head -5
+	r=1
+fi
+if grep -q "Unknown chipset" $xlog; then
+	echo "FAIL: the intel driver does not know the GPU:" \
+	    "$(grep '(--) PCI:\*' $xlog | head -1)"
 	r=1
 fi
 if ! grep -q "dimensions:" /tmp/xintel.dpy; then
