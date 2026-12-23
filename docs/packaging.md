@@ -213,16 +213,16 @@ publishes them as an archive, with the key of the build cache as its name.
 
 ## Repositories
 
-Recommendation: a second repository, `minix-packages`.
+The base system needs only this repository. For the recipes of other software
+(step 8), the recommendation is a second repository, `minix-packages`.
 
 | | This repository | `minix-packages` |
 |---|---|---|
-| Contents | The system, the package rules, `mxh build packages`, the jobs of the CI, the source of `pkg` | The pkgsrc overlay, the list of packages to build, the published files |
+| Contents | The system, the package rules, `mxh build packages`, the jobs of the CI, the source of `pkg` | The pkgsrc overlay, the list of packages to build |
 | Changes | With each commit of the system | When a package gets a new version |
 
-Reasons: the token for the upload has no access to the repository of the
-system. A failed Qt build does not mark a commit of the kernel as
-bad. And updates of recipes do not fill the history of the system.
+Reasons: a failed Qt build does not mark a commit of the kernel as bad, and
+updates of recipes do not fill the history of the system.
 
 Each published build has the commits of the two repositories.
 
@@ -263,7 +263,7 @@ virtual machines run there. In this document it is the CI computer.
 | CPU | amd64, 8 threads, VT-x or AMD-V on in the firmware | 16 threads or more |
 | Memory | 16 GB, with fewer jobs for LLVM and Qt | 32 GB or more |
 | Disk | 250 GB SSD | 500 GB NVMe |
-| Network | Connections out to GitHub and the sites of the source archives. No open port to the internet | SSH from the local network |
+| Network | Connections out to GitHub and the sites of the source archives. The web server of the packages, in the local network only. No open port to the internet | SSH from the local network |
 | Operation | Always on, no sleep, starts again after a power failure | |
 
 These numbers are estimates, except for the size of a build. The computer of
@@ -285,7 +285,7 @@ Ubuntu LTS. The packages have the names of Debian:
 | `qemu-system-x86`, `qemu-utils`, `ovmf` | The test nodes, with BIOS and UEFI |
 | `virtiofsd` | Shared directories of the nodes |
 | `grub-common`, `grub-pc-bin`, `grub-efi-amd64-bin`, `xorriso`, `mtools` | The images with GRUB |
-| `zstd`, `openssl`, `gh` | Archives, the signature, the upload |
+| `zstd`, `openssl` | Archives, the signature |
 
 `pkg` for the host is not in Debian. The harness builds it in a second
 container, with a newer system than the build container (Ubuntu 18.04), whose
@@ -339,37 +339,36 @@ build scripts run on the computer:
 
 ## Hosting
 
-A CI of our own does not need a server of our own for the files. The two are
-separate choices.
+Decided: the CI computer serves the packages itself, in the local network.
+
+* The repository is a directory on the large disk, `/mnt/ci/pkg`. A small web
+  server gives it to the network, read only, on a port of its own. Jenkins
+  can restart or stop and the packages stay available.
+* Each release is a directory of its own, with all packages:
+  `/mnt/ci/pkg/amd64/RELEASE`. A package that did not change is a hard link
+  to the file of the release before it, thus a release uses little space.
+* `/mnt/ci/pkg/amd64/latest` is a link to the newest release. The publish job
+  replaces the link in one step after all files are there, thus a reader never
+  sees half of a release.
+* The computer keeps the last 14 releases. An earlier version is available at
+  the address of its release.
+* A download that runs during a new release can get a catalogue of one release
+  and a package of the next. `minix-update` then gets the catalogue again.
+* The address is in one file, `/etc/pkg/MINIX-CS.conf`. The repository does
+  not contain the address of the computer: the image build gets it from a
+  setting of the CI (`MXH_PKG_URL`), and the user can change the file.
+
+The computer has no port that is open to the internet, thus only systems in
+the local network can update. These places are possible if other people need
+the packages. The packages, the catalogue and the signatures stay the same, and
+only the address changes:
 
 | Place | Cost | Limits |
 |---|---|---|
-| GitHub Releases | None | 1000 files for each release, 2 GiB for each file, no limit on the total size or the traffic |
+| GitHub Releases | None | 1000 files for each release, 2 GiB for each file, no limit on the total size or the traffic. Needs a public repository and a token |
 | Cloudflare R2 | 10 GB free, then 0.0185 dollars for each GB and month for new customers from January 2027. Traffic is free | Needs an account and a payment method |
-| The CI computer | None | The upload speed of the connection. It needs a public address and an open port, and must always be on |
+| The CI computer, open to the internet | None | The upload speed of the connection. It needs a public address and an open port |
 | A rented server | A monthly price | Needs updates and care |
-
-Recommendation: GitHub Releases of `minix-packages`. The CI uploads the files.
-The computer then has no open port, and users can download when it is off.
-GitHub Actions is not used, thus its limits have no effect.
-
-The address `releases/latest/download/` always gives the newest release, thus
-`pkg` has one fixed address, and a new release replaces the old one in one
-step. Each release has all packages, and old releases stay for a return to an
-earlier version. Two details need a test:
-
-* GitHub changes some characters in file names. The publish job must check
-  that each name stays the same.
-* A release that appears between the catalogue and the download gives a
-  missing file or a wrong checksum. `minix-update` then gets the catalogue
-  again.
-
-The computer keeps the last 14 releases, and serves them in the local network
-for the nodes and test computers.
-
-If there are more than 1000 packages, or if GitHub adds a limit, move to R2 or
-to a server. Only the address in one file changes, and an update of the base
-can change it.
 
 ## Signatures
 
@@ -387,9 +386,8 @@ except on the USB image and in the harness.
   (`signing_command`). It gives this program only a checksum, thus the
   account of the builds never sees the key. The program signs only a build
   that passed the tests.
-* **`mxhsign` also has the token for the upload.** The token is for releases
-  and issues of `minix-packages` only, and has an end date. A person with a
-  stolen token cannot make a valid catalogue.
+* **Only `mxhsign` can write to `/mnt/ci/pkg`.** The web server and the
+  account of the builds can only read it.
 * **The key is made on the CI computer** and never leaves it. A copy is not
   necessary: if the computer breaks, the second key signs the change to a new
   daily key.
@@ -424,7 +422,7 @@ not an update of an installed MINIX-CS.
 
 Decided: the project runs its own CI, not GitHub Actions, on a computer that
 does only this. Jenkins runs the jobs. The base system is divided into small
-packages.
+packages. The CI computer serves the packages in the local network.
 
 These choices are open, and belong to the owner of the project. Nothing that
 needs an account, a repository, a token or a key starts without a yes.
@@ -433,10 +431,9 @@ needs an account, a repository, a token or a key starts without a yes.
 |---|---|---|
 | 1 | Does `pkg` replace the plan with sets and `pkgin`, with Debian as a later and separate system? | Yes |
 | 2 | Recipes for other software: pkgsrc or FreeBSD ports? | pkgsrc |
-| 3 | A second public repository, `minix-packages`? | Yes |
-| 4 | Where do users download the packages? | GitHub Releases, no cost |
-| 5 | Who has the keys? | The daily key in a separate account of the CI computer, the second key offline with the owner |
-| 6 | How often is there a release? | One channel, each night, only if the tests pass. A slower channel when there are other users |
+| 3 | A second repository for the recipes of other software, `minix-packages`? | Yes, with step 8 |
+| 4 | Who has the keys? | The daily key in a separate account of the CI computer, the second key offline with the owner |
+| 5 | How often is there a release? | One channel, each night, only if the tests pass. A slower channel when there are other users |
 
 The setup of the CI computer needs root one time.
 
@@ -452,7 +449,7 @@ are done, and `pkg` runs on the build host (a part of step 2).
 | 3 | Package rules, `mxh build packages` | Each file is in one package. A system from packages is equal to a system from sets |
 | 4 | Images and `minix-install` with packages | The `install` suite. `pkg check` finds no changed file |
 | 5 | `minix-update`, the interface number, the kernel in `/boot` | Updates between two builds with the same and with a new interface. A power failure during an update |
-| 6 | The stages of the packages in Jenkins, then `minix-packages`, the signatures and the releases | A node updates from the published release. It refuses a changed package and a wrong key. The account of the builds cannot read the key. A build of a different branch does not change the release |
+| 6 | The stages of the packages in Jenkins, then the web server, the signatures and the releases | A node updates from the published release. It refuses a changed package and a wrong key. The account of the builds cannot read the key. A build of a different branch does not change the release |
 | 7 | `mxh build --prebuilt` | The image is equal to the image of a full build |
 | 8 | The `pkg` format for pkgsrc, then the first packages, then Qt and LXQt | A node installs `git` and clones a repository |
 
@@ -471,4 +468,5 @@ for publishing, on step 6.
 * A system that runs from RAM has little space for downloads. `minix-update`
   is for installed systems.
 * The CI is one computer. If it breaks, there are no new packages until the
-  setup runs on a different one. Users can still download the last release.
+  setup runs on a different one, and no computer can download the last
+  release.
