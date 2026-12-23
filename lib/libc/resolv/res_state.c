@@ -34,11 +34,31 @@
 __RCSID("$NetBSD: res_state.c,v 1.8 2009/01/11 02:46:29 christos Exp $");
 #endif
 
+#include "namespace.h"
+#include "reentrant.h"
+
 #include <sys/types.h>
+#include <sys/queue.h>
 #include <arpa/inet.h>
 #include <arpa/nameser.h>
 #include <netdb.h>
 #include <resolv.h>
+#include <stdlib.h>
+
+/*
+ * The resolver functions of libc get a resolver state with
+ * __res_get_state() and give it back with __res_put_state().
+ *
+ * A program without threads uses the global state _nres. The program can
+ * change it through _res, and the lookups use the changes.
+ *
+ * Threads must not share a state: a state holds the sockets to the name
+ * servers, and a lookup reads its answers from these sockets. When the
+ * program has threads, each lookup thus takes a state from a list of free
+ * states, or makes a new state. This is in libc, and not in libpthread,
+ * because a static program does not take an object from libpthread.a for
+ * a symbol that libc.a defines.
+ */
 
 struct __res_state _nres
 # if defined(__BIND_RES_TEXT)
@@ -46,18 +66,21 @@ struct __res_state _nres
 # endif
 	;
 
-res_state __res_get_state_nothread(void);
-void __res_put_state_nothread(res_state);
+struct res_free {
+	/* __res_put_state() assumes that st_res is the first member. */
+	struct __res_state	st_res;
+	SLIST_ENTRY(res_free)	st_list;
+};
 
-#ifdef __weak_alias
-__weak_alias(__res_get_state, __res_get_state_nothread)
-__weak_alias(__res_put_state, __res_put_state_nothread)
-/* Source compatibility; only for single threaded programs */
-__weak_alias(__res_state, __res_get_state_nothread)
+static SLIST_HEAD(, res_free) res_free_list =
+    SLIST_HEAD_INITIALIZER(res_free_list);
+#ifdef _REENTRANT
+static mutex_t res_free_mtx = MUTEX_INITIALIZER;
 #endif
 
-res_state
-__res_get_state_nothread(void)
+
+static res_state
+res_get_global(void)
 {
 	if ((_nres.options & RES_INIT) == 0 && res_ninit(&_nres) == -1) {
 		h_errno = NETDB_INTERNAL;
@@ -66,8 +89,55 @@ __res_get_state_nothread(void)
 	return &_nres;
 }
 
-void
-/*ARGSUSED*/
-__res_put_state_nothread(res_state res)
+res_state
+__res_get_state(void)
 {
+	struct res_free *st;
+	res_state res;
+
+	if (!__isthreaded)
+		return res_get_global();
+
+	mutex_lock(&res_free_mtx);
+	st = SLIST_FIRST(&res_free_list);
+	if (st != NULL)
+		SLIST_REMOVE_HEAD(&res_free_list, st_list);
+	mutex_unlock(&res_free_mtx);
+
+	if (st == NULL) {
+		if ((st = malloc(sizeof(*st))) == NULL) {
+			h_errno = NETDB_INTERNAL;
+			return NULL;
+		}
+		st->st_res.options = 0;
+	}
+	res = &st->st_res;
+	if ((res->options & RES_INIT) == 0 && res_ninit(res) == -1) {
+		h_errno = NETDB_INTERNAL;
+		free(st);
+		return NULL;
+	}
+	return res;
+}
+
+void
+__res_put_state(res_state res)
+{
+	struct res_free *st = (struct res_free *)(void *)res;
+
+	if (res == NULL || res == &_nres)
+		return;
+	mutex_lock(&res_free_mtx);
+	SLIST_INSERT_HEAD(&res_free_list, st, st_list);
+	mutex_unlock(&res_free_mtx);
+}
+
+/*
+ * _res is a macro for (*__res_state()): source compatibility for
+ * programs without threads.
+ */
+res_state
+__res_state(void)
+{
+	return res_get_global();
 }

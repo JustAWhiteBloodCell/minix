@@ -1264,6 +1264,12 @@ REGRESS_CHECKS = [
      "$d/execname_s && $d/execname_d"),
     ("closefrom succeeds if no descriptor in the range is open",
      "cc -o closefrom closefrom.c", "./closefrom"),
+    ("threads of a static program use their own resolver state "
+     "(curl: Could not resolve host)",
+     "cc -static -o res_threads-static res_threads.c -lpthread",
+     "./res_threads-static"),
+    ("threads of a dynamic program use their own resolver state",
+     "cc -o res_threads res_threads.c -lpthread", "./res_threads"),
     ("select and poll: a device without a select hook is ready",
      "cc -o select_devnull select_devnull.c", "./select_devnull"),
     ("poll on a pipe: the close of a duplicate of the write end is no EOF",
