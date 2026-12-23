@@ -115,8 +115,10 @@ list_set_files_base list_set_files_x list_set_files_ext \
 # unbounded growth of METALOG.
 #
 
+# install(1) can write a path with "//" (a target directory that ends with
+# "/"): the key of an entry is its path with each "//" made "/".
 METALOG_REMOVE_DUPLICATES= \
-	${TOOL_AWK} '{ a[$$1] = $$0; } END { for (f in a) print a[f]; }'
+	${TOOL_AWK} '{ gsub("/+", "/", $$1); a[$$1] = $$0; } END { for (f in a) print a[f]; }'
 
 .if ${MKUNPRIVED} == "no"
 METALOG.unpriv=
