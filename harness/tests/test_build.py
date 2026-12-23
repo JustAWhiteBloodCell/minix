@@ -37,8 +37,32 @@ class ToolDirTest(unittest.TestCase):
             self.assertEqual(build.tool_dir(obj), obj / "tooldir")
 
 
-if __name__ == "__main__":
-    unittest.main()
+class DropX11Test(unittest.TestCase):
+    """A build with X11 and then one without it use the same system root. The
+    files of X11 in it stopped the second build ("extra files in DESTDIR")."""
+
+    def _root(self, d: str, *files: str) -> Path:
+        for name in ("bin/sh", *files):
+            path = Path(d) / "destdir.amd64" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("")
+        return Path(d) / "destdir.amd64"
+
+    def test_removes_a_system_root_with_x11(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = self._root(d, "usr/X11R7/lib/libX11.so", "etc/X11/xinit/xinitrc")
+            build.drop_x11(Path(d), "amd64")
+            self.assertFalse(root.exists())
+
+    def test_keeps_a_system_root_without_x11(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = self._root(d)
+            build.drop_x11(Path(d), "amd64")
+            self.assertTrue((root / "bin/sh").exists())
+
+    def test_first_build(self):
+        with tempfile.TemporaryDirectory() as d:
+            build.drop_x11(Path(d), "amd64")
 
 
 class Qcow2BootTest(unittest.TestCase):
@@ -117,3 +141,7 @@ class InstallSetsTest(unittest.TestCase):
             self.assertEqual((dest / "INDEX").read_text(), f"minix-comp 2 {digest}\n")
             self.assertEqual(sorted(p.name for p in dest.iterdir()),
                              ["INDEX", "minix-comp.tgz"])
+
+
+if __name__ == "__main__":
+    unittest.main()
