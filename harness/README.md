@@ -1161,7 +1161,8 @@ test suites, and keeps the images of each build for download.
   | `X11` | off | Also build X11. The images then have X11 |
   | `SUITES` | `smoke,regress` | The suites for `mxh check`. Empty: no tests |
 
-* A build does these steps: `mxh build --arch amd64 --smp`, then
+* A build does these steps: `mxh build --arch amd64 --smp`, the `packages`
+  suite (only for `master`; it makes the packages, see "Packages"), then
   `mxh share qcow2 usb` (make the two images and boot them), then
   `mxh check` with the suites.
 * The artifacts of a build are the disk image (`.qcow2`), the USB image
@@ -1173,6 +1174,9 @@ test suites, and keeps the images of each build for download.
   Its images are available, and the link `lastSuccessfulBuild` includes
   it. Use `lastStableBuild` for the images of the last build that passed
   all tests.
+* The packages are in `packages/minix-amd64-smp` of the artifacts. A package
+  that did not change keeps the version of the earlier build. A build without
+  X11 has no X11 packages.
 * Jenkins keeps the logs of 500 builds, and the images of the last 40.
 * The job `minix-cs-stress` runs each night. It builds `master` and runs
   the suite `stress` (races; see "Tests"), which is not in the default
@@ -1189,6 +1193,7 @@ test suites, and keeps the images of each build for download.
 | `harness/ci/plugins.txt` | The Jenkins plugins |
 | `harness/ci/setup.sh` | Installs or updates the server |
 | `/mnt/ci/jenkins` on `ci` | `JENKINS_HOME`: the builds, the logs and the artifacts |
+| `/mnt/ci/jenkins/snapshots` on `ci` | The build snapshots of earlier builds. The job moves them here, and does not delete them |
 | `/var/lib/minix-ci` on `ci` | The workspace (checkout and `.mxh`), the build cache. A local disk, because the build writes many small files |
 
 The web page cannot change the settings. To change them, change the files

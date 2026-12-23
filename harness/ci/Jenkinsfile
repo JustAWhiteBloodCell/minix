@@ -1,7 +1,7 @@
 // The job "minix-cs" of the CI (see "CI" in harness/README.md).
 // It builds MINIX-CS for amd64 with SMP, makes the disk image and the USB
 // image with "mxh share", boots them, runs test suites on nodes, and keeps
-// the images and the test logs as the artifacts of the build. A failed
+// the images, the packages and the test logs as the artifacts of the build. A failed
 // test makes the build "unstable", not "failed": its images stay
 // available.
 // The parameters and the triggers are in harness/ci/jenkins.yaml.
@@ -20,8 +20,25 @@ pipeline {
         MXH_IMAGES = "${WORKSPACE}/images"
         // The logs of the test suites of this build.
         TEST_LOGS = "${WORKSPACE}/test-logs"
+        // The build snapshots of earlier builds, on the large disk.
+        SNAPSHOTS = "${JENKINS_HOME}/snapshots/${JOB_NAME}"
     }
     stages {
+        // Each build makes a snapshot of more than 1 GB. The disk of the
+        // workspace is small: keep only the last snapshot there.
+        stage('Space') {
+            steps {
+                sh '''
+                    cd .mxh/builds 2>/dev/null || exit 0
+                    mkdir -p "$SNAPSHOTS"
+                    last=$(readlink latest-amd64-smp || true)
+                    for dir in 2*-amd64-smp; do
+                        [ ! -d "$dir" ] || [ "$dir" = "$last" ] || mv "$dir" "$SNAPSHOTS/"
+                    done
+                    df -h .
+                '''
+            }
+        }
         stage('Checkout') {
             steps {
                 checkout scmGit(branches: [[name: params.REF ?: 'master']],
@@ -35,6 +52,19 @@ pipeline {
         stage('Build') {
             steps {
                 sh "harness/bin/mxh build --arch amd64 --smp ${params.X11 ? '--x11' : ''}"
+            }
+        }
+        // The repository .mxh/packages stays between the builds: a package that
+        // did not change keeps its file. Thus only builds of master write to it.
+        stage('Packages') {
+            when { expression { env.JOB_NAME == 'minix-cs' && (params.REF ?: 'master') == 'master' } }
+            steps {
+                catchError(buildResult: 'UNSTABLE', stageResult: 'FAILURE') {
+                    sh 'harness/bin/mxh test --suite packages'
+                    dir('.mxh') {
+                        archiveArtifacts artifacts: 'packages/minix-amd64-smp/*', fingerprint: false
+                    }
+                }
             }
         }
         stage('Images') {
