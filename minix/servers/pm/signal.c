@@ -1341,18 +1341,22 @@ restart_sigs(struct mproc *rmp)
 static int
 signals_itself(struct mproc *rmp)
 {
-/* Tell if this thread does a kill(2) or an _lwp_kill(2) of 'rmp', and 'rmp' can
- * get a signal frame at once. The process waits for the reply of PM: it does not
- * run, and it has no call to VFS that a signal must interrupt. Thus PM does not
- * stop it and does not ask VFS. The process gets the reply after the frame, and
- * the handler runs before the call returns.
+/* Tell if this thread does a kill(2), an _lwp_kill(2) or a sigreturn(2) of
+ * 'rmp', and 'rmp' can get a signal frame at once. The process waits for the
+ * reply of PM: it does not run, and it has no call to VFS that a signal must
+ * interrupt. Thus PM does not stop it and does not ask VFS. The process gets the
+ * reply after the frame, and the handler runs before the call returns.
  *
- * Other calls that deliver a signal to the caller are not in this list: after a
- * PM_SIGPROCMASK, VFS must count the signal (VFS_SELECT_SIGCOUNT).
+ * VFS does not count these signals (VFS_SELECT_SIGCOUNT). A pselect(2) does not
+ * need them: a signal at a sigreturn(2) comes after a handler, thus after a
+ * signal that VFS counted or after the PM_SIGPROCMASK of the pselect(2).
+ * A PM_SIGPROCMASK is not in this list: VFS must count its signal, else the
+ * select of a pselect(2) does not see a signal that the new mask let through.
  */
 
   return rmp == call_slot &&
-	(call_nr == PM_KILL || call_nr == PM_THREAD_KILL) &&
+	(call_nr == PM_KILL || call_nr == PM_THREAD_KILL ||
+	call_nr == PM_SIGRETURN) &&
 	!(rmp->mp_flags & (PROC_STOPPED | DELAY_CALL | PM_SUSPENDED));
 }
 
