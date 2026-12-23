@@ -1226,11 +1226,16 @@ GUEST_CHECK_SECONDS = 60
 UFS_CHECK_SECONDS = 120
 
 # Races that a check of REGRESS_CHECKS finds only now and then: the same
-# programs for minutes.
+# programs for minutes, and random calls of many threads. The suite runs
+# only when a person or the nightly CI job (harness/ci) asks for it: it is
+# not in DEFAULT_SUITES.
 STRESS_CHECKS = [
     ("PM stops and starts processes for signals while the scheduler moves "
      "them between CPUs, for 4 minutes",
      "cc -o sig_move sig_move.c", "./sig_move 240"),
+    ("VFS: 4 processes of 8 threads do random calls on the same file "
+     "descriptors (open, close, dup2, select, poll, fork), for 4 minutes",
+     "cc -o vfs_race vfs_race.c -lpthread", "./vfs_race 240 4 8"),
 ]
 STRESS_CHECK_SECONDS = 300
 
@@ -3668,7 +3673,8 @@ SUITES = {
     "posix": "Run the MINIX test programs in /usr/tests/minix-posix (about 30 minutes).",
     "kyua": "Run the NetBSD ATF tests with kyua in /usr/tests (hours).",
     "stress": "Run the stress checks of harness/guest/regress: races that the regress "
-              "suite finds only now and then (5 minutes, 2 CPUs or more).",
+              "suite finds only now and then, and random calls of many threads on "
+              "VFS (10 minutes, 2 CPUs or more). Not in the default suites.",
     "halt": "Halt the node some times while many processes use files, and check that it "
             "goes off without a panic (4 minutes, 2 CPUs or more).",
     "ufs": "Run the checks of the UFS tools and the UFS file server in harness/guest/ufs "

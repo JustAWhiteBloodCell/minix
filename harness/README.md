@@ -817,6 +817,7 @@ Speed on KVM (`mxh bench`, median of 3 runs, 64 MiB with `dd bs=64k`):
 | `vmthreads` | VM with threads (boot option `vm_threads=4`, `docs/vm-threads.md`): processes end in their page faults on all CPUs, the threads do the work of VM, and RS refuses a live update of VM. | 1 minute |
 | `apic` | APIC checks: the guest clock keeps the host time, the kernel runs on each CPU, the local APIC vectors, the I/O APIC entries of the PCI interrupts are level triggered, and a system call causes few VM exits (the KVM statistics of the vCPUs, through QMP). | 1 minute |
 | `clock` | Boot test of the clock under host load. The suite starts QEMU on one host CPU (`taskset`), with busy loops on that CPU while the node boots. Then it compares the TSC frequency of the kernel (from the time page, `harness/guest/tools/tscfreq.c`) with the rate of the TSC in host time. The kernel must not measure the frequency with a count of timer interrupts: these come late when the host is busy. | 1 minute |
+| `stress` | Stress checks (`STRESS_CHECKS` in `harness/mxh/suites.py`). They look for races that a regression check finds only now and then: the same programs for minutes, and `vfs_race.c`, which runs 4 processes of 8 threads that do random calls on the same file descriptors (`open`, `close`, `dup2`, `select`, `poll`, `fork` and more). The suite is not in the default suites of `mxh check`: run it when a change can cause a race, and the nightly CI job runs it. Use 2 CPUs or more. | 10 minutes |
 | `halt` | Halts the node 12 times while 40 processes open and read files (`harness/guest/regress/halt_busy.c`). Each time, the node must go off without a panic. Use 4 CPUs. | 4 minutes |
 | `ufs` | UFS (`docs/ufs.md`, amd64, `harness/guest/ufs`), on a vnd disk and on the RAM disk. `tools.sh`: `newfs`, `tunefs`, `dumpfs` and `growfs`, and `fsck_ffs` repairs an error. `fs.sh`: the file operations of the `ufs` service on UFS1 and UFS2, also mapped files. `stress.sh`: processes that use the file system at the same time. `ramdisk.sh`: UFS on `/dev/md0`; `hwtest.py` runs it on a real computer. After each unmount, `fsck_ffs` must find no error. | 3 minutes |
 | `posix` | MINIX test programs in `/usr/tests/minix-posix`. Use `--only "1 2 74"` for some tests. | 30 minutes |
@@ -1149,6 +1150,11 @@ test suites, and keeps the images of each build for download.
   it. Use `lastStableBuild` for the images of the last build that passed
   all tests.
 * Jenkins keeps the logs of 500 builds, and the images of the last 40.
+* The job `minix-cs-stress` runs each night. It builds `master` and runs
+  the suite `stress` (races; see "Tests"), which is not in the default
+  suites. It has the same parameters as `minix-cs` (default `SUITES`:
+  `stress`), its own workspace, and the one executor of the server: it
+  waits for a build of `minix-cs`.
 
 ### Files and directories
 

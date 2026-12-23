@@ -73,3 +73,42 @@ jobs:
           }
         }
       }
+      // The stress checks run only when somebody asks for them: each night
+      // here, or with "mxh check --suites stress".
+      pipelineJob('minix-cs-stress') {
+        description('Each night: build master and run the stress checks (races in PM, the scheduler and VFS).')
+        parameters {
+          stringParam('REF', 'master', 'The branch, tag or commit to build.')
+          booleanParam('X11', false, 'Also build X11. The images then have X11.')
+          stringParam('SUITES', 'stress', 'The test suites to run on nodes, separated by commas. Empty: no tests.')
+        }
+        properties {
+          buildDiscarder {
+            strategy {
+              logRotator {
+                numToKeepStr('100')
+                daysToKeepStr('')
+                artifactNumToKeepStr('5')
+                artifactDaysToKeepStr('')
+              }
+            }
+          }
+          pipelineTriggers {
+            triggers {
+              cron { spec('H 2 * * *') }
+            }
+          }
+        }
+        definition {
+          cpsScm {
+            scm {
+              git {
+                remote { url('https://github.com/JustAWhiteBloodCell/minix.git') }
+                branch('*/master')
+              }
+            }
+            scriptPath('harness/ci/Jenkinsfile')
+            lightweight(true)
+          }
+        }
+      }
