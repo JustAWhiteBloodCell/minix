@@ -5918,6 +5918,7 @@ ZFS_CHECKS = [
     ("a ZFS dataset: files, 8 processes, a snapshot and its rollback, a new "
      "mount and an import", "cc -o ufs_ops ../ufs/ufs_ops.c && "
      "cc -o ufs_stress ../ufs/ufs_stress.c", "sh files.sh"),
+    ("several datasets have a mount at the same time", "true", "sh datasets.sh"),
     ("a mirror and a RAID-Z repair a damaged disk", "true", "sh redundancy.sh"),
 ]
 # The directory of the pools of the zfs suite: a pool is larger than /tmp.

@@ -34,8 +34,9 @@ ssize_t	service_dev_raw(dev_t dev, struct fsdriver_data *data, size_t bytes,
 	    off_t pos, int write);
 
 /* The pages of files in the cache of VM (mapcache.c). */
-void	mapcache_mount(dev_t dev);
-void	mapcache_unmount(void);
+void	mapcache_init(void);
+void	mapcache_mount(unsigned int mnt, dev_t dev);
+void	mapcache_unmount(unsigned int mnt);
 ssize_t	mapcache_peek(ino_t ino, size_t bytes, off_t pos);
 ssize_t	mapcache_poke(ino_t ino, size_t bytes, off_t pos);
 void	mapcache_read(ino_t ino, off_t pos, size_t bytes);
@@ -43,6 +44,6 @@ long	mapcache_write(ino_t ino, struct fsdriver_data *data, size_t bytes,
 	    off_t pos);
 int	mapcache_trunc(ino_t ino, off_t start, off_t end);
 void	mapcache_forget(ino_t ino);
-void	mapcache_sync(void);
+void	mapcache_sync(unsigned int mnt);
 
 #endif /* !_FBSDVFS_SERVICE_H_ */

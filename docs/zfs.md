@@ -12,10 +12,9 @@ this design uses.
 * `zpool` and `zfs`, and `zdb`, which examines a pool;
 * `ztest`, which does random operations on a pool of files.
 
-Pools, mirrors, RAID-Z, scrub, snapshots, rollback, export, import and a
-mounted dataset work. The limits are:
+Pools, mirrors, RAID-Z, scrub, snapshots, rollback, export, import and mounts of
+many datasets work. The limits are:
 
-* Only one dataset of all pools can have a mount (step 3 of "Steps").
 * The size of the ARC is fixed. It does not give memory back.
 * A power failure has a test by hand only ("Proof"), not a suite (step 6). Do
   not keep the only copy of your data on ZFS.

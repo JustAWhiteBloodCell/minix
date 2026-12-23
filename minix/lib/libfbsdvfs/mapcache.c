@@ -37,6 +37,7 @@
  */
 #include <minix/drivers.h>
 #include <minix/fsdriver.h>
+#include <minix/vfsif.h>
 #include <minix/vm.h>
 #include <sys/mman.h>
 #include <sys/queue.h>
@@ -79,8 +80,15 @@ static TAILQ_HEAD(, mpage) lru = TAILQ_HEAD_INITIALIZER(lru);
 static int nmapped;
 static off_t next_place = PLACE_FIRST;	/* with lru_lock */
 
-static dev_t map_dev;
+static dev_t map_devs[FBSDVFS_MOUNTS];	/* the device of each mount */
 static u32_t vm_flags;			/* VM does not use the flags */
+
+static dev_t
+map_dev(ino_t ino)
+{
+
+	return map_devs[FS_INO_MOUNT(ino)];
+}
 
 static struct stripe *
 stripe_of(ino_t ino)
@@ -173,7 +181,7 @@ page_map(struct stripe *s, struct mpage *p)
 
 	if (p->va != NULL)
 		return p->va;
-	va = vm_map_cacheblock(map_dev, p->place, p->ino, p->off, &vm_flags,
+	va = vm_map_cacheblock(map_dev(p->ino), p->place, p->ino, p->off, &vm_flags,
 	    PAGE_SIZE);
 	if (va == MAP_FAILED) {
 		page_free(s, p);
@@ -211,7 +219,7 @@ static void
 page_forget(struct stripe *s, struct mpage *p)
 {
 
-	(void)vm_forget_cacheblock(map_dev, p->place, PAGE_SIZE);
+	(void)vm_forget_cacheblock(map_dev(p->ino), p->place, PAGE_SIZE);
 	page_free(s, p);
 }
 
@@ -315,7 +323,7 @@ fill(struct stripe *s, ino_t ino, unsigned int gen, off_t start, off_t end)
 		place = next_place;
 		next_place += len;
 		pthread_mutex_unlock(&lru_lock);
-		r = vm_set_cacheblock(buf, map_dev, place, ino, pos,
+		r = vm_set_cacheblock(buf, map_dev(ino), place, ino, pos,
 		    &vm_flags, len, 0);
 		if (r != OK) {
 			(void)munmap(buf, len);
@@ -340,31 +348,42 @@ fill(struct stripe *s, ino_t ino, unsigned int gen, off_t start, off_t end)
  * The requests.
  */
 void
-mapcache_mount(dev_t dev)
+mapcache_init(void)
 {
 	int i, j;
 
-	map_dev = dev;
 	for (i = 0; i < STRIPES; i++) {
 		pthread_mutex_init(&stripes[i].lock, NULL);
 		for (j = 0; j < HASH_SIZE / STRIPES; j++)
 			LIST_INIT(&stripes[i].hash[j]);
 	}
+}
+
+void
+mapcache_mount(unsigned int mnt, dev_t dev)
+{
+
+	map_devs[mnt] = dev;
 	/* The pages of an earlier mount of the disk. */
 	(void)vm_clear_cache(dev);
 }
 
 void
-mapcache_unmount(void)
+mapcache_unmount(unsigned int mnt)
 {
-	struct mpage *p;
-	int i, j;
+	struct mpage *p, *next;
+	struct stripe *s;
+	int i;
 
-	for (i = 0; i < STRIPES; i++)
-		for (j = 0; j < HASH_SIZE / STRIPES; j++)
-			while ((p = LIST_FIRST(&stripes[i].hash[j])) != NULL)
-				page_free(&stripes[i], p);
-	(void)vm_clear_cache(map_dev);
+	for (s = stripes; s < &stripes[STRIPES]; s++) {
+		pthread_mutex_lock(&s->lock);
+		for (i = 0; s->pages > 0 && i < HASH_SIZE / STRIPES; i++)
+			LIST_FOREACH_SAFE(p, &s->hash[i], hash, next)
+				if (FS_INO_MOUNT(p->ino) == mnt)
+					page_free(s, p);
+		pthread_mutex_unlock(&s->lock);
+	}
+	(void)vm_clear_cache(map_devs[mnt]);
 }
 
 ssize_t
@@ -510,12 +529,13 @@ mapcache_forget(ino_t ino)
 }
 
 /*
- * Before a sync: write all the poked pages that changed. A page can be of a
- * file that is gone: VM can have its pages until a new regular file has its
- * number. file_size() then gives an error, or a different generation.
+ * Before a sync: write all the poked pages of a mount that changed. A page
+ * can be of a file that is gone: VM can have its pages until a new regular
+ * file has its number. file_size() then gives an error, or a different
+ * generation.
  */
 void
-mapcache_sync(void)
+mapcache_sync(unsigned int mnt)
 {
 	struct stripe *s;
 	struct mpage *p, *next;
@@ -529,7 +549,7 @@ mapcache_sync(void)
 		pthread_mutex_lock(&s->lock);
 		for (i = 0; i < HASH_SIZE / STRIPES; i++)
 			LIST_FOREACH_SAFE(p, &s->hash[i], hash, next)
-				if (p->poked &&
+				if (p->poked && FS_INO_MOUNT(p->ino) == mnt &&
 				    file_size(p->ino, &size, &gen) == OK)
 					(void)page_flush(s, p, size, gen,
 					    FALSE);

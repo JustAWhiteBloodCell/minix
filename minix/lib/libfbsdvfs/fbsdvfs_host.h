@@ -63,10 +63,16 @@ void	 fbsdvfs_host_pool(void) __attribute__((__noreturn__));
 
 /*
  * The FreeBSD part (server.c). A file has a number, as in the protocol of
- * VFS. A function gives 0 or an error number, unless the comment tells
+ * VFS: the lower FBSDVFS_INO_BITS bits are the number that the file system
+ * gives, and the upper bits are the number of the mount ('mnt', as FS_INO() of
+ * <minix/vfsif.h>). A server that has only one mount uses mount 0. A function
+ * gives 0 or an error number, unless the comment tells
  * otherwise. Any thread can call the functions, after fbsdkpi_init(); only
  * one thread calls fbsdvfs_mount() and fbsdvfs_unmount().
  */
+#define FBSDVFS_INO_BITS	48
+#define FBSDVFS_MOUNTS		257	/* 0 to 256 */
+
 struct fbsdvfs_cred {
 	unsigned int	uid;
 	unsigned int	gid;
@@ -110,12 +116,12 @@ void	 fbsdvfs_pool_start(int n);
  * root directory; VFS has one reference to it. If 'dev' is NULL, the file
  * system uses no disk of libfbsdvfs, and 'on' is also the source of the mount.
  */
-int	 fbsdvfs_mount(const char *fstype, const char *dev, const char *on,
-	    int rdonly, struct fbsdvfs_attr *root);
-/* Unmount; the requests ended. */
-int	 fbsdvfs_unmount(void);
-int	 fbsdvfs_statfs(struct fbsdvfs_statfs *st);
-void	 fbsdvfs_sync(void);
+int	 fbsdvfs_mount(unsigned int mnt, const char *fstype, const char *dev,
+	    const char *on, int rdonly, struct fbsdvfs_attr *root);
+/* Unmount; the requests for the mount ended. */
+int	 fbsdvfs_unmount(unsigned int mnt);
+int	 fbsdvfs_statfs(unsigned int mnt, struct fbsdvfs_statfs *st);
+void	 fbsdvfs_sync(unsigned int mnt);
 
 /*
  * Look up a name and give the file with a new reference of VFS. "." and
@@ -162,7 +168,7 @@ long	 fbsdvfs_readlink(unsigned long long ino, char *buf,
 
 /*
  * Read directory entries from the position '*off', and call 'add' for each
- * entry. 'next' is the position after the entry. The function 'add' gives 0
+ * entry. The number of the file is without the mount. The function 'add' gives 0
  * if the entry has no space: the read stops before the entry. '*off' is
  * the position of the next read.
  */

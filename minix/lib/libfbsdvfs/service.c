@@ -5,8 +5,14 @@
  * requests of VFS, do them and reply. The kernel gives a request to the
  * thread on the CPU of the sender, thus the requests run at the same time on
  * all CPUs. The leader (the first thread) does the mount, the unmount and
- * the messages that are not requests of VFS. It also sends a reply for which
- * VFS did not wait at that moment.
+ * the messages that are not requests of VFS. The thread that received the
+ * request for a mount waits for the leader, and then replies: the kernel
+ * gives a reply to the thread of VFS whose request the sender received. The
+ * leader also sends a reply for which VFS did not wait at that moment.
+ *
+ * A file system on a disk has one mount, with the number 0. If the source of a
+ * mount is a name (fs_named), the server can have FS_MAX_MOUNTS mounts, and VFS
+ * gives them the numbers from 1.
  */
 #include <minix/drivers.h>
 #include <minix/bdev.h>
@@ -32,24 +38,35 @@
  */
 #define POOL_THREADS	17
 
+__CTASSERT(FBSDVFS_MOUNTS == FS_MAX_MOUNTS + 1);
+__CTASSERT(FBSDVFS_INO_BITS == FS_INO_BITS);
+
 static const char *fs_type;		/* the type of the file system */
 static int fs_named;			/* the source of a mount is a name */
-static dev_t fs_dev;
-static int mounted;
+static dev_t fs_dev;			/* the disk, if not fs_named */
+static int nmounts;
+static char is_mounted[FBSDVFS_MOUNTS];
 static volatile int running;
 static endpoint_t leader_ep;
 
 /* The mount and the unmount exclude the other requests. */
 static pthread_rwlock_t mount_lock = PTHREAD_RWLOCK_INITIALIZER;
 
-/* The messages from the pool to the leader: requests, and replies. */
+/* The messages from the pool to the leader. */
+enum msg_kind {
+	MSG_OTHER,		/* no request of VFS */
+	MSG_REQUEST,		/* a thread waits for the reply in 'm' */
+	MSG_REPLY		/* a reply for VFS */
+};
 struct service_msg {
 	struct service_msg	*next;
 	message			 m;
 	int			 status;
-	int			 reply;
+	enum msg_kind		 kind;
+	int			 done;	/* the reply is in 'm' */
 };
 static pthread_mutex_t msg_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t msg_done = PTHREAD_COND_INITIALIZER;
 static struct service_msg *msg_head, **msg_tail = &msg_head;
 
 /*
@@ -99,15 +116,15 @@ attr_node(const struct fbsdvfs_attr *attr, struct fsdriver_node *node)
  * The requests (struct fsdriver).
  */
 static void
-mount_done(dev_t dev, const struct fbsdvfs_attr *attr,
+mount_done(unsigned int mnt, dev_t dev, const struct fbsdvfs_attr *attr,
     struct fsdriver_node *root, unsigned int *res_flags)
 {
 
-	fs_dev = dev;
-	mapcache_mount(dev);
+	mapcache_mount(mnt, dev);
 	attr_node(attr, root);
-	mounted = TRUE;
-	*res_flags = RES_THREADED | RES_64BIT;
+	is_mounted[mnt] = TRUE;
+	nmounts++;
+	*res_flags = RES_THREADED | RES_DIRECT | RES_64BIT;
 }
 
 static int
@@ -118,52 +135,61 @@ fs_mount(dev_t dev, unsigned int flags, struct fsdriver_node *root,
 	char name[32];
 	int error, r, rdonly = (flags & REQ_RDONLY) != 0;
 
-	if (fs_named)
-		return EINVAL;
 	if ((r = service_disk_open(dev, !rdonly)) != OK)
 		return r;
 	snprintf(name, sizeof(name), "disk %u/%u", major(dev), minor(dev));
-	error = fbsdvfs_mount(fs_type, name, name, rdonly, &attr);
+	error = fbsdvfs_mount(0, fs_type, name, name, rdonly, &attr);
 	if (error != 0) {
 		service_disk_close();
 		return service_error(error);
 	}
-	mount_done(dev, &attr, root, res_flags);
+	fs_dev = dev;
+	mount_done(0, dev, &attr, root, res_flags);
 	return OK;
 }
 
+/* The file system refuses a second mount of the same source. */
 static int
-fs_mount_source(const char *source, dev_t dev, unsigned int flags,
+fs_mmount(unsigned int mnt, const char *source, dev_t dev, unsigned int flags,
     struct fsdriver_node *root, unsigned int *res_flags)
 {
 	struct fbsdvfs_attr attr;
 	int error;
 
-	if (!fs_named)
-		return ENOTBLK;
-	error = fbsdvfs_mount(fs_type, NULL, source,
+	if (source[0] == '\0')
+		return ENOTBLK;		/* a disk */
+	error = fbsdvfs_mount(mnt, fs_type, NULL, source,
 	    (flags & REQ_RDONLY) != 0, &attr);
 	if (error != 0)
 		return service_error(error);
-	mount_done(dev, &attr, root, res_flags);
+	mount_done(mnt, dev, &attr, root, res_flags);
 	return OK;
+}
+
+static void
+fs_munmount(unsigned int mnt)
+{
+	unsigned int i, n = 0;
+	int error;
+
+	mapcache_sync(mnt);
+	mapcache_unmount(mnt);
+	if ((error = fbsdvfs_unmount(mnt)) != 0)
+		printf("%s: the unmount gives error %d\n", fs_type, error);
+	for (i = 0; i < nmountpts; i++)
+		if (FS_INO_MOUNT(mountpts[i]) != mnt)
+			mountpts[n++] = mountpts[i];
+	nmountpts = n;
+	is_mounted[mnt] = FALSE;
+	nmounts--;
 }
 
 static void
 fs_unmount(void)
 {
-	int error;
 
-	mapcache_sync();
-	mapcache_unmount();
-	if ((error = fbsdvfs_unmount()) != 0)
-		printf("%s: the unmount gives error %d\n", fs_type, error);
-	if (!fs_named)
-		service_disk_close();
-	free(mountpts);
-	mountpts = NULL;
-	nmountpts = 0;
-	mounted = FALSE;
+	fs_munmount(0);
+	service_disk_close();
 }
 
 static int
@@ -530,12 +556,12 @@ fs_utime(ino_t ino, struct timespec *atime, struct timespec *mtime)
 }
 
 static int
-fs_statvfs(struct statvfs *st)
+fs_mstatvfs(unsigned int mnt, struct statvfs *st)
 {
 	struct fbsdvfs_statfs s;
 	int error;
 
-	if ((error = fbsdvfs_statfs(&s)) != 0)
+	if ((error = fbsdvfs_statfs(mnt, &s)) != 0)
 		return service_error(error);
 	st->f_flag = ST_NOTRUNC;
 	st->f_bsize = s.iosize;
@@ -553,47 +579,74 @@ fs_statvfs(struct statvfs *st)
 	return OK;
 }
 
+static int
+fs_statvfs(struct statvfs *st)
+{
+
+	return fs_mstatvfs(0, st);
+}
+
+static void
+fs_msync(unsigned int mnt)
+{
+
+	mapcache_sync(mnt);
+	fbsdvfs_sync(mnt);
+}
+
 static void
 fs_sync(void)
 {
 
-	mapcache_sync();
-	fbsdvfs_sync();
+	fs_msync(0);
 }
 
-static const struct fsdriver fs_table = {
+/* The functions that all file servers have. */
+#define FS_FUNCTIONS						\
+	.fdr_lookup = fs_lookup,				\
+	.fdr_putnode = fs_putnode,				\
+	.fdr_read = fs_read,					\
+	.fdr_write = fs_write,					\
+	.fdr_peek = fs_peek,					\
+	.fdr_poke = fs_poke,					\
+	.fdr_getdents = fs_getdents,				\
+	.fdr_trunc = fs_trunc,					\
+	.fdr_create = fs_create,				\
+	.fdr_mkdir = fs_mkdir,					\
+	.fdr_mknod = fs_mknod,					\
+	.fdr_link = fs_link,					\
+	.fdr_unlink = fs_unlink,				\
+	.fdr_rmdir = fs_rmdir,					\
+	.fdr_rename = fs_rename,				\
+	.fdr_slink = fs_slink,					\
+	.fdr_rdlink = fs_rdlink,				\
+	.fdr_stat = fs_stat,					\
+	.fdr_chown = fs_chown,					\
+	.fdr_chmod = fs_chmod,					\
+	.fdr_utime = fs_utime,					\
+	.fdr_mountpt = fs_mountpt,
+
+static const struct fsdriver disk_table = {
 	.fdr_mount	= fs_mount,
-	.fdr_mount_source = fs_mount_source,
 	.fdr_unmount	= fs_unmount,
-	.fdr_lookup	= fs_lookup,
-	.fdr_putnode	= fs_putnode,
-	.fdr_read	= fs_read,
-	.fdr_write	= fs_write,
-	.fdr_peek	= fs_peek,
-	.fdr_poke	= fs_poke,
-	.fdr_getdents	= fs_getdents,
-	.fdr_trunc	= fs_trunc,
-	.fdr_create	= fs_create,
-	.fdr_mkdir	= fs_mkdir,
-	.fdr_mknod	= fs_mknod,
-	.fdr_link	= fs_link,
-	.fdr_unlink	= fs_unlink,
-	.fdr_rmdir	= fs_rmdir,
-	.fdr_rename	= fs_rename,
-	.fdr_slink	= fs_slink,
-	.fdr_rdlink	= fs_rdlink,
-	.fdr_stat	= fs_stat,
-	.fdr_chown	= fs_chown,
-	.fdr_chmod	= fs_chmod,
-	.fdr_utime	= fs_utime,
-	.fdr_mountpt	= fs_mountpt,
 	.fdr_statvfs	= fs_statvfs,
 	.fdr_sync	= fs_sync,
 	.fdr_driver	= bdev_driver,
 	.fdr_bread	= fs_bread,
 	.fdr_bwrite	= fs_bread,
 	.fdr_bpeek	= fs_bpeek,
+	FS_FUNCTIONS
 };
+
+static const struct fsdriver named_table = {
+	.fdr_mmount	= fs_mmount,
+	.fdr_munmount	= fs_munmount,
+	.fdr_mstatvfs	= fs_mstatvfs,
+	.fdr_msync	= fs_msync,
+	FS_FUNCTIONS
+};
+
+static const struct fsdriver *fs_table = &disk_table;
 
 /*
  * The messages.
@@ -621,23 +674,56 @@ is_mount_request(const message *m)
 	}
 }
 
-/* Give a message to the leader, and wake it. */
 static void
-to_leader(const message *m, int status, int reply)
+msg_put(struct service_msg *msg)
 {
-	struct service_msg *msg;
 
-	if ((msg = malloc(sizeof(*msg))) == NULL)
-		panic("fbsdvfs: no memory for a message to the leader");
-	msg->next = NULL;
-	msg->m = *m;
-	msg->status = status;
-	msg->reply = reply;
 	pthread_mutex_lock(&msg_lock);
 	*msg_tail = msg;
 	msg_tail = &msg->next;
 	pthread_mutex_unlock(&msg_lock);
 	(void)ipc_notify(leader_ep);
+}
+
+/* Give a message to the leader, and wake it. The leader frees the message. */
+static void
+to_leader(const message *m, int status, enum msg_kind kind)
+{
+	struct service_msg *msg;
+
+	if ((msg = calloc(1, sizeof(*msg))) == NULL)
+		panic("fbsdvfs: no memory for a message to the leader");
+	msg->m = *m;
+	msg->status = status;
+	msg->kind = kind;
+	msg_put(msg);
+}
+
+/* Let the leader do a request. Give the reply. */
+static void
+leader_call(const message *m, message *out)
+{
+	struct service_msg msg = { .m = *m, .kind = MSG_REQUEST };
+
+	msg_put(&msg);
+	pthread_mutex_lock(&msg_lock);
+	while (!msg.done)
+		pthread_cond_wait(&msg_done, &msg_lock);
+	pthread_mutex_unlock(&msg_lock);
+	*out = msg.m;
+}
+
+/* Do a request of VFS. */
+static void
+request(const message *m, message *out)
+{
+
+	if (is_mount_request(m))
+		pthread_rwlock_wrlock(&mount_lock);
+	else
+		pthread_rwlock_rdlock(&mount_lock);
+	fsdriver_call(fs_table, m, out);
+	pthread_rwlock_unlock(&mount_lock);
 }
 
 /* A thread of the pool. */
@@ -654,8 +740,11 @@ fbsdvfs_host_pool(void)
 			r = _ipc_pool_replyrec(VFS_PROC_NR, &m, &status);
 			reply = FALSE;
 			if (r != OK && r != EINTR) {
-				/* VFS does not wait for a message now. */
-				to_leader(&out, 0, TRUE);
+				/*
+				 * VFS sent the request with SENDA, and does
+				 * not wait for a message now.
+				 */
+				to_leader(&out, 0, MSG_REPLY);
 				continue;
 			}
 		} else
@@ -664,13 +753,14 @@ fbsdvfs_host_pool(void)
 			continue;
 		if (r != OK)
 			panic("fbsdvfs: POOLRECV: %d", r);
-		if (!is_request(&m, status) || is_mount_request(&m)) {
-			to_leader(&m, status, FALSE);
+		if (!is_request(&m, status)) {
+			to_leader(&m, status, MSG_OTHER);
 			continue;
 		}
-		pthread_rwlock_rdlock(&mount_lock);
-		fsdriver_call(&fs_table, &m, &out);
-		pthread_rwlock_unlock(&mount_lock);
+		if (is_mount_request(&m))
+			leader_call(&m, &out);
+		else
+			request(&m, &out);
 		reply = TRUE;
 	}
 }
@@ -699,12 +789,7 @@ leader_message(message *m, int status)
 			fbsdkpi_cdev_message(m, status);
 		return;
 	}
-	if (is_mount_request(m))
-		pthread_rwlock_wrlock(&mount_lock);
-	else
-		pthread_rwlock_rdlock(&mount_lock);
-	fsdriver_call(&fs_table, m, &out);
-	pthread_rwlock_unlock(&mount_lock);
+	request(m, &out);
 	leader_reply(&out);
 }
 
@@ -721,7 +806,17 @@ leader_queue(void)
 	pthread_mutex_unlock(&msg_lock);
 	for (; msg != NULL; msg = next) {
 		next = msg->next;
-		if (msg->reply)
+		if (msg->kind == MSG_REQUEST) {
+			message m = msg->m;
+
+			request(&m, &msg->m);
+			pthread_mutex_lock(&msg_lock);
+			msg->done = TRUE;
+			pthread_cond_broadcast(&msg_done);
+			pthread_mutex_unlock(&msg_lock);
+			continue;		/* the thread has 'msg' */
+		}
+		if (msg->kind == MSG_REPLY)
 			leader_reply(&msg->m);
 		else
 			leader_message(&msg->m, msg->status);
@@ -732,11 +827,13 @@ leader_queue(void)
 void
 fbsdvfs_signal(int signo)
 {
+	unsigned int mnt;
 
 	if (signo != SIGTERM)
 		return;
-	if (mounted)
-		fs_sync();
+	for (mnt = 0; mnt < FBSDVFS_MOUNTS; mnt++)
+		if (is_mounted[mnt])
+			fs_msync(mnt);
 	running = FALSE;
 	sef_cancel();
 }
@@ -751,17 +848,18 @@ service_run(void)
 	running = TRUE;
 	service_disk_init();
 	service_random_init();
+	mapcache_init();
 	fbsdkpi_log_kernel();
 	fbsdkpi_init();
 	if (fs_named)
 		fbsdkpi_cdev_service();
 	fbsdvfs_pool_start(POOL_THREADS);
 
-	while (running || mounted) {
+	while (running || nmounts > 0) {
 		leader_queue();
 		if (fs_named)
 			fbsdkpi_cdev_work();
-		if (!running && !mounted)
+		if (!running && nmounts == 0)
 			break;
 		if ((r = sef_receive_status(ANY, &m, &status)) != OK) {
 			if (r == EINTR)
@@ -786,5 +884,6 @@ fbsdvfs_service_named(const char *fstype)
 
 	fs_type = fstype;
 	fs_named = TRUE;
+	fs_table = &named_table;
 	service_run();
 }

@@ -35,7 +35,11 @@
 
 static MALLOC_DEFINE(M_FBSDVFS, "fbsdvfs", "file system server");
 
-static struct mount *srv_mount;		/* the mount of the process */
+static struct mount *srv_mounts[FBSDVFS_MOUNTS];
+
+/* The number of the mount of a file, and the mount. */
+#define INO_MNT(ino)	((u_int)((ino) >> FBSDVFS_INO_BITS))
+#define INO_MOUNT(ino)	(srv_mounts[INO_MNT(ino)])
 
 /*
  * The vnode of the disk. A file system finds it with namei(9), and makes its
@@ -218,9 +222,9 @@ srv_ref(unsigned long long ino)
 	return (vp);
 }
 
-/* Drop all the references of VFS. Return the number of files. */
+/* Drop all the references of VFS to a mount. Return the number of files. */
 static int
-srv_drop_all(void)
+srv_drop_all(u_int mnt)
 {
 	struct held_bucket *hb;
 	struct held *h;
@@ -229,7 +233,10 @@ srv_drop_all(void)
 	for (hb = held_table; hb < &held_table[HELD_BUCKETS]; hb++)
 		for (;;) {
 			mtx_lock(&hb->lock);
-			if ((h = LIST_FIRST(&hb->files)) != NULL)
+			LIST_FOREACH(h, &hb->files, link)
+				if (INO_MNT(h->ino) == mnt)
+					break;
+			if (h != NULL)
 				LIST_REMOVE(h, link);
 			mtx_unlock(&hb->lock);
 			if (h == NULL)
@@ -256,16 +263,19 @@ srv_vget(unsigned long long ino, int lkflags, struct vnode **vpp)
 	return (error);
 }
 
+/* Get the attributes of a file of the mount 'mnt'. */
 static int
-srv_attr(struct vnode *vp, struct fbsdvfs_attr *attr)
+srv_attr(struct vnode *vp, u_int mnt, struct fbsdvfs_attr *attr)
 {
 	struct vattr va;
 	int error;
 
 	if ((error = VOP_GETATTR(vp, &va, curthread->td_ucred)) != 0)
 		return (error);
+	if (va.va_fileid >> FBSDVFS_INO_BITS != 0)
+		return (EOVERFLOW);
 	bzero(attr, sizeof(*attr));
-	attr->ino = va.va_fileid;
+	attr->ino = (uint64_t)mnt << FBSDVFS_INO_BITS | va.va_fileid;
 	attr->mode = va.va_mode | VTTOIF(va.va_type);
 	attr->nlink = va.va_nlink;
 	attr->uid = va.va_uid;
@@ -308,8 +318,8 @@ opt_add(struct vfsoptlist *opts, const char *name, void *value, int len)
 }
 
 int
-fbsdvfs_mount(const char *fstype, const char *dev, const char *on, int rdonly,
-    struct fbsdvfs_attr *root)
+fbsdvfs_mount(unsigned int mnt, const char *fstype, const char *dev,
+    const char *on, int rdonly, struct fbsdvfs_attr *root)
 {
 	char errmsg[256];
 	struct thread *td = srv_enter();
@@ -321,7 +331,7 @@ fbsdvfs_mount(const char *fstype, const char *dev, const char *on, int rdonly,
 	char *msg;
 	int error, len;
 
-	if (srv_mount != NULL)
+	if (srv_mounts[mnt] != NULL)
 		return (EBUSY);
 	if ((vfsp = vfs_byname(fstype)) == NULL)
 		return (ENODEV);
@@ -356,7 +366,7 @@ fbsdvfs_mount(const char *fstype, const char *dev, const char *on, int rdonly,
 		vn_finished_write(mp);
 		goto fail;
 	}
-	if ((error = srv_attr(rootvp, root)) != 0)
+	if ((error = srv_attr(rootvp, mnt, root)) != 0)
 		panic("fbsdvfs_mount: no attributes of the root: %d", error);
 	VOP_UNLOCK(rootvp);
 	srv_hold(rootvp, root->ino);
@@ -370,7 +380,7 @@ fbsdvfs_mount(const char *fstype, const char *dev, const char *on, int rdonly,
 		vfs_allocate_syncvnode(mp);
 	vfs_op_exit(mp);
 	vfs_unbusy(mp);
-	srv_mount = mp;
+	srv_mounts[mnt] = mp;
 	return (0);
 
 fail:
@@ -382,16 +392,16 @@ fail:
 }
 
 int
-fbsdvfs_unmount(void)
+fbsdvfs_unmount(unsigned int mnt)
 {
 	struct thread *td = srv_enter();
-	struct mount *mp = srv_mount;
+	struct mount *mp = srv_mounts[mnt];
 	int error;
 
 	if (mp == NULL)
 		return (EINVAL);
 	/* VFS has a reference to the root directory only. */
-	if (srv_drop_all() > 1)
+	if (srv_drop_all(mnt) > 1)
 		printf("%s: files are in use at the unmount\n",
 		    mp->mnt_stat.f_mntonname);
 	vfs_ref(mp);
@@ -401,7 +411,7 @@ fbsdvfs_unmount(void)
 		error = dounmount(mp, MNT_FORCE, td);
 	}
 	if (error == 0)
-		srv_mount = NULL;
+		srv_mounts[mnt] = NULL;
 	return (error);
 }
 
@@ -425,15 +435,16 @@ fbsdvfs_fsfail_unmount(struct mount *mp, uint64_t flags __unused,
 }
 
 int
-fbsdvfs_statfs(struct fbsdvfs_statfs *st)
+fbsdvfs_statfs(unsigned int mnt, struct fbsdvfs_statfs *st)
 {
+	struct mount *mp = srv_mounts[mnt];
 	struct statfs *sb;
 	int error;
 
 	srv_enter();
 	sb = malloc(sizeof(*sb), M_FBSDVFS, M_WAITOK);
-	*sb = srv_mount->mnt_stat;
-	if ((error = VFS_STATFS(srv_mount, sb)) == 0) {
+	*sb = mp->mnt_stat;
+	if ((error = VFS_STATFS(mp, sb)) == 0) {
 		st->bsize = sb->f_bsize;
 		st->iosize = sb->f_iosize;
 		st->blocks = sb->f_blocks;
@@ -453,9 +464,9 @@ fbsdvfs_statfs(struct fbsdvfs_statfs *st)
  * request for fsync(2).
  */
 void
-fbsdvfs_sync(void)
+fbsdvfs_sync(unsigned int mnt)
 {
-	struct mount *mp = srv_mount;
+	struct mount *mp = srv_mounts[mnt];
 	int error, save;
 
 	srv_enter();
@@ -556,7 +567,7 @@ fbsdvfs_lookup(unsigned long long dir, const char *name,
 		vput(dvp);
 		return (error);
 	}
-	error = srv_attr(vp, attr);
+	error = srv_attr(vp, INO_MNT(dir), attr);
 	if (error != 0) {
 		srv_put2(dvp, vp);
 		return (error);
@@ -604,7 +615,7 @@ fbsdvfs_getattr(unsigned long long ino, struct fbsdvfs_attr *attr)
 	srv_enter();
 	if ((error = srv_vget(ino, LK_SHARED, &vp)) != 0)
 		return (error);
-	error = srv_attr(vp, attr);
+	error = srv_attr(vp, INO_MNT(ino), attr);
 	vput(vp);
 	return (error);
 }
@@ -621,7 +632,7 @@ srv_make(unsigned long long dir, const char *name, unsigned int mode,
 	struct componentname cn;
 	struct vattr va;
 	struct vnode *dvp, *vp;
-	struct mount *mp = srv_mount;
+	struct mount *mp = INO_MOUNT(dir);
 	struct ucred *cred;
 	__enum_uint8(vtype) type = IFTOVT(mode);
 	int error, error2;
@@ -691,7 +702,7 @@ again:
 		error = VOP_SETATTR(vp, &va, cred);
 	}
 	if (error == 0 && attr != NULL)
-		error = srv_attr(vp, attr);
+		error = srv_attr(vp, INO_MNT(dir), attr);
 	error2 = VOP_VPUT_PAIR(dvp, &vp, false);
 	if (error == 0)
 		error = error2;
@@ -748,7 +759,7 @@ fbsdvfs_link(unsigned long long dir, const char *name, unsigned long long ino)
 {
 	struct componentname cn;
 	struct vnode *dvp, *tvp, *vp;
-	struct mount *mp = srv_mount;
+	struct mount *mp = INO_MOUNT(dir);
 	int error;
 
 	srv_enter();
@@ -802,7 +813,7 @@ srv_remove(unsigned long long dir, const char *name, bool isdir)
 {
 	struct componentname cn;
 	struct vnode *dvp, *vp;
-	struct mount *mp = srv_mount;
+	struct mount *mp = INO_MOUNT(dir);
 	int error;
 
 	srv_enter();
@@ -868,7 +879,7 @@ fbsdvfs_rename(unsigned long long fdir, const char *fname,
 {
 	struct componentname fcn, tcn;
 	struct vnode *fdvp, *fvp, *tdvp, *tvp;
-	struct mount *mp = srv_mount;
+	struct mount *mp = INO_MOUNT(fdir);
 	int error;
 
 	srv_enter();
@@ -1036,7 +1047,7 @@ fbsdvfs_write(unsigned long long ino, void *cookie, unsigned long len,
 	struct iovec iov;
 	struct uio uio;
 	struct vnode *vp;
-	struct mount *mp = srv_mount;
+	struct mount *mp = INO_MOUNT(ino);
 	int error;
 
 	srv_enter();
@@ -1139,7 +1150,7 @@ static int
 srv_setattr(unsigned long long ino, struct vattr *va)
 {
 	struct vnode *vp;
-	struct mount *mp = srv_mount;
+	struct mount *mp = INO_MOUNT(ino);
 	int error;
 
 	do {
