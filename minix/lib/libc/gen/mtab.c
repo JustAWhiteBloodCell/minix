@@ -1,50 +1,29 @@
-/* This package consists of 4 routines for handling the /etc/mtab file.
- * The /etc/mtab file contains information about the root and mounted file
- * systems as a series of lines, each one with exactly four fields separated 
- * by one space as follows:
+/*
+ * Read the table of the mounts, /etc/mtab. Each line of the table is
  *
- *	special mounted_on version rw_flag
+ *	special on mounted_on type type (flags)
  *
- * where 
- *	special is the name of the block special file
- *	mounted_on is the directory on which it is mounted
- *	version is either 1 or 2 for MINIX V1 and V2 file systems
- *	rw_flag is rw or ro for read/write or read only
+ *	load_mtab(prog_name)		read the table into memory
+ *	get_mtab_entry(s1, s2, s3, s4)	give the next entry of the table
  *
- * An example /etc/mtab:
- *
- *	/dev/ram / 2 rw
- *	/dev/hd1 /usr 2 rw
- *	/dev/fd0 /user 1 ro
- *
- *
- * The four routines for handling /etc/mtab are as follows.  They use two
- * (hidden) internal buffers, mtab_in for input and mtab_out for output.
- *
- *	load_mtab(&prog_name)		   - read /etc/mtab into mtab_in
- *	get_mtab_entry(&s1, &s2, &s3, &s4) - arrays that are filled in
- *
- * If load_mtab works, it returns 0.  If it fails, it prints its own error
- * message on stderr and returns -1.  When get_mtab_entry
- * runs out of entries to return, it sets the first pointer to NULL and returns
- * -1 instead of 0.
+ * load_mtab() gives 0, or writes an error message and gives -1. After the last
+ * entry, get_mtab_entry() makes the first string empty and gives -1.
  */
- 
+
 #include <sys/types.h>
 #include <lib.h>
 #include <minix/minlib.h>
-#include <ctype.h>
 #include <fcntl.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 #include <stdio.h>
 
-#define BUF_SIZE   512		  /* size of the /etc/mtab buffer */
+#define READ_SIZE  4096		  /* the table can have any size */
 
 const char *etc_mtab = "/etc/mtab";	  /* name of the /etc/mtab file */
-static char mtab_in[BUF_SIZE+1];  /* holds /etc/mtab when it is read in */
-static char *iptr = mtab_in;	  /* pointer to next line to feed out. */
+static char *mtab_in;		  /* the table */
+static char *iptr;		  /* the next line to give */
 
 int load_mtab(char *prog_name);
 int get_mtab_entry(char dev[PATH_MAX], char mount_point[PATH_MAX],
@@ -54,36 +33,39 @@ static void err(char *prog_name, const char *str);
 
 int load_mtab(char *prog_name)
 {
-/* Read in /etc/mtab and store it in /etc/mtab. */
+  char *buf = NULL, *p;
+  size_t len = 0;
+  ssize_t n;
+  int fd;
 
-  int fd, n;
-  char *ptr;
-
-  /* Open the file. */
   fd = open(etc_mtab, O_RDONLY);
   if (fd < 0) {
 	err(prog_name, ": cannot open ");
 	return(-1);
   }
 
-  /* File opened.  Read it in. */
-  n = read(fd, mtab_in, BUF_SIZE);
-  if (n <= 0) {
-	/* Read failed. */
+  do {
+	if ((p = realloc(buf, len + READ_SIZE + 1)) == NULL) {
+		n = -1;
+		break;
+	}
+	buf = p;
+	n = read(fd, buf + len, READ_SIZE);
+	if (n > 0) len += n;
+  } while (n > 0);
+
+  if (n < 0 || len == 0) {
 	err(prog_name, ": cannot read ");
+	free(buf);
+	close(fd);
 	return(-1);
   }
-  if (n == BUF_SIZE) {
-	/* Some nut has mounted 50 file systems or something like that. */
-	std_err(prog_name);
-	std_err(": file too large: ");
-	std_err(etc_mtab);
-	return(-1);
-  }
-
   close(fd);
+  buf[len] = '\0';
 
-  ptr = mtab_in;
+  free(mtab_in);
+  mtab_in = buf;
+  iptr = buf;
 
   return(0);
 }
@@ -95,7 +77,7 @@ int get_mtab_entry(char dev[PATH_MAX], char mount_point[PATH_MAX],
 
   int r;
 
-  if (iptr >= &mtab_in[BUF_SIZE]) {
+  if (iptr == NULL) {
 	dev[0] = '\0';
 	return(-1);
   }
