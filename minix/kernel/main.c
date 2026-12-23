@@ -474,6 +474,8 @@ void cstart(void)
   config_ipc_fast = value ? atoi(value) : 1;
   value = env_get("no_ipc_affinity");
   config_no_ipc_affinity = value ? atoi(value) : 0;
+  value = env_get("no_idle_push");
+  config_no_idle_push = value ? atoi(value) : 0;
   value = env_get("idle_poll_us");
   config_idle_poll_us = value ? atoi(value) : IDLE_POLL_US;
 #endif

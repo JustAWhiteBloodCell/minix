@@ -84,6 +84,9 @@ static void end_request(struct donation *d);
 static void follow_server(struct proc *caller, struct proc *server);
 static void return_home(struct proc *p);
 static void pool_follow(struct proc *t, unsigned cpu);
+static void push_ready(struct proc *p);
+static int idle_push_wanted(struct proc *next);
+static void idle_push(struct proc *next);
 #endif
 
 /* all idles share the same idle_priv structure */
@@ -537,6 +540,12 @@ not_runnable_pick_new:
 		lwpctl_switch(NULL);
 		idle();
 	}
+#ifdef CONFIG_SMP
+	if (idle_push_wanted(p)) {
+		FAST_EXIT_UPGRADE(TRUE);
+		idle_push(p);
+	}
+#endif
 
 	/* update the global variable */
 	get_cpulocal_var(proc_ptr) = p;
@@ -866,6 +875,141 @@ static void return_home(struct proc *p)
 		return;
 	leave_cpu_fpu(p);
 	p->p_cpu = p->p_home_cpu;
+}
+
+/*
+ * Idle push.
+ *
+ * A process that is ready on a CPU waits while that CPU runs a process with a
+ * higher priority. For example, VM has one thread: during a fork(2) of a large
+ * process it uses its CPU for milliseconds, and a thread of PM with a call of
+ * a user process on that CPU waits for all of that time. When a different CPU
+ * is idle, such a process goes to that CPU: when it becomes ready
+ * (push_ready()), and when its CPU picks a different process (idle_push()).
+ *
+ * Only user processes and threads of a receive pool move: they can run on
+ * each CPU. A user process goes back to its home CPU when it becomes ready
+ * again and no other user process uses that CPU (return_home()). The boot
+ * option no_idle_push=1 disables this.
+ */
+
+/* Tell if cpu is idle and has no ready process: it can take one. */
+static int cpu_can_take(unsigned cpu)
+{
+	struct proc **head = get_cpu_var(cpu, run_q_head);
+	int q;
+
+	if (cpu == cpuid || !cpu_is_ready(cpu) ||
+	    !get_cpu_var(cpu, cpu_is_idle))
+		return FALSE;
+	for (q = 0; q < NR_SCHED_QUEUES; q++)
+		if (head[q] != NULL)
+			return FALSE;
+	return TRUE;
+}
+
+/* Tell if p can run on each CPU. */
+static int can_push(struct proc *p)
+{
+	struct proc *leader;
+
+	if (iskernelp(p) || p == get_cpulocal_var_ptr(idle_proc))
+		return FALSE;
+	if (is_user_proc(p))
+		return TRUE;
+	leader = priv_leader(p);
+	return leader != p && (leader->p_misc_flags & MF_POOL_LEADER);
+}
+
+/*
+ * Process p becomes ready on its CPU, and that CPU runs a process with a
+ * higher priority. Move p to an idle CPU if there is one, and if p can leave
+ * its CPU now: the CPU does not use the context of p. The caller holds the big
+ * kernel lock in exclusive mode, and p is in no run queue.
+ */
+static void push_ready(struct proc *p)
+{
+	unsigned old = p->p_cpu, cpu;
+	struct proc *cur = get_cpu_var(old, proc_ptr);
+
+	if (config_no_idle_push || cur == NULL || cur == p ||
+	    !proc_is_runnable(cur) || cur->p_priority >= p->p_priority ||
+	    !can_push(p))
+		return;
+	if (old != cpuid && (cur == p ||
+	    (get_cpu_var(old, fpu_owner) == p && !get_cpu_var(old, fpu_saved))))
+		return;
+	for (cpu = 0; cpu < ncpus; cpu++)
+		if (cpu_can_take(cpu))
+			break;
+	if (cpu == ncpus)
+		return;
+	KTR(KTRC_SCHED, KTR_EV_PUSH, p->p_endpoint, cpu, p->p_priority, 1);
+	leave_cpu_fpu(p);
+	if (is_user_proc(p))
+		p->p_cpu = cpu;
+	else {
+		pool_move(p, cpu);
+		p->p_home_cpu = cpu;
+	}
+}
+
+/*
+ * Tell if a process other than next is ready on this CPU, and a different
+ * CPU can take it. The caller can hold the big kernel lock in shared mode.
+ */
+static int idle_push_wanted(struct proc *next)
+{
+	struct proc **head = get_cpulocal_var(run_q_head);
+	unsigned cpu;
+	int q, waiting = FALSE;
+
+	if (config_no_idle_push)
+		return FALSE;
+	for (q = 0; q < NR_SCHED_QUEUES && !waiting; q++)
+		waiting = head[q] != NULL &&
+		    (head[q] != next || head[q]->p_nextready != NULL);
+	if (!waiting)
+		return FALSE;
+	for (cpu = 0; cpu < ncpus; cpu++)
+		if (cpu_can_take(cpu))
+			return TRUE;
+	return FALSE;
+}
+
+/*
+ * Move the ready processes of this CPU other than next to idle CPUs, the
+ * process with the highest priority first, one process for each idle CPU. The
+ * caller holds the big kernel lock in exclusive mode.
+ */
+static void idle_push(struct proc *next)
+{
+	struct proc **head = get_cpulocal_var(run_q_head), *p, *n;
+	unsigned cpu = 0;
+	int q;
+
+	assert(!bkl_is_shared());
+	for (q = 0; q < NR_SCHED_QUEUES; q++) {
+		for (p = head[q]; p != NULL; p = n) {
+			n = p->p_nextready;
+			if (p == next || !can_push(p))
+				continue;
+			while (cpu < ncpus && !cpu_can_take(cpu))
+				cpu++;
+			if (cpu == ncpus)
+				return;
+			KTR(KTRC_SCHED, KTR_EV_PUSH, p->p_endpoint, cpu, q, 0);
+			RTS_SET(p, RTS_CPU_STOP);	/* dequeue() */
+			leave_cpu_fpu(p);
+			if (is_user_proc(p))
+				p->p_cpu = cpu;
+			else {
+				pool_move(p, cpu);
+				p->p_home_cpu = cpu;
+			}
+			RTS_UNSET(p, RTS_CPU_STOP);	/* enqueue() */
+		}
+	}
 }
 #endif /* CONFIG_SMP */
 
@@ -3586,6 +3730,8 @@ void enqueue(
   assert(!bkl_is_shared() || rp->p_cpu == cpuid);
   if (rp->p_cpu != rp->p_home_cpu)
 	  return_home(rp);
+  if (!bkl_is_shared())
+	  push_ready(rp);
 #endif
   q = rp->p_priority;
   assert(q >= 0);

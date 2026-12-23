@@ -102,6 +102,8 @@ def describe(e: Event, who, us) -> str:
             return f"{who(e.a)} off the run queue of CPU {e.b} ({_flags(e.c, RTS_FLAGS)})"
         case "SWITCH":
             return f"return to {who(e.a)}"
+        case "PUSH":
+            return f"{who(e.a)} goes to idle CPU {e.b}, priority {e.c}"
         case "IDLE":
             return "halt"
         case "WAKE":

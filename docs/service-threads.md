@@ -99,6 +99,15 @@ threads only to wait for more than one request at a time.
 * A client that waits for a reply follows the thread that does the work:
   `follow_server()` takes the slot that gets the donation of the client,
   not the leader.
+* A ready user process or pool thread does not wait on a CPU that runs a
+  process with a higher priority while a different CPU is idle: it goes to
+  the idle CPU (idle push, `push_ready()` and `idle_push()` in `proc.c`).
+  For example, VM has one thread: during the fork of a large process it uses
+  its CPU for milliseconds, and the PM thread with the call of a user process
+  on that CPU would wait for all of that time. The kernel moves a process when
+  it becomes ready (`enqueue()`) and when its CPU picks a different process
+  (`switch_to_user()`). The boot option `no_idle_push=1` disables this. The
+  regress checks `pm_fork_block` and `sched_starve` fail without it.
 
 ### Locks in the services
 
