@@ -78,6 +78,7 @@ __RCSID("$NetBSD: ffs.c,v 1.64 2015/01/12 19:50:25 christos Exp $");
 
 #if !HAVE_NBTOOL_CONFIG_H
 #include <sys/mount.h>
+#include <sys/stat.h>
 #endif
 
 #include <assert.h>
@@ -377,13 +378,9 @@ ffs_validate(const char *dir, fsnode *root, fsinfo_t *fsopts)
 		fsopts->size =
 		    fsopts->size * (100 + fsopts->freeblockpc) / 100;
 
-		/* add space needed for superblocks */
-	/*
-	 * The old SBOFF (SBLOCK_UFS1) is used here because makefs is
-	 * typically used for small filesystems where space matters.
-	 * XXX make this an option.
-	 */
-	fsopts->size += (SBLOCK_UFS1 + SBLOCKSIZE) * ncg;
+		/* add space needed for superblocks (see ffs_mkfs()) */
+	fsopts->size += ((ffs_opts->version == 1 ? SBLOCK_UFS1 : SBLOCK_UFS2) +
+	    SBLOCKSIZE) * ncg;
 		/* add space needed to store inodes, x3 for blockmaps, etc */
 	if (ffs_opts->version == 1)
 		fsopts->size += ncg * DINODE1_SIZE *
@@ -463,6 +460,7 @@ ffs_create_image(const char *image, fsinfo_t *fsopts)
 	struct statvfs	sfs;
 #endif
 	struct fs	*fs;
+	struct stat	st;
 	char	*buf;
 	int	i, bufsize;
 	off_t	bufrem;
@@ -492,12 +490,19 @@ ffs_create_image(const char *image, fsinfo_t *fsopts)
 #endif
 	bufrem = fsopts->size;
 
+	/*
+	 * A sparse image ends at the end of the file system. With an offset,
+	 * the file can already have other file systems: it does not get
+	 * shorter.
+	 */
 	if (fsopts->sparse) {
-		if (ftruncate(fsopts->fd, bufrem) == -1) {
+		if ((fstat(fsopts->fd, &st) == -1 ||
+		    st.st_size < fsopts->offset + bufrem) &&
+		    ftruncate(fsopts->fd, fsopts->offset + bufrem) == -1) {
 			printf ("ERROR in truncate. Sparse option disabled\n");
 			fsopts->sparse = 0;
 		} else {
-			bufrem = 0; /* File truncated at bufrem. Remaining is 0 */
+			bufrem = 0;	/* nothing to zero */
 			buf = NULL;
 		}
 	}
@@ -1099,10 +1104,14 @@ ffs_write_inode(union dinode *dp, uint32_t ino, const fsinfo_t *fsopts)
 	}
 
 	/*
-	 * Initialize inode blocks on the fly for UFS2.
+	 * Initialize inode blocks on the fly for UFS2: all blocks up to the
+	 * block of this inode. The inodes are not written in the order of
+	 * their numbers. If only one block were initialized here, the block
+	 * of this inode could be initialized at a later call, and the
+	 * initialization would clear this inode.
 	 */
 	initediblk = ufs_rw32(cgp->cg_initediblk, fsopts->needswap);
-	if (ffs_opts->version == 2 &&
+	while (ffs_opts->version == 2 &&
 	    (uint32_t)(cgino + FFS_INOPB(fs)) > initediblk &&
 	    initediblk < ufs_rw32(cgp->cg_niblk, fsopts->needswap)) {
 		memset(buf, 0, fs->fs_bsize);

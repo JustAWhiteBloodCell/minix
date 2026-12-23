@@ -206,6 +206,8 @@ class Inode:
 
 
 class MinixFS:
+    root = ROOT_INODE
+
     def __init__(self, image: Image, offset: int = 0):
         self.image = image
         self.offset = offset
@@ -311,6 +313,12 @@ class MinixFS:
                 continue
             inode = child
         return inode
+
+    def statfs(self) -> tuple[int, int, int, int, int]:
+        """Return (blocks, free blocks, inodes, free inodes, block size)."""
+        free_zones, free_inodes = self.free_counts()
+        return (self.zones << self.log_zone_size, free_zones << self.log_zone_size,
+                self.ninodes, free_inodes, self.block_size)
 
     def free_counts(self) -> tuple[int, int]:
         """Return (free zones, free inodes), counted from the bitmaps."""

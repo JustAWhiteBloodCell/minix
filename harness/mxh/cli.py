@@ -14,7 +14,7 @@ import tty
 from pathlib import Path
 
 from . import (amd64, build, capture, check, config, core, fuse, images, inspect, ktrace, mfs,
-               packages, ports, suites, turns)
+               packages, ports, suites, turns, ufs)
 from .channel import SerialChannel
 from .config import MAX_NODES, Config, HarnessError
 from .node import FB_DISPLAY_ID, Node, run_root
@@ -369,8 +369,9 @@ def cmd_bench(cfg: Config, args) -> int:
 
 # --- File systems -----------------------------------------------------------
 
-def _open_fs(cfg: Config, target: str, part: str) -> tuple[mfs.Image, mfs.MinixFS]:
-    """Open the file system of a node disk, a build snapshot or an image file."""
+def _open_fs(cfg: Config, target: str, part: str) -> tuple[mfs.Image, mfs.MinixFS | ufs.UfsFS]:
+    """Open the file system (MFS or UFS) of a node disk, a build snapshot or an
+    image file."""
     if Path(target).is_file():
         path = Path(target)
     elif target.startswith("build:"):
@@ -384,6 +385,8 @@ def _open_fs(cfg: Config, target: str, part: str) -> tuple[mfs.Image, mfs.MinixF
         path = node.disk
     image = mfs.open_image(path)
     partition = mfs.find_partition(image, part)
+    if ufs.probe(image, partition.offset):
+        return image, ufs.UfsFS(image, partition.offset)
     return image, mfs.MinixFS(image, partition.offset)
 
 
@@ -413,7 +416,7 @@ def cmd_fs(cfg: Config, args) -> int:
     return 0
 
 
-def _copy_out(fs: mfs.MinixFS, inode: mfs.Inode, dest: Path) -> None:
+def _copy_out(fs: mfs.MinixFS | ufs.UfsFS, inode: mfs.Inode, dest: Path) -> None:
     if inode.is_dir:
         dest.mkdir(parents=True, exist_ok=True)
         for name, number in fs.readdir(inode):

@@ -1,4 +1,4 @@
-"""Mount an MFS file system read-only with FUSE, without root access.
+"""Mount an MFS or UFS file system read-only with FUSE, without root access.
 
 The module speaks the FUSE kernel protocol (include/uapi/linux/fuse.h)
 directly. fusermount3 (from the fuse3 package) does the privileged mount
@@ -18,6 +18,7 @@ import subprocess
 
 from .config import HarnessError
 from .mfs import Inode, MinixFS
+from .ufs import UfsFS
 
 # Opcodes
 LOOKUP, FORGET, GETATTR, READLINK = 1, 2, 3, 5
@@ -25,6 +26,9 @@ OPEN, READ, STATFS, RELEASE = 14, 15, 17, 18
 INIT, OPENDIR, READDIR, RELEASEDIR = 26, 27, 28, 29
 INTERRUPT, DESTROY, BATCH_FORGET = 36, 38, 42
 NO_REPLY = {FORGET, BATCH_FORGET, INTERRUPT}
+
+# The node ID of the root directory. The other node IDs are inode numbers.
+FUSE_ROOT_ID = 1
 
 KERNEL_MAJOR = 7
 KERNEL_MINOR = 31
@@ -43,7 +47,7 @@ def _dirent_type(mode: int) -> int:
 
 
 class FuseServer:
-    def __init__(self, fs: MinixFS, mountpoint: str, fsname: str):
+    def __init__(self, fs: MinixFS | UfsFS, mountpoint: str, fsname: str):
         self.fs = fs
         self.mountpoint = mountpoint
         self.fd = self._mount(fsname)
@@ -70,16 +74,20 @@ class FuseServer:
             raise HarnessError("fusermount3 did not send the FUSE file descriptor")
         return fds[0]
 
+    def _node_id(self, number: int) -> int:
+        """The node ID of an inode. The root inode of UFS is 2, not 1."""
+        return FUSE_ROOT_ID if number == self.fs.root else number
+
     def _attr(self, inode: Inode) -> bytes:
         blocks = (inode.size + 511) // 512
-        return _ATTR.pack(inode.number, inode.size, blocks,
+        return _ATTR.pack(self._node_id(inode.number), inode.size, blocks,
                           inode.atime & 0xFFFFFFFF, inode.mtime & 0xFFFFFFFF,
                           inode.ctime & 0xFFFFFFFF, 0, 0, 0,
                           inode.mode, inode.nlinks, inode.uid & 0xFFFF, inode.gid,
                           inode.rdev, self.fs.block_size, 0)
 
     def _entry(self, inode: Inode) -> bytes:
-        head = struct.pack("<QQQQII", inode.number, 0, CACHE_SECONDS, CACHE_SECONDS, 0, 0)
+        head = struct.pack("<QQQQII", self._node_id(inode.number), 0, CACHE_SECONDS, CACHE_SECONDS, 0, 0)
         return head + self._attr(inode)
 
     # --- Request handlers. Each returns the reply body or raises OSError. ---
@@ -103,7 +111,7 @@ class FuseServer:
         return struct.pack("<QII", CACHE_SECONDS, 0, 0) + self._attr(self.fs.inode(node))
 
     def op_readlink(self, node: int, body: bytes) -> bytes:
-        return self.fs.read(self.fs.inode(node), 0, self.fs.inode(node).size)
+        return self.fs.readlink(self.fs.inode(node)).encode(errors="surrogateescape")
 
     def op_open(self, node: int, body: bytes) -> bytes:
         flags = struct.unpack_from("<I", body)[0]
@@ -125,7 +133,7 @@ class FuseServer:
             name, number = entries[index]
             raw = name.encode(errors="surrogateescape")
             mode = self.fs.inode(number).mode
-            record = struct.pack("<QQII", number, index + 1, len(raw), _dirent_type(mode)) + raw
+            record = struct.pack("<QQII", self._node_id(number), index + 1, len(raw), _dirent_type(mode)) + raw
             record += b"\0" * (-len(record) % 8)
             if len(out) + len(record) > size:
                 break
@@ -133,11 +141,8 @@ class FuseServer:
         return bytes(out)
 
     def op_statfs(self, node: int, body: bytes) -> bytes:
-        free_zones, free_inodes = self.fs.free_counts()
-        blocks = self.fs.zones << self.fs.log_zone_size
-        free = free_zones << self.fs.log_zone_size
-        bsize = self.fs.block_size
-        return struct.pack("<QQQQQIIII", blocks, free, free, self.fs.ninodes, free_inodes,
+        blocks, free, inodes, free_inodes, bsize = self.fs.statfs()
+        return struct.pack("<QQQQQIIII", blocks, free, free, inodes, free_inodes,
                            bsize, 60, bsize, 0).ljust(80, b"\0")
 
     def op_release(self, node: int, body: bytes) -> bytes:
@@ -172,6 +177,8 @@ class FuseServer:
                     continue
                 raise
             _, opcode, unique, node, *_ = _IN_HEADER.unpack_from(request)
+            if node == FUSE_ROOT_ID:
+                node = self.fs.root
             body = request[_IN_HEADER.size:]
             if opcode in NO_REPLY:
                 continue
