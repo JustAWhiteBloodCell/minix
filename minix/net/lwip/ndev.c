@@ -70,7 +70,7 @@
 #define LABEL_MAX	16	/* FIXME: this should be in a system header */
 
 #define NDEV_SENDQ	2	/* minimum guaranteed send queue depth */
-#define NDEV_RECVQ	2	/* guaranteed receive queue depth */
+#define NDEV_RECVQ	32	/* guaranteed receive queue depth */
 #define NREQ_SPARES	8	/* spare send queue (request) objects */
 #define NR_NREQ		((NDEV_SENDQ + NDEV_RECVQ) * NR_NDEV + NREQ_SPARES)
 

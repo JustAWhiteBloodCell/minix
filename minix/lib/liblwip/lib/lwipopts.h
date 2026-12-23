@@ -260,16 +260,16 @@
 /*
  * The maximum receive window size for TCP connections.  The sender can have
  * at most one window of data in flight, so the window limits the receive
- * rate to TCP_WND per round trip: 16 KB at a round trip of 0.4 ms on a
- * gigabit LAN is only about 40 MB/s, and much less over the Internet.  The
- * window is also the minimum receive buffer size for TCP connections; the
- * buffers come from the memory pool when data arrives.  A window above 64 KB
- * needs window scaling (TCP_RCV_SCALE), and the window shifted right by
- * TCP_RCV_SCALE must fit in 16 bits.
+ * rate to TCP_WND per round trip.  Internet servers are often 20 to 100 ms
+ * away: 256 KB at 46 ms is only about 5.6 MB/s, and 2 MB at 46 ms is about
+ * 45 MB/s.  The window is also the minimum receive buffer size for TCP
+ * connections; the buffers come from the memory pool only when data
+ * arrives.  A window above 64 KB needs window scaling (TCP_RCV_SCALE), and
+ * the window shifted right by TCP_RCV_SCALE must fit in 16 bits.
  */
-#define TCP_WND                         (256 * 1024)
+#define TCP_WND                         (2048 * 1024)
 #define LWIP_WND_SCALE                  1
-#define TCP_RCV_SCALE                   3
+#define TCP_RCV_SCALE                   6
 
 /*
  * The following setting defines the "send window" size, that is, up to how

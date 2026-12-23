@@ -2826,6 +2826,10 @@ NET_TCP_PORT = 7777
 # The receive window that the guest must offer: a 16 KB window limits a
 # transfer to 16 KB per round trip (about 40 MB/s on a gigabit LAN).
 NET_MIN_WINDOW = 65535
+# The window scale that the guest must offer: the scaled window must be able
+# to hold 2 MB. A 256 KB window limits a download from a server 46 ms away
+# to about 5.6 MB/s.
+NET_MIN_SCALED_WINDOW = 2 * 1024 * 1024
 
 
 def _inet_sum(data: bytes) -> int:
@@ -3153,11 +3157,12 @@ def _net(cfg: Config, node: Node, log) -> int:
         ok, detail = False, "no SYN-ACK"
     else:
         window, shift = synack
-        ok = window >= NET_MIN_WINDOW and shift is not None
+        ok = (window >= NET_MIN_WINDOW and shift is not None
+              and (0xFFFF << shift) >= NET_MIN_SCALED_WINDOW)
         detail = f"window {window}, window scale {shift}"
     failures += not ok
     log(f"{'PASS' if ok else 'FAIL'}  em1 TCP offers a window of at least {NET_MIN_WINDOW} "
-        f"bytes with window scaling ({detail})\n")
+        f"bytes with a window scale for {NET_MIN_SCALED_WINDOW} bytes ({detail})\n")
 
     inflight = _lan_tcp_inflight(port, mac, lambda: node.run_checked(
         f"{tcpbench} -c {NET_HOST_IP} {NET_TCP_SINK_PORT} 20 >/dev/null 2>&1 </dev/null &"))

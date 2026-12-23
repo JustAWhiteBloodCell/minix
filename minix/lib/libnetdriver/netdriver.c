@@ -9,10 +9,13 @@
 
 /*
  * These maximum values should be at least somewhat synchronized with the
- * values in the LWIP service's ndev module.
+ * values in the LWIP service's ndev module.  Each pending receive request
+ * holds a buffer for one packet.  With more pending requests, the driver
+ * can give a burst of packets to the TCP/IP service at once, and does not
+ * wait for a new request after each packet.
  */
 #define NETDRIVER_SENDQ_MAX	8
-#define NETDRIVER_RECVQ_MAX	2
+#define NETDRIVER_RECVQ_MAX	32
 
 /*
  * Maximum number of multicast addresses that can be copied in from the TCP/IP
