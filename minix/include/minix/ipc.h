@@ -235,6 +235,19 @@ typedef struct {
 } mess_input_tty_event;
 _ASSERT_MSG_SIZE(mess_input_tty_event);
 
+/*
+ * TTY_FB_SET: the frame buffer that the consoles use (the fields of struct
+ * kinfo_fb). An address of 0 tells TTY to stop its use of the frame buffer.
+ */
+typedef struct {
+	uint64_t addr;		/* physical address */
+	uint32_t pitch;		/* bytes of a line */
+	uint32_t width, height;	/* pixels */
+	uint8_t bpp;
+	uint8_t red_pos, green_pos, blue_pos;
+} mess_tty_fb_set;
+_ASSERT_MSG_SIZE(mess_tty_fb_set);
+
 typedef struct {
 	time_t acnt_queue;
 
@@ -2398,6 +2411,7 @@ typedef struct noxfer_message {
 		mess_input_linputdriver_input_conf m_input_linputdriver_input_conf;
 		mess_input_linputdriver_setleds m_input_linputdriver_setleds;
 		mess_input_tty_event	m_input_tty_event;
+		mess_tty_fb_set		m_tty_fb_set;
 		mess_krn_lsys_schedule	m_krn_lsys_schedule;
 		mess_krn_lsys_sys_devio m_krn_lsys_sys_devio;
 		mess_krn_lsys_sys_fork m_krn_lsys_sys_fork;

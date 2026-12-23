@@ -31,6 +31,7 @@
 #include <minix/com.h>
 #include <minix/sys_config.h>
 #include <minix/vm.h>
+#include <minix/ds.h>
 #include <machine/multiboot.h>
 #include <minix/param.h>
 #include "tty.h"
@@ -69,6 +70,8 @@ static unsigned scr_size;	/* # characters on the screen */
 /* tells mem_vid_copy() to blank the screen */
 #define BLANK_MEM ((vir_bytes) 0) 
 
+/* The display driver that gave the frame buffer (TTY_FB_SET), or NONE. */
+static endpoint_t fb_owner = NONE;
 static int disabled_vc = -1;	/* Virtual console that was active when 
 				 * disable_console was called.
 				 */
@@ -780,8 +783,14 @@ static void update_screen(void)
  */
   if (screen_type != SCREEN_FB || curcons == NULL || disabled_vc != -1) return;
 
-  fbcons_update(console_memory + curcons->c_org,
-	(int) curcons->c_cur - (int) curcons->c_org);
+  /* A display driver must know when the frame buffer changes: i915, for
+   * example, keeps the last image in the panel (panel self refresh) or
+   * compresses the frame buffer, and does not see the writes of TTY. A
+   * notification is not queued twice, thus TTY sends one for each change.
+   */
+  if (fbcons_update(console_memory + curcons->c_org,
+	(int) curcons->c_cur - (int) curcons->c_org) && fb_owner != NONE)
+	ipc_notify(fb_owner);
 }
 
 #if 0
@@ -1073,6 +1082,145 @@ tty_t *tp;
   }
   select_console(0);
   cons_ioctl(tp, 0);
+}
+
+/*===========================================================================*
+ *				cons_resize				     *
+ *===========================================================================*/
+static void cons_resize(unsigned cols, unsigned lines)
+{
+/* Keep the text of the consoles in normal memory, on screens of 'cols' by
+ * 'lines' characters. Each console keeps the lines up to its cursor (as many
+ * as fit), at the top of the screen. The text can be in the video memory of
+ * the VGA text mode, or in normal memory with a different size of screen.
+ */
+  volatile u16_t *old_memory = console_memory, *memory;
+  unsigned old_width = scr_width, old_mask = vid_mask, page_size;
+  unsigned keep, first, width, r, c, i;
+  phys_bytes size;
+  console_t *cons;
+  int line;
+
+  /* Two screens for each console, as in memory_init(). */
+  size = EGA_SIZE;
+  while (size < nr_cons * 2 * cols * lines * sizeof(u16_t))
+	size *= 2;
+  if ((memory = malloc(size)) == NULL) {
+	printf("TTY: no memory for the text of the consoles\n");
+	return;
+  }
+  page_size = size / sizeof(u16_t) / nr_cons;
+  width = MIN(old_width, cols);
+
+  for (line = 0; line < nr_cons; line++) {
+	cons = &cons_table[line];
+	if (cons->c_tty != NULL) flush(cons);
+	for (i = 0; i < page_size; i++)
+		memory[line * page_size + i] = cons->c_blank | ' ';
+	keep = MIN((unsigned) cons->c_row + 1, lines);
+	first = cons->c_row + 1 - keep;
+	for (r = 0; r < keep; r++) {
+		for (c = 0; c < width; c++) {
+			memory[line * page_size + r * cols + c] =
+			    old_memory[(cons->c_org + (first + r) * old_width +
+			    c) & old_mask];
+		}
+	}
+	cons->c_start = cons->c_org = line * page_size;
+	cons->c_limit = cons->c_start + page_size;
+	cons->c_row = keep - 1;
+	if (cons->c_column > (int) cols) cons->c_column = cols;
+	cons->c_cur = cons->c_org + cons->c_row * cols + cons->c_column;
+  }
+
+  if (screen_type == SCREEN_VGA)
+	vm_unmap_phys(SELF, (void *) (uintptr_t) old_memory, vid_size * 2);
+  else
+	free((void *) (uintptr_t) old_memory);
+  console_memory = memory;
+  vid_size = size / sizeof(u16_t);
+  vid_mask = vid_size - 1;
+  vid_port = C_6845;
+  wrap = 0;
+  font_lines = 16;
+  scr_width = cols;
+  scr_lines = lines;
+  scr_size = cols * lines;
+
+  /* The programs get the new size of the screen. */
+  for (line = 0; line < nr_cons; line++) {
+	cons = &cons_table[line];
+	if (cons->c_tty == NULL) continue;
+	cons_ioctl(cons->c_tty, 0);
+	sigchar(cons->c_tty, SIGWINCH, 0);
+  }
+}
+
+/*===========================================================================*
+ *				cons_fb_set				     *
+ *===========================================================================*/
+static void cons_fb_set(endpoint_t owner, const struct kinfo_fb *info)
+{
+/* A display driver gives the consoles a new frame buffer, or takes the frame
+ * buffer away ('info->addr' is 0). A KMS driver (i915) programs the display
+ * itself: after that, neither the VGA text mode nor the frame buffer of the
+ * firmware is on the screen. Thus the consoles keep their text in normal
+ * memory, and draw it on the frame buffer of the driver. After each change of
+ * the frame buffer, the driver ('owner') gets a notification.
+ */
+  unsigned cols, lines;
+
+  if (info->addr == 0) {
+	if (screen_type == SCREEN_FB) {
+		fbcons_stop();
+		screen_type = SCREEN_NONE;
+	}
+	fb_owner = NONE;
+	return;
+  }
+  if (!fbcons_init(info, &cols, &lines)) {
+	printf("TTY: cannot use the frame buffer at 0x%llx\n",
+		(unsigned long long) info->addr);
+	return;
+  }
+  if (screen_type == SCREEN_VGA || cols != scr_width || lines != scr_lines)
+	cons_resize(cols, lines);
+  screen_type = SCREEN_FB;
+  fb_owner = owner;
+  update_screen();
+}
+
+/*===========================================================================*
+ *				do_fb_set				     *
+ *===========================================================================*/
+void do_fb_set(message *m)
+{
+/* A TTY_FB_SET request of a display driver. The frame buffer is physical
+ * memory that TTY maps: TTY takes the request only from a system service.
+ * The request has no reply, so that a driver that waits for TTY cannot
+ * block TTY.
+ */
+  struct kinfo_fb info;
+  char label[DS_MAX_KEYLEN];
+
+  if (ds_retrieve_label_name(label, m->m_source) != OK) {
+	printf("TTY: TTY_FB_SET from %d, which is not a service\n",
+		m->m_source);
+	return;
+  }
+  memset(&info, 0, sizeof(info));
+  info.addr = (phys_bytes) m->m_tty_fb_set.addr;
+  info.pitch = m->m_tty_fb_set.pitch;
+  info.width = m->m_tty_fb_set.width;
+  info.height = m->m_tty_fb_set.height;
+  info.bpp = m->m_tty_fb_set.bpp;
+  info.red_pos = m->m_tty_fb_set.red_pos;
+  info.green_pos = m->m_tty_fb_set.green_pos;
+  info.blue_pos = m->m_tty_fb_set.blue_pos;
+  if (info.addr != 0)
+	printf("TTY: %s gives a frame buffer of %ux%u at 0x%llx\n", label,
+		info.width, info.height, (unsigned long long) info.addr);
+  cons_fb_set(m->m_source, &info);
 }
 
 /*===========================================================================*

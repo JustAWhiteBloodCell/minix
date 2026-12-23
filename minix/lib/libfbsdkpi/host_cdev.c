@@ -416,9 +416,10 @@ cdev_reply(struct fbsdkpi_cdev_req *req)
 {
 	int r;
 
-	/* A request of VM: the worker has told VM. */
+	/* A request of VM: the worker has told VM. TTY wants no reply. */
 	if (req->type == FBSDKPI_CDEV_VMFAULT ||
-	    req->type == FBSDKPI_CDEV_VMUNMAP)
+	    req->type == FBSDKPI_CDEV_VMUNMAP ||
+	    req->type == FBSDKPI_CDEV_TTYDRAW)
 		return;
 	r = cdev_status(req);
 
@@ -485,6 +486,15 @@ static void
 cdev_other(message *m, int ipc_status)
 {
 
+	/* A notification of TTY: it drew on the frame buffer of the
+	 * consoles (fbsdkpi_tty_drawn in fbsdkpi.h). A worker runs the
+	 * function of the driver.
+	 */
+	if (m->m_source == TTY_PROC_NR && is_ipc_notify(ipc_status)) {
+		(void)cdev_queue(FBSDKPI_CDEV_TTYDRAW, 0, 0, TTY_PROC_NR, NONE,
+		    0, GRANT_INVALID, 0, 0, 0);
+		return;
+	}
 	/* A request of VM to the pager of a memory object: a worker runs
 	 * it. Else a notification from a worker: cdev_drain() runs after
 	 * each message.

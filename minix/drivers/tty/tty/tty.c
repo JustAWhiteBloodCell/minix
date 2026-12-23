@@ -220,6 +220,9 @@ int main(void)
 	case TTY_INPUT_EVENT:
 		do_input(&tty_mess);
 		continue;
+	case TTY_FB_SET:		/* a display driver has a frame buffer */
+		do_fb_set(&tty_mess);
+		continue;
 	default:			/* should be a driver request */
 		;			/* do nothing; end switch */
 	}
@@ -250,13 +253,24 @@ int main(void)
 /*
  * Write a buffer of TTY to the terminal, as for a write call. The caller is
  * KERNEL: the output code copies from tty_outbuf, not from a grant.
+ *
+ * The output of the kernel always gets a carriage return before each line
+ * feed (OPOST and ONLCR), as the console output of a BSD kernel does. The
+ * modes of the terminal are for its processes: getty, for example, clears
+ * OPOST while it waits for a login name. Without OPOST, each line of a
+ * kernel message starts below the end of the line before. The write does not
+ * block (CDEV_NONBLOCK), thus the modes come back before a different write.
  */
 static void
 kernel_write(tty_t *tp, const char *buf, size_t size)
 {
+	tcflag_t oflag = tp->tty_termios.c_oflag;
+
+	tp->tty_termios.c_oflag |= OPOST | ONLCR;
 	tp->tty_outbuf = buf;
 	do_write(tp->tty_minor, 0, KERNEL, GRANT_INVALID, size, CDEV_NONBLOCK,
 		0);
+	tp->tty_termios.c_oflag = oflag;
 }
 
 static void

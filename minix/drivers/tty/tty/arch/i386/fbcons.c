@@ -49,24 +49,44 @@ static u32_t *drawn;		/* the cells on the screen */
 static int drawn_cursor;	/* the cell with the cursor, or -1 */
 
 /*===========================================================================*
+ *				fbcons_stop				     *
+ *===========================================================================*/
+void fbcons_stop(void)
+{
+/* Stop the use of the frame buffer: unmap it. */
+  if (fb_memory == NULL) return;
+
+  vm_unmap_phys(SELF, (void *) (uintptr_t) fb_memory,
+	(size_t) fb.pitch * fb.height);
+  fb_memory = NULL;
+  free(drawn);
+  drawn = NULL;
+}
+
+/*===========================================================================*
  *				fbcons_init				     *
  *===========================================================================*/
 int fbcons_init(const struct kinfo_fb *info, unsigned *cols, unsigned *lines)
 {
 /* Map the frame buffer 'info', and give the size of the screen in characters.
  * Return FALSE if there is no frame buffer, or one that this file cannot use.
+ * The frame buffer replaces the frame buffer that is in use, if there is one.
  */
+  volatile u8_t *memory;
   int i;
 
+  if (!FB_USABLE(info)) return FALSE;
+
+  memory = vm_map_phys_cache(SELF, (void *) info->addr,
+	(size_t) info->pitch * info->height, MEMOBJ_CACHE_WC);
+  if (memory == MAP_FAILED) return FALSE;
+
+  fbcons_stop();
+  fb_memory = memory;
   fb = *info;
-  if (!FB_USABLE(&fb)) return FALSE;
 
   fb_cols = FB_COLS(&fb);
   fb_lines = FB_LINES(&fb);
-
-  fb_memory = vm_map_phys_cache(SELF, (void *) fb.addr,
-	(size_t) fb.pitch * fb.height, MEMOBJ_CACHE_WC);
-  if (fb_memory == MAP_FAILED) return FALSE;
 
   if ((drawn = malloc(fb_cols * fb_lines * sizeof(drawn[0]))) == NULL)
 	panic("no memory for the text of the screen");
@@ -86,12 +106,13 @@ int fbcons_init(const struct kinfo_fb *info, unsigned *cols, unsigned *lines)
 /*===========================================================================*
  *				fbcons_update				     *
  *===========================================================================*/
-void fbcons_update(const volatile u16_t *cells, int cursor)
+int fbcons_update(const volatile u16_t *cells, int cursor)
 {
 /* Show the screen 'cells', with the cursor on the cell with the given number,
- * or with no cursor if the number is not on the screen.
+ * or with no cursor if the number is not on the screen. Return TRUE if a
+ * pixel can have changed.
  */
-  int i, size = fb_cols * fb_lines;
+  int i, size = fb_cols * fb_lines, changed = FALSE;
 
   if (cursor < 0 || cursor >= size) cursor = -1;
 
@@ -105,8 +126,10 @@ void fbcons_update(const volatile u16_t *cells, int cursor)
 	    &font[(drawn[i] & BYTE) * FB_FONT_HEIGHT],
 	    palette[(drawn[i] >> 8) & 0xf], palette[(drawn[i] >> 12) & 0x7],
 	    i == cursor ? CURSOR_LINES : 0);
+	changed = TRUE;
   }
   drawn_cursor = cursor;
+  return changed;
 }
 
 /*===========================================================================*
@@ -117,6 +140,7 @@ void fbcons_invalidate(void)
 /* A different program used the screen: draw all cells at the next update. */
   int i;
 
+  if (drawn == NULL) return;
   for (i = 0; i < fb_cols * fb_lines; i++) drawn[i] = CELL_NONE;
   drawn_cursor = -1;
 }

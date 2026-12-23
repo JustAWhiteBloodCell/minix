@@ -19,6 +19,11 @@ cons_stop(void)
 }
 
 void
+do_fb_set(message *m)
+{
+}
+
+void
 beep_x(unsigned int freq, clock_t dur)
 {
 }

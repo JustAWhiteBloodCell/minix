@@ -187,6 +187,8 @@ int	 fbsdkpi_host_vtophys(void *va, unsigned long len,
  */
 #define FBSDKPI_CDEV_VMFAULT	7	/* a page of the object */
 #define FBSDKPI_CDEV_VMUNMAP	8	/* the object has no mappings */
+/* TTY drew on the frame buffer of the consoles (fbsdkpi_tty_drawn). */
+#define FBSDKPI_CDEV_TTYDRAW	9
 
 /* 'flags' of a request. */
 #define FBSDKPI_CDEV_FREAD	0x01	/* open: for read */

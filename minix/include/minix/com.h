@@ -969,6 +969,8 @@
 
 #define TTY_INPUT_UP		(TTY_RQ_BASE + 2) /* input server is up */
 #define TTY_INPUT_EVENT		(TTY_RQ_BASE + 3) /* relayed input event */
+#define TTY_FB_SET		(TTY_RQ_BASE + 4) /* a new frame buffer for the
+						   * consoles (no reply) */
 
 /*===========================================================================*
  *			Messages for input server and drivers		     *

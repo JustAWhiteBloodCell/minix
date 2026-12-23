@@ -1419,6 +1419,8 @@ fbsdkpi_cdev_mmap_result(int memobj, unsigned long long offset)
 	return (0);
 }
 
+void	(*fbsdkpi_tty_drawn)(void);
+
 /* The request of a user process that the thread runs. */
 static __thread struct fbsdkpi_cdev_req *cdev_user_req;
 
@@ -1470,6 +1472,11 @@ cdev_run(struct fbsdkpi_cdev_req *req, struct thread *td)
 	}
 	if (req->type == FBSDKPI_CDEV_VMUNMAP) {
 		fbsdkpi_page_unmapped(req->minor);
+		return (0);
+	}
+	if (req->type == FBSDKPI_CDEV_TTYDRAW) {
+		if (fbsdkpi_tty_drawn != NULL)
+			fbsdkpi_tty_drawn();
 		return (0);
 	}
 	if (req->type == FBSDKPI_CDEV_OPEN)

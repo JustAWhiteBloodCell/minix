@@ -18,14 +18,15 @@ LIB=	drmkpi
 	${DRMKMOD}/drivers/gpu ${DRMKMOD}/drivers/dma-buf \
 	${DRMKMOD}/drivers/video
 
-# The DRM core (drm-kmod drm/Makefile), without the FreeBSD console (vt),
-# fbdev emulation and debugfs.
+# The DRM core (drm-kmod drm/Makefile), with the fbdev emulation for the
+# consoles of TTY (drm_console.c) in place of the FreeBSD console (vt), and
+# without debugfs.
 DRM_SRCS=	drm_aperture.c drm_atomic.c drm_atomic_helper.c \
 		drm_atomic_state_helper.c drm_atomic_uapi.c drm_auth.c \
 		drm_blend.c drm_bridge.c drm_buddy.c drm_cache.c drm_client.c \
 		drm_client_modeset.c drm_color_mgmt.c drm_connector.c \
 		drm_crtc.c drm_crtc_helper.c drm_damage_helper.c drm_draw.c \
-		drm_drv.c drm_dumb_buffers.c drm_edid.c drm_eld.c \
+		drm_drv.c drm_dumb_buffers.c drm_edid.c drm_eld.c drm_fb_helper.c \
 		drm_displayid.c drm_encoder.c drm_exec.c drm_file.c \
 		drm_flip_work.c drm_fourcc.c drm_framebuffer.c drm_gem.c \
 		drm_gem_atomic_helper.c drm_gem_framebuffer_helper.c \

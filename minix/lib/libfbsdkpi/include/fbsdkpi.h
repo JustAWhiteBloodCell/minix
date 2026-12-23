@@ -93,4 +93,22 @@ void	fbsdkpi_cdev_ioctl_hook(int (*fn)(const struct fileops *ops,
  */
 void	fbsdkpi_cdev_task(void) __attribute__((__noreturn__));
 
+/*
+ * Give the TTY service the frame buffer for the consoles: the physical
+ * address, the bytes of a line, the size in pixels, the bits of a pixel and
+ * the positions of the color bits. An address of 0 tells TTY to stop its
+ * use of the frame buffer. Return 0, or -1 if the request cannot be sent.
+ */
+int	fbsdkpi_tty_fb(unsigned long long addr, unsigned int pitch,
+	    unsigned int width, unsigned int height, unsigned int bpp,
+	    unsigned int red_pos, unsigned int green_pos, unsigned int blue_pos);
+
+/*
+ * The function that a worker thread calls after TTY drew on the frame
+ * buffer of fbsdkpi_tty_fb(), or NULL. A display driver that does not see
+ * writes to the frame buffer (panel self refresh, compression) marks the
+ * frame buffer dirty. The driver sets it before fbsdkpi_tty_fb().
+ */
+extern void	(*fbsdkpi_tty_drawn)(void);
+
 #endif /* !_FBSDKPI_H_ */

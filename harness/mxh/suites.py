@@ -1274,6 +1274,13 @@ REGRESS_CHECKS = [
      "./pthread_weak && ./pthread_weak_mt"),
     ("a thread park and unpark do not use PM (the kernel parks threads)",
      "cc -o park_nopm park_nopm.c -lpthread", "./park_nopm"),
+    # Last: the console stays on a frame buffer that is not on the screen.
+    ("TTY draws the console on the frame buffer of a display driver "
+     "(TTY_FB_SET): the console changes from the VGA text mode to 80x30 "
+     "characters on 640x480 pixels, TTY notifies the driver after it "
+     "draws (panel self refresh of i915), and TTY stops its use of the "
+     "frame buffer after a request with the address 0",
+     "true", "sh tty_fb.sh"),
 ]
 
 # The checks of the dtrace suite: harness/guest/dtrace.
@@ -3210,6 +3217,47 @@ def _halt(cfg: Config, node: Node, log) -> int:
     return failures
 
 
+KMESS_SECONDS = 20
+
+
+def _kmess_crlf(cfg: Config, node: Node, log) -> int:
+    """Check the line ends of the kernel messages on the console.
+
+    Issue: TTY wrote the kernel messages with the output modes of the console
+    terminal. getty clears OPOST while it waits for a login name: a kernel
+    message then got no carriage return, and each line started below the end
+    of the line before (kmsg_srv.c gives the root cause). Clear OPOST on the
+    console (the first serial port), start a service that writes two kernel
+    messages, and look for a carriage return before each line feed in the
+    console log. Return the number of failures.
+    """
+    title = ("the kernel messages get a carriage return before each line feed "
+             "on a console terminal without OPOST (getty clears it)")
+    guest = cfg.guest_dir / "regress"
+    node.push([guest / "kmsg_srv.c", guest / "kmsg_srv.conf"], "/root")
+    node.run_checked("cd /root && cc -static -D_MINIX_SYSTEM=1 -o kmsg_srv "
+                     "kmsg_srv.c -lsys")
+    mark = f"crlf{os.getpid()}x{int(time.time())}"
+    start = node.machine.console_log.stat().st_size
+    node.run_checked("stty -opost < /dev/ttyu0 && minix-service up /root/kmsg_srv "
+                     f"-config /root/kmsg_srv.conf -args {mark}")
+    console = b""
+    deadline = time.monotonic() + KMESS_SECONDS
+    want = f"kmsg: {mark} line 2".encode()
+    while time.monotonic() < deadline and want not in console:
+        time.sleep(0.5)
+        with open(node.machine.console_log, "rb") as f:
+            f.seek(start)
+            console = f.read()
+    node.run("minix-service down kmsg_srv; stty opost < /dev/ttyu0")
+    ok = f"kmsg: {mark} line 1\r\n".encode() in console and want in console
+    log(f"{'PASS' if ok else 'FAIL'}  {title}\n")
+    if not ok:
+        lines = [l for l in console.split(b"\n") if mark.encode() in l]
+        log(f"FAIL: the console has {lines!r}\n")
+    return 0 if ok else 1
+
+
 def _net_virtio(cfg: Config, node: Node, log) -> int:
     """Check the virtio_net driver with QEMU user networking.
 
@@ -4727,7 +4775,8 @@ def run_tests(cfg: Config, node: Node, suite: str, only: str | None,
         elif suite == "threads":
             status = _guest_checks(cfg, node, log, "threads", THREAD_CHECKS)
         elif suite == "regress":
-            status = _guest_checks(cfg, node, log, "regress", REGRESS_CHECKS)
+            status = (_guest_checks(cfg, node, log, "regress", REGRESS_CHECKS)
+                      + _kmess_crlf(cfg, node, log))
         elif suite == "stress":
             status = _guest_checks(cfg, node, log, "regress", STRESS_CHECKS,
                                    STRESS_CHECK_SECONDS)

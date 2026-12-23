@@ -1,8 +1,8 @@
 # The i915 driver of drm-kmod (Intel graphics), for the i915 driver
 # process (docs/device-model.md, L6.2). The library has the files of the
-# i915kms module of drm-kmod (i915/Makefile), without debugfs, fbdev
-# emulation, PXP, the error capture and the 32-bit ioctls, compiled on the
-# DRM core (libdrmkpi) and LinuxKPI.
+# i915kms module of drm-kmod (i915/Makefile), without debugfs, PXP, the
+# error capture and the 32-bit ioctls, compiled on the DRM core (libdrmkpi)
+# and LinuxKPI.
 #
 # Programs that use the library link with -li915kpi -ldrmkpi -llinuxkpi
 # -lfbsdkpi -lchardriver -lsys -lpthread.
@@ -66,7 +66,8 @@ SRCS=	dvo_ch7017.c dvo_ch7xxx.c dvo_ivch.c dvo_ns2501.c \
 		intel_encoder.c intel_engine_cs.c intel_engine_heartbeat.c \
 		intel_engine_pm.c intel_engine_user.c \
 		intel_execlists_submission.c intel_fb_bo.c intel_fb.c \
-		intel_fbc.c intel_fb_pin.c intel_fdi.c \
+		intel_fbc.c intel_fbdev.c intel_fbdev_fb.c intel_fb_pin.c \
+		intel_fdi.c \
 		intel_fifo_underrun.c intel_freebsd.c intel_frontbuffer.c \
 		intel_ggtt.c intel_ggtt_fencing.c intel_ggtt_gmch.c \
 		intel_global_state.c intel_gmbus.c intel_gmch.c intel_gsc.c \

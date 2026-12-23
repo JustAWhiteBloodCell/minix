@@ -166,6 +166,7 @@ void rs_interrupt(message *m);
 /* console.c */
 void kputc(int c);
 void cons_stop(void);
+void do_fb_set(message *m);
 void scr_init(struct tty *tp);
 void toggle_scroll(void);
 int con_loadfont(endpoint_t endpt, cp_grant_id_t grant);
