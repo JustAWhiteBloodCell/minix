@@ -584,7 +584,7 @@ do_wait4(void)
  */
   register struct mproc *rp;
   vir_bytes addr;
-  int i, pidarg, options, children, waited_for, parent_p;
+  int i, pidarg, options, children, exiting, waited_for, parent_p;
 
   /* Any thread can wait. The children belong to the leader of the process;
    * the calling thread waits in its own slot.
@@ -603,7 +603,7 @@ do_wait4(void)
    *	pidarg == -1 means wait for any child
    *	pidarg  < -1 means wait for any child whose process group = -pidarg
    */
-  children = 0;
+  children = exiting = 0;
   FOR_EACH_PROC(rp) {
 	if ((rp->mp_flags & (IN_USE | TOLD_PARENT | THREAD)) != IN_USE)
 		continue;
@@ -661,6 +661,9 @@ do_wait4(void)
 			mp->mp_reply.m_pm_lc_wait4.status = W_CONTCODE();
 			return(rp->mp_pid);
 		}
+		if ((rp->mp_flags & (EXITING | ZOMBIE | VFS_CALL)) ==
+		    (EXITING | VFS_CALL))
+			exiting++;
 		if (rp->mp_flags & ZOMBIE) {
 			/* This child meets the pid test and has exited. */
 			waited_for = tell_parent(rp, mp, addr);
@@ -676,7 +679,12 @@ do_wait4(void)
   /* No qualifying child has exited.  Wait for one, unless none exists. */
   if (children > 0) {
 	/* At least 1 child meets the pid test exists, but has not exited. */
-	if (options & WNOHANG) {
+	/* A child whose exit VFS handles counts as exited: VFS reports the exit
+	 * to the kqueues when it sends its reply, and a different thread of PM
+	 * can receive this call before the reply. The parent waits for the
+	 * reply (exit_notify()).
+	 */
+	if ((options & WNOHANG) && exiting == 0) {
 		return(0);    /* parent does not want to wait */
 	}
 	mp->mp_flags |= WAITING;	     /* parent wants to wait */
