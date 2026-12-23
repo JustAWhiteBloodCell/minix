@@ -1,6 +1,6 @@
 # Makefile for Mass Storage driver
 PROG= usb_storage
-SRCS= urb_helper.c bulk.c scsi.c usb_storage.c
+SRCS= urb_helper.c bulk.c scsi.c descriptors.c usb_storage.c
 
 FILES= ${PROG}.conf
 FILESNAME= ${PROG}

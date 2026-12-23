@@ -3637,6 +3637,7 @@ def _usb_disk(cfg: Config, node: Node, log) -> int:
     mark = mark_again = parts = ""
     driver_gone = None
     powered_off = False
+    desc = None
     written = b""
     with tempfile.TemporaryDirectory(dir=cfg.state) as tmp:
         image = Path(tmp) / "stick.img"
@@ -3654,6 +3655,15 @@ def _usb_disk(cfg: Config, node: Node, log) -> int:
             node.start(extra=["-device", "qemu-xhci,id=xhci", "-blockdev",
                               f"driver=file,filename={image},node-name=stickfile",
                               "-blockdev", "driver=raw,file=stickfile,node-name=stick"])
+            driver = cfg.repo / "minix" / "drivers" / "usb" / "usb_storage"
+            node.run_checked("rm -rf /tmp/usbdesc")
+            node.push([cfg.guest_dir / "usb" / "usb_storage_desc.c"] +
+                      [driver / n for n in ("descriptors.c", "descriptors.h",
+                                            "common.h", "urb_helper.h")],
+                      "/tmp/usbdesc")
+            desc = node.run("cd /tmp/usbdesc && cc -I. -o usb_storage_desc "
+                            "usb_storage_desc.c descriptors.c && ./usb_storage_desc",
+                            timeout=120)
             qmp("device_add", driver="usb-storage", id="ustick", drive="stick",
                 bus="xhci.0")
             first = wait_disk(True, 30)
@@ -3695,7 +3705,11 @@ def _usb_disk(cfg: Config, node: Node, log) -> int:
                 if re.match(r"(xhci|usb|devmand|New USB)", line)))
     log(f"      disks: {first}, after the removal: {gone}, again: {again}\n")
     log(f"      partition nodes: {parts.split()}\n")
+    log("".join(f"      {line}\n" for line in (desc.output if desc else "").splitlines()))
     checks = [
+        ("usb_storage takes the bulk endpoints of the mass storage interface "
+         "only (harness/guest/usb/usb_storage_desc.c)",
+         desc is not None and desc.status == 0 and "FAIL" not in desc.output),
         ("a USB stick that is added gives the disk node /dev/da0", first == ["da0"]),
         ("the disk gives the data of the stick", mark == USB_DISK_MARK.decode()),
         ("devfs reads the partition table of the stick",
