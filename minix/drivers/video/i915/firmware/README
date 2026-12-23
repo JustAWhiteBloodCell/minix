@@ -1,0 +1,24 @@
+Firmware of the display microcontroller (DMC) of Intel GPUs
+===========================================================
+
+The files are binary firmware from the linux-firmware repository. They
+are not changed.
+
+  Source:   https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git
+  Commit:   b50f6f2c307df1b7338fae0122ba8fc37df819e7 (2026-12-22)
+  Licence:  LICENSE.i915 (LICENSES/LICENSE.i915 in linux-firmware):
+            redistribution in binary form without modification
+
+  File                 GPU                      SHA-256
+  kbl_dmc_ver1_04.bin  Kaby Lake (DMC 1.04)     2cde41c3e5ad181423bcc3e98ff9c49f743c88f18646af4d0b3c3a9664b831a1
+  skl_dmc_ver1_27.bin  Skylake (DMC 1.27)       d3b6dc1a39bb2aeb37a1179f2b4e8145c24986da78c533571a5712dc91ec3f61
+
+The i915 driver loads the file for its GPU (intel_dmc.c, DMC_LEGACY_PATH).
+The DMC saves power: it lets the display go to the low power states (DC5
+and DC6). Without the file, i915 works, but it disables runtime power
+management.
+
+The build installs the files in /lib/firmware/i915. To update a file,
+copy the new file from linux-firmware without changes, and update the
+commit and the checksums in this file. If i915 asks for a different
+version, add the file of that version.

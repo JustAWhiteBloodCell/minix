@@ -6,7 +6,7 @@ SUBDIR+=	fb
 .endif
 
 .if ${MACHINE_ARCH} == "x86_64"
-SUBDIR+=	bochs i915
+SUBDIR+=	bochs i915 i915/firmware
 .endif
 
 .if ${MACHINE_ARCH} == "earm"

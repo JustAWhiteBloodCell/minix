@@ -267,6 +267,8 @@
 ./home/bin/.exrc                                        minix-base      obsolete
 ./home/bin/.profile                                     minix-base      obsolete
 ./lib                                                   minix-base
+./lib/firmware                                          minix-base
+./lib/firmware/i915                                     minix-base
 ./libexec                                               minix-base
 ./libexec/dhcpcd-hooks                                  minix-base
 ./libexec/dhcpcd-hooks/01-test                          minix-base

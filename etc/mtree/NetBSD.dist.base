@@ -70,6 +70,8 @@
 ./etc/system.conf.d
 ./home
 ./lib
+./lib/firmware
+./lib/firmware/i915
 ./libexec
 ./libexec/dhcpcd-hooks
 ./libexec/rc
