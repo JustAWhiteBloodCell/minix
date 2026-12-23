@@ -265,15 +265,20 @@ fbsdkpi_host_alloc_size(void *p)
 	return size;
 }
 
+/*
+ * A free of memory that the allocator did not give. The message goes to
+ * the log of the driver (fbsdkpi_host_write()), with the address of the
+ * caller of free, because the standard error of a service is not logged.
+ */
 static void __attribute__((__noreturn__))
-bad_free(void *p)
+bad_free(void *p, void *caller)
 {
-	char buf[80];
+	char buf[96];
 	int n;
 
-	n = snprintf(buf, sizeof(buf), "panic: free: %p is not kernel memory\n",
-	    p);
-	write(STDERR_FILENO, buf, (size_t)n);
+	n = snprintf(buf, sizeof(buf),
+	    "panic: free: %p is not kernel memory (caller %p)\n", p, caller);
+	fbsdkpi_host_write(buf, (unsigned long)n);
 	abort();
 }
 
@@ -288,7 +293,7 @@ fbsdkpi_host_free(void *p)
 	pthread_mutex_lock(&kmem_lock);
 	if ((kp = kpage_find((uintptr_t)p)) == NULL) {
 		pthread_mutex_unlock(&kmem_lock);
-		bad_free(p);
+		bad_free(p, __builtin_return_address(0));
 	}
 	if (kp->kind >= 0) {
 		*(void **)p = freelist[kp->kind];
@@ -298,7 +303,7 @@ fbsdkpi_host_free(void *p)
 	}
 	if (kp->va != (uintptr_t)p) {
 		pthread_mutex_unlock(&kmem_lock);
-		bad_free(p);
+		bad_free(p, __builtin_return_address(0));
 	}
 	size = kp->size;
 	kpage_remove(kp);
