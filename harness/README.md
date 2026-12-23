@@ -1193,8 +1193,7 @@ test suites, and keeps the images of each build for download.
 | `harness/ci/plugins.txt` | The Jenkins plugins |
 | `harness/ci/setup.sh` | Installs or updates the server |
 | `/mnt/ci/jenkins` on `ci` | `JENKINS_HOME`: the builds, the logs and the artifacts |
-| `/mnt/ci/jenkins/snapshots` on `ci` | The build snapshots of earlier builds. The job moves them here, and does not delete them |
-| `/var/lib/minix-ci` on `ci` | The workspace (checkout and `.mxh`), the build cache. A local disk, because the build writes many small files |
+| `/mnt/ci/work` on `ci` | The workspace of each job (checkout and `.mxh`), the build cache. Each build leaves a snapshot of more than 1 GB in `.mxh/builds`, thus it is not on the small disk of the system |
 
 The web page cannot change the settings. To change them, change the files
 in `harness/ci`, push them, and run the setup script on `ci`:

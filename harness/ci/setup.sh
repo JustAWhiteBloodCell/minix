@@ -9,13 +9,13 @@
 #
 # CI_HOME is the directory for Jenkins, its builds and the artifacts
 # (default /mnt/ci). CI_WORK is the directory for the workspaces, with the
-# checkouts and the build objects (default /var/lib/minix-ci). Put CI_WORK
-# on a local disk: the build writes many small files.
+# checkouts and the build objects (default /mnt/ci/work). It needs 15 GB for
+# each job, and more than 1 GB for each build.
 
 set -eu
 
 CI_HOME=${CI_HOME:-/mnt/ci}
-CI_WORK=${CI_WORK:-/var/lib/minix-ci}
+CI_WORK=${CI_WORK:-$CI_HOME/work}
 CI_USER=$(id -un)
 CI_UID=$(id -u)
 PLUGIN_MANAGER_VERSION=2.17.0
@@ -63,11 +63,11 @@ fi
 sudo mkdir -p "$CI_WORK"
 sudo chown "$CI_USER:" "$CI_WORK"
 mkdir -p "$JENKINS_HOME/plugins" "$CI_WORK/workspace"
-# The workspaces are on CI_WORK.
+# The workspaces are in CI_WORK.
 if [ ! -L "$JENKINS_HOME/workspace" ]; then
     rm -rf "$JENKINS_HOME/workspace"
-    ln -s "$CI_WORK/workspace" "$JENKINS_HOME/workspace"
 fi
+ln -sfn "$CI_WORK/workspace" "$JENKINS_HOME/workspace"
 
 jar=$CI_HOME/jenkins-plugin-manager-$PLUGIN_MANAGER_VERSION.jar
 if [ ! -f "$jar" ]; then

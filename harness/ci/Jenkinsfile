@@ -20,25 +20,8 @@ pipeline {
         MXH_IMAGES = "${WORKSPACE}/images"
         // The logs of the test suites of this build.
         TEST_LOGS = "${WORKSPACE}/test-logs"
-        // The build snapshots of earlier builds, on the large disk.
-        SNAPSHOTS = "${JENKINS_HOME}/snapshots/${JOB_NAME}"
     }
     stages {
-        // Each build makes a snapshot of more than 1 GB. The disk of the
-        // workspace is small: keep only the last snapshot there.
-        stage('Space') {
-            steps {
-                sh '''
-                    cd .mxh/builds 2>/dev/null || exit 0
-                    mkdir -p "$SNAPSHOTS"
-                    last=$(readlink latest-amd64-smp || true)
-                    for dir in 2*-amd64-smp; do
-                        [ ! -d "$dir" ] || [ "$dir" = "$last" ] || mv "$dir" "$SNAPSHOTS/"
-                    done
-                    df -h .
-                '''
-            }
-        }
         stage('Checkout') {
             steps {
                 checkout scmGit(branches: [[name: params.REF ?: 'master']],
