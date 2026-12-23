@@ -38,7 +38,6 @@ main(int UNUSED(argc), char * UNUSED(argv[]))
 	int ret_val;
 
 	USB_MSG("Starting USBD");
-	USB_MSG("Built: %s %s", __DATE__, __TIME__);
 
 	/* Basic SEF,DDE,... initialization */
 	usbd_init();

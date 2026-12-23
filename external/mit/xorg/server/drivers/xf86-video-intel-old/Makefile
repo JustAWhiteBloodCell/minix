@@ -21,7 +21,8 @@ SRCS+=		i830_dri.c
 .PATH:	${X11SRCDIR.${DRIVER}}/uxa
 SRCS+=		uxa-accel.c uxa-unaccel.c uxa-glyphs.c uxa-render.c uxa.c
 
-MAN=		intel.4
+# xf86-video-intel installs intel.4.
+MAN=
 
 CPPFLAGS+=      -I${DESTDIR}${X11INCDIR}/X11
 CPPFLAGS+=      -I${DESTDIR}${X11INCDIR}/X11/dri

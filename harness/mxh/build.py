@@ -243,6 +243,9 @@ def build(cfg: Config, image_only: bool = False, x11: bool = False,
     if smp:
         # bsd.own.mk takes these variables from the environment.
         env.update(CONFIG_SMP="yes", CONFIG_MAX_CPUS=str(SMP_MAX_CPUS))
+    # Equal sources give equal files (packages.py): the system has the date of
+    # the commit, not of the build.
+    env.update(SOURCE_DATE_EPOCH=git(cfg, "log", "-1", "--format=%ct"), MKARZERO="yes")
     # The disk image goes to a node, not to a mirror: a fast compression.
     env["SETS_GZIP"] = "-1n"
     log = cfg.state / f"build{flavor(arch, smp)}.log"

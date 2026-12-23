@@ -240,23 +240,34 @@ def _ccache_env(cfg: Config, compiler_id: str, base: Path) -> dict[str, str]:
             "CCACHE_COMPILERCHECK": f"string:{compiler_id}", "CCACHE_MAXSIZE": CCACHE_SIZE}
 
 
+def _write_command(path: Path, line: str) -> None:
+    """Make path a shell script with one command, if it is not that already."""
+    text = f"#!/bin/sh\n{line}\n"
+    if not path.is_file() or path.read_text() != text:
+        path.write_text(text)
+        path.chmod(0o755)
+
+
 def compiler_env(cfg: Config, container: str, obj: Path, tooldir: Path,
                  triplet: str) -> dict[str, str]:
     """Make the commands that run the cross compilers through ccache, and
     return the environment of a build that uses them (TOOL_CC_DIR).
 
     The commands also replace the path of the checkout in the debug
-    information: the objects of all checkouts are then the same.
+    information and in __FILE__: the objects of all checkouts are then the
+    same. ccache does not know the option for __FILE__, and would put its
+    value in the key. Thus ccache runs a second script, which adds the option.
     """
     directory = obj / CC_DIR
-    directory.mkdir(parents=True, exist_ok=True)
+    mapped = directory / "mapped"
+    mapped.mkdir(parents=True, exist_ok=True)
     for name in COMPILERS:
-        command = directory / f"{triplet}{name}"
-        text = (f"#!/bin/sh\nexec ccache {tooldir}/bin/{triplet}{name} "
-                f"-fdebug-prefix-map={cfg.repo}={DEBUG_SOURCE_DIR} \"$@\"\n")
-        if not command.is_file() or command.read_text() != text:
-            command.write_text(text)
-            command.chmod(0o755)
+        _write_command(mapped / f"{triplet}{name}",
+                       f"exec {tooldir}/bin/{triplet}{name} "
+                       f"-ffile-prefix-map={cfg.repo}={DEBUG_SOURCE_DIR} \"$@\"")
+        _write_command(directory / f"{triplet}{name}",
+                       f"exec ccache {mapped}/{triplet}{name} "
+                       f"-fdebug-prefix-map={cfg.repo}={DEBUG_SOURCE_DIR} \"$@\"")
     compiler = tooldir / "bin" / f"{triplet}clang"
     identity = hashlib.sha256(compiler.read_bytes()).hexdigest()[:16]
     return {"TOOL_CC_DIR": str(directory), "PATH": CCACHE_PATH,
@@ -266,7 +277,7 @@ def compiler_env(cfg: Config, container: str, obj: Path, tooldir: Path,
             # checkout. Clang ignores the option.
             "_CXXSEED": "",
             "LLVM_CXX_MODULES": "no",
-            **_ccache_env(cfg, f"{container} {identity}", cfg.repo)}
+            **_ccache_env(cfg, f"{container} {identity} {DEBUG_SOURCE_DIR}", cfg.repo)}
 
 
 # --- Source archives ----------------------------------------------------------

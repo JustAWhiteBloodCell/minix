@@ -224,8 +224,14 @@ etc-release: .EXEC .MAKE
 		cat ${NETBSDSRCDIR}/sys/conf/copyright; \
 		echo ; \
 		echo "Build information:"; \
-		printf "%20s   %s\n" "Build date" "$$(date -u)"; \
-		printf "%20s   %s\n"  "Built by" "$${USER-root}@$$(hostname)"; \
+		if [ -n "$${SOURCE_DATE_EPOCH}" ]; then \
+		    printf "%20s   %s\n" "Source date" \
+			"$$(date -u -d @$${SOURCE_DATE_EPOCH})"; \
+		else \
+		    printf "%20s   %s\n" "Build date" "$$(date -u)"; \
+		    printf "%20s   %s\n"  "Built by" \
+			"$${USER-root}@$$(hostname)"; \
+		fi ; \
 		if [ -n "${BUILDID}" ]; then \
 		    printf "%20s   %s\n"  "Build ID" "${BUILDID}" ; \
 		fi ; \
@@ -238,7 +244,9 @@ etc-release: .EXEC .MAKE
 		echo ; \
 		echo "Build settings:"; \
 		echo ; \
-		${PRINT_PARAMS} ; \
+		${PRINT_PARAMS} | ${TOOL_SED} \
+		    -e 's;${.OBJDIR:H};/usr/obj;g' \
+		    -e 's;${NETBSDSRCDIR};/usr/src;g' ; \
 	) >${.OBJDIR}/${.TARGET}
 
 install-etc-release: .PHONY etc-release

@@ -219,7 +219,7 @@ ddekit_thread_t * ddekit_usb_thread = NULL;
 int
 main(int argc, char * argv[])
 {
-	HUB_MSG("Starting driver... (built: %s %s)", __DATE__, __TIME__);
+	HUB_MSG("Starting driver...");
 
 	/* Store arguments for future parsing */
 	env_setargs(argc, argv);

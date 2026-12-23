@@ -195,7 +195,8 @@ MKFS_EXTRA_PERCENT?=	0
 realall image:	proto.gen ${ETC:C/^/etc\//} ${EXTRA} \
 		etc/master.passwd etc/pwd.db etc/spwd.db etc/passwd etc/group
 	${_MKMSG_CREATE} "Generating ramdisk image"
-	${TOOL_MKFSMFS} -x ${MKFS_EXTRA_PERCENT} image proto.gen || \
+	# -d: the files have the date of mkfs, not of this build.
+	${TOOL_MKFSMFS} -d -x ${MKFS_EXTRA_PERCENT} image proto.gen || \
 	    { rm -f image; false; }
 
 etc/pwd.db etc/spwd.db etc/passwd: etc/master.passwd

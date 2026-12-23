@@ -117,6 +117,9 @@ x86:
 .for i in ${FBSD_IFS}
 ${i}.c ${i}.h: ${i}.m ${FBSD}/tools/makeobjops.awk
 	${TOOL_AWK} -f ${FBSD}/tools/makeobjops.awk ${.ALLSRC:M*.m} -c -h
+	# The headers go to the system: remove the path of the checkout.
+	${TOOL_SED} -e 's;${NETBSDSRCDIR}/;;' ${i}.h >${i}.h.tmp
+	mv -f ${i}.h.tmp ${i}.h
 .endfor
 
 VNODE_IF_AWK=	${FBSD}/tools/vnode_if.awk ${FBSD}/kern/vnode_if.src

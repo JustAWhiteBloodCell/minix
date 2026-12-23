@@ -18,6 +18,9 @@ ${XKBNAME}.dir:
 	${_MKTARGET_CREATE}
 	rm -f ${.TARGET}
 	(cd ${XKBDISTDIR} && ${XKBCOMP} -lfhlpR -o ${.OBJDIR}/${.TARGET} '*')
+	# xkbcomp uses the order of the directory: sort by the file name, which
+	# starts at column 19, and keep the order of the maps of each file.
+	LC_ALL=C sort -s -t '(' -k 1.19,1 -o ${.TARGET} ${.TARGET}
 
 realall: ${FILES}
 
