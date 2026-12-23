@@ -377,6 +377,15 @@ int isokendpt_f(const char *f, int l, endpoint_t e, int *p, int ft);
 int in_group(struct fproc *rfp, gid_t grp);
 int sys_datacopy_wrapper(endpoint_t src, vir_bytes srcv, endpoint_t dst,
 	vir_bytes dstv, size_t len);
+void vfs_broken(struct fproc *rfp, const char *check, const char *file,
+	int line);
+
+/* Check the state that the calls of process 'rfp' (NULL: not known)
+ * change. Give the value of 'cond'. If it is false, vfs_broken() ends the
+ * process, and the caller must not use the state.
+ */
+#define VFS_CHECK(rfp, cond) \
+	((cond) ? 1 : (vfs_broken((rfp), #cond, __FILE__, __LINE__), 0))
 
 #define okendpt(e, p) isokendpt_f(__FILE__, __LINE__, (e), (p), 1)
 #define isokendpt(e, p) isokendpt_f(__FILE__, __LINE__, (e), (p), 0)

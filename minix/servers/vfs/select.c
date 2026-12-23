@@ -90,7 +90,7 @@ static int select_request_pipe(struct filp *f, int *ops, int block,
 static int select_request_kqueue(struct filp *f, int *ops, int block,
 	struct fproc *rfp);
 static void select_cancel_all(struct selectentry *e);
-static void select_cancel_filp(struct filp *f);
+static void select_cancel_filp(struct fproc *rfp, struct filp *f);
 static void select_return(struct selectentry *);
 static void select_restart_filps(void);
 static int tab2ops(int fd, struct selectentry *e);
@@ -777,7 +777,7 @@ static void select_cancel_all(struct selectentry *se)
   for (fd = 0; fd < se->nfds; fd++) {
 	if ((f = se->filps[fd]) == NULL) continue;
 	se->filps[fd] = NULL;
-	select_cancel_filp(f);
+	select_cancel_filp(se->requestor, f);
   }
 
   if (se->expiry > 0) {
@@ -791,17 +791,18 @@ static void select_cancel_all(struct selectentry *se)
 /*===========================================================================*
  *				select_cancel_filp			     *
  *===========================================================================*/
-static void select_cancel_filp(struct filp *f)
+static void select_cancel_filp(struct fproc *rfp, struct filp *f)
 {
-/* Reduce the number of select users of this filp. This function MUST NOT block
- * its calling thread.
+/* Reduce the number of select users of this filp, for a select call of
+ * process 'rfp'. This function MUST NOT block its calling thread.
  */
   devmajor_t major;
   struct smap *sp;
 
   assert(f);
-  assert(f->filp_selectors > 0);
-  assert(f->filp_count > 0);
+  if (!VFS_CHECK(rfp, f->filp_selectors > 0) ||
+      !VFS_CHECK(rfp, f->filp_count > 0))
+	return;
 
   f->filp_selectors--;
   if (f->filp_selectors == 0) {
@@ -957,7 +958,7 @@ void select_filp_close(struct filp *f)
 	for (fd = 0; fd < se->nfds; fd++) {
 		if (se->filps[fd] != f) continue;
 		se->filps[fd] = NULL;
-		select_cancel_filp(f);
+		select_cancel_filp(se->requestor, f);
 		found = TRUE;
 	}
 	if (found) {
@@ -1071,14 +1072,14 @@ void select_unsuspend_by_endpt(endpoint_t proc_e)
 			if (dmap_driver_match(proc_e, major)) {
 				ops2tab(SEL_RD | SEL_WR, fd, se);
 				se->filps[fd] = NULL;
-				select_cancel_filp(f);
+				select_cancel_filp(se->requestor, f);
 				restart = TRUE;
 			}
 		} else if (sp != NULL && is_sock_device(f)) {
 			if (get_smap_by_dev(f->filp_select_dev, NULL) == sp) {
 				ops2tab(SEL_RD | SEL_WR, fd, se);
 				se->filps[fd] = NULL;
-				select_cancel_filp(f);
+				select_cancel_filp(se->requestor, f);
 				restart = TRUE;
 			}
 		}
@@ -1108,8 +1109,12 @@ static void select_reply1(struct filp *f, int status)
  * function MUST NOT block its calling thread.
  */
 
-  assert(f->filp_count >= 1);
-  assert(f->filp_select_flags & FSF_BUSY);
+  /* A reply for a filp that is not in use, or that waits for no reply,
+   * goes: the driver or VFS has a defect.
+   */
+  if (!VFS_CHECK(NULL, f->filp_count >= 1) ||
+      !VFS_CHECK(NULL, f->filp_select_flags & FSF_BUSY))
+	return;
 
   f->filp_select_flags &= ~FSF_BUSY;
 
@@ -1690,7 +1695,7 @@ void select_kq_del(int s, int fd, int ops)
 
   if (tab2ops(fd, se) == 0) {
 	se->filps[fd] = NULL;
-	select_cancel_filp(f);
+	select_cancel_filp(se->requestor, f);
   }
 }
 

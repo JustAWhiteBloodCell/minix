@@ -143,6 +143,33 @@ int in_group(struct fproc *rfp, gid_t grp)
 }
 
 /*===========================================================================*
+ *				vfs_broken				     *
+ *===========================================================================*/
+void vfs_broken(struct fproc *rfp, const char *check, const char *file,
+	int line)
+{
+/* A check of VFS_CHECK() failed: VFS has a defect, and the state that the
+ * calls of process 'rfp' change is not correct. VFS does not stop for this:
+ * a VFS that stops cannot start again, and the system stops with it. Tell
+ * about the defect, and end the process with SIGKILL, so that the defect
+ * stays in that process. The caller does not use the incorrect state. If
+ * 'rfp' is NULL, no process is known: only tell about the defect.
+ */
+  static int count;
+
+  if (count++ >= 20)	/* do not fill the log */
+	return;
+  if (rfp == NULL || rfp->fp_pid == PID_FREE || rfp->fp_endpoint == NONE) {
+	printf("VFS: %s:%d: check \"%s\" failed\n", file, line, check);
+	return;
+  }
+  printf("VFS: %s:%d: check \"%s\" failed: process %d (%s) ends\n", file,
+	line, check, rfp->fp_pid, rfp->fp_name);
+  if (!(rfp->fp_flags & FP_SRV_PROC))
+	(void) sys_kill(rfp->fp_endpoint, SIGKILL);
+}
+
+/*===========================================================================*
  *                              sys_datacopy_wrapper                         *
  *===========================================================================*/
 int sys_datacopy_wrapper(endpoint_t src, vir_bytes srcv,
