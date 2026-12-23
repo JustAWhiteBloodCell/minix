@@ -15,7 +15,11 @@
  *     handlers. sigreturn() of libc needs a message for each thread: with one
  *     message for the process, a thread gets the registers of a different
  *     thread, and the process crashes
- *   - all this is also correct while a different process sends signals
+ *   - all this is also correct while a different process sends signals. That
+ *     process sends the next signal after this process has made progress:
+ *     a kill(2) of a signal that is already pending costs much less than a
+ *     caught signal, thus a sender that never pauses keeps a signal pending at
+ *     the end of each handler, and this process runs only handlers
  *   - a process without space for the frame ends
  */
 #include <sys/mman.h>
@@ -37,6 +41,7 @@
 static volatile sig_atomic_t usr1, usr2, on_alt, nested_early;
 static char *alt;
 static int fails;
+static volatile long *progress;	/* rounds(), shared with the sender */
 
 static __thread volatile sig_atomic_t thread_handled;
 
@@ -113,6 +118,7 @@ rounds(void)
 		b += a;
 		if (kill(getpid(), SIGUSR1) != 0 || usr1 != n + 1)
 			bad++;
+		(*progress)++;
 	}
 	sigprocmask(SIG_BLOCK, NULL, &after);
 	if (b != ROUNDS * 1.25 || memcmp(&before, &after, sizeof(before)) != 0)
@@ -148,6 +154,12 @@ main(void)
 
 	alarm(TIME_LIMIT);
 	setvbuf(stdout, NULL, _IONBF, 0);
+	progress = mmap(NULL, sizeof(*progress), PROT_READ | PROT_WRITE,
+	    MAP_ANON | MAP_SHARED, -1, 0);
+	if (progress == MAP_FAILED) {
+		perror("mmap");
+		return 1;
+	}
 	handle(SIGUSR1, on_usr1, 0);
 	handle(SIGUSR2, on_usr2, 0);
 	handle(SIGHUP, on_thread, 0);
@@ -199,8 +211,15 @@ main(void)
 
 	if ((pid = fork()) == 0) {
 		alarm(TIME_LIMIT);
-		while (kill(parent, SIGINT) == 0)
-			;
+		long seen = -1;
+
+		for (;;) {
+			if (*progress == seen)
+				continue;
+			seen = *progress;
+			if (kill(parent, SIGINT) != 0)
+				break;
+		}
 		_exit(0);
 	}
 	r = rounds();
