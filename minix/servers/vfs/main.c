@@ -291,8 +291,16 @@ static void do_pending_pipe(void)
   nbytes = job_m_in.m_lc_vfs_readwrite.len;
   cum_io = job_m_in.m_lc_vfs_readwrite.cum_io;
 
+  /* A different thread of the process can close the descriptor after the
+   * revive and before this worker runs (pipe_fd_close() ends the calls that
+   * still wait). Then the call ends as a call on a closed descriptor.
+   */
   f = fp->fp_fdt->fd_filp[fd];
-  assert(f != NULL);
+  if (f == NULL || f->filp_mode == FILP_CLOSED ||
+      !S_ISFIFO(f->filp_vno->v_mode)) {
+	replycode(fp->fp_endpoint, cum_io > 0 ? (int)cum_io : EBADF);
+	return;
+  }
 
   locktype = (job_call_nr == VFS_READ) ? VNODE_READ : VNODE_WRITE;
   op = (job_call_nr == VFS_READ) ? READING : WRITING;

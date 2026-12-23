@@ -767,6 +767,10 @@ close_fd(struct fproc * rfp, int fd_nr, int may_suspend)
    */
   rfp->fp_fdt->fd_filp[fd_nr] = NULL;
 
+  /* Other threads that wait in a read or write of the pipe end. */
+  if (S_ISFIFO(vp->v_mode))
+	pipe_fd_close(rfp, fd_nr);
+
   /* The events of the descriptor in the kqueues of the table go. */
   kqueue_fd_close(rfp->fp_fdt, fd_nr);
 

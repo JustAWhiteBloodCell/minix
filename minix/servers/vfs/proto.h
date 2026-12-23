@@ -203,6 +203,7 @@ void suspend(int why);
 void pipe_suspend(int callnr, int fd, vir_bytes buf, size_t size,
 	size_t cum_io);
 void unsuspend_by_endpt(endpoint_t proc_e);
+void pipe_fd_close(struct fproc *rfp, int fd);
 
 /* protect.c */
 int do_access(void);

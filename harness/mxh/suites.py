@@ -1150,6 +1150,10 @@ REGRESS_CHECKS = [
     ("select(2) ends with EBADF when a different thread closes the last "
      "descriptor that it watches (a free filp stayed in the select slot)",
      "cc -o select_close select_close.c -lpthread", "./select_close"),
+    ("a read of a pipe ends when a different thread closes the descriptor "
+     "(the read waited forever, or VFS lost the filp: assert f != NULL)",
+     "cc -o pipe_close_revive pipe_close_revive.c -lpthread",
+     "./pipe_close_revive"),
     ("a sleep or time-out of 1 ms ends in a few ms",
      "cc -o sleep_resolution sleep_resolution.c", "./sleep_resolution"),
     ("a process that runs less than one tick at a time gets the ticks",

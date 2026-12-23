@@ -493,6 +493,37 @@ void revive(endpoint_t proc_e, int returned)
 
 
 /*===========================================================================*
+ *				pipe_fd_close				     *
+ *===========================================================================*/
+void pipe_fd_close(struct fproc *rfp, int fd)
+{
+/* Process 'rfp' closes descriptor 'fd' of a pipe or FIFO. The other threads
+ * of the process (with the same descriptor table) that wait in a read or a
+ * write of that descriptor keep only its number: no write or close of the
+ * other end can find them again. End their calls now, as a call on a closed
+ * descriptor ends: with the bytes done so far, or EBADF. This function MUST
+ * NOT block its calling thread.
+ */
+  struct fproc *rp;
+
+  for (rp = &fproc[0]; rp < &fproc[NR_PROCS]; rp++) {
+	if (rp == rfp || rp->fp_pid == PID_FREE ||
+	    rp->fp_fdt != rfp->fp_fdt ||
+	    rp->fp_blocked_on != FP_BLOCKED_ON_PIPE || rp->fp_pipe.fd != fd)
+		continue;
+
+	rp->fp_blocked_on = FP_BLOCKED_ON_NONE;
+	if (rp->fp_flags & FP_REVIVED) {
+		rp->fp_flags &= ~FP_REVIVED;
+		reviving--;
+	} else
+		susp_count--;
+	replycode(rp->fp_endpoint,
+	    rp->fp_pipe.cum_io > 0 ? (int)rp->fp_pipe.cum_io : EBADF);
+  }
+}
+
+/*===========================================================================*
  *				unpause					     *
  *===========================================================================*/
 void unpause(void)
