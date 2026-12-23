@@ -696,6 +696,10 @@ FBSDKPI_CHECKS = [
     ("i915 on a real Intel GPU maps the IGD OpRegion and finds the VBT "
      "(no check on a node with no Intel GPU)",
      "true", "sh i915hw.sh"),
+    ("rc starts i915 at boot on a computer with an Intel display controller "
+     "unless rc.conf sets i915=NO, and not on a node with no Intel display "
+     "controller (rc started i915 only with i915=YES)",
+     "true", "sh i915boot.sh"),
     ("Xorg with the intel driver (SNA) on i915 starts and answers a client: "
      "the GEM mmap ioctl (vm_map_find) with a cleared argument (no check on "
      "a node with no Intel GPU or no X11 sets)",

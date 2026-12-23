@@ -274,12 +274,15 @@ start)
     up log -major 15
 
     # The Intel graphics driver (/dev/dri) for an Intel display controller
-    # (PCI class 3/0 or 3/80, vendor 8086), if rc.conf sets i915=YES.
-    if [ "$i915" = YES ] &&
-	grep -E '^[^ ]* 3/(0|80)/[^ ]* 8086:' /proc/pci >/dev/null
-    then
-	up i915 -major 140
-    fi
+    # (PCI class 3/0 or 3/80, vendor 8086), unless rc.conf sets i915=NO. If
+    # i915 cannot start, the consoles keep the frame buffer of the firmware.
+    case "$i915" in
+    [Nn][Oo]) ;;
+    *)	if grep -E '^[^ ]* 3/(0|80)/[^ ]* 8086:' /proc/pci >/dev/null
+	then
+	    up i915 -major 140
+	fi
+    esac
 
     if [ $ARCH = i386 ]
     then
