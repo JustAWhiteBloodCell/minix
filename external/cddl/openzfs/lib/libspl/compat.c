@@ -14,7 +14,9 @@
 #include <lwp.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
+#include <sys/systeminfo.h>
 #include <zone.h>
 
 /* assert.c uses these names. For Linux and FreeBSD they are macros. */
@@ -65,6 +67,18 @@ fstat64_blk(int fd, struct stat *st)
 		st->st_size = geom.size;
 	}
 	return (0);
+}
+
+/*
+ * The ID of the computer has 32 bits. gethostid(3) gives a negative number if
+ * the upper bit is set, but the kernel part of ZFS writes a positive number in
+ * the pools. The two must be equal: otherwise a pool looks like the pool of a
+ * different computer.
+ */
+unsigned long
+get_system_hostid(void)
+{
+	return ((uint32_t)gethostid());
 }
 
 /* MINIX-CS has no jails. */

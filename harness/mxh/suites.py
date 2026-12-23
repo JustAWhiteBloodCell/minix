@@ -5927,6 +5927,47 @@ ZFS_DIR = "/usr/tmp/zfs"
 ZFS_LINUX_BLOCKS = 403
 
 
+# The disks of the boot check, and an ID of the computer with the upper bit set.
+ZFS_BOOT_DISKS = ("nda0", "nda1")
+ZFS_BOOT_HOSTID = "0xfedcba98"
+
+
+def _zfs_boot(node: Node) -> agent.Result:
+    """Make a pool on two disks, cut the power, and read the pool after a boot.
+
+    The boot must start the drivers of the disks, import the pool of
+    /etc/zfs/zpool.cache and mount its datasets. ZFS refuses a pool of a
+    different computer: the ID of the computer in the pool must be the ID that
+    zpool(8) gets, also if the upper bit is set.
+    """
+    images = [node.machine.run_dir / f"zfs-{disk}.img" for disk in ZFS_BOOT_DISKS]
+    extra = []
+    for disk, image in zip(ZFS_BOOT_DISKS, images):
+        with open(image, "wb") as f:
+            f.truncate(256 << 20)
+        extra += ["-drive", f"file={image},if=none,id={disk},format=raw",
+                  "-device", f"nvme,drive={disk},serial={disk}"]
+    node.machine.stop()
+    try:
+        node.start(extra=extra)
+        node.run_checked(f"echo {ZFS_BOOT_HOSTID} >/etc/hostid && "
+                         f"sysctl -qw kern.hostid={ZFS_BOOT_HOSTID} && "
+                         f"zpool create -f bootpool mirror {' '.join(ZFS_BOOT_DISKS)} && "
+                         "zfs create bootpool/data && echo hello >/bootpool/data/file && "
+                         "sync", timeout=120)
+        node.machine.stop()
+        node.start(extra=extra)
+        run = node.run("zpool status bootpool; mount | grep zfs; "
+                       '[ "$(cat /bootpool/data/file)" = hello ] && '
+                       "zpool destroy bootpool", timeout=120)
+    finally:
+        node.machine.stop()
+        node.start()
+        for image in images:
+            image.unlink(missing_ok=True)
+    return run
+
+
 def _zfs(cfg: Config, node: Node, log) -> int:
     """Check the user emulation of OpenZFS (docs/zfs.md).
 
@@ -6000,6 +6041,9 @@ def _zfs(cfg: Config, node: Node, log) -> int:
     node.run(f"rm -rf {ZFS_DIR}")
     node.push([cfg.guest_dir / "ufs"], "/tmp")
     failures += _guest_checks(cfg, node, log, "zfs", ZFS_CHECKS, ZFS_CHECK_SECONDS)
+    run = _zfs_boot(node)
+    result("a boot after a power failure imports a pool and mounts its datasets",
+           run.ok, run.output)
     return failures
 
 
