@@ -1,0 +1,549 @@
+# FreeBSD binary compatibility: design
+
+This document tells how MINIX-CS can run FreeBSD/amd64 programs without
+changes, as FreeBSD runs Linux programs ("the Linuxulator"). It is a design
+only. No code exists yet. The section "Decisions" lists what the owner of
+the project must select.
+
+## Goals
+
+* A FreeBSD/amd64 program runs on MINIX-CS without a new compile: static
+  programs, dynamic programs with the FreeBSD `ld-elf.so.1` and `libc.so.7`,
+  and programs with threads.
+* `pkg -r /compat/freebsd install NAME` installs FreeBSD packages from a
+  FreeBSD repository, and the programs run. Thus MINIX-CS gets the FreeBSD
+  package collection (approximately 36 000 packages, with Qt, LXQt and
+  Firefox) without a port of each program.
+* Native MINIX-CS programs keep their speed. The compatibility layer costs
+  nothing for a process that does not use it.
+* The layer obeys the design principles of `roadmap.md`: no server on a
+  fixed CPU, and a system call runs on the CPU of the caller.
+
+Targets: FreeBSD 14 and 15, amd64 only. FreeBSD keeps the system call ABI
+stable in a major version, and its packages for a branch are built on the
+oldest release of that branch. FreeBSD i386 programs and FreeBSD versions
+before 12 (32-bit `ino_t`) are not goals.
+
+## How FreeBSD runs Linux programs
+
+The Linuxulator is the model. It has these parts:
+
+| Part | Linuxulator | MINIX-CS equivalent (this design) |
+|---|---|---|
+| Brand | `elf_brand_list`: the kernel looks at `EI_OSABI` and the ELF note, and selects a `sysentvec` | VFS reads the note at `exec`, and sets an ABI number for the process |
+| System call table | `sysentvec.sv_table`: one table for each ABI, in the kernel | A table in a shim in the address space of the process (see "The shim") |
+| Structures and constants | `linux_*.c` converts `stat`, `errno`, signals, flags | The shim converts them |
+| Signals | `linux_sendsig()` makes a Linux signal frame | The shim makes a FreeBSD signal frame |
+| Files of the other system | `/compat/linux`, found first by the path lookup | `/compat/freebsd`, found first by VFS |
+| `/proc`, `/sys` | `linprocfs`, `linsysfs` | FreeBSD has no `/proc` by default. `sysctl` gives the data (see "sysctl") |
+| User libraries | The `linux_base` packages (Rocky Linux libraries) | The FreeBSD base packages (`FreeBSD-runtime`, `FreeBSD-clibs`) in `/compat/freebsd` |
+
+The large difference: on FreeBSD, a system call is a function of the kernel.
+On MINIX-CS, a system call is a message from the C library to a server (PM,
+VFS, VM, MIB). Thus the translation cannot go in the kernel, which knows no
+POSIX. It goes in user space, in front of the messages.
+
+## Where the translation goes
+
+Three places are possible.
+
+| Place | Description | Result |
+|---|---|---|
+| A. A compatibility server | The kernel sends each FreeBSD system call as a message to a server `fbsd`. The server translates it and calls PM, VFS or VM | Rejected. Each call goes through one more server and two more context switches. A single server is a point where all FreeBSD processes wait, which is against principle 1 of `roadmap.md` |
+| B. A replacement `libc.so.7` | We build a library with the name and the symbols of the FreeBSD C library, on top of the MINIX C library | Rejected. Static programs, Go programs and FreeBSD `libthr` make system calls directly, without libc. The symbol and structure ABI of the FreeBSD libc is very large (`FILE`, locales, `__error()`, symbol versions `FBSD_1.0` to `FBSD_1.8`). Each FreeBSD update can break it |
+| C. A shim in the process | The kernel sends each FreeBSD system call back to a shim in the address space of the process. The shim translates it, and sends the MINIX messages itself | Selected |
+
+With C, the translation runs on the CPU of the caller, in the thread of the
+caller, with no server and no lock. The program uses the real FreeBSD
+`ld-elf.so.1`, `libc.so.7` and `libthr.so.3`, without changes. All
+programs, also static programs, take the same path.
+
+## Branding and exec
+
+### How a FreeBSD program is identified
+
+A FreeBSD/amd64 program has:
+
+* `EI_OSABI` = `ELFOSABI_FREEBSD` (9) in the ELF header.
+* A `PT_NOTE` segment with the note `FreeBSD`, type `NT_FREEBSD_ABI_TAG`
+  (1). The value is `__FreeBSD_version` of the build system (for example
+  1500000).
+* For dynamic programs, `PT_INTERP` = `/libexec/ld-elf.so.1`.
+
+MINIX-CS programs have the note `Minix` (`packaging.md`). VFS reads the
+note in `exec` (`minix/servers/vfs/exec.c`, with `libexec`) and selects the
+ABI:
+
+| Note | `EI_OSABI` | ABI |
+|---|---|---|
+| `Minix` | any | Native |
+| `FreeBSD` | any | FreeBSD |
+| none | `ELFOSABI_FREEBSD` | FreeBSD |
+| none | other | Native (as today) |
+
+A program with no brand stays native. Thus all programs that run today
+keep their behavior.
+
+### Steps of exec for a FreeBSD program
+
+1. VFS finds the brand. For a dynamic program, VFS looks for the
+   interpreter first in `/compat/freebsd` (`/compat/freebsd/libexec/ld-elf.so.1`).
+2. VFS loads the program and the interpreter as it does today.
+3. VFS also maps the shim, `/usr/libexec/fbsdshim`, near the top of the user
+   address space. The shim is a static MINIX-CS image, position independent,
+   with read-only text.
+4. VFS maps one page below the stack: the FreeBSD "shared page". It holds
+   the signal trampoline (`sigcode`) and the time data (see "Time"). FreeBSD
+   uses the same layout.
+5. VFS makes the FreeBSD stack and auxiliary vector. FreeBSD uses other
+   `AT_*` numbers than NetBSD. The vector gives `AT_PAGESZ`, `AT_PHDR`,
+   `AT_ENTRY`, `AT_BASE`, `AT_EXECPATH`, `AT_CANARY`, `AT_OSRELDATE`,
+   `AT_NCPUS`, `AT_PAGESIZES`, `AT_TIMEKEEP`, `AT_PS_STRINGS`, `AT_HWCAP`
+   and `AT_HWCAP2`. `AT_HWCAP2` must not show `FSGSBASE` (see "TLS").
+6. At the start, `%rdi` points to `argc` on the stack. This is the FreeBSD
+   amd64 entry convention.
+7. PM tells the kernel the ABI of the process, the entry of the shim and
+   the address range of its text, with a new kernel call
+   `SYS_PERSONALITY`. `fork` copies these values. `exec` of a native
+   program clears them.
+
+Each `exec` selects the ABI again. Thus a FreeBSD program can start a
+native program, and the opposite. FreeBSD `system()` starts `/bin/sh`: VFS
+finds `/compat/freebsd/bin/sh` if it exists, and the MINIX-CS `/bin/sh` if
+not. Both work.
+
+A set-user-ID FreeBSD program is safe: VFS maps the shim, not the dynamic
+linker, and no environment variable changes the shim.
+
+## The system call path
+
+### FreeBSD system call ABI on amd64
+
+* `%rax` holds the call number. The arguments are in `%rdi`, `%rsi`,
+  `%rdx`, `%r10`, `%r8` and `%r9`. Arguments 7 and 8 are on the stack.
+* The `syscall` instruction. It writes the return address to `%rcx` and the
+  flags to `%r11`.
+* Result: in `%rax` (and `%rdx` for some calls). On an error, the carry
+  flag is set and `%rax` holds the positive `errno`.
+* Calls 0 (`syscall`) and 198 (`__syscall`) are indirect calls.
+
+### The kernel part
+
+Today the `syscall` entry (`ipc_entry_syscall` in
+`minix/kernel/arch/x86_64/mpx.S`) reads `%edi` and accepts only
+`IPCVEC_UM` and `KERVEC_UM`. A FreeBSD program puts its first argument in
+`%rdi`. Thus the entry must test the ABI first:
+
+1. If the process is native, the entry continues as today. The cost is one
+   test of a field of the process, in a cache line that the entry already
+   reads.
+2. If the process is FreeBSD and `%rcx` (the return address) is in the text
+   of the shim, the call is a MINIX IPC or kernel call of the shim. The
+   entry continues as today.
+3. Else the entry returns to user mode at the shim entry. `%rcx` and `%r11`
+   keep the values that `syscall` gave (the return address and the flags),
+   and all other registers keep the values of the program.
+
+Step 3 changes no other process and takes no lock: not the big kernel lock,
+and no lock of a CPU. It is an entry and an exit, approximately 100 to 200
+ns. It must stay so: a later change must not add a lock to this path.
+
+### The shim
+
+The shim is a small static program (target: below 200 KiB of text). It
+has no C library and no TLS of its own. It contains:
+
+* The table of FreeBSD system calls. Each entry is one of: a translation
+  to MINIX messages, a call of the MINIX library code (built into the shim),
+  "return `ENOSYS`", or "return 0 and do nothing".
+* The conversion of structures, flags and `errno` values.
+* The signal code (see "Signals").
+
+On entry, the shim:
+
+1. Moves the stack pointer down by 128 bytes, below the red zone of the
+   program.
+2. Saves the registers that it changes.
+3. Calls the handler of the call in `%rax`.
+4. Writes the result to `%rax` and `%rdx`, and sets or clears the carry
+   flag.
+5. Restores the registers and jumps to the address in `%rcx` with `popfq`
+   and `ret`. The return needs no kernel entry.
+
+**Data of each thread.** The shim needs a small area for each thread, for
+example to record a signal that came during a call. FreeBSD programs on
+amd64 use `%fs` for TLS, and do not use `%gs`. The kernel thus sets the
+user `GS_BASE` of each FreeBSD thread to the shim area of that thread. The
+shim reads its area through `%gs`. The kernel already uses `swapgs` on each
+entry, so this costs nothing more. FreeBSD `sysarch(AMD64_SET_GSBASE)`
+returns `EINVAL` (see "What breaks").
+
+**Fork.** The child gets a copy of the shim and its areas. The shim clears
+the data of the threads that the child does not have.
+
+## Structures and constants
+
+MINIX-CS uses the NetBSD values and structures (`sys/sys/*.h`). FreeBSD and
+NetBSD have the same origin, so many values are equal. But some important
+values are different. Examples (MINIX-CS / FreeBSD):
+
+| Item | MINIX-CS (NetBSD) | FreeBSD |
+|---|---|---|
+| `O_DIRECTORY` | `0x00200000` | `0x00020000` |
+| `O_CLOEXEC` | `0x00400000` | `0x00100000` |
+| `F_DUPFD_CLOEXEC` | 12 | 17 |
+| `CLOCK_MONOTONIC` | 3 | 4 |
+| `ECANCELED` | 87 | 85 |
+| `ENOTSUP` | 86 | 45 (equal to `EOPNOTSUPP`) |
+| `EVFILT_READ` | `0U` (`uint32_t`) | `-1` (`short`) |
+| Signal 32 | `SIGPWR` | `SIGTHR` (used by `libthr`) |
+| Real-time signals | none for programs (`SIGRTMIN` 33, kernel only) | 65 to 126 |
+| `struct stat` | NetBSD order; `nlink_t` 32 bits, `mode_t` 32 bits | other order; `nlink_t` 64 bits, `mode_t` 16 bits, `st_bsdflags` |
+| `struct dirent` | NetBSD | `d_off` (64 bits), other order |
+| `struct kevent` | `filter` and `flags` 32 bits | `filter` and `flags` 16 bits; `ext[4]` |
+
+The shim converts with tables. A wrong entry in a table makes a silent
+error, thus each table has a test (see "Tests"). The tables come from the
+FreeBSD headers. The harness can make them from the headers of a FreeBSD
+base set and the MINIX-CS headers, and compare them with the tables in the
+shim.
+
+## System calls
+
+FreeBSD 15 has approximately 400 system calls that are not obsolete. A
+program needs only some of them. The work is in three groups.
+
+**Group 1: a shell and the base commands (approximately 130 calls).**
+`read`, `write`, `open`, `openat`, `close`, `fstat`, `fstatat`, `lseek`,
+`getdirentries`, `mmap`, `munmap`, `mprotect`, `madvise`, `fork`, `vfork`,
+`execve`, `wait4`, `exit`, `kill`, `sigaction`, `sigprocmask`,
+`sigreturn`, `pipe2`, `dup`, `dup2`, `fcntl`, `ioctl` (terminal),
+`getpid`, the user and group ID calls, `issetugid`, `__sysctl`,
+`__sysctlbyname`, `clock_gettime`, `nanosleep`, `getrandom`, `uname`
+(through `sysctl`), `sysarch` (`AMD64_SET_FSBASE`), the `*at` calls and
+the other file calls. Most of them are one MINIX message with a
+conversion. `posix_spawn` in FreeBSD 13 and later uses
+`rfork(RFSPAWN)`, and uses `vfork` if `rfork` returns `EINVAL`. The shim
+returns `EINVAL` until `RFSPAWN` exists.
+
+**Group 2: daemons, interpreters, network programs (approximately 90
+calls).** `thr_*`, `_umtx_op`, `kqueue` and `kevent`, `poll`, `ppoll`,
+`select`, `pselect`, the socket calls with `sendmsg` and `recvmsg`
+(`SCM_RIGHTS`, `SCM_CREDS`), `accept4`, `shm_open2`, `wait6`, `procctl`
+(some operations), `cpuset_getaffinity`, `sigwait`, `sigtimedwait`,
+`sigaltstack`, `getrlimit` and `setrlimit`, `utimensat`, `posix_fallocate`,
+`fdatasync`, `copy_file_range`.
+
+**Group 3: the desktop.** The DRM `ioctl` calls, `ioctl` of `evdev` and
+sound, `sendfile`, `kinfo_proc` in `sysctl` (for `ps` and `top`), `aio_*`
+(a part), `memfd_create` (a function of libc over `shm_open2`), `inotify`
+of FreeBSD 15.
+
+All other calls return `ENOSYS`, and the shim writes their numbers once to
+the system log. This list tells what to do next.
+
+Calls that return `ENOSYS` on purpose: `kldload` and the other module
+calls, `jail_*`, `cap_enter` and the other Capsicum calls, `mac_*`,
+`audit*`, `ktrace`, `acct`, `ptrace` (in the first version), `swapon`,
+`mount` and `nmount`, `reboot`. The FreeBSD base commands accept `ENOSYS`
+from `cap_enter` (`caph_enter()` in `libcapsicum`): they run without the
+sandbox.
+
+## Threads
+
+FreeBSD `libthr` uses these calls:
+
+| Call | MINIX-CS |
+|---|---|
+| `thr_new(param)` | A kernel thread (a new slot, `kernel-threads.md`), with the stack and the TLS base of `param`. The thread ID goes to `param->child_tid` and `param->parent_tid` |
+| `thr_self`, `thr_exit`, `thr_kill`, `thr_kill2` | Calls of PM on the slot |
+| `thr_suspend`, `thr_wake` | Waits of the kernel (see `_umtx_op`) |
+| `thr_set_name` | The name of the slot |
+| `_umtx_op` | Atomic operations in user space, and wait and wake in the kernel |
+| `sysarch(AMD64_SET_FSBASE)` | `SYS_SETTLS` through PM |
+
+**Thread IDs.** `libthr` writes the thread ID into the word of a mutex.
+Thus a thread ID must be positive, below 2^31, and unique among the
+threads that live. The shim gives each thread an ID from its endpoint. On
+FreeBSD, thread IDs are above `PID_MAX`. Programs do not depend on this.
+
+**`_umtx_op`.** It has approximately 25 operations: `WAIT`, `WAKE`,
+`WAIT_UINT`, `WAIT_UINT_PRIVATE`, `WAKE_PRIVATE`, the mutex operations
+(`MUTEX_LOCK`, `MUTEX_WAIT`, `MUTEX_WAKE2`), condition variables, read and
+write locks, semaphores (`SEM2_WAIT`, `SEM2_WAKE`), `SHM`, and the robust
+lists. All of them become two operations of the kernel: "wait on this user
+address if it holds this value, with a time limit" and "wake N waiters on
+this address". The shim does the rest with atomic operations, as the
+FreeBSD kernel does. Priority inheritance (`UMUTEX_PRIO_INHERIT`) works
+first as a normal mutex. The section "Open items" records this.
+
+**Exec in a process with threads.** `kernel-threads.md` rule 6: `exec` from
+a group with more than one thread fails. FreeBSD programs with threads
+call `exec` (Firefox, Qt, Go programs). This rule must go before group 2.
+
+## Signals
+
+The kernel and PM deliver MINIX signals as today. The shim makes the
+FreeBSD view:
+
+1. `sigaction` from the program: the shim records the FreeBSD action, and
+   puts a MINIX handler of the shim on the MINIX signal.
+2. A signal comes. The MINIX handler of the shim runs. If the thread was in
+   the shim (in a call), the shim records the signal in the area of the
+   thread. The MINIX call ends with `EINTR`, or ends normally. The shim
+   then delivers the signal before it returns to the program. The FreeBSD
+   context then shows the program at the end of the call, as FreeBSD does.
+   With `SA_RESTART`, the shim restarts the call.
+3. To deliver, the shim makes a FreeBSD signal frame (`struct sigframe`
+   with `siginfo_t` and `ucontext_t` of FreeBSD, with the `xsave` area)
+   on the stack of the program or on its `sigaltstack`. It converts the
+   signal number, and jumps to the handler of the program. The return
+   address is the `sigcode` in the shared page.
+4. The `sigcode` calls `sigreturn` (call 417). The kernel sends this call
+   to the shim, because the shared page is not in the text of the shim.
+   The shim reads the FreeBSD context and returns to the program with
+   those registers.
+
+The `sigcode` must have the same bytes as on FreeBSD. The unwinder of
+`libgcc` and of LLVM finds signal frames from these bytes, or with
+`sysctl kern.proc.sigtramp`. The shim gives that `sysctl` too. Without
+this, C++ exceptions and stack traces stop at a signal frame.
+
+Signal numbers: FreeBSD 1 to 31 are the same as MINIX-CS. `SIGTHR` (32) and
+`SIGLIBRT` (33) are necessary for `libthr` and `librt`. MINIX-CS has 64
+signals (`_NSIG`), thus the shim uses free MINIX numbers for them and for
+the real-time signals. The real-time signals 65 to 126 of FreeBSD need more
+MINIX signal numbers. Few programs use more than 8 of them. The first
+version gives `SIGRTMIN` to `SIGRTMIN + 15`.
+
+## TLS
+
+FreeBSD amd64 uses TLS variant II with `%fs`, as MINIX-CS on amd64
+(`amd64.md`, D5). `ld-elf.so.1` and `libthr` set the base with
+`sysarch(AMD64_SET_FSBASE)`, or with the instruction `wrfsbase` if
+`AT_HWCAP2` shows `FSGSBASE`. The kernel does not enable `CR4.FSGSBASE`,
+thus the vector must not show it. `sysarch` goes to `SYS_SETTLS` through
+PM. This occurs only at the start of a thread.
+
+## ioctl
+
+Each `ioctl` command goes through a table in the shim:
+
+| Kind | Examples | Action |
+|---|---|---|
+| Equal | `FIONREAD`, `FIONBIO`, `TIOCGWINSZ`, `TIOCSWINSZ`, `TIOCGPGRP`, `TIOCSPGRP` | Send as it is |
+| Converted | `TIOCGETA` and `TIOCSETA` (check `struct termios`), `SIOCGIFADDR`, `SIOCGIFCONF` | Convert the structure |
+| DRM | `DRM_IOCTL_*` | Send as it is. FreeBSD drm-kmod and the MINIX-CS i915 service (`drm.md`) use the Linux numbers and structures |
+| Not known | All others | `ENOTTY`, and one line in the system log |
+
+A command is equal only if a test shows it (see "Tests"). The number of a
+command has its size and direction, which helps the test.
+
+With the DRM `ioctl` calls equal, the FreeBSD Mesa and X.Org packages can
+use the MINIX-CS i915 service. This is a large gain for the desktop.
+
+## /dev
+
+FreeBSD programs use other device names:
+
+| FreeBSD | MINIX-CS |
+|---|---|
+| `/dev/null`, `/dev/zero`, `/dev/random`, `/dev/urandom`, `/dev/tty`, `/dev/console` | The same |
+| `/dev/pts/N` | The pty of MINIX-CS (check the names that `posix_openpt` and `ptsname` give) |
+| `/dev/dri/card0`, `/dev/dri/renderD128` | The same names (`drm.md`) |
+| `/dev/ada0`, `/dev/da0`, `/dev/nda0` | Not given. Programs that use disks directly are not a goal |
+| `/dev/fd/N` | `fdescfs` of FreeBSD; check what MINIX-CS gives |
+
+devfs (`devfs.md`) can give a second directory with FreeBSD names for the
+devices that are equal. VFS then finds it as `/compat/freebsd/dev`.
+
+## sysctl
+
+FreeBSD libc reads much data with `sysctl`. Since FreeBSD 13, libc uses
+`__sysctlbyname` (names, not numbers). Older programs use `__sysctl` with
+numbers, or the name-to-number call (`{0, 3}`).
+
+The shim has a table of FreeBSD names. Each name has a source:
+
+| Name | Source |
+|---|---|
+| `kern.ostype`, `kern.osrelease`, `kern.osreldate`, `kern.version` | Constants of the shim. The program sees `FreeBSD` and the release of its brand, as the Linuxulator shows `Linux` |
+| `hw.ncpu`, `hw.pagesize`, `hw.pagesizes`, `kern.usrstack`, `kern.ps_strings` | The auxiliary vector. No message |
+| `hw.physmem`, `hw.realmem`, `vm.overcommit`, `hw.machine`, `hw.model` | MIB of MINIX-CS (`minix/servers/mib`), or VM |
+| `kern.arandom` | `getrandom` |
+| `kern.proc.pathname`, `kern.proc.args`, `kern.proc.pid`, `kern.proc.all` | PM and VFS. `struct kinfo_proc` of FreeBSD is large (1088 bytes). The first version fills the fields that `ps`, `top` and `pgrep` use |
+| `kern.proc.sigtramp` | The address of `sigcode` |
+| `user.localbase` | `/usr/local` |
+
+A name that is not in the table gives `ENOENT`, as on FreeBSD.
+
+## Time
+
+FreeBSD libc reads the time without a system call, from the `vdso_timehands`
+in the shared page (`AT_TIMEKEEP`). Without this page, libc makes the
+system call `clock_gettime`. Qt, GLib and Firefox read the time very often.
+
+The kernel already gives clock data to user space. The design: the kernel
+updates a FreeBSD `vdso_timekeep` structure in the shared page with the TSC
+values. Then `clock_gettime` and `gettimeofday` of FreeBSD programs need no
+kernel entry and no server. This is the same work as a fast
+`clock_gettime` for native programs, and can share the code.
+
+## Files: /compat/freebsd
+
+The FreeBSD libraries and programs go in `/compat/freebsd`, as the Linux
+files go in `/compat/linux` on FreeBSD. VFS gives a FreeBSD process an
+"alternative root": for a path that starts with `/`, VFS looks first in
+`/compat/freebsd`, and then in `/`. VFS does this in the lookup
+(`minix/servers/vfs/path.c`), on the worker thread of the call, with the
+locks of a normal lookup. The shim does not change paths, because it does
+not see symbolic links.
+
+A lookup that fails in `/compat/freebsd` costs a second lookup. The
+alternative root has few files (the FreeBSD base libraries and the
+packages), thus most failed lookups end in the first directory.
+
+The files come from:
+
+* The FreeBSD base packages (pkgbase): `FreeBSD-runtime`,
+  `FreeBSD-clibs`, `FreeBSD-libthr`, `FreeBSD-rtld`, and others. Or the
+  `base.txz` of a FreeBSD release.
+* `pkg -r /compat/freebsd` with `ABI=FreeBSD:15:amd64`, from a FreeBSD
+  repository. `pkg` is already the package tool of MINIX-CS
+  (`packaging.md`). The same `pkg` program manages both roots.
+
+The licences are BSD and others that allow this. The FreeBSD packages keep
+their own licences.
+
+## Servers without a fixed CPU
+
+The principle: a system call runs the code of the server on the CPU of the
+caller, and the servers run in parallel. These parts of the design depend
+on it, or change it:
+
+| Part | Effect |
+|---|---|
+| The translation (place C) | It runs in the thread of the caller, on its CPU. There is no compatibility server. This is the main reason for place C |
+| The kernel redirect | No lock, no other process. It must stay so |
+| `_umtx_op` | It needs wait and wake in the kernel, keyed on the address, with a lock for each hash bucket. Today `_lwp_park` and `_lwp_unpark` go through PM, and PM is the bottleneck on the NUC (approximately 11 PM messages for each DRM `ioctl`). FreeBSD `libthr` would put all contention of all FreeBSD threads through PM. The kernel wait is thus a prerequisite of group 2, and native programs get it too |
+| `thr_new`, `fork`, signals | Calls of PM. They scale only with PM threads (`pm-threads.md`) |
+| `sysctl` | MIB has one thread. The names that programs read often (`hw.ncpu`, `hw.pagesize`, `kern.osreldate`, `kern.usrstack`) come from the auxiliary vector, without a message |
+| `getpid`, `getppid`, `getuid` | The shim keeps the values, and clears them at `fork` and at `setuid` |
+| Time | The shared page, without a kernel entry (see "Time") |
+| Path lookup | The alternative root runs in the VFS worker of the call. It needs the lookup in shared mode of the VFS lock (`lock-removal.md`) to scale |
+| `cpuset_setaffinity` | MINIX-CS does not tie processes to CPUs. The shim records the mask and returns 0. `cpuset_getaffinity` gives all CPUs. SCHED can use the mask as a hint later |
+| DRM, sound, sockets | The i915 service has threads. UDS and LWIP have one thread: a FreeBSD desktop has the same limits as a native desktop |
+
+## What breaks
+
+| Area | Result | Reason |
+|---|---|---|
+| Kernel modules, jails, Capsicum, MAC, audit | `ENOSYS` | Not in MINIX-CS. Capsicum could come later as a capability of VFS |
+| `ptrace`, `truss`, `gdb`, `lldb`, `procstat -k` | Do not work in the first version | The FreeBSD `ptrace` requests and the register layout need a translation |
+| DTrace of FreeBSD programs | No | MINIX-CS DTrace (`dtrace.md`) knows only native processes |
+| `ifconfig`, `route`, `netstat` of FreeBSD 14 and later | Do not work | They use `netlink` sockets. Use the MINIX-CS commands |
+| `camcontrol`, `pciconf`, `usbconfig`, `devctl`, `mount`, `fsck` | Do not work | They control hardware or file systems. Use the MINIX-CS commands |
+| `zfs`, `zpool` of FreeBSD | Do not work | Unless the MINIX-CS ZFS port (`zfs.md`) keeps the FreeBSD `/dev/zfs` `ioctl` ABI. This is a choice of that port |
+| Wine and others that set `GS_BASE` | Do not work | The shim uses `%gs` |
+| Programs that need real-time signals above 16, or priority inheritance | Partial | See "Signals" and "Threads" |
+| `aio_*` | Partial (group 3) | MINIX-CS has no kernel AIO. The shim can do it with threads |
+| Programs that read `/proc` | Same as on FreeBSD without `procfs` | |
+| FreeBSD i386 programs | No | amd64 only |
+| Speed | Each FreeBSD system call costs one more kernel entry and exit (100 to 200 ns) and the conversion. A MINIX message costs approximately 1 to 2 µs. Thus calls are approximately 10 to 20 % slower than native calls. Time, `getpid` and the `sysctl` names above cost less than on native programs today | |
+
+## Tests
+
+* A harness suite `fbsdcompat`. The harness downloads the FreeBSD base
+  packages once to the host cache, checks their signature, and installs
+  them in `/compat/freebsd` of the node.
+* Tests for each table: a FreeBSD program (built on the host with the
+  FreeBSD sysroot and clang `--target=x86_64-unknown-freebsd15.0`) writes
+  the FreeBSD values. A MINIX-CS program does the same operation, and the
+  test compares.
+* The FreeBSD test suite: FreeBSD gives `tests.txz` with the ATF tests of
+  libc, libthr and the commands, and `kyua` runs them. These are FreeBSD
+  programs. Thus they test the layer with the expectations of FreeBSD. The
+  harness records which tests pass, and a check fails if a test that passed
+  fails.
+* Programs: FreeBSD `sh`, `ls`, `tar`, `find`, `make`, `pkg`, `python3`,
+  `curl`, `bash`, then Qt and LXQt programs from packages.
+
+## Steps and estimate
+
+The estimate is for one agent that works only on this, with the harness.
+It does not include the prerequisites.
+
+| Step | Work | Result | Estimate |
+|---|---|---|---|
+| 0 | Brand in VFS, `SYS_PERSONALITY`, the kernel redirect, the shim with `write` and `exit`, the shared page, the FreeBSD stack and vector | A static FreeBSD "hello" runs | 2 weeks |
+| 1 | `/compat/freebsd` in VFS, group 1, the tables for `stat`, `dirent`, flags and `errno`, `sysctl` names, signals with the frame and `sigcode` | FreeBSD `ld-elf.so.1`, `sh`, `ls`, `tar`, `find` run; the libc ATF tests run | 4 weeks |
+| 2 | Group 2: threads and `_umtx_op`, `kqueue`, sockets, `poll`, terminal `ioctl` calls | `pkg`, `python3`, `curl`, `bash` from FreeBSD packages; the libthr ATF tests | 5 weeks |
+| 3 | Group 3: DRM `ioctl` calls, `evdev`, sound, `shm_open2`, `kinfo_proc`, the time page | Qt and LXQt from FreeBSD packages with X.Org | 5 to 8 weeks |
+| 4 | `ptrace`, more real-time signals, priority inheritance, `aio` | Debuggers, more programs | Later |
+
+Total for steps 0 to 3: approximately 16 to 19 weeks.
+
+Prerequisites (they also help native programs):
+
+1. Wait and wake in the kernel on a user address (the fix for the PM park
+   bottleneck). Needed for step 2.
+2. `exec` in a process with more than one thread (`kernel-threads.md`,
+   rule 6). Needed for step 2.
+3. PM threads (`pm-threads.md`) and lookups in shared mode in VFS
+   (`lock-removal.md`). Needed for speed, not for correct operation.
+
+## Relation to other work
+
+* **NetBSD compatibility** (roadmap row). The same parts (brand, ABI field,
+  kernel redirect, shim, alternative root) can run NetBSD programs with a
+  different table. The NetBSD table is much smaller, because MINIX-CS uses
+  the NetBSD structures. Thus the shim must have a table for each ABI, not
+  FreeBSD code everywhere.
+* **Packages** (`packaging.md`). `pkg` manages the native root and
+  `/compat/freebsd`. A FreeBSD package that runs can be the start of a
+  native port, or can replace one.
+* **LXQt and Firefox.** With step 3, the FreeBSD packages of Qt, LXQt and
+  Firefox can run before native ports exist. The gap list for Firefox
+  (roadmap row) becomes a list of FreeBSD system calls that return
+  `ENOSYS`.
+* **Debian/MINIX-CS.** It needs a Linux ABI, not a FreeBSD ABI. The same
+  parts can carry a Linux table later, as the Linuxulator does on FreeBSD.
+
+## Decisions
+
+1. Place C (a shim in the process) in place of a server or a replacement
+   libc. Recommended.
+2. The programs see `kern.ostype` = `FreeBSD`, and `uname` gives `FreeBSD`.
+   Recommended, because programs select code from it. The alternative is
+   `MINIX-CS`, which makes some FreeBSD programs take wrong paths.
+3. FreeBSD 14 and 15, or 15 only. 14 doubles the tests for few more
+   packages. Recommended: 15 first, 14 if a package needs it.
+4. The order of this work and the NetBSD shim. Recommended: the common
+   parts with the FreeBSD table first, because it gives the packages for
+   the desktop. The NetBSD table after.
+5. The source of the FreeBSD files: the pkgbase repository of FreeBSD on
+   the Internet, or a copy on the package server of the project
+   (`packaging.md`). Recommended: a copy on the project server, with the
+   signature of FreeBSD checked at the download.
+
+## Open items
+
+* Priority inheritance and priority protection in `_umtx_op`.
+* More than 16 real-time signals.
+* `ptrace` and the FreeBSD core file format for FreeBSD processes.
+* Capsicum as a capability of VFS (`cap_rights_limit` on descriptors).
+* Check `struct termios`, `struct sockaddr`, `struct ifreq`, `struct
+  cmsgcred` and the `SCM_CREDS` layout against FreeBSD; this design assumes
+  that only `cmsgcred` differs.
+
+## References
+
+* FreeBSD Handbook, "Linux Binary Compatibility".
+* FreeBSD sources: `sys/kern/imgact_elf.c` (brands), `sys/sys/sysent.h`
+  (`sysentvec`), `sys/amd64/amd64/exec_machdep.c` (signal frame, start
+  registers), `sys/kern/syscalls.master`, `sys/kern/kern_umtx.c`,
+  `sys/compat/linux/` (the Linuxulator), `lib/libthr/thread/`,
+  `lib/libc/amd64/sys/` (`sysarch`, `__vdso_gettc`).
+* `kernel-threads.md`, `pm-threads.md`, `service-threads.md`,
+  `ipc-without-bkl.md`, `lock-removal.md`, `packaging.md`,
+  `sel4-lessons.md`, `drm.md`, `devfs.md`, `zfs.md`.
