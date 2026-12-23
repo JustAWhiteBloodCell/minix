@@ -362,29 +362,19 @@ int rs_isokendpt(endpoint_t endpoint, int *proc)
 /*===========================================================================*
  *				sched_init_proc			 	     *
  *===========================================================================*/
-/* The CPUs of the services with one thread that most processes call, for 4
- * or more CPUs. On the boot CPU, they keep it busy, and the processes on
- * the other CPUs wait for them. On 2 CPUs the setting gives no gain. A
- * service with a thread for each CPU, as VFS and PM, must have no CPU here.
- */
-#define SVC_CPU_DEFAULT		"mfs=2,pfs=3"
-#define SVC_CPU_DEFAULT_MIN	4	/* CPUs for SVC_CPU_DEFAULT */
-
 static int svc_cpu(const char *name, int cpu)
 {
 /* Return the CPU of the service with the process name 'name': the boot
- * option svc_cpu ("mfs=2,pfs=3", or "" for none) can give it, else
- * SVC_CPU_DEFAULT on 4 or more CPUs. Else return 'cpu'.
+ * option svc_cpu, for example "mfs=2,pfs=3", can give it. Else return 'cpu'.
+ * RS has no default CPUs for services: a service that many processes call
+ * must have threads that run on the CPUs of its callers.
  */
   char opt[128], *p, *end;
   size_t len = strlen(name);
   long c;
 
-  if (env_get_param("svc_cpu", opt, sizeof(opt)) != OK) {
-      if (machine.processors_count < SVC_CPU_DEFAULT_MIN)
-          return cpu;
-      strlcpy(opt, SVC_CPU_DEFAULT, sizeof(opt));
-  }
+  if (env_get_param("svc_cpu", opt, sizeof(opt)) != OK)
+      return cpu;
   for (p = opt; p != NULL && *p != '\0'; p = strchr(p, ',') ?
       strchr(p, ',') + 1 : NULL) {
       if (strncmp(p, name, len) != 0 || p[len] != '=')

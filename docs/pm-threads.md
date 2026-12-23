@@ -11,8 +11,7 @@ are the example.
   of PM.
 * Calls of different processes that only read, or that change only the
   caller, run at the same time.
-* RS gives PM no CPU by default (`SVC_CPU_DEFAULT` in
-  `minix/servers/rs/utility.c`).
+* RS gives PM no CPU by default (`svc_cpu()` in `minix/servers/rs/utility.c`).
 
 A single call can be a little slower. Calls of many processes must scale.
 
