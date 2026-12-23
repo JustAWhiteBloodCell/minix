@@ -3969,11 +3969,13 @@ SUITES = {
                "with minix-install, and boot from each disk (no node).",
     "packages": "Make the packages of the last amd64 SMP build, and install them in an empty "
                 "directory (no node).",
+    "makefs": "Make UFS1 and UFS2 images larger than 2 GB with the makefs of the last amd64 "
+              "SMP build (no node).",
 }
 
 # Suites that start their own QEMU and do not use a node.
 HOST_SUITES = {"amd64-boot", "amd64-init", "amd64-disk", "usb-boot", "qcow2-boot", "install",
-               "packages"}
+               "packages", "makefs"}
 
 
 def _amd64_boot(cfg: Config, log) -> int:
@@ -4598,6 +4600,46 @@ def _packages(cfg: Config, log) -> int:
         "no file contains the path of the checkout": not paths}, log)
 
 
+# More than 2 GB: a byte offset of the last sectors does not fit in 32 bits.
+MAKEFS_FILE_MB = 2300
+
+
+def _makefs(cfg: Config, log) -> int:
+    """Make UFS1 and UFS2 images larger than 2 GB with nbmakefs.
+
+    Root cause of the failure that this suite shows: the build tools use the
+    daddr_t of the host, which is 32 bits with glibc. makefs multiplied a
+    sector number of type daddr_t by the sector size without a cast to off_t.
+    For an offset above 2 GB the product became negative, and lseek gave
+    EINVAL ("ffs_wtfs: seek error"). The disk image of an X11 build has a
+    /usr larger than 2 GB.
+    """
+    makefs = build.tool_dir(build.obj_dir(cfg, "amd64", True)) / "bin" / "nbmakefs"
+    if not makefs.is_file():
+        raise HarnessError(f"no {makefs}: run 'mxh build --arch amd64 --smp' first")
+    results = {}
+    with tempfile.TemporaryDirectory(dir=cfg.state) as tmp:
+        root = Path(tmp) / "root"
+        root.mkdir()
+        # A sparse file: makefs reads zeros and writes all the blocks.
+        with open(root / "large", "wb") as f:
+            f.truncate(MAKEFS_FILE_MB << 20)
+        for version in (1, 2):
+            image = Path(tmp) / f"ufs{version}.img"
+            proc = subprocess.run(
+                ["podman", "run", "--rm", "--userns=keep-id", "--security-opt",
+                 "label=disable", "-v", f"{makefs}:{makefs}:ro", "-v", f"{tmp}:{tmp}",
+                 build.ensure_container(cfg), str(makefs), "-t", "ffs", "-o",
+                 f"version={version}", str(image), str(root)],
+                capture_output=True, text=True)
+            log(proc.stdout + proc.stderr)
+            size = image.stat().st_size if image.exists() else 0
+            results[f"makefs makes a UFS{version} image of {size >> 20} MB"] = \
+                proc.returncode == 0 and size > MAKEFS_FILE_MB << 20
+            image.unlink(missing_ok=True)
+    return _report(results, log)
+
+
 def _install_on(name: str, image: Path, tmp: Path, results: dict[str, bool], x11: bool,
                 log) -> None:
     """Do the install test for one disk of INSTALL_DISKS. With x11, the image
@@ -4753,6 +4795,8 @@ def run_host_suite(cfg: Config, suite: str) -> int:
             status = _install(cfg, log)
         elif suite == "packages":
             status = _packages(cfg, log)
+        elif suite == "makefs":
+            status = _makefs(cfg, log)
         else:
             raise HarnessError(f"unknown host suite '{suite}'")
         log(f"# {status} failures, log: {log_path}\n")

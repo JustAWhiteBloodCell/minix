@@ -778,6 +778,9 @@ initcg(int cylno, time_t utime, const fsinfo_t *fsopts)
 
 /*
  * read a block from the file system
+ *
+ * The tools use the daddr_t of the host, which can be 32 bits: the byte
+ * offset is computed in off_t.
  */
 void
 ffs_rdfs(daddr_t bno, int size, void *bf, const fsinfo_t *fsopts)
@@ -785,7 +788,7 @@ ffs_rdfs(daddr_t bno, int size, void *bf, const fsinfo_t *fsopts)
 	int n;
 	off_t offset;
 
-	offset = bno * fsopts->sectorsize + fsopts->offset;
+	offset = (off_t)bno * fsopts->sectorsize + fsopts->offset;
 	if (lseek(fsopts->fd, offset, SEEK_SET) < 0)
 		err(1, "%s: seek error for sector %lld", __func__,
 		    (long long)bno);
@@ -808,7 +811,7 @@ ffs_wtfs(daddr_t bno, int size, void *bf, const fsinfo_t *fsopts)
 	int n;
 	off_t offset;
 
-	offset = bno * fsopts->sectorsize + fsopts->offset;
+	offset = (off_t)bno * fsopts->sectorsize + fsopts->offset;
 	if (lseek(fsopts->fd, offset, SEEK_SET) == -1)
 		err(1, "%s: seek error for sector %lld", __func__,
 		    (long long)bno);

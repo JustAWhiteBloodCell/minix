@@ -72,7 +72,7 @@ bread(struct vnode *vp, daddr_t blkno, int size, int u2 __unused,
 	if (debug & DEBUG_BUF_BREAD)
 		printf("bread: blkno %lld size %d\n", (long long)blkno, size);
 	*bpp = getblk(vp, blkno, size, 0, 0);
-	offset = (*bpp)->b_blkno * fs->sectorsize + fs->offset;
+	offset = (off_t)(*bpp)->b_blkno * fs->sectorsize + fs->offset;
 	if (debug & DEBUG_BUF_BREAD)
 		printf("bread: blkno %lld offset %lld bcount %ld\n",
 		    (long long)(*bpp)->b_blkno, (long long) offset,
@@ -133,7 +133,7 @@ bwrite(struct buf *bp)
 	fsinfo_t *fs = bp->b_fs;
 
 	assert (bp != NULL);
-	offset = bp->b_blkno * fs->sectorsize + fs->offset;
+	offset = (off_t)bp->b_blkno * fs->sectorsize + fs->offset;
 	bytes  = bp->b_bcount;
 	if (debug & DEBUG_BUF_BWRITE)
 		printf("bwrite: blkno %lld offset %lld bcount %d\n",
