@@ -1,0 +1,419 @@
+"""The packages of the base system, for pkg(8) of FreeBSD.
+
+The build makes sets: a few large archives. This module divides the files of
+the sets into packages. distrib/packages/base.rules gives each file its
+package. pkg runs in a container of its own (harness/pkg), because the build
+host does not have it.
+
+The result is a repository: a directory with the packages and the catalogue.
+A package has a digest of its contents (names, modes, owners and data). If the
+digest is that of the package in the repository, the package stays as it is,
+with its version. Thus a new build replaces only the packages that changed.
+"""
+
+import dataclasses
+import datetime
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import tarfile
+from pathlib import Path
+
+from . import build
+from .config import Config, HarnessError
+
+RULES = "distrib/packages/base.rules"
+# pkg gets the system and its version from the ELF note of the programs. This
+# is the name of the same system for packages without programs.
+ABI = {"amd64": "MINIX-CS:3:amd64"}
+INDEX = "index.json"
+WWW = "https://github.com/JustAWhiteBloodCell/minix"
+# A user can change these files: pkg merges the changes.
+CONFIG_DIRS = ("etc/", "root/", "usr/etc/")
+# pkg makes these files its own again at each update, also in CONFIG_DIRS.
+NOT_CONFIG = ("etc/release", "etc/openssl/cert", "etc/pwd.db", "etc/spwd.db")
+
+
+# --- Rules --------------------------------------------------------------------
+
+@dataclasses.dataclass
+class Package:
+    name: str
+    comment: str
+    needs: list[str] = dataclasses.field(default_factory=list)
+
+
+@dataclasses.dataclass
+class Rules:
+    packages: dict[str, Package]
+    # (pattern, package) in the order of the file. None: no package.
+    patterns: list[tuple[re.Pattern, str | None]]
+
+    def package_of(self, path: str) -> str | None:
+        """The package of path. None: the file goes in no package."""
+        for pattern, name in self.patterns:
+            if pattern.fullmatch(path):
+                return name
+        raise KeyError(path)
+
+
+def _regex(pattern: str) -> re.Pattern:
+    out, depth = "", 0
+    for token in re.findall(r"\*\*|.", pattern):
+        if token == "**":
+            out += ".*"
+        elif token == "*":
+            out += "[^/]*"
+        elif token == "{":
+            out, depth = out + "(?:", depth + 1
+        elif token == "}" and depth:
+            out, depth = out + ")", depth - 1
+        elif token == "," and depth:
+            out += "|"
+        else:
+            out += re.escape(token)
+    if depth:
+        raise HarnessError(f"{RULES}: '{{' without '}}' in {pattern}")
+    return re.compile(out)
+
+
+def parse_rules(text: str) -> Rules:
+    """Read the format that the comment at the top of base.rules describes."""
+    rules = Rules({}, [])
+    name, started = None, False
+    for number, line in enumerate(text.splitlines(), 1):
+        if not line.strip() or line.startswith("#"):
+            continue
+        if line.startswith("\t"):
+            if not started:
+                raise HarnessError(f"{RULES}:{number}: a path before the first package")
+            rules.patterns.append((_regex(line.strip()), name))
+        elif line == "ignore":
+            name, started = None, True
+        elif match := re.fullmatch(r"package ([a-z0-9-]+): (.+)", line):
+            name, started = match[1], True
+            # A package can have more than one place in the order.
+            rules.packages.setdefault(name, Package(name, match[2]))
+        elif line.startswith("needs ") and name:
+            rules.packages[name].needs += line.split()[1:]
+        else:
+            raise HarnessError(f"{RULES}:{number}: not a rule: {line}")
+    for package in rules.packages.values():
+        for need in package.needs:
+            if need not in rules.packages:
+                raise HarnessError(f"{RULES}: {package.name} needs {need}, which is not there")
+    return rules
+
+
+# --- Files --------------------------------------------------------------------
+
+@dataclasses.dataclass
+class Entry:
+    path: str
+    kind: str  # "file", "link" (symbolic) or "dir"
+    mode: int
+    owner: str
+    group: str
+    data: str  # the SHA-256 of a file, the target of a link
+    size: int = 0
+
+
+def read_sets(sets: list[Path], stage: Path | None = None, date: int = 0) -> dict[str, Entry]:
+    """The files of the sets. With stage, also put the files there, with date
+    as their time. The owner and the special mode bits stay only in the
+    entries."""
+    entries = {}
+    for path in sets:
+        with tarfile.open(path, "r|gz") as tar:
+            for member in tar:
+                name = member.name.removeprefix("./").rstrip("/")
+                if name in ("", "."):
+                    continue
+                kind, data = "dir", ""
+                target = stage / name if stage else None
+                if member.issym():
+                    kind, data = "link", member.linkname
+                elif member.isfile() or member.islnk():
+                    kind = "file"
+                elif not member.isdir():
+                    raise HarnessError(f"{path.name}: {name} is a special file")
+                if target:
+                    if not target.resolve().is_relative_to(stage.resolve()) and kind != "link":
+                        raise HarnessError(f"{path.name}: {name} goes out of the directory")
+                    (target if kind == "dir" else target.parent).mkdir(parents=True, exist_ok=True)
+                size = member.size
+                if member.islnk():
+                    # A hard link: the same contents as an earlier file.
+                    first = entries[member.linkname.removeprefix("./")]
+                    data, size = first.data, first.size
+                    if target:
+                        target.unlink(missing_ok=True)
+                        target.hardlink_to(stage / first.path)
+                elif kind == "file":
+                    contents = tar.extractfile(member).read()
+                    data = hashlib.sha256(contents).hexdigest()
+                    if target:
+                        target.unlink(missing_ok=True)
+                        target.write_bytes(contents)
+                        target.chmod(0o755 if member.mode & 0o111 else 0o644)
+                elif kind == "link" and target:
+                    target.unlink(missing_ok=True)
+                    target.symlink_to(data)
+                entries[name] = Entry(name, kind, member.mode & 0o7777, member.uname or "root",
+                                      member.gname or "wheel", data, size)
+    if stage:
+        # pkg writes the times in the packages. The directories come last:
+        # a new file changes the time of its directory.
+        for name in sorted(entries, reverse=True):
+            os.utime(stage / name, (date, date), follow_symlinks=False)
+    return entries
+
+
+def divide(rules: Rules, entries: dict[str, Entry]) -> dict[str, list[Entry]]:
+    """The files of each package. An error if a file has no package."""
+    result, missing = {}, []
+    for path in sorted(entries):
+        if entries[path].kind == "dir":
+            continue
+        try:
+            name = rules.package_of(path)
+        except KeyError:
+            missing.append(path)
+            continue
+        if name:
+            result.setdefault(name, []).append(entries[path])
+    if missing:
+        raise HarnessError(f"{len(missing)} files have no package. Add them to {RULES}:\n  "
+                           + "\n  ".join(missing[:20]))
+    # The directories go to the package of most of the system. pkg makes the
+    # directories of the other packages when it needs them.
+    result.setdefault("minix-runtime", []).extend(
+        entries[path] for path in sorted(entries) if entries[path].kind == "dir")
+    return result
+
+
+def digest(package: Package, entries: list[Entry]) -> str:
+    """A hash of all that a user gets from the package."""
+    data = [dataclasses.asdict(package), [dataclasses.astuple(e) for e in entries]]
+    return hashlib.sha256(json.dumps(data).encode()).hexdigest()
+
+
+# --- The repository -----------------------------------------------------------
+
+def is_config(entry: Entry) -> bool:
+    return (entry.kind == "file" and entry.path.startswith(CONFIG_DIRS)
+            and not entry.path.startswith(NOT_CONFIG))
+
+
+def manifest(package: Package, entries: list[Entry], version: str, abi: str, commit: str,
+             content: str, versions: dict[str, str]) -> dict:
+    """The manifest of a package, for 'pkg create -M'."""
+    return {
+        "name": package.name, "version": version, "origin": f"base/{package.name}",
+        "comment": package.comment, "desc": package.comment + ".",
+        "maintainer": "minix-cs", "www": WWW, "prefix": "/", "abi": abi,
+        "categories": ["base"],
+        "annotations": {"commit": commit, "digest": content},
+        "deps": {need: {"origin": f"base/{need}", "version": versions[need]}
+                 for need in package.needs},
+        "config": [f"/{e.path}" for e in entries if is_config(e)],
+    }
+
+
+def plist(entries: list[Entry]) -> str:
+    """The list of the files of a package, with owners and modes."""
+    lines = []
+    for e in entries:
+        keyword = "@dir" if e.kind == "dir" else "@"
+        lines.append(f"{keyword}({e.owner},{e.group},{e.mode:o},) /{e.path}")
+    return "\n".join(lines) + "\n"
+
+
+def container(cfg: Config) -> str:
+    """The container with pkg. Its tag changes when its files change."""
+    directory = cfg.containerfile_dir.parent / "pkg"
+    key = hashlib.sha256(b"".join(p.read_bytes() for p in sorted(directory.iterdir())))
+    tag = "localhost/mxh-pkg:" + key.hexdigest()[:12]
+    if subprocess.run(["podman", "image", "exists", tag]).returncode != 0:
+        print(f"mxh: making the pkg container {tag}")
+        subprocess.run(["podman", "build", "-t", tag, str(directory)], check=True)
+    return tag
+
+
+def run_pkg(cfg: Config, script: str, mounts: list[Path], abi: str, root: bool = False) -> str:
+    """Run a shell script with pkg in its container, without a network, and
+    return its output. root: as the root of the container."""
+    cmd = ["podman", "run", "--rm", "--network=none", "--security-opt", "label=disable",
+           "-e", f"ABI={abi}", *([] if root else ["--userns=keep-id"])]
+    for path in mounts:
+        cmd += ["-v", f"{path}:{path}"]
+    result = subprocess.run([*cmd, container(cfg), "sh", "-ec", script],
+                            capture_output=True, text=True)
+    if result.returncode != 0:
+        raise HarnessError(f"pkg failed:\n{result.stdout}{result.stderr}")
+    return result.stdout
+
+
+def sets_dir(cfg: Config, arch: str, smp: bool) -> Path:
+    return build.obj_dir(cfg, arch, smp) / "releasedir" / arch / "binary" / "sets"
+
+
+def repository(cfg: Config, arch: str, smp: bool) -> Path:
+    return cfg.state / "packages" / f"minix{build.flavor(arch, smp)}"
+
+
+def last_build(cfg: Config, arch: str, smp: bool) -> tuple[dict, list[Path]]:
+    """The record of the last build, and its sets."""
+    if arch not in ABI:
+        raise HarnessError(f"no packages for {arch}")
+    obj = build.obj_dir(cfg, arch, smp)
+    try:
+        record = json.loads((obj / build.RECORD).read_text())
+    except FileNotFoundError:
+        raise HarnessError(f"no complete build in {obj}: run 'mxh build' first") from None
+    sets = sorted(p for p in sets_dir(cfg, arch, smp).glob("*.tgz") if p.name != "tests.tgz")
+    if not record["x11"]:
+        # The object directory can have the X11 sets of an earlier build.
+        sets = [p for p in sets if p.name.startswith("minix-")]
+    return record, sets
+
+
+def make(cfg: Config, arch: str, smp: bool = False) -> Path:
+    """Make the packages of the last build, and the catalogue."""
+    record, sets = last_build(cfg, arch, smp)
+    obj = build.obj_dir(cfg, arch, smp)
+    rules = parse_rules((cfg.repo / RULES).read_text())
+    repo = repository(cfg, arch, smp)
+    repo.mkdir(parents=True, exist_ok=True)
+    work = obj / "packages"
+    shutil.rmtree(work, ignore_errors=True)
+    stage = work / "stage"
+    stage.mkdir(parents=True)
+    print(f"mxh: packages of {record['revision'][:12]} from {len(sets)} sets")
+    # The date of the commit: a later commit gives a higher version.
+    date = int(build.git(cfg, "log", "-1", "--format=%ct", record["revision"]))
+    divided = divide(rules, read_sets(sets, stage, date))
+
+    index_file = repo / INDEX
+    index = json.loads(index_file.read_text()) if index_file.is_file() else {}
+    version = datetime.datetime.fromtimestamp(date, datetime.timezone.utc).strftime(
+        "%Y%m%d.%H%M%S")
+    new_index, changed = {}, []
+    for name, entries in divided.items():
+        content = digest(rules.packages[name], entries)
+        old = index.get(name)
+        if old and old["digest"] == content and (repo / old["file"]).is_file():
+            new_index[name] = old
+            continue
+        this = version
+        if old and old["version"].startswith(version):
+            # A build with changes that are not committed, or new rules.
+            this = f"{version}.{int((old['version'][len(version) + 1:] or '0')) + 1}"
+        changed.append(name)
+        new_index[name] = {"version": this, "digest": content, "file": f"{name}-{this}.pkg",
+                           "files": sum(e.kind != "dir" for e in entries),
+                           "size": sum(e.size for e in entries), "commit": record["revision"]}
+    versions = {name: item["version"] for name, item in new_index.items()}
+    new = work / "new"
+    new.mkdir()
+    commands = []
+    for name in changed:
+        item, entries = new_index[name], divided[name]
+        (work / f"{name}.json").write_text(json.dumps(manifest(
+            rules.packages[name], entries, item["version"], ABI[arch], record["revision"],
+            item["digest"], versions)))
+        (work / f"{name}.plist").write_text(plist(entries))
+        commands.append(f"pkg create -q -r {stage} -M {work}/{name}.json "
+                        f"-p {work}/{name}.plist -T 0 -o {new}")
+    if commands:
+        (work / "commands").write_text("\n".join(commands) + "\n")
+        run_pkg(cfg, f"export SOURCE_DATE_EPOCH={date}\n"
+                f"xargs -P {cfg.jobs} -I CMD sh -c CMD < {work}/commands", [work], ABI[arch])
+    for name in changed:
+        shutil.move(new / new_index[name]["file"], repo / new_index[name]["file"])
+    keep = {item["file"] for item in new_index.values()}
+    for old_file in repo.glob("minix-*.pkg"):
+        if old_file.name not in keep:
+            old_file.unlink()
+    if commands or keep != {item["file"] for item in index.values()}:
+        run_pkg(cfg, f"pkg repo -q {repo}", [repo], ABI[arch])
+    index_file.write_text(json.dumps(new_index, indent=1) + "\n")
+    shutil.rmtree(work)
+    for name in changed:
+        item = new_index[name]
+        size = (repo / item["file"]).stat().st_size
+        print(f"  {name:24} {item['version']:18} {item['files']:6} files {size / 1e6:8.1f} MB")
+    print(f"mxh: {len(changed)} of {len(new_index)} packages are new: {repo}")
+    return repo
+
+
+# --- The check of the repository ----------------------------------------------
+
+# Install packages in an empty root, as an installer does.
+INSTALL = """
+mkdir -p /tmp/conf
+echo 'minix: {{ url: "file://{repo}", enabled: yes, signature_type: none }}' >/tmp/conf/minix.conf
+export ASSUME_ALWAYS_YES=yes
+P="pkg -r /tmp/root -o REPOS_DIR=/tmp/conf -o RUN_SCRIPTS=no"
+mkdir /tmp/root
+$P update -q
+"""
+
+
+def missing_libraries(cfg: Config, arch: str, smp: bool, name: str) -> list[str]:
+    """Install only the package name. The result is the shared libraries that
+    pkg did not install with it."""
+    repo = repository(cfg, arch, smp)
+    out = run_pkg(cfg, INSTALL.format(repo=repo) + f"$P install -q {name}\n"
+                  "$P check -d -a -n 2>&1 || true", [repo], ABI[arch], root=True)
+    return [line for line in out.splitlines() if "missing" in line]
+
+
+def files_with_path(sets: list[Path], path: Path) -> list[str]:
+    """The files of the sets that contain path. Such a file is different in
+    each checkout, and its package is then always new."""
+    found = []
+    for name in sets:
+        with tarfile.open(name, "r|gz") as tar:
+            for member in tar:
+                if member.isfile() and str(path).encode() in tar.extractfile(member).read():
+                    found.append(member.name.removeprefix("./"))
+    return found
+
+
+def compare_with_sets(cfg: Config, arch: str, smp: bool) -> list[str]:
+    """Install all packages. The result is the differences between that system
+    and the sets of the build."""
+    _, sets = last_build(cfg, arch, smp)
+    repo = repository(cfg, arch, smp)
+    rules = parse_rules((cfg.repo / RULES).read_text())
+    out = run_pkg(cfg, INSTALL.format(repo=repo) + """
+$P install -q $(cd REPO && ls minix-*.pkg | sed 's/-[0-9.]*\\.pkg$//')
+cd /tmp/root
+$P query -a '%Fp' | sed 's/^/owned /'
+find . -type f -printf 'mode %m %P\\n' -o -type l -printf 'link %l %P\\n'
+find . -type f -print0 | xargs -0 sha256sum | sed 's/^/sum /'
+""".replace("REPO", str(repo)), [repo], ABI[arch], root=True)
+    found = {}
+    owned = set()
+    for line in out.splitlines():
+        kind, _, rest = line.partition(" ")
+        if kind == "owned":
+            owned.add(rest.lstrip("/"))
+        else:
+            value, _, path = rest.partition(" ")
+            found.setdefault(path.strip().removeprefix("./"), {})[kind] = value
+    problems = []
+    for path, entry in read_sets(sets).items():
+        if entry.kind == "dir" or rules.package_of(path) is None:
+            continue
+        want = ({"link": entry.data} if entry.kind == "link"
+                else {"mode": f"{entry.mode:o}", "sum": entry.data})
+        if path not in owned:
+            problems.append(f"{path}: no package installed it")
+        elif found.get(path) != want:
+            problems.append(f"{path}: {found.get(path)}, not {want}")
+    return problems

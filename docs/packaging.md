@@ -2,8 +2,10 @@
 
 This document tells how MINIX-CS gets packages: for the base system and for
 other software, with one tool. The tool is `pkg`, the package manager of
-FreeBSD. The port is not started, and `pkg` did not run on MINIX-CS yet. The
-section "Decisions" lists what the owner of the project must select.
+FreeBSD. The harness makes packages of the base system (`mxh build packages`).
+`pkg` did not run on MINIX-CS yet, and no package is published. The section
+"Steps" gives the state, and "Decisions" lists what the owner of the project
+must select.
 
 ## Goals
 
@@ -52,52 +54,48 @@ needs:
 | `pkg` as a static program | An update can replace the C library while `pkg` runs |
 
 MINIX-CS programs already have an ELF note with the name `Minix`, from which
-`pkg` can read the system. The number in the note is 3.4.0 for all builds. It
-gets a number of its own: the ABI is then `MINIX-CS:1:amd64`. The number
-changes when all other software must be compiled again.
+`pkg` can read the system. The number in the note is 3.4.0 for all builds, thus
+the ABI is `MINIX-CS:3:amd64`. The first number must change when all other
+software must be compiled again.
+
+The changes of `pkg` are in `harness/pkg/minix-cs.patch`. One of them is
+necessary for dependencies: `pkg` installs the package of a shared library only
+on systems that it knows.
 
 ## The packages of the base system
 
 FreeBSD has the same problem and a solution: a list gives each file of the
-base a package. MINIX-CS does the same with its set lists.
+base a package. In MINIX-CS, this is `distrib/packages/base.rules`. A rule is
+a pattern for paths, and the first rule that matches gives the package. The
+set lists stay as they are: patterns for directories and programs need
+approximately 200 lines, and the lists have 20 000 files.
 
-* The second column of `distrib/sets/lists` is the package name. In the lists
-  of MINIX it is always the name of the set. The NetBSD lists in the same tree
-  have finer names (`base-util-bin`, `base-bind-shlib`). They know 86 % of the
-  files of `minix-base` and 54 % of `minix-comp`.
-* A table joins these names into approximately 40 packages. More packages
-  make more work and give no advantage.
+There are 46 packages. More packages make more work and give no advantage.
 
 | Group | Packages, for example |
 |---|---|
-| Must be together | `minix-kernel` (the kernel and the boot modules), `minix-services`, `minix-libc`, `minix-runtime` (sh, init, the commands) |
-| Useful alone | `minix-openssl`, `minix-openssh`, `minix-bind`, `minix-dhcp`, `minix-ufs`, `minix-dtrace`, `minix-openrc`, `minix-locales`, `minix-man` |
-| Compiler | `minix-clang`, `minix-binutils`, `minix-headers` |
+| Must be together | `minix-kernel` (the kernel and the boot modules), `minix-services`, `minix-libs`, `minix-runtime` (sh, init, the commands) |
+| Useful alone | `minix-openssl`, `minix-openssh`, `minix-bind`, `minix-dhcp`, `minix-ufs`, `minix-zfs`, `minix-dtrace`, `minix-openrc`, `minix-i18n`, `minix-man` |
+| Compiler | `minix-clang`, `minix-binutils`, `minix-devel` |
 | X11 | `minix-xorg-server`, `minix-xorg-libs`, `minix-xorg-fonts`, `minix-xorg-programs` |
-| Sets (packages with only dependencies) | `minix-set-minimal`, `minix-set-base`, `minix-set-devel`, `minix-set-x11` |
+| Sets (packages with only dependencies, not made yet) | `minix-set-minimal`, `minix-set-base`, `minix-set-devel`, `minix-set-x11` |
 
-The lists and the table stay in this repository: a commit that adds a file
-also gives it a package. The build fails if a file has no package.
+The rules are in this repository: a commit that adds a file also gives it a
+package. `mxh build packages` stops if a file has no package.
 
 A package keeps its version if its contents are equal to the last published
 package. FreeBSD does this in `update-packages`. A computer then downloads
 only the packages that changed.
 
-This works only if equal sources give equal files. Two builds of
-2026-12-22 from different worktrees, with 17 changed files in the sources,
-show that MINIX-CS is near this:
+This works only if equal sources give equal files. The harness thus replaces
+the path of the checkout in the files, and gives them the date of the commit in
+place of the time of the build. Two builds of one commit in different
+directories then have 19 404 equal files, except `clang` and
+`llvm-symbolizer`: Clang puts the path of the source in the names of some C++
+functions. The CI thus builds always in the same directory.
 
-| Set | Files | Different | Causes |
-|---|---|---|---|
-| `minix-base` | 3096 | 10 | The changed services; the path of the worktree in `libdtrace`; the time of the compilation in `usb_hub` (`__TIME__`); the date and the build options in `/etc/release` |
-| `minix-comp` | 2599 | 15 | The path of the worktree, in `clang`, `as` and generated headers |
-
-The build must use one path for the sources (the container can mount each
-worktree at `/usr/src`), and the date of the commit in place of the time of the
-build. Without this, `clang` (116 MB) is a new download after each build.
-
-The size is not a problem. With zstd, `minix-base` has 96 MB (254 MB as the
-harness makes it now) and `minix-comp` 45 MB (82 MB).
+The size is not a problem. All 46 packages, with X11, have 185 MB. The largest
+are `minix-clang` (30 MB) and `minix-xorg-fonts` (28 MB).
 
 ## Updates on a running system
 
@@ -219,7 +217,7 @@ Recommendation: a second repository, `minix-packages`.
 
 | | This repository | `minix-packages` |
 |---|---|---|
-| Contents | The system, the set lists with the package names, `mxh build packages`, `mxh ci`, the source of `pkg` | The settings of the CI, the pkgsrc overlay, the list of packages to build, the published files |
+| Contents | The system, the package rules, `mxh build packages`, the jobs of the CI, the source of `pkg` | The pkgsrc overlay, the list of packages to build, the published files |
 | Changes | With each commit of the system | When a package gets a new version |
 
 Reasons: the token for the upload has no access to the repository of the
@@ -236,33 +234,24 @@ can be slower than a rented one.
 
 ### What runs the jobs
 
-| | For | Against |
+Jenkins, on the CI computer (`harness/ci`). It has a web page with a button
+that starts a build, the list of the builds, and their files. Its job uses the
+same `mxh` commands as a developer: a build, the images, the tests.
+
+The packages add these stages to the job, after the build:
+
+| Stage | When | Work |
 |---|---|---|
-| `mxh ci`, started by a systemd timer | Uses the harness, which already builds, takes turns and tests. No server, no open port. It gets the work itself, so nobody outside can start a job | No web page with the jobs |
-| Forgejo, Woodpecker or Buildbot | Web page, history, more than one build computer | A server with accounts, updates and an open port. It must learn which jobs are safe |
-| The runner of GitHub Actions on our computer | Web page of GitHub | The jobs depend on GitHub. GitHub advises against it for public repositories: a pull request can run code on the computer |
+| Packages | Each build | `mxh build packages`, and the `packages` suite. The repository stays on the computer between the builds, thus a build replaces only the packages that changed |
+| Update test | Each build | Install the packages of the last release on a new disk in QEMU, update to the new ones, run the `smoke` suite |
+| Publish | Each night, and only for `master` | Sign and publish the last build that passed the tests, if it is new |
 
-Recommendation: `mxh ci`. It is a small addition to the harness, and the steps
-of a job are the same commands that a developer uses. If there is a second
-build computer later, Buildbot or Woodpecker can call the same commands.
+A second job builds the other software. It runs when a recipe or the ABI
+changes, and builds only these packages and those that depend on them. A build
+that fails publishes nothing: the last good release stays.
 
-### Triggers
-
-The timer starts `mxh ci` each 10 minutes. It asks GitHub for the last commit
-of `master` in the two repositories, and of nothing else. One job runs at a
-time. If more commits come during a build, the next build takes the last one.
-
-| Job | When | Work |
-|---|---|---|
-| `base` | When `master` changed | Build with `mxh`, make the packages, keep the old ones that are equal |
-| `extra` | When a recipe or the ABI changed, after `base` | Build only these packages and those that depend on them |
-| `test` | After each build | Install the packages on a new disk in QEMU, start it, update from the last published build, run the `smoke` suite |
-| `publish` | One time each night | Sign and publish the last build that passed `test`, if it is new |
-
-`mxh ci run` starts the jobs at once, and `mxh ci status` shows the last ones.
-A job that fails publishes nothing: the last good release stays. It also opens
-an issue in `minix-packages` with the end of the log, thus GitHub sends a
-mail.
+A build of a different branch must not change the repository of `master`: only
+builds of `master` write to it.
 
 ### The computer
 
@@ -277,10 +266,8 @@ virtual machines run there. In this document it is the CI computer.
 | Network | Connections out to GitHub and the sites of the source archives. No open port to the internet | SSH from the local network |
 | Operation | Always on, no sleep, starts again after a power failure | |
 
-These numbers are estimates, except for the size of a build. The disk has the
-objects (3 to 6 GB), the compiler cache (30 GB or less), the source archives,
-the work of the other packages (50 to 100 GB with Qt) and the last 14
-releases (a few GB).
+These numbers are estimates, except for the size of a build. The computer of
+the project is a virtual machine with 8 threads, 15 GB and KVM.
 
 With 16 GB, the CI limits the jobs of large C++ software (`MXH_JOBS`,
 approximately one job for each 2 GB), links one program at a time, and does not
@@ -304,10 +291,8 @@ Ubuntu LTS. The packages have the names of Debian:
 container, with a newer system than the build container (Ubuntu 18.04), whose
 libarchive is too old.
 
-A script in the harness, `harness/ci/setup`, does the setup. It needs root one
-time: it makes the two accounts (`mxhci` for the builds, `mxhsign` for the
-signature), gives `mxhci` access to `/dev/kvm`, installs the systemd units and
-examines the needs of the table. A replacement computer uses the same script.
+`harness/ci/setup.sh` does the setup of Jenkins. The signature needs one more
+account, `mxhsign` (see "Signatures"). To make it needs root one time.
 
 ### The first build
 
@@ -329,24 +314,16 @@ depend on them.
 One time each month, a build with an empty cache checks that the release does
 not depend on the cache. Its files must be equal to those of the usual build.
 
-### Before the computer is there
-
-These parts need no CI computer, and can be tested on the development
-computer: `mxh ci` with a repository in a directory, `pkg` for the host, the
-build of the packages, the test of an update in QEMU, and the signature with
-a test key. The script `setup` can be tested in a Linux virtual machine. Only
-the accounts, the true keys, the timer and the upload wait for the CI computer.
-
 ### Untrusted code
 
 The repositories are public. Each person can open a pull request, and it must
 not run on our computer.
 
-* The CI gets only `refs/heads/master`. It never gets the branches of pull
-  requests, and it has no webhook and no open port. There is no setting that
-  a stranger could use.
+* The CI gets only branches of this repository. It never gets the branches of
+  pull requests, and it has no webhook and no port that is open to the
+  internet.
 * A change from outside runs only after a person of the project read it and
-  put it on `master`. `master` accepts pushes only from the project.
+  put it on a branch here. The repository accepts pushes only from the project.
 * A pull request has thus no automatic test. If this is necessary later, use
   the free computers of GitHub for it, without secrets.
 
@@ -416,8 +393,11 @@ except on the USB image and in the harness.
 * **The key is made on the CI computer** and never leaves it. A copy is not
   necessary: if the computer breaks, the second key signs the change to a new
   daily key.
+* Each person in the local network can start a build in Jenkins, also of a
+  branch. This is safe for the key only because Jenkins has no access to it:
+  `mxhsign` gets the finished packages of `master` itself.
 * Separate accounts protect the key only if the other accounts cannot become
-  root. `mxhci` and the accounts that agents use are not in the groups `sudo`,
+  root. The accounts of Jenkins and of agents are not in the groups `sudo`,
   `lxd` and `docker`. Only the owner has root access.
 * The development computer never has a release key. Its tests use a test key,
   which no released system trusts.
@@ -443,7 +423,8 @@ not an update of an installed MINIX-CS.
 ## Decisions
 
 Decided: the project runs its own CI, not GitHub Actions, on a computer that
-does only this.
+does only this. Jenkins runs the jobs. The base system is divided into small
+packages.
 
 These choices are open, and belong to the owner of the project. Nothing that
 needs an account, a repository, a token or a key starts without a yes.
@@ -453,25 +434,25 @@ needs an account, a repository, a token or a key starts without a yes.
 | 1 | Does `pkg` replace the plan with sets and `pkgin`, with Debian as a later and separate system? | Yes |
 | 2 | Recipes for other software: pkgsrc or FreeBSD ports? | pkgsrc |
 | 3 | A second public repository, `minix-packages`? | Yes |
-| 4 | What runs the jobs? | `mxh ci` with a timer, no CI server |
-| 5 | Where do users download the packages? | GitHub Releases, no cost |
-| 6 | Who has the keys? | The daily key in a separate account of the CI computer, the second key offline with the owner |
-| 7 | How often is there a release? | One channel, each night, only if the tests pass. A slower channel when there are other users |
+| 4 | Where do users download the packages? | GitHub Releases, no cost |
+| 5 | Who has the keys? | The daily key in a separate account of the CI computer, the second key offline with the owner |
+| 6 | How often is there a release? | One channel, each night, only if the tests pass. A slower channel when there are other users |
 
 The setup of the CI computer needs root one time.
 
 ## Steps
 
-Steps 1 to 5 need no decision except number 1, and no account.
+Steps 1 to 5 need no decision except number 1, and no account. Steps 1 and 3
+are done, and `pkg` runs on the build host (a part of step 2).
 
 | Step | Work | Test |
 |---|---|---|
 | 1 | Equal builds: one source path, the date of the commit | Two worktrees with the same commit give the same files |
 | 2 | libarchive 3.x, zstd, CA certificates, then `pkg` on Linux and on MINIX-CS | `pkg` installs, updates and removes a test package on a node. The tests of `tar` and `cpio` |
-| 3 | Package names in the set lists, `mxh build packages` | Each file is in one package. A system from packages is equal to a system from sets |
+| 3 | Package rules, `mxh build packages` | Each file is in one package. A system from packages is equal to a system from sets |
 | 4 | Images and `minix-install` with packages | The `install` suite. `pkg check` finds no changed file |
 | 5 | `minix-update`, the interface number, the kernel in `/boot` | Updates between two builds with the same and with a new interface. A power failure during an update |
-| 6 | `mxh ci` with a local repository on the development computer; then the CI computer, `minix-packages`, the signatures and the releases | A node updates from the published release. It refuses a changed package and a wrong key. The account of the builds cannot read the key. A commit on a different branch does not start a job |
+| 6 | The stages of the packages in Jenkins, then `minix-packages`, the signatures and the releases | A node updates from the published release. It refuses a changed package and a wrong key. The account of the builds cannot read the key. A build of a different branch does not change the release |
 | 7 | `mxh build --prebuilt` | The image is equal to the image of a full build |
 | 8 | The `pkg` format for pkgsrc, then the first packages, then Qt and LXQt | A node installs `git` and clones a repository |
 

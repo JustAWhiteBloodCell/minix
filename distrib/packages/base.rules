@@ -1,0 +1,287 @@
+# The packages of the base system (harness/mxh/packages.py).
+#
+# "package NAME: COMMENT" starts a package. The lines below it that start with
+# a tab give its files, as paths from the root:
+#
+#   *      any characters, but not "/"
+#   **     any characters, also "/"
+#   {a,b}  a or b
+#
+# "needs NAME ..." adds dependencies. pkg finds the dependencies on shared
+# libraries itself.
+#
+# The first line that matches a file gives its package. Thus the packages of
+# single programs come before those of complete directories. A build stops if
+# a file has no package: add it here in the same commit.
+
+# Files that no package has: pkg has its own list of the installed files.
+ignore
+	etc/mtree/set.*
+	var/db/obsolete/**
+	usr/lib/debug/**
+
+# --- The system: these packages must have the same version --------------------
+
+package minix-kernel: Kernel and boot modules
+	boot/**
+	usr/sbin/kernel
+
+package minix-release: Description of the build
+	etc/release
+
+package minix-ufs: UFS file system
+	service/ufs
+	sbin/{newfs,fsck_ffs,fsck_ufs,mkfs.ufs,tunefs,dumpfs,growfs,fsdb,clri,ffsinfo,fsirand}
+
+package minix-zfs: ZFS file system
+	{service,usr/service}/zfs
+	etc/{init.d,system.conf.d,runlevels/*}/zfs
+	sbin/{zfs,zpool,zdb,ztest}
+	usr/lib/{libzfs,libzpool,libnvpair,libuutil,libzutil,libspl,libzfs_core,libavl,libicp}*
+
+package minix-drm: Graphics driver for Intel GPUs
+	{service,usr/service}/i915
+	etc/system.conf.d/i915
+
+package minix-audio: Sound drivers and programs
+	service/{als4000,cmi8738,cs4281,es1370,es1371,hdaudio,sb16,trident}
+	etc/system.conf.d/{als4000,cmi8738,cs4281,es1370,es1371,hdaudio,trident}
+	usr/bin/{audioctl,audioplay,audiorecord,mixerctl,playwave,recwave}
+
+package minix-net-drivers: Network drivers
+	service/{3c90x,atl2,dec21140A,dp8390,dpeth,e1000,fxp,ip1000,lance,rtl8139,rtl8169,virtio_net,vt6105}
+	etc/system.conf.d/{3c90x,atl2,dec21140A,dp8390,dpeth,e1000,fxp,ip1000,lance,rtl8139,rtl8169,virtio_net,vt6105}
+
+package minix-dtrace: DTrace
+	service/dtrace
+	etc/system.conf.d/dtrace
+	usr/sbin/{dtrace,btrace}
+	usr/lib/dtrace/**
+	usr/lib/{libdtrace,libctf,libproc,librtld_db}.so*
+
+package minix-services: System services and drivers
+	service/**
+	usr/service/**
+	etc/system.conf
+	etc/system.conf.d/**
+	etc/devmand/**
+	etc/rs.*
+
+# --- Programs that can be updated alone ---------------------------------------
+
+package minix-openssl: OpenSSL
+	usr/bin/openssl
+	usr/lib/{libssl,libcrypto,libcrypt,libdes}.so*
+	usr/lib/openssl/**
+	usr/share/examples/openssl/**
+
+package minix-ca-certificates: Certificates of the certificate authorities
+	etc/openssl/cert.pem
+	etc/openssl/certs/**
+
+package minix-openssl: OpenSSL
+	etc/openssl/**
+
+package minix-openssh: OpenSSH
+	usr/bin/{ssh,ssh-*,scp,sftp,slogin}
+	usr/sbin/sshd
+	usr/libexec/{sshd-*,ssh-*,sftp-server}
+	etc/ssh/**
+	etc/moduli
+	etc/{init.d,conf.d,runlevels/*}/sshd
+
+package minix-bind: Name server and DNS programs
+	usr/bin/{dig,host,nslookup,nsupdate,delv}
+	usr/sbin/{named*,dnssec-*,rndc*,ddns-confgen,lwresd,nsec3hash}
+	usr/lib/{libbind9,libdns,libirs,libisc,libisccc,libisccfg,liblwres}.so*
+	etc/named.conf
+	etc/namedb/**
+	usr/share/doc/reference/ref8/bind9/**
+
+package minix-dhcp: DHCP server and client of ISC
+	sbin/dhclient*
+	usr/sbin/{dhcpd,dhcrelay,omshell}
+	usr/share/{dhcpd,examples/dhcp}/**
+
+package minix-dhcpcd: DHCP client dhcpcd
+	sbin/dhcpcd
+	etc/dhcpcd.conf
+	libexec/dhcpcd-*
+	libexec/dhcpcd-hooks/**
+
+package minix-netpgp: OpenPGP programs
+	usr/bin/netpgp*
+	usr/lib/{libnetpgp,libnetpgpverify,libmj}.so*
+	usr/lib/lua/5.3/netpgp.so
+
+package minix-pkg-install: Package programs of NetBSD
+	usr/sbin/{pkg_*,audit-packages,download-vulnerability-list}
+	usr/bin/pkgin_*
+
+package minix-tcpdump: Network capture
+	usr/sbin/tcpdump
+	usr/lib/libpcap.so*
+	usr/bin/pcap-config
+
+package minix-curl: Curl
+	usr/bin/curl*
+	usr/lib/libcurl.so*
+
+package minix-inetd: Inetd and its network services
+	usr/sbin/inetd
+	usr/libexec/{ftpd,telnetd,rshd,fingerd,httpd,bozohttpd}
+	etc/inetd.conf
+	etc/{init.d,conf.d,runlevels/*}/inetd
+
+package minix-net-programs: Network clients
+	usr/bin/{ftp,fetch,telnet,rsh,finger,whois,rz,sz}
+	bin/{rcp,rcmd}
+
+package minix-sqlite: SQLite
+	usr/bin/sqlite3
+	usr/lib/libsqlite3.so*
+	usr/lib/lua/5.3/sqlite.so
+
+package minix-lua: Lua
+	usr/bin/{lua,luac}
+	usr/lib/liblua.so*
+	usr/lib/lua/**
+
+package minix-bash: Bash
+	bin/bash
+
+package minix-tmux: Tmux
+	usr/bin/tmux
+	usr/share/examples/tmux/**
+
+package minix-vi: The editors ex and vi
+	usr/bin/{ex,vi,view}
+	usr/libexec/virecover
+	usr/share/nvi/**
+
+package minix-openrc: OpenRC, which starts the daemons
+	sbin/{openrc,openrc-run,rc-service,rc-update,start-stop-daemon,supervise-daemon}
+	bin/rc-status
+	libexec/rc/**
+
+package minix-install: Installer
+	usr/sbin/minix-install
+	bin/setup
+	usr/bin/{autopart,repartition}
+
+# --- Compiler and development -------------------------------------------------
+
+package minix-clang: Clang compiler
+	usr/bin/{clang*,cc,c++,cpp,gcc*,g++,llvm-*}
+	usr/include/clang-*/**
+	usr/lib/bc/**
+
+package minix-binutils: Assembler, linker and object programs
+	usr/bin/{addr2line,ar,as,c++filt,elfedit,gprof,ld,ld.*,nm,objcopy,objdump,ranlib,readelf,size,strings,strip}
+	usr/lib/{libbfd,libopcodes}.so*
+	usr/libdata/ldscripts/**
+	usr/share/info/{as,bfd,binutils,gprof,ld}.info
+
+package minix-cxx-devel: C++ headers and libraries for development
+	usr/include/{c++,g++}/**
+	usr/lib/libc++*.a
+
+package minix-kpi-devel: Headers and libraries for drivers of FreeBSD
+	usr/include/{fbsdkpi,linuxkpi,fbsdvfs,libdde,ddekit}/**
+	usr/lib/{libfbsdkpi,libfbsdvfs,liblinuxkpi,libdrmkpi,libi915kpi,libnbkpi,libddekit*}*.a
+
+package minix-openssl-devel: OpenSSL headers and static libraries
+	usr/include/openssl/**
+	usr/lib/{libssl,libcrypto}*.a
+	usr/lib/pkgconfig/{libssl,libcrypto,openssl}.pc
+
+package minix-devel: C headers, static libraries and makefiles
+	usr/include/**
+	usr/lib/**.a
+	usr/lib/*.o
+	usr/lib/pkgconfig/**
+	usr/share/mk/**
+	usr/bin/{lex,flex,flex++,yacc,lorder,mkdep,genassym,ctags,gcov-pull,lint,nbperf,rpcgen}
+
+# --- Tests, manuals, languages ------------------------------------------------
+
+package minix-tests: Tests of the system
+	usr/tests/**
+	usr/bin/{atf-*,atf2kyua,kyua,atnormalize}
+	usr/libexec/{atf-*,kyua-*}
+	usr/lib/{libatf-c,libatf-c++,liblutok}.so*
+	usr/share/{atf,kyua-*,doc/atf,doc/kyua*,doc/lutok,examples/atf,examples/kyua*,examples/lutok}/**
+
+package minix-games: Games
+	usr/games/**
+	usr/share/games/**
+	var/games/**
+
+package minix-man: Manual pages
+	usr/man/**
+	usr/share/man/**
+	usr/share/info/**
+
+package minix-i18n: Character sets and translations
+	usr/share/{i18n,nls,locale}/**
+	usr/lib/i18n/**
+
+package minix-zoneinfo: Time zones
+	usr/share/zoneinfo/**
+	usr/sbin/{zic,zdump}
+
+# --- X11 ----------------------------------------------------------------------
+
+package minix-xorg-fonts: X11 fonts
+	usr/X11R7/lib/X11/fonts/**
+
+package minix-xorg-devel: X11 headers, static libraries and manuals for development
+	usr/X11R7/include/**
+	usr/X11R7/lib/**.a
+	usr/X11R7/{lib,share}/pkgconfig/**
+	usr/X11R7/man/{man3,man7,cat3}/**
+	usr/X11R7/share/{aclocal,doc,util-macros,xcb}/**
+
+package minix-xorg-server: X server and its drivers
+	usr/X11R7/bin/{X,Xorg*,Xvfb,Xnest,Xephyr,cvt,gtf}
+	usr/X11R7/lib/{modules,xorg}/**
+	usr/X11R7/lib/X11/{xkb,Xorg}/**
+	usr/X11R7/man/man4/**
+	usr/X11R7/share/X11/xorg*/**
+
+package minix-xorg-libs: X11 libraries
+	usr/X11R7/lib/**.so*
+	usr/X11R7/lib/X11/locale/**
+	etc/{fonts/**,drirc}
+
+package minix-xorg-programs: X11 programs
+	usr/X11R7/**
+	etc/X11/**
+
+# --- The rest of the base -----------------------------------------------------
+
+package minix-libs: Shared libraries of the base
+	usr/lib/**.so*
+	lib/**
+	usr/libexec/ld.elf_so
+
+package minix-etc: Configuration files
+	etc/**
+	root/**
+	usr/etc/**
+	usr/lib/crontab
+	usr/log/**
+	usr/Makefile
+	var/**
+
+package minix-runtime: Commands of the base
+	bin/**
+	sbin/**
+	usr/bin/**
+	usr/sbin/**
+	usr/libexec/**
+	libexec/**
+	usr/lib/**
+	usr/share/**
+	usr/libdata/**
+	.*

@@ -26,7 +26,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import agent, amd64, build, qemu
+from . import agent, amd64, build, packages, qemu
 from .channel import Qmp
 from .config import Config, HarnessError
 from .node import FB_DISPLAY_ID, SHARE_MOUNTPOINT, Node, kvm_available
@@ -3740,10 +3740,13 @@ SUITES = {
                   "UEFI (no node).",
     "install": "Boot the USB image, install the system on an IDE, SATA, NVMe and virtio disk "
                "with minix-install, and boot from each disk (no node).",
+    "packages": "Make the packages of the last amd64 SMP build, and install them in an empty "
+                "directory (no node).",
 }
 
 # Suites that start their own QEMU and do not use a node.
-HOST_SUITES = {"amd64-boot", "amd64-init", "amd64-disk", "usb-boot", "qcow2-boot", "install"}
+HOST_SUITES = {"amd64-boot", "amd64-init", "amd64-disk", "usb-boot", "qcow2-boot", "install",
+               "packages"}
 
 
 def _amd64_boot(cfg: Config, log) -> int:
@@ -4312,6 +4315,25 @@ def _install(cfg: Config, log) -> int:
     return _report(results, log)
 
 
+def _packages(cfg: Config, log) -> int:
+    """Make the packages of the last amd64 SMP build, and install them in an
+    empty directory with pkg."""
+    packages.make(cfg, "amd64", True)
+    missing = packages.missing_libraries(cfg, "amd64", True, "minix-curl")
+    different = packages.compare_with_sets(cfg, "amd64", True)
+    _, sets = packages.last_build(cfg, "amd64", True)
+    # Clang 13 gives the names of lambda functions the path of their file, also
+    # with -ffile-prefix-map. The programs of LLVM have such names.
+    paths = [f for f in packages.files_with_path(sets, cfg.repo)
+             if f not in ("usr/bin/clang", "usr/bin/llvm-symbolizer")]
+    for line in missing + different[:50] + paths:
+        log(f"  {line}\n")
+    return _report({
+        "a package brings the packages of its shared libraries": not missing,
+        "the system from packages is equal to the system from sets": not different,
+        "no file contains the path of the checkout": not paths}, log)
+
+
 def _install_on(name: str, image: Path, tmp: Path, results: dict[str, bool], x11: bool,
                 log) -> None:
     """Do the install test for one disk of INSTALL_DISKS. With x11, the image
@@ -4466,6 +4488,8 @@ def run_host_suite(cfg: Config, suite: str) -> int:
             status = _qcow2_boot(cfg, log)
         elif suite == "install":
             status = _install(cfg, log)
+        elif suite == "packages":
+            status = _packages(cfg, log)
         else:
             raise HarnessError(f"unknown host suite '{suite}'")
         log(f"# {status} failures, log: {log_path}\n")

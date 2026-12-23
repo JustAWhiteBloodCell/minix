@@ -1,0 +1,28 @@
+# pkg(8), the package manager of FreeBSD, for the build host. It makes the
+# packages and the catalogue of MINIX-CS (harness/mxh/packages.py).
+#
+# The build container (harness/build) is too old for pkg: its libarchive has
+# no zstd.
+FROM docker.io/library/debian:13
+
+RUN apt-get update \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+      ca-certificates curl gcc libarchive-dev libbsd-dev libbz2-dev \
+      liblzma-dev libssl-dev libc6-dev m4 make patch pkgconf zlib1g-dev \
+ && rm -rf /var/lib/apt/lists/*
+
+ARG PKG_VERSION=2.9.4
+ARG PKG_SHA256=a565406cbf7e9290f2bb3c2fd3c1ada9084a8064241527c8f4a1fd98a894f118
+# minix-cs.patch adds MINIX-CS to the systems that pkg knows, and to those
+# whose shared libraries are dependencies.
+COPY minix-cs.patch /tmp/
+RUN curl -fsSL -o /tmp/pkg.tar.gz \
+      https://github.com/freebsd/pkg/archive/refs/tags/${PKG_VERSION}.tar.gz \
+ && echo "${PKG_SHA256}  /tmp/pkg.tar.gz" | sha256sum -c - \
+ && tar -xzf /tmp/pkg.tar.gz -C /tmp \
+ && cd /tmp/pkg-${PKG_VERSION} \
+ && patch -p1 < /tmp/minix-cs.patch \
+ && ./configure --prefix=/usr/local \
+ && make -j"$(nproc)" \
+ && make install \
+ && rm -rf /tmp/pkg*

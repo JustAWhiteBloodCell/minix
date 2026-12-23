@@ -14,7 +14,7 @@ import tty
 from pathlib import Path
 
 from . import (amd64, build, capture, check, config, core, fuse, images, inspect, ktrace, mfs,
-               suites, turns)
+               packages, suites, turns)
 from .channel import SerialChannel
 from .config import MAX_NODES, Config, HarnessError
 from .node import FB_DISPLAY_ID, Node, run_root
@@ -57,6 +57,9 @@ def _build(cfg: Config, args) -> int:
     if args.action == "qcow2":
         build.qcow2_image(cfg, arch=args.arch, smp=args.smp, x11=args.x11, sets=args.sets,
                           image_only=args.image_only)
+        return 0
+    if args.action == "packages":
+        packages.make(cfg, args.arch, args.smp)
         return 0
     if args.action == "netboot":
         if not args.url:
@@ -465,7 +468,8 @@ def parser() -> argparse.ArgumentParser:
     node_names = f"node1 to node{MAX_NODES} (or 1 to {MAX_NODES})"
 
     p = add("build", cmd_build, "Build MINIX and the disk image in the build container.")
-    p.add_argument("action", nargs="?", choices=["run", "list", "shell", "usb", "qcow2", "netboot"],
+    p.add_argument("action", nargs="?", choices=["run", "list", "shell", "usb", "qcow2", "netboot",
+                                                "packages"],
                    default="run",
                    help="run: build (default); list: show snapshots; shell: open the "
                         "container; usb: make a USB image from the last build "
@@ -474,7 +478,8 @@ def parser() -> argparse.ArgumentParser:
                         "from the last build); "
                         "netboot: make the "
                         "files of the network boot from the last build and the iPXE "
-                        "loader (.mxh/netboot)")
+                        "loader (.mxh/netboot); packages: make the packages that "
+                        "changed from the last build (.mxh/packages)")
     p.add_argument("--url", metavar="URL",
                    help="netboot: the address of the web server of the host that gives "
                         ".mxh/netboot (for example http://192.168.0.10:8770/)")

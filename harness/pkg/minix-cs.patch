@@ -1,0 +1,63 @@
+--- a/libpkg/pkg_abi.c
++++ b/libpkg/pkg_abi.c
+@@ -82,6 +82,7 @@
+ 	[PKG_OS_LINUX] =	{ "Linux",	"x86_64",	false },
+ 	[PKG_OS_DARWIN] =	{ "Darwin",	"x86_64",	true },
+ 	[PKG_OS_CHERIBSD] =	{ "CheriBSD",	"amd64",	true },
++	[PKG_OS_MINIXCS] =	{ "MINIX-CS",	"amd64",	true },
+ 	[PKG_OS_ANY] =		{ "*" },
+ };
+ 
+--- a/libpkg/pkg_elf.c
++++ b/libpkg/pkg_elf.c
+@@ -541,6 +541,7 @@
+ 		if ((strncmp((const char *)src, "FreeBSD", note.n_namesz) == 0) ||
+ 		    (strncmp((const char *)src, "DragonFly", note.n_namesz) == 0) ||
+ 		    (strncmp((const char *)src, "NetBSD", note.n_namesz) == 0) ||
++		    (strncmp((const char *)src, "Minix", note.n_namesz) == 0) ||
+ 		    (note.n_namesz == 0)) {
+ 			if (note.n_type == NT_VERSION &&
+ 			    sizeof(version) <= end - desc) {
+@@ -599,6 +600,8 @@
+ 				abi->os = PKG_OS_DRAGONFLY;
+ 			else if (strncmp(src, "NetBSD", note.n_namesz) == 0)
+ 				abi->os = PKG_OS_NETBSD;
++			else if (strncmp(src, "Minix", note.n_namesz) == 0)
++				abi->os = PKG_OS_MINIXCS;
+ 		}
+ 		src += namesz;
+ 		if (elfhdr->e_ident[EI_DATA] == ELFDATA2MSB)
+@@ -630,6 +633,11 @@
+ 		case PKG_OS_NETBSD:
+ 			abi->major = (version + 1000000) / 100000000;
+ 			break;
++		case PKG_OS_MINIXCS:
++			/* As in <sys/exec_elf.h>: MMMmmmttt */
++			abi->major = version / 100000000;
++			abi->minor = (version / 100000) % 1000;
++			break;
+ 		default:
+ 			assert(0);
+ 		}
+--- a/libpkg/pkg_solve.c
++++ b/libpkg/pkg_solve.c
+@@ -374,7 +374,8 @@
+ 				continue;
+ 			if (oabi.os != pabi.os ||
+ 			    (oabi.arch != pabi.arch && oabi.arch != PKG_ARCH_ANY && pabi.arch != PKG_ARCH_ANY)  ||
+-			    (oabi.os != PKG_OS_FREEBSD && oabi.os != PKG_OS_ANY)) {
++			    (oabi.os != PKG_OS_FREEBSD && oabi.os != PKG_OS_MINIXCS &&
++			     oabi.os != PKG_OS_ANY)) {
+ 				dbg(2,
+ 		"require %s: package %s-%s(%c) provides ABI %s, want %s",
+ 				    pr->provide, pkg->name, pkg->version,
+--- a/libpkg/private/pkg_abi.h
++++ b/libpkg/private/pkg_abi.h
+@@ -28,6 +28,7 @@
+ 	PKG_OS_LINUX,
+ 	PKG_OS_DARWIN,
+ 	PKG_OS_CHERIBSD,
++	PKG_OS_MINIXCS,
+ 	PKG_OS_ANY,
+ };
+ 

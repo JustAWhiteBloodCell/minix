@@ -383,6 +383,29 @@ For UEFI, add `-bios /usr/share/ovmf/OVMF.fd` to the command of QEMU, or
   and boots it again from a virtio disk and a SATA disk, and with UEFI from
   a virtio disk and an NVMe disk.
 
+### Packages
+
+`mxh build packages` makes packages for `pkg`, the package manager of
+FreeBSD, from the last build of the checkout:
+
+```
+harness/bin/mxh build --arch amd64 --smp --x11
+harness/bin/mxh build packages --arch amd64 --smp
+```
+
+* The packages and the catalogue go to `.mxh/packages/minix-amd64-smp`. This
+  directory is a repository without a signature.
+* `distrib/packages/base.rules` gives each file of the base system its
+  package. If you add a file to the system that no rule knows, the command
+  stops and shows the file: add a rule.
+* A package that has the same files as the one in the repository keeps its
+  version. The command replaces only the packages that changed, and shows
+  them.
+* The version is the date of the commit. A second package from the same commit,
+  for example with changes that are not committed, gets a number after it.
+* `pkg` runs in a container (`harness/pkg`). The first use builds it.
+* `pkg` does not run on MINIX-CS yet. `docs/packaging.md` is the design.
+
 ### Images to keep
 
 `mxh share` makes images for people from the last build of the
@@ -828,6 +851,7 @@ Speed on KVM (`mxh bench`, median of 3 runs, 64 MiB with `dd bs=64k`):
 | `usb-boot` | Boot test of the USB image (see "USB images"). It does not use a node. The suite makes the image from the last amd64 SMP build, and starts it in QEMU from a USB stick on an xHCI controller with SeaBIOS and with UEFI (OVMF), and from a CD with UEFI. It selects the serial console entry of the GRUB menu. It checks that the RAM disk is the root file system, that no disk driver starts although the machine has a disk, and that the system comes to the login prompt with no panic. With UEFI, it also checks the clock and the text on the screen, and makes the kernel panic to check that the screen shows the message. | 3 minutes |
 | `qcow2-boot` | Boot test of the writable disk image (see "Writable disk images"). It does not use a node. Make the image first with `mxh build qcow2 --arch amd64 --smp`. The suite starts the image in QEMU with SeaBIOS and GRUB, from an IDE disk, a virtio disk and a SATA disk, and with UEFI (OVMF) from a virtio disk and an NVMe disk, on a copy-on-write overlay. It selects the serial console entry of the GRUB menu and logs in as root. In the first boot it writes a file; in the other boots the file must be there. It also checks that `lsblk` shows the EFI system partition, that an empty CD drive is not a disk, that a disc in it has the correct size, and that there is no panic. | 3 minutes |
 | `install` | Installation on a disk (see "Installation on a disk"). It does not use a node. The suite makes the USB image from the last amd64 SMP build. For an IDE, a SATA (AHCI), an NVMe and a virtio disk, it starts the image in QEMU from a USB stick, runs `minix-install`, and starts the computer two times from the disk without the stick. The SATA test uses UEFI (OVMF); the NVMe disk starts with a BIOS and then with UEFI. It checks that `minix-install -n` and a wrong disk name change nothing, and that the root file system has no errors. It cuts the power immediately after the installation. It also checks the host name, the time zone, the mount points and `/boot`, and that the files of the first boot are there in the second boot. | 15 minutes |
+| `packages` | The packages of the base system (see "Packages"). It does not use a node. The suite makes the packages of the last amd64 SMP build. It installs `minix-curl` in an empty directory and checks that the packages of its shared libraries come with it. It installs all packages in an empty directory, and compares each file, its mode and its contents with the sets. It also checks that no file contains the path of the checkout. | 5 minutes |
 | `usb` | USB input (`minix/drivers/usb/xhci`). The suite starts the node again with the xHCI controller of QEMU, a USB keyboard, a USB mouse and a USB tablet, and reads `/dev/kbdmux0` and `/dev/sysmouse` (`harness/guest/usb/inputread.c`). It checks the key events in order, key repeat (with the guest clock), relative motion and buttons, absolute positions of the tablet, the removal and the addition of the keyboard, and a stop and start of the driver (a key while the driver is stopped must not give an interrupt storm). Then it adds a USB stick with QMP and checks the disk node `/dev/daN` and its partition, a read and a write, the removal of the stick (the node and `usb_storage` go), and the addition of the stick again. | 2 minutes |
 
 ### Parallel checks
