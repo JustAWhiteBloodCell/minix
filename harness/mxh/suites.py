@@ -1234,6 +1234,8 @@ REGRESS_CHECKS = [
      "cc -o fchmodat fchmodat.c", "./fchmodat"),
     ("the *at calls start a relative path in the directory of the descriptor",
      "cc -o at_calls at_calls.c", "./at_calls"),
+    ("open obeys O_DIRECTORY and O_NOFOLLOW, and lchown changes a link",
+     "cc -o open_types open_types.c", "./open_types"),
     ("clock_nanosleep sleeps for an interval or until a time on a clock",
      "cc -o clock_nanosleep clock_nanosleep.c", "./clock_nanosleep"),
     ("a session leader without a terminal sends no SIGHUP when it exits",

@@ -655,6 +655,7 @@ typedef struct {
 	int fd;
 	uid_t owner;
 	gid_t group;
+	int flags;		/* of VFS_CHOWN: AT_SYMLINK_NOFOLLOW */
 } mess_lc_vfs_chown;
 _ASSERT_MSG_SIZE(mess_lc_vfs_chown);
 

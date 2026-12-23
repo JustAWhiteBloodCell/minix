@@ -100,8 +100,8 @@ int do_chmod(void)
  *===========================================================================*/
 int do_chown(void)
 {
-/* Perform the chown(path, owner, group) and fchmod(fd, owner, group) system
- * calls. */
+/* Perform the chown(path, owner, group), lchown(path, owner, group) and
+ * fchown(fd, owner, group) system calls. */
   struct filp *flp;
   struct vnode *vp;
   struct vmnt *vmp;
@@ -122,7 +122,11 @@ int do_chown(void)
 	vname1 = job_m_in.m_lc_vfs_chown.name;
 	vname1_length = job_m_in.m_lc_vfs_chown.len;
 
-	lookup_init(&resolve, fullpath, PATH_NOFLAGS, &vmp, &vp);
+	if (job_m_in.m_lc_vfs_chown.flags & ~AT_SYMLINK_NOFOLLOW)
+		return(EINVAL);
+	lookup_init(&resolve, fullpath,
+	    (job_m_in.m_lc_vfs_chown.flags & AT_SYMLINK_NOFOLLOW) ?
+	    PATH_RET_SYMLINK : PATH_NOFLAGS, &vmp, &vp);
 	resolve.l_vmnt_lock = VMNT_READ;
 	resolve.l_vnode_lock = VNODE_WRITE;
 

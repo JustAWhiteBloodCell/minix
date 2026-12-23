@@ -4,7 +4,6 @@ _lwp_suspend /* ENOTSUP */
 _lwp_continue /* ENOTSUP */
 acct
 lchmod
-lchown
 clone
 extattr_*
 fhopen

@@ -99,11 +99,16 @@ int common_open(char path[PATH_MAX], int oflags, mode_t omode, int for_exec)
   bits = (mode_t) mode_map[oflags & O_ACCMODE];
   if (!bits) return(EINVAL);
 
+  /* O_CREAT makes regular files only. */
+  if ((oflags & (O_CREAT | O_DIRECTORY)) == (O_CREAT | O_DIRECTORY))
+	return(EINVAL);
+
   /* See if file descriptor and filp slots are available. */
   if ((r = get_fd(fp, start, bits, &fd, &filp)) != OK)
 	return(r);
 
-  lookup_init(&resolve, path, PATH_NOFLAGS, &vmp, &vp);
+  lookup_init(&resolve, path,
+      (oflags & O_NOFOLLOW) ? PATH_RET_SYMLINK : PATH_NOFLAGS, &vmp, &vp);
 
   /* If O_CREATE is set, try to make the file. */
   if (oflags & O_CREAT) {
@@ -128,7 +133,20 @@ int common_open(char path[PATH_MAX], int oflags, mode_t omode, int for_exec)
 	}
 
 	if (vmp != NULL) unlock_vmnt(vmp);
+  }
 
+  /* Refuse a file of the wrong type before the open has an effect. */
+  if (exist && (S_ISLNK(vp->v_mode) ||
+      ((oflags & O_DIRECTORY) && !S_ISDIR(vp->v_mode)))) {
+	/* Only O_NOFOLLOW gives a symbolic link here. */
+	r = (oflags & O_DIRECTORY) ? ENOTDIR : EFTYPE;
+	unlock_filp(filp);
+	unlock_vnode(vp);
+	put_vnode(vp);
+	return(r);
+  }
+
+  if (!(oflags & O_CREAT)) {
 	/* The open of a regular file or a directory changes only the vnode,
 	 * the filp and the file descriptor table. */
 	if (!S_ISDIR(vp->v_mode) &&

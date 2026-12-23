@@ -286,6 +286,13 @@ vfs_mknod_out(struct trace_proc * proc, const message * m_out)
 	return CT_DONE;
 }
 
+static const struct flags at_flags[] = {
+	FLAG(AT_EACCESS),
+	FLAG(AT_SYMLINK_NOFOLLOW),
+	FLAG(AT_SYMLINK_FOLLOW),
+	FLAG(AT_REMOVEDIR),
+};
+
 static int
 vfs_chown_out(struct trace_proc * proc, const message * m_out)
 {
@@ -295,6 +302,9 @@ vfs_chown_out(struct trace_proc * proc, const message * m_out)
 	/* -1 means "keep the current value" so print as signed */
 	put_value(proc, "owner", "%d", m_out->m_lc_vfs_chown.owner);
 	put_value(proc, "group", "%d", m_out->m_lc_vfs_chown.group);
+	if (m_out->m_lc_vfs_chown.flags != 0)
+		put_flags(proc, "flag", at_flags, COUNT(at_flags), "0x%x",
+		    m_out->m_lc_vfs_chown.flags);
 
 	return CT_DONE;
 }
@@ -1058,13 +1068,6 @@ vfs_utimens_name(const message * m_out)
 	else
 		return "utimensat";
 }
-
-static const struct flags at_flags[] = {
-	FLAG(AT_EACCESS),
-	FLAG(AT_SYMLINK_NOFOLLOW),
-	FLAG(AT_SYMLINK_FOLLOW),
-	FLAG(AT_REMOVEDIR),
-};
 
 static void
 put_utimens_timespec(struct trace_proc * proc, const char * name,

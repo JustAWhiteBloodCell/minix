@@ -170,9 +170,9 @@ readlinkat(int fd, const char *path, char *buf, size_t bufsize)
 }
 
 /*
- * The MINIX file systems keep no mode and no owner for a symbolic link.
- * Thus fchmodat(2) and fchownat(2) with AT_SYMLINK_NOFOLLOW change a file
- * that is not a symbolic link, and give EOPNOTSUPP for a symbolic link.
+ * The mode of a symbolic link has no effect, and VFS has no call to change it.
+ * Thus fchmodat(2) with AT_SYMLINK_NOFOLLOW changes a file that is not a
+ * symbolic link, and gives EOPNOTSUPP for a symbolic link.
  */
 static int
 at_nofollow_check(int fd, const char *path, int flags)
@@ -212,9 +212,8 @@ fchownat(int fd, const char *path, uid_t owner, gid_t group, int flags)
 {
 	message m;
 
-	if (at_nofollow_check(fd, path, flags) == -1)
-		return -1;
 	memset(&m, 0, sizeof(m));
+	m.m_lc_vfs_chown.flags = flags;
 	m.m_lc_vfs_chown.len = strlen(path) + 1;
 	m.m_lc_vfs_chown.owner = owner;
 	m.m_lc_vfs_chown.group = group;
