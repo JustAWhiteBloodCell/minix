@@ -88,7 +88,9 @@ esac
     --overlay "$overlay" --url "$HW_URL"
 dir=$state/netboot
 if [ -n "$opts" ]
-then	awk -v o="$opts" '!d && /multiboot/ { $0 = $0 o; d = 1 } { print }' \
+then	# The first line that loads the kernel is in the default entry.
+	awk -v o="$opts" '!d && /^[ \t]*\$multiboot \/kernel/ { $0 = $0 o; d = 1 }
+	    { print }' \
 	    "$dir/grub.cfg" > "$dir/grub.cfg.new"
 	mv "$dir/grub.cfg.new" "$dir/grub.cfg"
 fi
