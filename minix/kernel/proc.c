@@ -424,8 +424,9 @@ static void delivermsg(struct proc *rp)
                         return;
                 }
 #endif
-                if(rp->p_misc_flags & MF_MSGFAILED) {
-                        /* 2nd consecutive failure means this won't succeed */
+                if((rp->p_misc_flags & MF_MSGFAILED) &&
+                    rp->p_vmrequest.vmresult != OK) {
+                        /* VM says that the process cannot use this address. */
                         printf("WARNING wrong user pointer 0x%08lx from "
                                 "process %s / %d\n",
                                 rp->p_delivermsg_vir,
@@ -433,7 +434,10 @@ static void delivermsg(struct proc *rp)
                                 rp->p_endpoint);
                         cause_sig(rp->p_nr, SIGSEGV);
                 } else {
-                        /* 1st failure means we have to ask VM to handle it */
+                        /* Ask VM to make the page usable. The page can be
+                         * read-only again after the answer of VM, if a
+                         * thread of the process forks: then ask again.
+                         */
                         vm_suspend(rp, rp, rp->p_delivermsg_vir,
                                 sizeof(message), VMSTYPE_DELIVERMSG, 1);
                         rp->p_misc_flags |= MF_MSGFAILED;

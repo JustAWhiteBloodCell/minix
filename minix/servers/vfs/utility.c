@@ -153,7 +153,9 @@ int sys_datacopy_wrapper(endpoint_t src, vir_bytes srcv,
 	 * might trigger VFS action needed by VM while it's
 	 * blocked on the kernel call. This wrapper tries the
 	 * copy, invokes VM itself asynchronously if necessary,
-	 * then tries the copy again.
+	 * then tries the copy again. A different thread of the
+	 * process can fork between the answer of VM and the copy:
+	 * then the page is read-only again, and VFS asks again.
 	 *
 	 * This function assumes it's between VFS and a user process,
 	 * and therefore one of the endpoints is SELF (VFS).
@@ -163,7 +165,7 @@ int sys_datacopy_wrapper(endpoint_t src, vir_bytes srcv,
 	vir_bytes themv = -1;
 	int writable = -1;
 
-	r = sys_datacopy_try(src, srcv, dst, dstv, len);
+	const endpoint_t copy_src = src, copy_dst = dst;
 
 	if(src == VFS_PROC_NR) src = SELF;
 	if(dst == VFS_PROC_NR) dst = SELF;
@@ -176,15 +178,14 @@ int sys_datacopy_wrapper(endpoint_t src, vir_bytes srcv,
 	assert(writable >= 0);
 	assert(them != SELF);
 
-	if(r == EFAULT) {
+	while ((r = sys_datacopy_try(copy_src, srcv, copy_dst, dstv, len)) ==
+	    EFAULT) {
 		/* The copy has failed with EFAULT, this means the kernel has
 		 * given up but it might not be a legitimate error. Ask VM.
 		 */
 		if((r=vm_vfs_procctl_handlemem(them, themv, len, writable)) != OK) {
 			return r;
 		}
-
-		r = sys_datacopy_try(src, srcv, dst, dstv, len);
 	}
 
 	return r;

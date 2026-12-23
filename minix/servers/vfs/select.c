@@ -64,7 +64,11 @@ static struct selectentry {
   minix_timer_t timer;	/* if expiry > 0 */
 } selecttab[MAXSELECTS];
 
-static int copy_fdsets(struct selectentry *se, int nfds, int direction);
+static int copy_fdsets(struct selectentry *se, int nfds, int direction,
+	int may_block);
+static struct selectentry *select_find(struct fproc *rfp);
+static int select_finish(struct selectentry *se, int may_block);
+static void do_select_finish(void);
 static void filp_status(struct filp *f, int status);
 static int is_deferred(struct selectentry *se);
 static void restart_proc(struct selectentry *se);
@@ -155,7 +159,7 @@ int do_select(void)
   se->vir_errorfds = job_m_in.m_lc_vfs_select.errorfds;
 
   /* Copy fdsets from the process */
-  if ((r = copy_fdsets(se, nfds, FROM_PROC)) != OK) {
+  if ((r = copy_fdsets(se, nfds, FROM_PROC, TRUE)) != OK) {
 	se->requestor = NULL;
 	return(r);
   }
@@ -323,18 +327,11 @@ int do_select(void)
 		!is_deferred(se)) {
 	/* An error occurred, or fd's were found that were ready to go right
 	 * away, and/or we were instructed not to block at all. Must return
-	 * immediately. Do not copy FD sets if an error occurred.
+	 * immediately.
 	 */
-	if (se->error != OK)
-		r = se->error;
-	else
-		r = copy_fdsets(se, se->nfds, TO_PROC);
-	select_cancel_all(se);
+	r = select_finish(se, TRUE /*may_block*/);
 	se->requestor = NULL;
-
-	if (r != OK)
-		return(r);
-	return(se->nreadyfds);
+	return(r);
   }
 
   /* Convert timeval to ticks and set the timer. If it fails, undo
@@ -713,15 +710,27 @@ static void ops2tab(int ops, int fd, struct selectentry *e)
 /*===========================================================================*
  *				copy_fdsets				     *
  *===========================================================================*/
-static int copy_fdsets(struct selectentry *se, int nfds, int direction)
+static int copy_fdsets(struct selectentry *se, int nfds, int direction,
+	int may_block)
 {
-/* Copy FD sets from or to the user process calling select(2). This function
- * MUST NOT block the calling thread.
+/* Copy FD sets from or to the user process calling select(2). A page of the
+ * process can need work of VM: if it is not in memory, or if it is read-only
+ * after a fork by a different thread. With 'may_block', a worker thread waits
+ * for VM. Without it, this function does not block its calling thread, and
+ * returns EFAULT for such a page.
  */
-  int r;
+  int i, r;
   size_t fd_setsize;
   endpoint_t src_e, dst_e;
-  fd_set *src_fds, *dst_fds;
+  vir_bytes src, dst;
+  struct {
+	ixfer_fd_set_ptr user;
+	fd_set *in, *out;
+  } sets[] = {
+	{ se->vir_readfds, &se->readfds, &se->ready_readfds },
+	{ se->vir_writefds, &se->writefds, &se->ready_writefds },
+	{ se->vir_errorfds, &se->errorfds, &se->ready_errorfds },
+  };
 
   if (nfds < 0 || nfds > OPEN_MAX)
 	panic("select copy_fdsets: nfds wrong: %d", nfds);
@@ -729,34 +738,23 @@ static int copy_fdsets(struct selectentry *se, int nfds, int direction)
   /* Only copy back as many bits as the user expects. */
   fd_setsize = (size_t) (howmany(nfds, __NFDBITS) * sizeof(__fd_mask));
 
-  /* Set source and destination endpoints */
-  src_e = (direction == FROM_PROC) ? se->req_endpt : SELF;
-  dst_e = (direction == FROM_PROC) ? SELF : se->req_endpt;
-
-  /* read set */
-  src_fds = (direction == FROM_PROC) ? se->vir_readfds : &se->ready_readfds;
-  dst_fds = (direction == FROM_PROC) ? &se->readfds : se->vir_readfds;
-  if (se->vir_readfds) {
-	r = sys_datacopy_wrapper(src_e, (vir_bytes) src_fds, dst_e,
-			(vir_bytes) dst_fds, fd_setsize);
-	if (r != OK) return(r);
-  }
-
-  /* write set */
-  src_fds = (direction == FROM_PROC) ? se->vir_writefds : &se->ready_writefds;
-  dst_fds = (direction == FROM_PROC) ? &se->writefds : se->vir_writefds;
-  if (se->vir_writefds) {
-	r = sys_datacopy_wrapper(src_e, (vir_bytes) src_fds, dst_e,
-			(vir_bytes) dst_fds, fd_setsize);
-	if (r != OK) return(r);
-  }
-
-  /* error set */
-  src_fds = (direction == FROM_PROC) ? se->vir_errorfds : &se->ready_errorfds;
-  dst_fds = (direction == FROM_PROC) ? &se->errorfds : se->vir_errorfds;
-  if (se->vir_errorfds) {
-	r = sys_datacopy_wrapper(src_e, (vir_bytes) src_fds, dst_e,
-			(vir_bytes) dst_fds, fd_setsize);
+  for (i = 0; i < (int) __arraycount(sets); i++) {
+	if (sets[i].user == NULL) continue;
+	if (direction == FROM_PROC) {
+		src_e = se->req_endpt;
+		src = (vir_bytes) sets[i].user;
+		dst_e = SELF;
+		dst = (vir_bytes) sets[i].in;
+	} else {
+		src_e = SELF;
+		src = (vir_bytes) sets[i].out;
+		dst_e = se->req_endpt;
+		dst = (vir_bytes) sets[i].user;
+	}
+	if (may_block)
+		r = sys_datacopy_wrapper(src_e, src, dst_e, dst, fd_setsize);
+	else
+		r = sys_datacopy_try(src_e, src, dst_e, dst, fd_setsize);
 	if (r != OK) return(r);
   }
 
@@ -841,20 +839,84 @@ static void select_return(struct selectentry *se)
 /* Return the results of a select call to the user process and revive the
  * process. This function MUST NOT block its calling thread.
  */
+  message m;
   int r;
 
   assert(!is_deferred(se));	/* Not done yet, first wait for async reply */
 
-  select_cancel_all(se);
+  r = select_finish(se, FALSE /*may_block*/);
 
-  if (se->error != OK)
-	r = se->error;
-  else
-	r = copy_fdsets(se, se->nfds, TO_PROC);
-  if (r == OK)
-	r = se->nreadyfds;
+  if (r == EFAULT && se->error == OK) {
+	/* The copy can need work of VM. A worker of the process waits for it,
+	 * and the slot stays in use for its results.
+	 */
+	memset(&m, 0, sizeof(m));
+	m.m_source = se->req_endpt;
+	m.m_type = VFS_SELECT;
+	worker_start(se->requestor, do_select_finish, &m, FALSE /*is_srv*/);
+	return;
+  }
 
+  se->requestor = NULL;
   revive(se->req_endpt, r);
+}
+
+
+/*===========================================================================*
+ *				do_select_finish			     *
+ *===========================================================================*/
+static void do_select_finish(void)
+{
+/* A worker of the process copies the results of its select call, and revives
+ * the process. A signal can end the call before the worker starts.
+ */
+  struct selectentry *se;
+  int r;
+
+  if ((se = select_find(fp)) == NULL) return;
+
+  r = select_finish(se, TRUE /*may_block*/);
+  se->requestor = NULL;
+  revive(se->req_endpt, r);
+}
+
+
+/*===========================================================================*
+ *				select_finish				     *
+ *===========================================================================*/
+static int select_finish(struct selectentry *se, int may_block)
+{
+/* Stop watching the files of a select call, and copy its results to the
+ * process. Return the result of the call. The slot stays in use: the copy uses
+ * its FD sets, and can block with 'may_block'. The caller frees the slot.
+ */
+  struct fproc *rfp = se->requestor;
+  int r;
+
+  select_cancel_all(se);
+  se->requestor = rfp;
+
+  /* Do not copy FD sets if an error occurred. */
+  if (se->error != OK)
+	return(se->error);
+  if ((r = copy_fdsets(se, se->nfds, TO_PROC, may_block)) != OK)
+	return(r);
+  return(se->nreadyfds);
+}
+
+
+/*===========================================================================*
+ *				select_find				     *
+ *===========================================================================*/
+static struct selectentry *select_find(struct fproc *rfp)
+{
+/* Find the slot of the select call of a process. */
+  int slot;
+
+  for (slot = 0; slot < MAXSELECTS; slot++)
+	if (selecttab[slot].requestor == rfp && selecttab[slot].kq == NULL)
+		return(&selecttab[slot]);
+  return(NULL);
 }
 
 
@@ -927,16 +989,9 @@ void select_forget(void)
  * forget about the select(). This function may block its calling thread if
  * necessary (but it doesn't).
  */
-  int slot;
   struct selectentry *se;
 
-  for (slot = 0; slot < MAXSELECTS; slot++) {
-	se = &selecttab[slot];
-	if (se->requestor == fp && se->kq == NULL)
-		break;
-  }
-
-  if (slot >= MAXSELECTS) return;	/* Entry not found */
+  if ((se = select_find(fp)) == NULL) return;	/* Entry not found */
 
   assert(se->starting == FALSE);
 
