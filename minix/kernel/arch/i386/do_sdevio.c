@@ -19,6 +19,30 @@
 #if USE_SDEVIO
 
 /*===========================================================================*
+ *				sdevio_mapped				     *
+ *===========================================================================*/
+static int sdevio_mapped(const struct proc *p, vir_bytes addr, vir_bytes count,
+	int write)
+{
+/* Tell if all pages of the buffer are in the page table of 'p', and writable
+ * if 'write' is set. The string I/O instructions write the buffer directly:
+ * they must not take a page fault in the kernel.
+ */
+  vir_bytes page, end = addr + count;
+  phys_bytes phys;
+  u32_t pte;
+
+  for (page = addr - (addr % I386_PAGE_SIZE); page < end;
+	page += I386_PAGE_SIZE) {
+	if (vm_lookup(p, page, &phys, &pte) != OK)
+		return FALSE;
+	if (write && !(pte & I386_VM_WRITE))
+		return FALSE;
+  }
+  return TRUE;
+}
+
+/*===========================================================================*
  *			        do_sdevio                                    *
  *===========================================================================*/
 int do_sdevio(struct proc * caller, message *m_ptr)
@@ -128,6 +152,17 @@ int do_sdevio(struct proc * caller, message *m_ptr)
   {
 	printf("do_devio: unaligned port 0x%x (size %d)\n", port, size);
 	retval = EPERM;
+	goto return_error;
+  }
+
+  /* A buffer can have pages that are not in memory yet, for example a new
+   * buffer of a file server. VM brings them in, and the kernel then does
+   * the call again.
+   */
+  if (count > 0 && !sdevio_mapped(destproc, vir_buf, count,
+	req_dir == _DIO_INPUT)) {
+	retval = vm_check_range(caller, destproc, vir_buf, count,
+		req_dir == _DIO_INPUT);
 	goto return_error;
   }
 
