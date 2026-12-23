@@ -74,6 +74,7 @@ it are complete, if it does not need them.
 | Hardware crypto acceleration (notes below) | Not started | Fast TLS, SSH and disk encryption; less CPU time for the desktop |
 | Packages and updates (`packaging.md`): `pkg` of FreeBSD for the base system and other software, a CI that publishes signed packages, builds that use them | Design done, not started. Debian/MINIX-CS keeps dpkg and APT | Updates on real computers, faster builds, LXQt as packages |
 | A C library and toolchain that Debian can use | Not started | Debian, with dpkg and APT |
+| VFS recovery after a crash: VFS keeps a copy of its state (the open files, the file positions, the select and lock state) out of its memory, and a new VFS takes the copy, so that RS can start VFS again and the processes continue. The MINIX 3 recovery research (checkpoints, the state transfer of live update) is the start point | Not started (do not start without approval). Before it: a broken state that one process causes ends that process, not VFS; the `stress` suite finds races | A system that continues after a defect in VFS |
 | Hardware virtualization (VT-x, AMD-V) and IOMMU (VT-d, AMD-Vi): bhyve of FreeBSD (`bhyve.md`) | Design done; port not started | Linux driver domains |
 | Servers that use devices in a Linux virtual machine | Not started | Linux driver domains |
 
