@@ -27,11 +27,12 @@
 .\" ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 .\" POSSIBILITY OF SUCH DAMAGE.
 .\"
-.Dd August 28, 2013
+.Dd December 22, 2026
 .Dt EXPLICIT_MEMSET 3
 .Os
 .Sh NAME
-.Nm explicit_memset
+.Nm explicit_memset ,
+.Nm explicit_bzero
 .Nd guarantee writing a byte to a byte string
 .Sh LIBRARY
 .Lb libc
@@ -39,6 +40,8 @@
 .In string.h
 .Ft void *
 .Fn explicit_memset "void *b" "int c" "size_t len"
+.Ft void
+.Fn explicit_bzero "void *b" "size_t len"
 .Sh DESCRIPTION
 The
 .Fn explicit_memset
@@ -51,6 +54,14 @@ bytes of value
 It is guaranteed not to be optimized away by the compiler even if
 .Fa b
 is no longer used and is about to be freed or go out of scope.
+.Pp
+The
+.Fn explicit_bzero
+function is equal to
+.Fn explicit_memset
+with a
+.Fa c
+of zero.
 .Sh RETURN VALUES
 The
 .Fn explicit_memset

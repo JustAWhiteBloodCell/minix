@@ -287,6 +287,7 @@
 #define execv			_execv
 #define execvp			_execvp
 #define execvpe			_execvpe
+#define explicit_bzero		_explicit_bzero
 #define explicit_memset		_explicit_memset
 #define fdiscard		_fdiscard
 #define fdopen			_fdopen
