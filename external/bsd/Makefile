@@ -12,7 +12,7 @@ SUBDIR=	bind byacc dhcpcd \
 SUBDIR+= atf
 .endif
 .if (${MKCRYPTO} != "no")
-SUBDIR+= pkg_install
+SUBDIR+= pkg pkg_install
 .endif
 # IP Filter
 .if (${MKIPFILTER} != "no")

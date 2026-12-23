@@ -3,7 +3,7 @@
 This document tells how MINIX-CS gets packages: for the base system and for
 other software, with one tool. The tool is `pkg`, the package manager of
 FreeBSD. The harness makes packages of the base system (`mxh build packages`).
-`pkg` did not run on MINIX-CS yet, and no package is published. The section
+`pkg` runs on MINIX-CS (`external/bsd/pkg`), and no package is published yet. The section
 "Steps" gives the state, and "Decisions" lists what the owner of the project
 must select.
 
@@ -440,7 +440,7 @@ The setup of the CI computer needs root one time.
 ## Steps
 
 Steps 1 to 5 need no decision except number 1, and no account. Steps 1 and 3
-are done, and `pkg` runs on the build host (a part of step 2).
+are done, and the base has `pkg` (step 2).
 
 | Step | Work | Test |
 |---|---|---|

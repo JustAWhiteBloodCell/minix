@@ -116,6 +116,9 @@ package minix-netpgp: OpenPGP programs
 	usr/lib/{libnetpgp,libnetpgpverify,libmj}.so*
 	usr/lib/lua/5.3/netpgp.so
 
+package minix-pkg: The package manager pkg(8)
+	usr/sbin/pkg
+
 package minix-pkg-install: Package programs of NetBSD
 	usr/sbin/{pkg_*,audit-packages,download-vulnerability-list}
 	usr/bin/pkgin_*

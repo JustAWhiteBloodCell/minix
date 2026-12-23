@@ -1461,6 +1461,8 @@ REGRESS_CHECKS = [
      "cc -o mmap_shared mmap_shared.c", "sh mmap_shared.sh ."),
     ("a physical page holds more than 255 references (file cache, memory "
      "object)", "cc -o page_refs page_refs.c", "./page_refs"),
+    ("pkg makes, installs, checks, upgrades and removes a package",
+     "true", "sh pkg.sh"),
     ("libarchive writes and reads the formats of pkg(8), with each compression, "
      "and restores the owner of a symbolic link",
      "cc -o libarchive libarchive.c -larchive -lzstd -llzma -lbz2 -lz",

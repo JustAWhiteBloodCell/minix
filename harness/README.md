@@ -438,7 +438,9 @@ harness/bin/mxh build packages --arch amd64 --smp
 * The version is the date of the commit. A second package from the same commit,
   for example with changes that are not committed, gets a number after it.
 * `pkg` runs in a container (`harness/pkg`). The first use builds it.
-* `pkg` does not run on MINIX-CS yet. `docs/packaging.md` is the design.
+* The base of MINIX-CS has the same version of `pkg` (`external/bsd/pkg`), with
+  the same patch (`harness/pkg/minix-cs.patch`). `docs/packaging.md` is the
+  design.
 
 ### Images to keep
 

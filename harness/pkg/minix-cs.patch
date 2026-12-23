@@ -10,7 +10,27 @@
  
 --- a/libpkg/pkg_elf.c
 +++ b/libpkg/pkg_elf.c
-@@ -541,6 +541,7 @@
+@@ -10,7 +10,7 @@
+ #endif
+ 
+ #include <sys/types.h>
+-#if __has_include(<sys/elf_common.h>) && !defined(__DragonFly__) && defined(HAVE_LIBELF)
++#if __has_include(<sys/elf_common.h>) && !defined(__DragonFly__) && !defined(__minix) && defined(HAVE_LIBELF)
+ #include <sys/elf_common.h>
+ #endif
+ #include <sys/stat.h>
+@@ -40,6 +40,10 @@
+ #include "private/binfmt.h"
+ #include "private/endian.h"
+ 
++#ifndef EF_ARM_EABIMASK
++#define EF_ARM_EABIMASK 0xff000000
++#endif
++
+ #ifndef NT_ABI_TAG
+ #define NT_ABI_TAG 1
+ #endif
+@@ -541,6 +545,7 @@
  		if ((strncmp((const char *)src, "FreeBSD", note.n_namesz) == 0) ||
  		    (strncmp((const char *)src, "DragonFly", note.n_namesz) == 0) ||
  		    (strncmp((const char *)src, "NetBSD", note.n_namesz) == 0) ||
@@ -18,7 +38,7 @@
  		    (note.n_namesz == 0)) {
  			if (note.n_type == NT_VERSION &&
  			    sizeof(version) <= end - desc) {
-@@ -599,6 +600,8 @@
+@@ -599,6 +604,8 @@
  				abi->os = PKG_OS_DRAGONFLY;
  			else if (strncmp(src, "NetBSD", note.n_namesz) == 0)
  				abi->os = PKG_OS_NETBSD;
@@ -27,7 +47,7 @@
  		}
  		src += namesz;
  		if (elfhdr->e_ident[EI_DATA] == ELFDATA2MSB)
-@@ -630,6 +633,11 @@
+@@ -630,6 +637,11 @@
  		case PKG_OS_NETBSD:
  			abi->major = (version + 1000000) / 100000000;
  			break;
@@ -61,3 +81,23 @@
  	PKG_OS_ANY,
  };
  
+--- a/libpkg/utils.c
++++ b/libpkg/utils.c
+@@ -222,6 +222,7 @@
+ 	assert(buffer != NULL);
+ 	assert(sz != NULL);
+ 
++	*buffer = NULL;
+ 	if ((fd = openat(dfd, path, O_RDONLY)) == -1) {
+ 		pkg_emit_errno("openat", path);
+ 		retcode = EPKG_FATAL;
+--- a/src/key.c
++++ b/src/key.c
+@@ -31,6 +31,7 @@
+ #include <assert.h>
+ #include <err.h>
+ #include <getopt.h>
++#include <limits.h>
+ #include <signal.h>
+ #include <stdio.h>
+ #include <string.h>

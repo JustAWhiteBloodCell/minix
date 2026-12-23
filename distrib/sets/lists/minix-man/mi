@@ -4213,6 +4213,12 @@
 ./usr/man/man5/openssl.cnf.5                            minix-man       crypto,obsolete
 ./usr/man/man5/passwd.5                                 minix-man
 ./usr/man/man5/pcap-savefile.5                          minix-man
+./usr/man/man5/pkg-keywords.5                           minix-man       crypto
+./usr/man/man5/pkg-lua-script.5                         minix-man       crypto
+./usr/man/man5/pkg-repository.5                         minix-man       crypto
+./usr/man/man5/pkg-script.5                             minix-man       crypto
+./usr/man/man5/pkg-triggers.5                           minix-man       crypto
+./usr/man/man5/pkg.conf.5                               minix-man       crypto
 ./usr/man/man5/pkg_install.conf.5                       minix-man
 ./usr/man/man5/pkg_summary.5                            minix-man
 ./usr/man/man5/rc.conf.5                                minix-man
@@ -4548,6 +4554,44 @@
 ./usr/man/man8/partition.8                              minix-man
 ./usr/man/man8/ping.8                                   minix-man
 ./usr/man/man8/ping6.8                                  minix-man       use_inet6
+./usr/man/man8/pkg-add.8                                minix-man       crypto
+./usr/man/man8/pkg-alias.8                              minix-man       crypto
+./usr/man/man8/pkg-annotate.8                           minix-man       crypto
+./usr/man/man8/pkg-audit.8                              minix-man       crypto
+./usr/man/man8/pkg-autoremove.8                         minix-man       crypto
+./usr/man/man8/pkg-check.8                              minix-man       crypto
+./usr/man/man8/pkg-checksum.8                           minix-man       crypto
+./usr/man/man8/pkg-clean.8                              minix-man       crypto
+./usr/man/man8/pkg-config.8                             minix-man       crypto
+./usr/man/man8/pkg-create.8                             minix-man       crypto
+./usr/man/man8/pkg-delete.8                             minix-man       crypto
+./usr/man/man8/pkg-fetch.8                              minix-man       crypto
+./usr/man/man8/pkg-help.8                               minix-man       crypto
+./usr/man/man8/pkg-info.8                               minix-man       crypto
+./usr/man/man8/pkg-install.8                            minix-man       crypto
+./usr/man/man8/pkg-key.8                                minix-man       crypto
+./usr/man/man8/pkg-lock.8                               minix-man       crypto
+./usr/man/man8/pkg-plugins.8                            minix-man       crypto
+./usr/man/man8/pkg-query.8                              minix-man       crypto
+./usr/man/man8/pkg-register.8                           minix-man       crypto
+./usr/man/man8/pkg-repo.8                               minix-man       crypto
+./usr/man/man8/pkg-repositories.8                       minix-man       crypto
+./usr/man/man8/pkg-rquery.8                             minix-man       crypto
+./usr/man/man8/pkg-rwhich.8                             minix-man       crypto
+./usr/man/man8/pkg-search.8                             minix-man       crypto
+./usr/man/man8/pkg-set.8                                minix-man       crypto
+./usr/man/man8/pkg-shell.8                              minix-man       crypto
+./usr/man/man8/pkg-shlib.8                              minix-man       crypto
+./usr/man/man8/pkg-ssh.8                                minix-man       crypto
+./usr/man/man8/pkg-stats.8                              minix-man       crypto
+./usr/man/man8/pkg-triggers.8                           minix-man       crypto
+./usr/man/man8/pkg-unregister.8                         minix-man       crypto
+./usr/man/man8/pkg-update.8                             minix-man       crypto
+./usr/man/man8/pkg-updating.8                           minix-man       crypto
+./usr/man/man8/pkg-upgrade.8                            minix-man       crypto
+./usr/man/man8/pkg-version.8                            minix-man       crypto
+./usr/man/man8/pkg-which.8                              minix-man       crypto
+./usr/man/man8/pkg.8                                    minix-man       crypto
 ./usr/man/man8/postinstall.8                            minix-man
 ./usr/man/man8/poweroff.8                               minix-man
 ./usr/man/man8/pr_routes.8                              minix-man       obsolete

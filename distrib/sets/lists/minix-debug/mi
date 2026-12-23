@@ -724,6 +724,7 @@
 ./usr/libdata/debug/usr/sbin/ndp.debug                  minix-debug     inet6,debug
 ./usr/libdata/debug/usr/sbin/nsec3hash.debug            minix-debug     debug
 ./usr/libdata/debug/usr/sbin/omshell.debug              minix-debug     debug
+./usr/libdata/debug/usr/sbin/pkg.debug                  minix-debug     debug,crypto
 ./usr/libdata/debug/usr/sbin/pkg_add.debug              minix-debug     debug
 ./usr/libdata/debug/usr/sbin/pkg_admin.debug            minix-debug     debug
 ./usr/libdata/debug/usr/sbin/pkg_create.debug           minix-debug     debug
