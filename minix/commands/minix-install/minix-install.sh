@@ -445,14 +445,25 @@ mount_target()	# TYPE PARTITION DIRECTORY
 	mounted="$3 $mounted"
 }
 
+clear_start()	# PARTITION
+{
+	# newfs does not write the first 64 KB of a UFS2 partition. A superblock
+	# of an earlier file system can stay there (MFS has its superblock at
+	# byte 1024), and the boot RAM disk then finds that type. Clear the
+	# first 512 KB.
+	run dd if=/dev/zero of=/dev/$1 bs=65536 count=8
+}
+
 make_filesystems()
 {
 	run newfs_ext2fs -V 0 -v boot /dev/${disk}s1
+	clear_start ${disk}s2
 	run newfs -L root /dev/${disk}s2
 	mount_target ufs ${disk}s2 $TARGET
 	mount_target ext2 ${disk}s1 $TARGET/boot
 	if [ $home_mb -ne 0 ]
 	then
+		clear_start ${disk}s3
 		run newfs -L home /dev/${disk}s3
 		mount_target ufs ${disk}s3 $TARGET/home
 	fi

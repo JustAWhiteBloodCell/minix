@@ -4454,7 +4454,10 @@ def _ext4_disk(path: Path) -> None:
 def _qcow2_boot(cfg: Config, log) -> int:
     """Boot the writable disk image (mxh build qcow2) in QEMU with SeaBIOS and
     GRUB: from an IDE disk (at_wini), a virtio disk (virtio_blk) and a SATA
-    disk (ahci; QEMU gives no PCS interrupt for the disk). Then boot it with
+    disk (ahci; QEMU gives no PCS interrupt for the disk). The IDE computer
+    has 4 GB: memory above 4 GB is then in use, and at_wini cannot use DMA
+    for buffers there. It moves the data with sys_safe_insw(), into buffer
+    pages that are not in memory yet. Then boot it with
     UEFI (OVMF) from a virtio disk and an NVMe disk. In the first boot, write
     a file; in the other boots, the file must be there.
 
@@ -4494,7 +4497,8 @@ def _qcow2_boot(cfg: Config, log) -> int:
                   "-device", "usb-storage,drive=stick,bus=xhci.0,bootindex=0"])]:
             cmd = ["qemu-system-x86_64", "-machine", machine,
                    "-accel", "kvm" if kvm_available() else "tcg",
-                   "-cpu", "host" if kvm_available() else "max", "-m", "2048", "-smp", "2",
+                   "-cpu", "host" if kvm_available() else "max",
+                   "-m", "4096" if boot == "ide" else "2048", "-smp", "2",
                    "-display", "none", "-no-reboot", "-nic", "none", "-serial", "stdio",
                    "-qmp", f"unix:{qmp},server=on,wait=off", *drive]
             if boot.startswith("uefi"):
@@ -4715,6 +4719,16 @@ def _install_on(name: str, image: Path, tmp: Path, results: dict[str, bool], x11
         if not check("minix-install installs the system", ok):
             _command(vm, "tail -n 40 /tmp/minix-install.log")
             return
+        if name == "virtio":
+            # Install again over an MFS root file system, as on a computer
+            # with an earlier installation. newfs does not write the first
+            # 64 KB of the partition: the installer must clear the old MFS
+            # superblock, or the boot RAM disk mounts the root as MFS.
+            ok, _ = _command(vm, f"mkfs.mfs /dev/{disk}s2 && minix-install -y -H mxhtest "
+                                 f"-z America/New_York {disk}", 900)
+            check("minix-install installs again over an MFS root file system", ok)
+            ok, text = _command(vm, f"rootprobe -r /dev/{disk}s2")
+            check("the root file system is then UFS only", ok and "ufs" in text)
         # With -n, fsck_ffs repairs nothing and its exit status is 0 also when
         # it finds errors. A clean check prints only the phases and the totals.
         ok, _ = _command(vm, f"fsck_ffs -n /dev/{disk}s2 </dev/null >/tmp/fsck.out 2>&1 && "
