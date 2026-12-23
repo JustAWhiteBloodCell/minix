@@ -748,9 +748,15 @@ static int cpu_has_other_guest(unsigned cpu, struct proc *p)
 	    get_monotonic() - cpu_guest_call[cpu] <= GUEST_IDLE_TICKS;
 }
 
-/* Move the user process p, which does not run, to cpu. */
+/*
+ * Move the user process p, which does not run, to cpu. The CPU of p is this CPU,
+ * or it does not have the FPU state of p: thus the big kernel lock stays with
+ * this CPU, and p does not become ready during the move.
+ */
 static void move_guest(struct proc *p, unsigned cpu)
 {
+	assert(!proc_is_runnable(p));
+	assert(p->p_cpu == cpuid || !smp_cpu_has_context(p));
 	leave_cpu_fpu(p);
 	p->p_cpu = cpu;
 	if (cpu != p->p_home_cpu) {
@@ -825,12 +831,17 @@ static void follow_server(struct proc *caller, struct proc *server)
  * parked thread p: the CPU passes from one thread to the other, as for a
  * SENDREC. Move p to this CPU if no other user process wants it. Then the
  * CPU of p does not have to wake up for each hand-off.
+ *
+ * If the CPU of p still has the FPU state of p, p stays there: a request to that
+ * CPU releases the big kernel lock during the wait, and then the park of p can
+ * end. An idle CPU has no such state (idle_save_fpu()).
  */
 void park_follow(struct proc *p)
 {
 	assert(RTS_ISSET(p, RTS_PARKED));
 
 	if (config_no_ipc_affinity || p->p_cpu == cpuid ||
+	    smp_cpu_has_context(p) ||
 	    !is_user_proc(p) || cpu_has_other_user(cpuid, p) ||
 	    cpu_has_other_guest(cpuid, p))
 		return;

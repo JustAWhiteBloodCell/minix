@@ -930,6 +930,8 @@ REGRESS_CHECKS = [
      "cc -O -o vm_fork_fault vm_fork_fault.c -lpthread", "./vm_fork_fault 5"),
     ("CPUs that stop processes on the same CPU at the same time stop all of them",
      "cc -O -o vm_stop_race vm_stop_race.c -lpthread", "./vm_stop_race 5"),
+    ("CPUs that end the park of the same thread at the same time end it one time",
+     "cc -O -o park_race park_race.c -lpthread", "./park_race 5"),
     ("threads that write to the same new page at the same time lose no word",
      "cc -O -o vm_space_race vm_space_race.c -lpthread", "./vm_space_race 5"),
     ("a mapping of 256 GB with few pages works, and keeps its pages when parts go",
