@@ -921,6 +921,8 @@ REGRESS_CHECKS = [
      "cc -O2 -o vm_parallel_fault vm_parallel_fault.c", "./vm_parallel_fault 32"),
     ("a fork gives the child the pages of one time, while a thread writes to them",
      "cc -O -o vm_fork_fault vm_fork_fault.c -lpthread", "./vm_fork_fault 5"),
+    ("CPUs that stop processes on the same CPU at the same time stop all of them",
+     "cc -O -o vm_stop_race vm_stop_race.c -lpthread", "./vm_stop_race 5"),
     ("threads that write to the same new page at the same time lose no word",
      "cc -O -o vm_space_race vm_space_race.c -lpthread", "./vm_space_race 5"),
     ("a mapping of 256 GB with few pages works, and keeps its pages when parts go",
@@ -1964,6 +1966,12 @@ def _vm_threads(cfg: Config, node: Node, log) -> int:
             f"./vm_fork_fault {VM_THREADS_SECONDS}", 120)
         check("a fork gives the child the pages of one time, while a thread "
               "writes to them", result.status == 0, result.output.strip()[-300:])
+        result = _run_guest_check(
+            node, "/usr/tmp/regress",
+            "cc -O -o vm_stop_race vm_stop_race.c -lpthread && "
+            f"./vm_stop_race {VM_THREADS_SECONDS}", 120)
+        check("CPUs that stop processes on the same CPU at the same time stop "
+              "all of them", result.status == 0, result.output.strip()[-300:])
         result = _run_guest_check(
             node, "/usr/tmp/regress",
             "cc -O -o vm_space_race vm_space_race.c -lpthread && "

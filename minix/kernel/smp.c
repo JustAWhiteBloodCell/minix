@@ -280,41 +280,15 @@ static void send_pending_ipis(void)
 }
 
 /*
- * tell another cpu about a task to do and return only after the cpu acks that
- * the task is finished. Also wait before it finishes task sent by another cpu
- * to the same one.
+ * Wait until a CPU has done the request in its place. This CPU releases the
+ * big kernel lock during the wait, and does the requests of other CPUs to it.
+ * Thus the state can be different after the wait, and another CPU can have
+ * used the place again.
  */
-static void smp_schedule_sync(struct proc * p, unsigned task)
+static void sched_ipi_wait(unsigned cpu)
 {
-	unsigned cpu = p->p_cpu;
 	unsigned mycpu = cpuid;
-	u64_t start, end;
 
-	assert(cpu != mycpu);
-	/*
-	 * if some other cpu made a request to the same cpu, wait until it is
-	 * done before proceeding
-	 */
-	if (sched_ipi_data[cpu].flags != 0) {
-		BKL_UNLOCK();
-		while (sched_ipi_data[cpu].flags != 0) {
-			if (sched_ipi_data[mycpu].flags) {
-				BKL_LOCK();
-				smp_sched_handler();
-				BKL_UNLOCK();
-			}
-		}
-		BKL_LOCK();
-	}
-
-	sched_ipi_data[cpu].data = p;
-	sched_ipi_data[cpu].flags |= task;
-	__insn_barrier();
-	KTR(KTRC_IPI, KTR_EV_IPI_SEND, cpu, task, p->p_endpoint, 0);
-	read_tsc_64(&start);
-	arch_send_smp_schedule_ipi(cpu);
-
-	/* wait until the destination cpu finishes its job */
 	BKL_UNLOCK();
 	while (sched_ipi_data[cpu].flags != 0) {
 		if (sched_ipi_data[mycpu].flags) {
@@ -324,6 +298,42 @@ static void smp_schedule_sync(struct proc * p, unsigned task)
 		}
 	}
 	BKL_LOCK();
+}
+
+/*
+ * tell another cpu about a task to do and return only after the cpu acks that
+ * the task is finished. Also wait before it finishes task sent by another cpu
+ * to the same one.
+ */
+static void smp_schedule_sync(struct proc * p, unsigned task)
+{
+	unsigned cpu;
+	u64_t start, end;
+
+	assert(p->p_cpu != cpuid);
+	/*
+	 * Each cpu has a place for one request. If some other cpu made a request
+	 * to the same cpu, wait until it is done before proceeding. Several cpus
+	 * can wait: only the first one that has the lock again finds the place
+	 * free. The process can move to a different cpu during the wait.
+	 */
+	while (sched_ipi_data[cpu = p->p_cpu].flags != 0)
+		sched_ipi_wait(cpu);
+
+	sched_ipi_data[cpu].data = p;
+	sched_ipi_data[cpu].flags = task;
+	if (cpu == cpuid) {
+		/* The process moved to this cpu, which is in the kernel. */
+		smp_sched_handler();
+		return;
+	}
+	__insn_barrier();
+	KTR(KTRC_IPI, KTR_EV_IPI_SEND, cpu, task, p->p_endpoint, 0);
+	read_tsc_64(&start);
+	arch_send_smp_schedule_ipi(cpu);
+
+	/* wait until the destination cpu finishes its job */
+	sched_ipi_wait(cpu);
 	if (ktr_mask & KTRC_IPI) {
 		read_tsc_64(&end);
 		ktr_log(KTR_EV_IPI_DONE, cpu, (int) (end - start), 0, 0);
