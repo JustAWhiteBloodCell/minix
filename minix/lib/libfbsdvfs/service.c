@@ -239,7 +239,7 @@ fs_bread(dev_t dev, struct fsdriver_data *data, size_t bytes, off_t pos,
 {
 
 	if (dev != fs_dev)
-		return EINVAL;
+		return service_dev_raw(dev, data, bytes, pos, call == FSC_WRITE);
 	return service_disk_raw(data, bytes, pos, call == FSC_WRITE);
 }
 

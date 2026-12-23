@@ -17,9 +17,10 @@
  * rootprobe -g disk
  *	Print the signature of the disk. minix-install(8) gives it to the boot
  *	option rootdisksig.
- * rootprobe -m device
- *	Exit with 0 if the device has a MINIX 3 file system. If not, tell
- *	what the device has.
+ * rootprobe -r device
+ *	If the device has a file system that can be the root file system,
+ *	print its type for mount(8) and fsck(8) (mfs or ufs) and exit with
+ *	0. If not, tell what the device has.
  * rootprobe -l disk ...
  *	For each disk that can be read, show its signature and, for each
  *	partition, its type, its size and the file system on it.
@@ -182,7 +183,7 @@ usage(void)
 {
 	fprintf(stderr, "usage: %s [-t seconds] -s signature disk ...\n"
 	    "       %s -g disk\n"
-	    "       %s -m device\n"
+	    "       %s -r device\n"
 	    "       %s -l disk ...\n", progname, progname, progname, progname);
 	exit(2);
 }
@@ -191,17 +192,17 @@ int
 main(int argc, char **argv)
 {
 	const char *sig_arg = NULL, *fs;
-	int c, i, get = 0, list = 0, mfs = 0, seconds = 0;
+	int c, i, get = 0, list = 0, root = 0, seconds = 0;
 	unsigned char mbr[SECTOR];
 	unsigned long sig;
 	time_t end;
 	char *p;
 
-	while ((c = getopt(argc, argv, "glms:t:")) != -1) {
+	while ((c = getopt(argc, argv, "glrs:t:")) != -1) {
 		switch (c) {
 		case 'g':	get = 1; break;
 		case 'l':	list = 1; break;
-		case 'm':	mfs = 1; break;
+		case 'r':	root = 1; break;
 		case 's':	sig_arg = optarg; break;
 		case 't':	seconds = atoi(optarg); break;
 		default:	usage();
@@ -209,7 +210,7 @@ main(int argc, char **argv)
 	}
 	argc -= optind;
 	argv += optind;
-	if (argc == 0 || get + list + mfs + (sig_arg != NULL) != 1)
+	if (argc == 0 || get + list + root + (sig_arg != NULL) != 1)
 		usage();
 
 	if (get) {
@@ -230,7 +231,7 @@ main(int argc, char **argv)
 		return 0;
 	}
 
-	if (mfs) {
+	if (root) {
 		if (argc != 1)
 			usage();
 		if ((fs = fs_name(argv[0])) == NULL) {
@@ -238,9 +239,15 @@ main(int argc, char **argv)
 			    strerror(errno));
 			return 1;
 		}
-		if (strcmp(fs, "MINIX 3") == 0)
+		if (strcmp(fs, "MINIX 3") == 0) {
+			printf("mfs\n");
 			return 0;
-		printf("%s has no MINIX 3 file system (it has: %s)\n",
+		}
+		if (strcmp(fs, "UFS1") == 0 || strcmp(fs, "UFS2") == 0) {
+			printf("ufs\n");
+			return 0;
+		}
+		printf("%s has no MINIX 3 or UFS file system (it has: %s)\n",
 		    argv[0], fs);
 		return 1;
 	}

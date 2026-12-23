@@ -13,12 +13,13 @@
 #
 #   sectors 0-2047  the MBR and the core image of GRUB
 #   s1 (p0)         /boot, ext2: the kernel, the boot modules, GRUB
-#   s2 (p1)         /, MFS
+#   s2 (p1)         /, UFS2
 #   s3 (p2)         /home, UFS (not on a small disk)
 #   the last one    the EFI system partition, FAT: GRUB for UEFI
 #
-# Only /boot depends on GRUB. A root file system of a different type
-# changes only the type of s2 and the program that makes it.
+# Only /boot depends on GRUB. The boot RAM disk finds the type of the root
+# file system itself (rootprobe -r), thus a root file system of a different
+# type changes only the type of s2 and the program that makes it.
 
 PATH=/sbin:/usr/sbin:/bin:/usr/bin
 export PATH
@@ -378,7 +379,7 @@ show_plan()
 	echo
 	echo "The disk $disk after the installation:"
 	printf '  %-8s %8d MB  %-5s %s\n' ${disk}s1 $BOOT_MB ext2 /boot \
-	    ${disk}s2 $root_mb mfs /
+	    ${disk}s2 $root_mb ufs /
 	[ $home_mb -eq 0 ] ||
 	    printf '  %-8s %8d MB  %-5s %s\n' ${disk}s3 $home_mb ufs /home
 	printf '  %-8s %8d MB  %-5s %s\n' ${disk}s$esp $ESP_MB fat \
@@ -408,7 +409,7 @@ make_partitions()
 	run dd if=/dev/zero of=/dev/$disk bs=512 seek=$((sectors - 40)) count=40
 
 	# Some computers start only from a disk with an active partition (*).
-	set -- $GAP_SECTORS "83:$((BOOT_MB * 2048))*" 81:$((root_mb * 2048))
+	set -- $GAP_SECTORS "83:$((BOOT_MB * 2048))*" a5:$((root_mb * 2048))
 	[ $home_mb -eq 0 ] || set -- "$@" a5:$((home_mb * 2048))
 	run partition -m /dev/$disk "$@" ef:$((ESP_MB * 2048))
 	set_disk_sig
@@ -447,8 +448,8 @@ mount_target()	# TYPE PARTITION DIRECTORY
 make_filesystems()
 {
 	run newfs_ext2fs -V 0 -v boot /dev/${disk}s1
-	run mkfs.mfs /dev/${disk}s2
-	mount_target mfs ${disk}s2 $TARGET
+	run newfs -L root /dev/${disk}s2
+	mount_target ufs ${disk}s2 $TARGET
 	mount_target ext2 ${disk}s1 $TARGET/boot
 	if [ $home_mb -ne 0 ]
 	then

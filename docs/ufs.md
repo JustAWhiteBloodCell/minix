@@ -89,7 +89,11 @@ file system before a read request, `msync(2)`, `munmap(2)` or a sync.
   updates works, but the server writes it without them. Metadata writes that
   give the order on the disk are synchronous.
 * The server does not have snapshots, quotas, ACLs and extended attributes.
-* The computer cannot start from UFS.
+
+## The root file system
+
+The installer and the disk images put the root file system on UFS2. The boot
+RAM disk has the `ufs` service and `fsck_ffs`. See `root-filesystem.md`.
 
 ## Tests
 

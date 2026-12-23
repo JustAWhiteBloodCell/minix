@@ -30,9 +30,9 @@ mkdir -p $D/mnt || exit 1
 # The root disk of the node: the slices of root, /usr and /home.
 got=`$LSBLK -l -n -o NAME,TYPE,MINIX,PARTTYPE,FSTYPE,MOUNTPOINT /dev/vtbd0`
 exp="vtbd0   disk c0d0
-vtbd0s1 part c0d0p0 0x81 mfs /
-vtbd0s2 part c0d0p1 0x81 mfs /usr
-vtbd0s3 part c0d0p2 0x81 mfs /home"
+vtbd0s1 part c0d0p0 0xa5 ufs /
+vtbd0s2 part c0d0p1 0xa5 ufs /usr
+vtbd0s3 part c0d0p2 0xa5 ufs /home"
 [ "$got" = "$exp" ] || FAIL "root disk:
 $got
 expected:

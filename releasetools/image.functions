@@ -133,8 +133,8 @@ workdir_add_hdd_files()
 {
 	# create a fstab entry in /etc
 	cat >${ROOT_DIR}/etc/fstab <<END_FSTAB
-/dev/minix/c0d0p1	/usr		mfs	rw			0	2
-/dev/minix/c0d0p2	/home		mfs	rw			0	2
+/dev/minix/c0d0p1	/usr		ufs	rw			0	2
+/dev/minix/c0d0p2	/home		ufs	rw			0	2
 none		/sys		devman	rw,rslabel=devman,rsmajor=137	0	0
 none		/dev/pts	ptyfs	rw,rslabel=ptyfs	0	0
 none		/dev/shm	shmfs	rw,rslabel=shmfs	0	0
@@ -261,6 +261,49 @@ create_protos()
 	do
 		cat ${WORK_DIR}/input | grep  "^\./$i/\|^. " | sed "s,\./$i,\.,g" | ${CROSS_TOOLS}/nbtoproto -b ${ROOT_DIR}/$i -o ${WORK_DIR}/proto.$i
 	done
+}
+
+#
+# Split the mtree specification into partitions for nbmakefs: spec.root for
+# the root file system (with the mount points of the partitions, without their
+# files), and spec.NAME for each partition, relative to its mount point.
+#
+# $1 : partitions to create (example: usr home)
+create_specs()
+{
+	FILTER_COMMAND="cat ${WORK_DIR}/input"
+	for i in $1
+	do
+		FILTER_COMMAND="$FILTER_COMMAND | grep -v \"^./$i/\" "
+	done
+	eval $FILTER_COMMAND > ${WORK_DIR}/spec.root
+
+	for i in $1
+	do
+		grep "^\./$i/\|^\. " ${WORK_DIR}/input | sed "s,^\./$i/,./," > ${WORK_DIR}/spec.$i
+	done
+}
+
+#
+# Make a UFS2 file system in the image file, with the files of a directory
+# that its mtree specification gives.
+#
+# $1 : image file
+# $2 : offset of the file system in the image, in bytes
+# $3 : size of the file system, in bytes
+# $4 : mtree specification (create_specs)
+# $5 : directory
+# $6 : volume label
+#
+make_ufs()
+{
+	# -x: only the files of the specification. -Z: a sparse image. -N: the
+	# names of the owners in the specification are those of the new system.
+	# density: an inode for each 8 KB. Without it, makefs makes only the
+	# inodes of the files, and the file system has no free inodes.
+	${CROSS_TOOLS}/nbmakefs -t ffs -o version=2,density=8192,label=$6 -x -Z \
+	    -N ${ROOT_DIR}/etc \
+	    -F $4 -O $2 -s $3 $1 $5 >/dev/null
 }
 
 #

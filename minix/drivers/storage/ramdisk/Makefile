@@ -94,6 +94,11 @@ PROGRAMS+=		nvme
 dir.nvme:=	minix/drivers/storage/nvme
 PROGRAMS+=		ext2
 dir.ext2:=	minix/fs/ext2
+# A root file system on UFS: its file server and its check.
+PROGRAMS+=		ufs
+dir.ufs:=	minix/fs/ufs
+PROGRAMS+=		fsck_ffs
+dir.fsck_ffs:=	external/bsd/ufs/sbin/fsck_ffs
 .endif
 
 .if ${MKACPI} != "no"

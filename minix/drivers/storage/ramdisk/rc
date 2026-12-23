@@ -3,7 +3,6 @@ set -e
 
 PATH=/sbin:/usr/sbin:/bin:/usr/bin
 
-FSCK=/bin/fsck_mfs
 ACPI=/service/acpi
 
 # Start the driver $disk_driver of the disk controller $disk_instance as
@@ -195,12 +194,15 @@ fi
 
 echo "Root device name is $rootdevname"
 
-# A root device without a MINIX 3 file system: tell which device it is, and
-# which disks and partitions there are, then stop.
+# The type of the root file system: MFS or UFS. A root device without one of
+# them: tell which device it is, and which disks and partitions there are,
+# then stop.
+roottype=mfs
 if [ X`sysenv arch` = Xi386 ] && ! sysenv bootramdisk >/dev/null &&
     ! sysenv cdproberoot >/dev/null && [ "$rootdevname" != /dev/ram ] &&
-    ! rootprobe -m $rootdevname
+    ! roottype=$(rootprobe -r $rootdevname)
 then
+	echo "$roottype"
 	echo "The root file system is not on $rootdevname. The disks:"
 	rootprobe -l $DISKS
 	echo "Give the root partition with the boot option rootdevname (for"
@@ -208,10 +210,17 @@ then
 	exit 1
 fi
 
+# Check the root file system before the mount. After a stop without an
+# unmount, a UFS file system is not clean, and the file server does not
+# mount it for writing until fsck_ffs repairs it.
 if ! sysenv cdproberoot >/dev/null
 then
-	if [ -e $FSCK ]
-	then	$FSCK -p $rootdevname
+	case $roottype in
+	ufs)	fsck=/bin/fsck_ffs ;;
+	*)	fsck=/bin/fsck_mfs ;;
+	esac
+	if [ -e $fsck ]
+	then	$fsck -p $rootdevname
 	fi
 fi
 

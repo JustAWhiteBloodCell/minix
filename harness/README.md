@@ -385,7 +385,7 @@ virt-install --name minix-cs --memory 2048 --vcpus 2 --osinfo generic \
 For UEFI, add `-bios /usr/share/ovmf/OVMF.fd` to the command of QEMU, or
 `--boot uefi` to `virt-install`. Disable Secure Boot.
 
-* The disk is 13 GB: root 1 GB, `/usr` 8 GB, `/home` 4 GB (MFS), and an EFI
+* The disk is 13 GB: root 1 GB, `/usr` 8 GB, `/home` 4 GB (UFS2), and an EFI
   system partition of 256 MB (slot 4). Slots 1 to 3 have the same MINIX
   names as the disk of the nodes (`c0d0p0` to `c0d0p2`).
 * GRUB reads the root file system. The menu is `/boot/grub/grub.cfg`. The
@@ -1100,9 +1100,11 @@ Stop other heavy work on the host before you run benchmarks.
 
 ## 11. MINIX file systems on the host
 
-The MINIX file system is MFS V3. The Linux kernel has a driver for it
-(`minix.ko`), but a kernel mount needs root access. The harness has its own
-reader for MFS V3, raw images and qcow2 images. It needs no root access.
+The file systems of the disk images are UFS2 (root, `/usr` and `/home`).
+Older images and many test disks have MFS V3. A kernel mount on the host
+needs root access, thus the harness has its own readers for UFS1, UFS2 and
+MFS V3, in raw images and qcow2 images. They need no root access. The
+harness finds the type of the file system itself.
 
 TARGET is a node name, `build:` (the latest build), `build:SNAPSHOT`, or the
 path of an image file. `--part` selects the partition: `root`, `usr`,
@@ -1161,7 +1163,7 @@ saved address past the `hlt`.
 
 ## 13. Limits
 
-- The MFS reader and the FUSE mount are read-only.
+- The UFS and MFS readers and the FUSE mount are read-only.
 - The virtiofs server shows no symbolic links and no special files.
 
 ## 14. Source files
@@ -1182,6 +1184,7 @@ saved address past the `hlt`.
 | `mxh/inspect.py` | Memory dump reader, page walk, core files for GDB, process report. |
 | `mxh/ktrace.py` | Kernel event trace: classes, decoder, timeline. |
 | `mxh/mfs.py` | Readers for MFS V3, MBR, raw and qcow2. |
+| `mxh/ufs.py` | Reader for UFS1 and UFS2. |
 | `mxh/fuse.py` | FUSE server (kernel protocol, through `fusermount3`). |
 | `guest/rc.local` | Agent start script for the guest. |
 | `mxh/cache.py` | Build cache: build tools, compiler cache, source archives. |

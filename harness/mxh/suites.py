@@ -977,6 +977,12 @@ REGRESS_CHECKS = [
      "true", "sh sh_arith.sh"),
     ("the hard links of the base system are hard links on the disk",
      "true", "sh image_hardlinks.sh"),
+    ("/, /usr and /home of the disk image are UFS2 that the ufs service "
+     "accepts (makefs put the superblock of UFS2 at the place of UFS1)",
+     "true", "sh ufs_root.sh"),
+    ("the server of the root file system reads and writes a block device "
+     "that is not mounted, also parts of a sector (the ufs service gave EINVAL)",
+     "true", "sh root_bdev.sh"),
     ("sh: wait gives the status of a background job that ended",
      "true", "sh sh_wait.sh"),
     ("backup(1) copies files with paths longer than 255 bytes",
@@ -1820,6 +1826,42 @@ def _service_cpu(node: Node, log) -> int:
     ok = bool(found) and all(c == "1" for c in found)
     log(f"{'PASS' if ok else 'FAIL'}  a system service runs on the CPU of its "
         f"configuration (CPUs of e1000: {' '.join(found) or 'none'})\n")
+    return not ok
+
+
+def _ufs_root_power_cut(node: Node, log) -> int:
+    """Check that the boot repairs the UFS file systems after a power cut.
+
+    UFS marks a file system as not clean while it is mounted for writing, and
+    the ufs service mounts a file system that is not clean only for reading.
+    After a power cut, the boot RAM disk must run fsck_ffs -p on the root file
+    system before the mount, and /etc/rc.minix on /usr and /home. fsck_ffs -p
+    repairs only the damage that the order of the writes of UFS allows.
+    Return the number of failures.
+    """
+    title = ("after a power cut, the boot repairs the UFS file systems of the disk and "
+             "mounts them for writing")
+    root = node.run("mount | awk '$3 == \"/\" { print $5 }'").output.strip()
+    if root != "ufs":
+        log(f"SKIP  {title}: the root file system is {root or 'unknown'}\n")
+        return 0
+    token = f"powercut-{secrets.token_hex(4)}"
+    node.run_checked(f"echo {token} >/root/powercut && sync")
+    console = node.machine.console_log
+    start = console.stat().st_size if console.exists() else 0
+    node.machine.stop(force=True)
+    node.start()
+    with open(console, "rb") as f:
+        f.seek(start)
+        boot = f.read().decode(errors="replace")
+    log("".join(f"      boot: {line}\n" for line in boot.splitlines()
+                if line.startswith(("/dev/", "** ", "Root device")) or "CLEAN" in line))
+    out = node.run("cat /root/powercut; mount | awk '$5 == \"ufs\"'; "
+                   "for d in / /usr /home; do echo w >$d/powercut.w && rm $d/powercut.w && "
+                   "echo writable $d; done; rm -f /root/powercut").output
+    log("".join(f"      {line}\n" for line in out.splitlines()))
+    ok = token in out and all(f"writable {d}" in out for d in ("/", "/usr", "/home"))
+    log(f"{'PASS' if ok else 'FAIL'}  {title}\n")
     return not ok
 
 
@@ -4567,11 +4609,10 @@ def _install_on(name: str, image: Path, tmp: Path, results: dict[str, bool], x11
         if not check("minix-install installs the system", ok):
             _command(vm, "tail -n 40 /tmp/minix-install.log")
             return
-        # Without -r, fsck_mfs repairs nothing and its exit status is 0 also
-        # when it finds errors. A clean check prints only these lines.
-        ok, _ = _command(vm, f"fsck_mfs /dev/{disk}s2 </dev/null >/tmp/fsck.out 2>&1 && "
-                            "! grep -Ev '^Checking |^ *$|^blocksize|^ *[0-9]+ +[A-Z][a-z]' "
-                            "/tmp/fsck.out", 120)
+        # With -n, fsck_ffs repairs nothing and its exit status is 0 also when
+        # it finds errors. A clean check prints only the phases and the totals.
+        ok, _ = _command(vm, f"fsck_ffs -n /dev/{disk}s2 </dev/null >/tmp/fsck.out 2>&1 && "
+                            "! grep -Ev '^\\*\\* |^[0-9]+ files, |^ *$' /tmp/fsck.out", 120)
         check("the new root file system has no errors", ok)
         finish(vm, "installation")
         # The installation must be on the disk, not in its write cache.
@@ -4595,8 +4636,8 @@ def _install_on(name: str, image: Path, tmp: Path, results: dict[str, bool], x11
                 ok, text = _command(vm, "hostname; date +%Z; mount")
                 check("the host name and the time zone are set",
                       ok and "mxhtest" in text and re.search(r"^E[SD]T$", text, re.M) is not None)
-                check("the root file system is on the disk",
-                      f"/dev/{disk}s2 on / " in text)
+                check("the root file system is on the disk, on UFS",
+                      f"/dev/{disk}s2 on / type ufs " in text)
                 check("/home is on UFS", (" on /home type ufs" in text) == has_home)
                 ok, text = _command(vm, "df -k / | tail -n 1; lsblk -l -n -o NAME,MOUNTPOINT")
                 check("df and lsblk show the same name for the root file system",
@@ -4695,6 +4736,7 @@ def run_tests(cfg: Config, node: Node, suite: str, only: str | None,
         elif suite == "ufs":
             status = _guest_checks(cfg, node, log, "ufs", UFS_CHECKS,
                                    UFS_CHECK_SECONDS)
+            status += _ufs_root_power_cut(node, log)
         elif suite == "dtrace":
             status = _guest_checks(cfg, node, log, "dtrace", DTRACE_CHECKS)
         elif suite == "bash":

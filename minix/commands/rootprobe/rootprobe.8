@@ -12,7 +12,7 @@
 .Nm
 .Fl g Ar disk
 .Nm
-.Fl m Ar device
+.Fl r Ar device
 .Nm
 .Fl l Ar disk ...
 .Sh DESCRIPTION
@@ -43,8 +43,14 @@ Write the signature of the disk.
 .Xr minix-install 8
 gives it to the boot option
 .Va rootdisksig .
-.It Fl m Ar device
-Exit with 0 if the device has a MINIX 3 file system.
+.It Fl r Ar device
+If the device has a file system that can be the root file system, write
+its type for
+.Xr mount 8
+and
+.Xr fsck 8
+.Pq Li mfs No or Li ufs
+and exit with 0.
 If not, write what the device has.
 .It Fl l
 For each

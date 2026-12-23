@@ -4,6 +4,7 @@
 #include <minix/drivers.h>
 #include <minix/bdev.h>
 #include <minix/fsdriver.h>
+#include <minix/partition.h>
 #include <minix/vm.h>
 #include <sys/dkio.h>
 #include <sys/ioctl.h>
@@ -281,6 +282,71 @@ service_disk_raw(struct fsdriver_data *data, size_t bytes, off_t pos,
 			break;
 		}
 		if (!write && (r = fsdriver_copyout(data, done, buf + head,
+		    len)) != OK)
+			break;
+		done += len;
+	}
+	free(buf);
+	return done > 0 ? (ssize_t)done : r;
+}
+
+/*
+ * The raw access to a block device that is not the disk of this server. VFS
+ * sends the requests of all block devices that no file system has mounted to
+ * the server of the root file system (minix/servers/vfs/open.c), for example
+ * dd(1) or newfs(8) on a different disk. VFS opened the device, and gave the
+ * label of its driver with REQ_NEWDRIVER (bdev_driver()).
+ */
+ssize_t
+service_dev_raw(dev_t dev, struct fsdriver_data *data, size_t bytes,
+    off_t pos, int write)
+{
+	struct part_geom part;
+	u_int sec;
+	size_t done = 0, len, head, span;
+	ssize_t n;
+	char *buf;
+	int r = OK;
+
+	if (pos < 0)
+		return EINVAL;
+	if ((r = bdev_ioctl(dev, DIOCGETP, &part, NONE)) != OK)
+		return r;
+	if (bdev_ioctl(dev, DIOCGSECTORSIZE, &sec, NONE) != OK || sec == 0 ||
+	    RAW_CHUNK % sec != 0)
+		sec = SECTOR_SIZE_DEFAULT;
+	if ((uint64_t)pos >= part.size)
+		return 0;
+	if (bytes > part.size - pos)
+		bytes = part.size - pos;
+	if ((buf = malloc(RAW_CHUNK)) == NULL)
+		return ENOMEM;
+	while (done < bytes) {
+		head = (pos + done) % sec;
+		len = MIN(bytes - done, RAW_CHUNK - head);
+		span = roundup(head + len, sec);
+		/* A part of a sector: read the sector first. */
+		if (!write || head != 0 || len % sec != 0) {
+			n = bdev_read(dev, pos + done - head, buf, span,
+			    BDEV_NOFLAGS);
+			if (n < 0) {
+				r = n;
+				break;
+			}
+			if ((size_t)n < span)
+				memset(buf + n, 0, span - n);
+		}
+		if (write) {
+			if ((r = fsdriver_copyin(data, done, buf + head,
+			    len)) != OK)
+				break;
+			n = bdev_write(dev, pos + done - head, buf, span,
+			    BDEV_NOFLAGS);
+			if (n < 0) {
+				r = n;
+				break;
+			}
+		} else if ((r = fsdriver_copyout(data, done, buf + head,
 		    len)) != OK)
 			break;
 		done += len;

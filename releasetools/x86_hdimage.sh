@@ -112,7 +112,7 @@ bundle_packages "$BUNDLE_PACKAGES"
 
 echo "Creating specification files..."
 create_input_spec
-create_protos "usr home"
+create_specs "usr home"
 
 # Clean image
 if [ -f ${IMG} ]	# IMG might be a block device
@@ -121,49 +121,37 @@ then
 fi
 
 #
-# Generate /root, /usr and /home partition images.
+# Generate the UFS file systems of /, /usr and /home. All sizes below are in
+# 512-byte sectors.
 #
 echo "Writing disk image..."
-
-# all sizes are written in 512 byte blocks
-ROOTSIZEARG="-b $((${ROOT_SIZE} / 512 / 8))"
-USRSIZEARG="-b $((${USR_SIZE} / 512 / 8))"
-HOMESIZEARG="-b $((${HOME_SIZE} / 512 / 8))"
-
 ROOT_START=${BOOTXX_SECS}
-echo " * ROOT"
-_ROOT_SIZE=$(${CROSS_TOOLS}/nbmkfs.mfs -d ${ROOTSIZEARG} -I $((${ROOT_START}*512)) ${IMG} ${WORK_DIR}/proto.root)
-_ROOT_SIZE=$(($_ROOT_SIZE / 512))
+_ROOT_SIZE=$((${ROOT_SIZE} / 512))
 USR_START=$((${ROOT_START} + ${_ROOT_SIZE}))
-echo " * USR"
-_USR_SIZE=$(${CROSS_TOOLS}/nbmkfs.mfs  -d ${USRSIZEARG}  -I $((${USR_START}*512))  ${IMG} ${WORK_DIR}/proto.usr)
-_USR_SIZE=$(($_USR_SIZE / 512))
+_USR_SIZE=$((${USR_SIZE} / 512))
 HOME_START=$((${USR_START} + ${_USR_SIZE}))
+_HOME_SIZE=$((${HOME_SIZE} / 512))
+echo " * ROOT"
+make_ufs ${IMG} $((${ROOT_START} * 512)) ${ROOT_SIZE} ${WORK_DIR}/spec.root ${ROOT_DIR} root
+echo " * USR"
+make_ufs ${IMG} $((${USR_START} * 512)) ${USR_SIZE} ${WORK_DIR}/spec.usr ${ROOT_DIR}/usr usr
 echo " * HOME"
-_HOME_SIZE=$(${CROSS_TOOLS}/nbmkfs.mfs -d ${HOMESIZEARG} -I $((${HOME_START}*512)) ${IMG} ${WORK_DIR}/proto.home)
-_HOME_SIZE=$(($_HOME_SIZE / 512))
+make_ufs ${IMG} $((${HOME_START} * 512)) ${HOME_SIZE} ${WORK_DIR}/spec.home ${ROOT_DIR}/home home
 
 #
-# Write the partition table using the natively compiled
+# Write the partition table (type a5: UFS) using the natively compiled
 # minix partition utility
 #
-${CROSS_TOOLS}/nbpartition -m ${IMG} ${BOOTXX_SECS} 81:${_ROOT_SIZE}* 81:${_USR_SIZE} 81:${_HOME_SIZE}
+${CROSS_TOOLS}/nbpartition -m ${IMG} ${BOOTXX_SECS} a5:${_ROOT_SIZE}* a5:${_USR_SIZE} a5:${_HOME_SIZE}
 
 # The disk signature: a 32-bit number at byte 440 of the MBR, little-endian.
 printf "\\x${DISK_SIG:6:2}\\x${DISK_SIG:4:2}\\x${DISK_SIG:2:2}\\x${DISK_SIG:0:2}" |
     dd of=${IMG} bs=1 seek=440 conv=notrunc status=none
 
-# The boot blocks are i386 code (see workdir_add_hdd_files).
-if [ ${ARCH} = i386 ]
-then
-	${CROSS_TOOLS}/nbinstallboot -f -m ${ARCH} ${IMG} ${DESTDIR}/usr/mdec/bootxx_minixfs3
-fi
-
+# The boot blocks of MINIX (bootxx_minixfs3) read only MFS: the image starts
+# with GRUB (GRUB_DIR) or with the kernel and the modules from QEMU.
 echo ""
 echo "Disk image at `pwd`/${IMG}"
-echo ""
-echo "To boot this image on kvm using the bootloader:"
-echo "qemu-system-i386 --enable-kvm -m 256 -hda `pwd`/${IMG}"
 echo ""
 echo "To boot this image on kvm:"
 echo "cd ${MODDIR} && qemu-system-i386 --enable-kvm -m 256M -kernel kernel -append \"rootdevname=c0d0p0\" -initrd \"${mods}\" -hda `pwd`/${IMG}"

@@ -46,8 +46,9 @@ RAMDISK_PROGRAMS = [
     "minix/drivers/storage/ahci", "minix/drivers/storage/at_wini",
     "minix/drivers/storage/floppy", "minix/drivers/storage/nvme",
     "minix/drivers/storage/virtio_blk",
-    "minix/fs/ext2", "minix/fs/isofs", "minix/fs/procfs", "minix/servers/input",
-    "minix/usr.bin/grep", "usr.sbin/pwd_mkdb",
+    "minix/fs/ext2", "minix/fs/isofs", "minix/fs/procfs", "minix/fs/ufs",
+    "minix/servers/input", "minix/usr.bin/grep", "usr.sbin/pwd_mkdb",
+    "external/bsd/ufs/lib/libufs", "external/bsd/ufs/sbin/fsck_ffs",
 ]
 
 # With cttyline=0, the kernel writes its messages on the first serial line

@@ -9,6 +9,9 @@ d--755 0 0
 		sysenv ---755 0 0 sysenv
 #if RAMDISK_SMALL == 1
 		fsck_mfs ---755 0 0 fsck_mfs
+#if defined(__i386__) || defined(__x86_64__)
+		fsck_ffs ---755 0 0 fsck_ffs
+#endif
 #endif
 		mount ---755 0 0 mount
 		umount ---755 0 0 umount
@@ -36,6 +39,7 @@ d--755 0 0
 #endif
 #if RAMDISK_SMALL == 1
 		ext2 ---755 0 0 ext2
+		ufs ---755 0 0 ufs
 #endif
 #endif
 #ifdef __arm__

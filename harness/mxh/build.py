@@ -341,7 +341,7 @@ def grub_efi_dir(cfg: Config) -> Path:
 
 # The modules of GRUB for UEFI. All of them are in the program BOOTX64.EFI:
 # no other file of GRUB for UEFI is necessary, only grub.cfg.
-EFI_MODULES = ["part_msdos", "part_gpt", "fat", "iso9660", "ext2", "minix3",
+EFI_MODULES = ["part_msdos", "part_gpt", "fat", "iso9660", "ext2", "minix3", "ufs2",
                "normal", "configfile", "minicmd", "echo", "ls", "cat", "help", "test",
                "sleep", "halt", "reboot", "regexp", "search", "search_fs_file", "chain",
                "serial", "terminal", "efi_gop", "gfxterm", "lsefimmap", "multiboot2", "boot"]
@@ -547,7 +547,7 @@ QCOW2_SIZES_MB = {"root": 1024, "usr": 8192, "home": 4096}
 QCOW2_GRUB_PREFIX = "(,msdos1)/boot/grub"
 # The GRUB modules in the core image: the minimum to read the root file system.
 # GRUB loads the other modules from /boot/grub/i386-pc.
-QCOW2_CORE_MODULES = ["biosdisk", "part_msdos", "minix3", "normal", "configfile",
+QCOW2_CORE_MODULES = ["biosdisk", "part_msdos", "ufs2", "normal", "configfile",
                       "serial", "terminal"]
 MBR_TABLE = 446
 MBR_ENTRY = 16
@@ -609,7 +609,7 @@ def qcow2_image(cfg: Config, arch: str = "i386", smp: bool = False,
     GRUB for BIOS and (amd64) for UEFI, and return its path. With image_only,
     use the last build.
 
-    releasetools/x86_hdimage.sh makes the MFS file systems root, /usr and
+    releasetools/x86_hdimage.sh makes the UFS file systems root, /usr and
     /home of QCOW2_SIZES_MB after a gap of QCOW2_GAP_SECTORS, and puts the
     files of GRUB in /boot. This function adds the EFI system partition and
     the GRUB core image, then converts the image to qcow2. The image has no files of the harness (rc.local of the agent).

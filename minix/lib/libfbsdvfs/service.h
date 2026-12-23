@@ -30,6 +30,8 @@ int	service_disk_open(dev_t dev, int writable);
 void	service_disk_close(void);
 ssize_t	service_disk_raw(struct fsdriver_data *data, size_t bytes, off_t pos,
 	    int write);
+ssize_t	service_dev_raw(dev_t dev, struct fsdriver_data *data, size_t bytes,
+	    off_t pos, int write);
 
 /* The pages of files in the cache of VM (mapcache.c). */
 void	mapcache_mount(dev_t dev);
