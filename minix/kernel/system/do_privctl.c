@@ -118,6 +118,7 @@ int do_privctl(struct proc * caller, message * m_ptr)
 	priv(rp)->s_id = priv_id;		/* restore privilege id */
 	priv(rp)->s_proc_nr = proc_nr;		/* reassociate process nr */
 	priv(rp)->s_leader = NONE;		/* not a thread */
+	priv(rp)->s_iopl = FALSE;		/* no port instructions */
 
 	for (i=0; i< NR_SYS_CHUNKS; i++)		/* remove pending: */
 	      priv(rp)->s_asyn_pending.chunk[i] = 0;	/* - incoming asyn */

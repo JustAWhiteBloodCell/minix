@@ -729,6 +729,13 @@ void arch_proc_init(struct proc *pr, const vir_bytes ip, const vir_bytes sp,
 	pr->p_reg.pc = ip;
 	pr->p_reg.sp = sp;
 	pr->p_reg.bx = ps_str;
+
+	/* The I/O privilege level belongs to the process: a new thread of a
+	 * service gets the level of its process (see do_iopenable()).
+	 */
+	if (priv(pr) != NULL && priv_leader(pr) != pr &&
+	    priv(priv_leader(pr))->s_iopl)
+		enable_iop(pr);
 }
 
 static int oxpcie_mapping_index = -1,

@@ -49,6 +49,8 @@ struct priv {
   reg_t *s_stack_guard;		/* stack guard word for kernel tasks */
 
   char s_diag_sig;		/* send a SIGKMESS when diagnostics arrive? */
+  char s_iopl;			/* the process and its threads may use the
+				 * port instructions (do_iopenable()) */
 
   int s_nr_io_range;		/* allowed I/O ports */
   struct io_range s_io_tab[NR_IO_RANGE];

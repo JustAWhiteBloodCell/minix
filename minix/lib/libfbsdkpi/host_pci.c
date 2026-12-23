@@ -24,8 +24,8 @@ host_pci_init(void)
 		 * and i915 for the VGA registers. The I/O privilege level
 		 * (IOPL) of the process allows them, if the configuration of
 		 * the service gives IOPENABLE; else the call fails and port
-		 * access stops the process. A thread gets the IOPL of the
-		 * thread that makes it. IOPL allows all ports, but a PCI
+		 * access stops the process. The IOPL belongs to the process:
+		 * each thread has it. IOPL allows all ports, but a PCI
 		 * driver can already reach all memory with DMA.
 		 */
 		(void)sys_enable_iop(SELF);

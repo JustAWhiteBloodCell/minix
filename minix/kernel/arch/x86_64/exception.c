@@ -270,6 +270,17 @@ void exception_handler(int is_nested, struct exception_frame * frame)
    * is_nested non-zero.
    */
   if (is_nested == 0 && ! iskernelp(saved_proc)) {
+	/* The I/O privilege level belongs to the process. A thread that
+	 * ran on a different CPU when its process got the level (see
+	 * do_iopenable()) does not have it yet: give it the level, and
+	 * let it do the port instruction again.
+	 */
+	if (frame->vector == PROTECTION_VECTOR &&
+	    (saved_proc->p_reg.psw & IOPL_MASK) != IOPL_MASK &&
+	    priv(priv_leader(saved_proc))->s_iopl) {
+		enable_iop(saved_proc);
+		return;
+	}
 	/* Traps (SIGTRAP) are normal when a debugger steps a process. */
 	if (config_user_exceptions && ep->signum != SIGTRAP) {
 		printf("kernel: %s in %d (%s): errcode 0x%lx, rip 0x%lx, "

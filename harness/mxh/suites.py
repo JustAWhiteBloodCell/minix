@@ -1281,6 +1281,12 @@ REGRESS_CHECKS = [
      "draws (panel self refresh of i915), and TTY stops its use of the "
      "frame buffer after a request with the address 0",
      "true", "sh tty_fb.sh"),
+    ("each thread of a system service has the I/O privilege level of the "
+     "service after sys_enable_iop(): a new thread and a thread that "
+     "existed before the call (sys_exec() of a thread reset the level, and "
+     "the kernel gave it only to the calling thread)",
+     "cc -static -D_MINIX_SYSTEM=1 -o svc_iopl svc_iopl.c -lsys -lpthread",
+     "sh svc_iopl.sh"),
 ]
 
 # The checks of the dtrace suite: harness/guest/dtrace.

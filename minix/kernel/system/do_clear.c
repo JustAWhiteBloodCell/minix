@@ -77,6 +77,7 @@ int do_clear(struct proc * caller, message * m_ptr)
   if (priv(rc)->s_flags & SYS_PROC) {
 	priv(rc)->s_proc_nr = NONE;
 	priv(rc)->s_leader = NONE;
+	priv(rc)->s_iopl = FALSE;
   }
 
 #if 0
