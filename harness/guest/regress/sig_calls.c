@@ -3,10 +3,15 @@
  *
  * Senders send SIGUSR1 to NWORKERS processes all the time. The workers make
  * short calls to PM and examine each result; the end of each handler is a
- * sigreturn(2), also a call to PM. Two other processes send SIGUSR2 to each
- * other: each waits for the signal in sigsuspend(2), thus a signal that gets
- * lost stops the two for ever. After RUN_S seconds, each process must have made
- * progress and each worker must have caught signals.
+ * sigreturn(2), also a call to PM. A sender sends the next signal to a worker
+ * when the worker has made calls after the last one: the signal then comes
+ * during the calls of the worker. Without this wait, a signal is always pending
+ * when a handler ends (a kill(2) costs much less than a caught signal), and the
+ * worker makes no calls of its own: on a computer with 8 CPUs, one worker made
+ * 0 calls in 10 seconds. Two other processes send SIGUSR2 to each other: each
+ * waits for the signal in sigsuspend(2), thus a signal that gets lost stops the
+ * two for ever. After RUN_S seconds, each process must have made progress and
+ * each worker must have caught signals.
  *
  * The failure that this check looks for: PM has threads (docs/pm-threads.md). A
  * thread can have received a call of a process that it has not handled yet, when
@@ -68,13 +73,22 @@ worker(void)
 	}
 }
 
+/* Each sender sends to all workers; 'sent' is the call count of each worker at
+ * the last signal of this sender.
+ */
 static void
 sender(void)
 {
+	long sent[NWORKERS];
 	int i;
 
+	for (i = 0; i < NWORKERS; i++)
+		sent[i] = -1;
 	while (!sh->stop)
 		for (i = 0; i < NWORKERS; i++) {
+			if (sh->calls[i] == sent[i])
+				continue;
+			sent[i] = sh->calls[i];
 			if (kill(sh->pids[i], SIGUSR1) != 0)
 				sh->errors[self]++;
 			sh->calls[self]++;
