@@ -2,11 +2,12 @@
  * Page faults of the threads of one process at the same time:
  * 'vm_space_race SECONDS'.
  *
- * Each of 3 threads writes a word of its own to the same new page, at the same
- * moment, on different CPUs. VM gets up to 3 page faults for one page. The page
- * must then have all the words. If two threads of VM change the regions of one
- * process at the same time, without the lock of the space, each gives the
- * process a page, and one page is lost with the word that is in it.
+ * Each of up to 3 threads (one for each CPU) writes a word of its own to the
+ * same new page, at the same moment, on different CPUs. VM gets up to 3 page
+ * faults for one page. The page must then have all the words. If two threads
+ * of VM change the regions of one process at the same time, without the lock
+ * of the space, each gives the process a page, and one page is lost with the
+ * word that is in it.
  *
  * The threads do this on new memory, and on the pages that a child uses together
  * with its parent (copy on write). The program also compares the free memory
@@ -22,17 +23,18 @@
 #include <time.h>
 #include <unistd.h>
 
-#define THREADS		3
+#define MAX_THREADS	3
 #define PAGES		512
 #define PAGE		4096
 #define MAX_LOST	1024	/* pages that other processes can use */
 
 static volatile unsigned *mem;
 static volatile int arrived, turn, stop;
+static int threads = MAX_THREADS;
 static unsigned base;		/* the words of this round */
 
 #define WORD(p, t)	mem[(p) * (PAGE / sizeof(unsigned)) + (t)]
-#define VALUE(p, t)	(base + (p) * THREADS + (t))
+#define VALUE(p, t)	(base + (p) * threads + (t))
 
 static long
 free_pages(void)
@@ -51,14 +53,15 @@ free_pages(void)
 
 /* Wait until all threads are here. The threads spin: a thread that gives its CPU
  * away does not look busy to the scheduler, and then all threads can stay on one
- * CPU.
+ * CPU. Thus the program must not have more threads than there are CPUs: a thread
+ * without a CPU makes each wait as long as a time slice.
  */
 static void
 meet(void)
 {
 	int now = turn;
 
-	if (__sync_add_and_fetch(&arrived, 1) == THREADS) {
+	if (__sync_add_and_fetch(&arrived, 1) == threads) {
 		arrived = 0;
 		__sync_synchronize();
 		turn = now + 1;
@@ -100,16 +103,16 @@ round_of_writes(const char *what)
 {
 	int p, t, lost = 0;
 
-	base += PAGES * THREADS;
+	base += PAGES * threads;
 	meet();
 	write_pages(0);
 	for (p = 0; p < PAGES; p++)
-		for (t = 0; t < THREADS; t++)
+		for (t = 0; t < threads; t++)
 			if (WORD(p, t) != VALUE(p, t))
 				lost++;
 	if (lost > 0)
 		printf("FAIL: %s: %d of %d words are lost\n", what, lost,
-		    PAGES * THREADS);
+		    PAGES * threads);
 	return lost > 0;
 }
 
@@ -118,7 +121,8 @@ main(int argc, char **argv)
 {
 	int seconds = argc > 1 ? atoi(argv[1]) : 5, failures = 0, status, fd[2];
 	int t;
-	pthread_t thread[THREADS];
+	pthread_t thread[MAX_THREADS];
+	long cpus = sysconf(_SC_NPROCESSORS_ONLN);
 	time_t end = time(NULL) + seconds;
 	long before, after, rounds = 0;
 	char c;
@@ -126,7 +130,13 @@ main(int argc, char **argv)
 
 	alarm(seconds + 60);
 	setvbuf(stdout, NULL, _IONBF, 0);
-	for (t = 1; t < THREADS; t++)
+	if (cpus < 2) {
+		printf("1 CPU: there are no page faults at the same time\n");
+		return 0;
+	}
+	if (cpus < threads)
+		threads = cpus;
+	for (t = 1; t < threads; t++)
 		if (pthread_create(&thread[t], NULL, writer, (void *)(long)t))
 			errx(1, "pthread_create");
 	before = free_pages();
@@ -157,7 +167,7 @@ main(int argc, char **argv)
 	}
 	stop = 1;
 	meet();
-	for (t = 1; t < THREADS; t++)
+	for (t = 1; t < threads; t++)
 		pthread_join(thread[t], NULL);
 	sleep(1);
 	after = free_pages();

@@ -11,7 +11,7 @@
  * With RATIO, the program also measures the time in which 1 process, and then 4
  * processes, each touch new memory. 4 processes on 4 CPUs must take at most RATIO
  * times as long as 1 process. If VM handles one page fault at a time, they take
- * longer. The host can stop a CPU of the node at any time, thus each measurement is
+ * longer. With fewer CPUs, there is no measurement. The host can stop a CPU of the node at any time, thus each measurement is
  * short, and the best of many counts.
  */
 #include <sys/mman.h>
@@ -178,6 +178,10 @@ main(int argc, char **argv)
 	setvbuf(stdout, NULL, _IOLBF, 0);
 	pages = (argc > 1 ? atoi(argv[1]) : 32) * (1024 * 1024 / PAGE);
 	ratio = argc > 2 ? atof(argv[2]) : 0;
+	if (ratio != 0 && sysconf(_SC_NPROCESSORS_ONLN) < PROCS) {
+		printf("fewer than %d CPUs: no measurement\n", PROCS);
+		ratio = 0;
+	}
 	alarm(100);
 
 	before = avail_pages();
