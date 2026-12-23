@@ -24,10 +24,10 @@
  * and ROUNDS requests with SENDA to the server LABEL, and checks each
  * reply: it comes from the endpoint of the server, and a thread of the
  * pool (not the leader) did the work. On a node with more than one CPU,
- * SCHED puts the pool threads on different CPUs, and the kernel gives a
- * request to the thread on the CPU of the client: pool.sh runs the two
- * clients on different CPUs, and each client checks that a thread on its
- * CPU did most of its requests. It writes the count of requests of each
+ * SCHED puts the pool threads on different CPUs (check_cpus()), and the
+ * kernel gives a request to the thread on the CPU of the client: pool.sh runs
+ * the two clients on different CPUs, and each client checks that a thread on
+ * its CPU did most of its requests. It writes the count of requests of each
  * thread, then "done".
  *
  * Root cause of the work: without the pool, a thread of a service receives
@@ -102,6 +102,32 @@ reply_and_receive(endpoint_t dst, message *m, int *st)
 	return r;
 }
 
+/* The CPU on which each thread starts, plus 1. */
+static volatile int start_cpu[MAX_THREADS];
+
+/*
+ * Check that each CPU has a thread. The scheduler can move a busy thread later,
+ * thus the requests of the clients do not always show a wrong start.
+ */
+static void
+check_cpus(int n)
+{
+	int i, tries, used[MAX_THREADS] = { 0 };
+
+	for (i = 0; i < n; i++) {
+		for (tries = 0; start_cpu[i] == 0 && tries < 1000; tries++)
+			usleep(1000);
+		if (start_cpu[i] == 0)
+			fail("thread %d did not start\n", i);
+		else if (start_cpu[i] <= MAX_THREADS)
+			used[start_cpu[i] - 1]++;
+	}
+	for (i = 0; i < n; i++)
+		if (used[i] != 1)
+			fail("%d of %d threads start on CPU %d\n", used[i], n,
+			    i);
+}
+
 static void *
 pool_thread(void *arg)
 {
@@ -109,9 +135,9 @@ pool_thread(void *arg)
 	message m;
 	int r, st;
 
-	(void)arg;
 	if (_lwp_ctl(LWPCTL_FEATURE_CURCPU, &lc) != 0)
 		lc = NULL;
+	start_cpu[(intptr_t)arg] = lc != NULL ? (int)lc->lc_curcpu + 1 : -1;
 	r = _ipc_pool_receive(ANY, &m, &st);
 	for (;;) {
 		if (r != OK) {
@@ -142,22 +168,25 @@ server(void)
 	pthread_t t;
 	message m;
 	endpoint_t src;
-	long ncpu;
+	long ncpu, cpus;
 	int i, r, st, tries;
 
 	if (_minix_ipcvecs.pool_receive == NULL) {
 		fail("the kernel has no receive pool\n");
 		report("done\n");
 	}
-	ncpu = sysconf(_SC_NPROCESSORS_ONLN);
+	cpus = ncpu = sysconf(_SC_NPROCESSORS_ONLN);
 	if (ncpu < 2)
 		ncpu = 2;
 	if (ncpu > MAX_THREADS)
 		ncpu = MAX_THREADS;
 	for (i = 0; i < ncpu && _minix_ipcvecs.pool_receive != NULL; i++) {
-		if (pthread_create(&t, NULL, pool_thread, NULL) != 0)
+		if (pthread_create(&t, NULL, pool_thread,
+		    (void *)(intptr_t)i) != 0)
 			fail("pthread_create\n");
 	}
+	if (cpus > 1 && cpus <= MAX_THREADS)
+		check_cpus(cpus);
 	/* The threads are in POOLRECV soon: give them the CPUs. */
 	for (i = 0; i < 1000; i++)
 		sched_yield();

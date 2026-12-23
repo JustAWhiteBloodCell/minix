@@ -428,6 +428,10 @@ THREAD_CHECKS = [
      "leader (SENDREC and SENDA) and reply as the leader",
      "cc -static -D_MINIX_SYSTEM=1 -o pool_drv pool_drv.c -lsys -lpthread",
      "sh pool.sh"),
+    ("the threads of a service are on different CPUs also when one CPU has fewer "
+     "processes than the others",
+     "cc -static -D_MINIX_SYSTEM=1 -o pool_drv pool_drv.c -lsys -lpthread",
+     "sh pool.sh uneven"),
     ("TLS, dynamic program",
      "cc -o tls -DWITH_MODULE tls.c && cc -shared -fPIC -o tlsmod.so tlsmod.c",
      "./tls"),

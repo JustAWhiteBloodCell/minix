@@ -10,7 +10,6 @@
 #include "sched.h"
 #include "schedproc.h"
 #include <assert.h>
-#include <limits.h>
 #include <minix/com.h>
 #include <machine/archtypes.h>
 #include <string.h>
@@ -59,15 +58,38 @@ static int schedule_process(struct schedproc * rmp, unsigned flags);
  */
 static int cpu_proc[CONFIG_MAX_CPUS];
 
+#ifdef CONFIG_SMP
+/*
+ * Count the threads of the same service on each CPU, if proc is a thread of a
+ * service: its parent is the service, not RS.
+ */
+static void count_threads(const struct schedproc * proc, int * count)
+{
+	const struct schedproc *rmp;
+	int parent_nr;
+
+	memset(count, 0, CONFIG_MAX_CPUS * sizeof(count[0]));
+	if (sched_isokendpt(proc->parent, &parent_nr) != OK ||
+	    !is_system_proc(&schedproc[parent_nr]))
+		return;
+	for (rmp = schedproc; rmp < &schedproc[NR_PROCS]; rmp++)
+		if ((rmp->flags & IN_USE) && rmp != proc &&
+		    rmp->parent == proc->parent)
+			count[rmp->cpu]++;
+}
+#endif
+
 static void pick_cpu(struct schedproc * proc, int want)
 {
 #ifdef CONFIG_SMP
 	unsigned cpu, c;
-	int cpu_load = INT_MAX;
+	int threads[CONFIG_MAX_CPUS];
 
 	/* Schedule a system process on the CPU of its service configuration
 	 * (WANT), or else on the boot CPU. Put a user process on the CPU
-	 * with the fewest user processes.
+	 * with the fewest user processes. Each thread of a service gets a CPU
+	 * of its own while there are such CPUs: a client then has a thread on
+	 * its CPU, which does its requests there.
 	 */
 	if (is_system_proc(proc)) {
 		if (want >= 0 && (unsigned)want < machine.processors_count &&
@@ -77,12 +99,14 @@ static void pick_cpu(struct schedproc * proc, int want)
 			proc->cpu = machine.bsp_id;
 		return;
 	}
+	count_threads(proc, threads);
 	cpu = machine.bsp_id;
 	for (c = 0; c < machine.processors_count; c++) {
-		if (cpu_is_available(c) && cpu_proc[c] < cpu_load) {
-			cpu_load = cpu_proc[c];
+		if (!cpu_is_available(c))
+			continue;
+		if (!cpu_is_available(cpu) || threads[c] < threads[cpu] ||
+		    (threads[c] == threads[cpu] && cpu_proc[c] < cpu_proc[cpu]))
 			cpu = c;
-		}
 	}
 	proc->cpu = cpu;
 	cpu_proc[cpu]++;

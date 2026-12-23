@@ -85,10 +85,11 @@ threads only to wait for more than one request at a time.
 ### CPU of the threads
 
 * SCHED schedules a thread of a service as a user process: the parent of
-  the thread is the leader, not RS (`is_system_proc()`). Thus each thread
-  goes to the CPU with the fewest user processes (`pick_cpu()`), and the
-  threads of a pool go to different CPUs. The leader stays on the boot
-  CPU or on the CPU of its configuration.
+  the thread is the leader, not RS (`is_system_proc()`). Each thread goes to
+  a CPU that has the fewest threads of the same service, and of these to the
+  one with the fewest user processes (`pick_cpu()`). Thus the threads of a
+  pool go to different CPUs. The leader stays on the boot CPU or on the CPU of
+  its configuration.
 * The kernel gives a request to the pool thread on the CPU of the sender,
   if one waits (`pool_pick()`).
 * A request that VFS sends for a process goes to the pool thread on the
