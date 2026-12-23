@@ -5,8 +5,8 @@
 # The boot RAM disk (minix/drivers/storage/ramdisk/rc) starts the driver of
 # one controller, that of the root file system, with these PCI classes and
 # devices. /etc/rc.minix runs this script before it mounts the file systems
-# of /etc/fstab, thus it uses only programs of /bin and /sbin. minix-install(8)
-# also runs it.
+# of /etc/fstab, thus it uses only programs of /bin and /sbin (grep(1) is in
+# /usr/bin). minix-install(8) also runs it.
 
 # Print the label of the driver with the major number $1.
 driver_of_major()
@@ -16,11 +16,22 @@ driver_of_major()
 	done </proc/dmap
 }
 
+# Tell if a driver runs whose label matches the pattern $1.
+driver_runs()
+{
+	while read -r major label rest
+	do	case "$label" in
+		$1)	return 0;;
+		esac
+	done </proc/dmap
+	return 1
+}
+
 # Start the driver $1 for controller $2 with the first free major number of a
 # disk controller, if it does not run.
 start_driver()
 {
-	! grep " ${1}_$2 " /proc/dmap >/dev/null || return 0
+	! driver_runs "${1}_$2" || return 0
 	for try in 3 8 10 12
 	do
 		[ -z "$(driver_of_major $try)" ] || continue
@@ -33,22 +44,29 @@ start_driver()
 	echo "rc.disks: no major number for ${1}_$2" >&2
 }
 
-# Start a driver $1 for each PCI device that matches $2 in /proc/pci.
+# Start a driver $1 for each PCI device that has one of the other arguments: a
+# pattern for the class or for the vendor and the device in /proc/pci.
 start_drivers()
 {
-	count=$(grep -c -E "$2" /proc/pci)
+	driver=$1
+	shift
 	i=0
-	while [ $i -lt $count ]
-	do
-		start_driver $1 $i
-		i=$((i + 1))
-	done
+	while read -r slot class id rest
+	do	for pattern
+		do	case "$class $id" in
+			$pattern)
+				start_driver $driver $i
+				i=$((i + 1))
+				break;;
+			esac
+		done
+	done </proc/pci
 }
 
 [ -f /proc/pci ] || exit 0
-start_drivers virtio_blk ' 1AF4:(1001|1042)'
-start_drivers nvme '^[^ ]* 1/8/2/'
-start_drivers ahci '^[^ ]* 1/6/1/'
+start_drivers virtio_blk '* 1AF4:1001*' '* 1AF4:1042*'
+start_drivers nvme '1/8/2/*'
+start_drivers ahci '1/6/1/*'
 # at_wini and ahci give the same names (ada0) to their disks.
-grep ' ahci_' /proc/dmap >/dev/null || start_drivers at_wini '^[^ ]* 1/1/'
+driver_runs 'ahci_*' || start_drivers at_wini '1/1/*'
 exit 0

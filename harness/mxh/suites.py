@@ -3271,8 +3271,9 @@ def nvme_pattern(offset: int, size: int, seed: int) -> bytes:
 def _nvme(cfg: Config, node: Node, log) -> int:
     """Check the nvme driver on the NVM Express controller of QEMU.
 
-    Start the node again with a second disk on an NVM Express controller,
-    and start the driver for it. blocktest sends requests with all kinds of
+    Start the node again with a second disk on an NVM Express controller.
+    /etc/rc.disks must start a driver for it during the boot, before the mount
+    of /usr. Then start the driver of the test in its place. blocktest sends requests with all kinds of
     buffers to the driver. harness/guest/nvme/nvme_rw.c writes and reads
     patterns through the block device. After a restart of the driver, the
     patterns must be there; then MFS on the disk must keep a file across a
@@ -3295,6 +3296,8 @@ def _nvme(cfg: Config, node: Node, log) -> int:
     root_bus = node.root_bus()
     try:
         node.start(extra=extra)
+        at_boot = node.run("lsblk && [ -b /dev/nda0 ] && "
+                           "minix-service down nvme_0", timeout=60)
         start = node.machine.console_log.stat().st_size
         up = node.run(up_cmd, timeout=60)
         blocktest = node.run(
@@ -3347,7 +3350,8 @@ def _nvme(cfg: Config, node: Node, log) -> int:
         node.start()
     disk.unlink(missing_ok=True)
 
-    for name, result in (("up", up), ("blocktest", blocktest), ("write", write),
+    for name, result in (("at boot", at_boot), ("up", up),
+                         ("blocktest", blocktest), ("write", write),
                          ("restart", restart), ("verify", verify), ("mfs", mfs),
                          ("down", down)):
         log("".join(f"      {name}: {line}\n" for line in result.output.splitlines()))
@@ -3356,6 +3360,7 @@ def _nvme(cfg: Config, node: Node, log) -> int:
     if boot is not None:
         log("".join(f"      boot: {line}\n" for line in boot.output.splitlines()))
     checks = [
+        ("the boot starts a driver for a disk that is not the root disk", at_boot.ok),
         ("the driver starts", up.ok),
         ("the driver identifies the controller and namespace 1",
          re.search(r"nvme: .*, \d+ blocks of \d+ bytes", console) is not None),
