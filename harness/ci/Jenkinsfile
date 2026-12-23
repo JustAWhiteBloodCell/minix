@@ -1,7 +1,9 @@
 // The job "minix-cs" of the CI (see "CI" in harness/README.md).
 // It builds MINIX-CS for amd64 with SMP, makes the disk image and the USB
 // image with "mxh share", boots them, runs test suites on nodes, and keeps
-// the images, the packages and the test logs as the artifacts of the build. A failed
+// the images, the packages and the test logs as the artifacts of the build.
+// X11 is on by default: the images then have X11, and the USB image has
+// the installer (minix-install) with the X11 sets. A failed
 // test makes the build "unstable", not "failed": its images stay
 // available.
 // The parameters and the triggers are in harness/ci/jenkins.yaml.
@@ -69,9 +71,23 @@ pipeline {
     }
     post {
         always {
+            // The images get names without the date and the commit, so that
+            // the link of an image of the last good build does not change:
+            // .../lastSuccessfulBuild/artifact/images/minix-cs-amd64-smp-x11-usb.img
+            // The file VERSION tells the commit and the names from "mxh share".
             sh '''
                 cd "$MXH_IMAGES" 2>/dev/null || exit 0
                 find . -maxdepth 1 -type l -delete
+                {
+                    echo "commit $(git -C "$WORKSPACE" rev-parse HEAD)"
+                    echo "built $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+                } > VERSION
+                for image in minix-cs*; do
+                    [ -f "$image" ] || continue
+                    stable=$(echo "$image" | sed 's/-[0-9]\\{8\\}-[0-9a-f]\\{9\\}\\(-dirty\\)\\{0,1\\}//')
+                    echo "image $stable $image" >> VERSION
+                    [ "$stable" = "$image" ] || mv "$image" "$stable"
+                done
                 sha256sum * > SHA256SUMS
             '''
             archiveArtifacts artifacts: 'images/*,test-logs/*.log', allowEmptyArchive: true,

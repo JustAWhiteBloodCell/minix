@@ -7,6 +7,11 @@ jenkins:
     The images of each build are its artifacts.
   numExecutors: 1
   mode: NORMAL
+  # Descriptions are safe HTML (no scripts), for the download links on the
+  # page of the job.
+  markupFormatter:
+    rawHtml:
+      disableSyntaxHighlighting: true
   # No user accounts. All people on the network can see the builds,
   # download the images, and start and stop builds. Nobody can change the
   # settings in the web page:
@@ -36,10 +41,15 @@ unclassified:
 jobs:
   - script: |
       pipelineJob('minix-cs') {
-        description('Build MINIX-CS (amd64, SMP), make and boot the disk image and the USB image, and run test suites. The images are the artifacts of each build.')
+        description('''Build MINIX-CS (amd64, SMP, X11), make and boot the disk image and the USB image (with the installer), and run test suites. The images are the artifacts of each build.<br>
+          Images of the last good build:
+          <a href="/job/minix-cs/lastSuccessfulBuild/artifact/images/minix-cs-amd64-smp-x11-usb.img">USB image with the installer</a>,
+          <a href="/job/minix-cs/lastSuccessfulBuild/artifact/images/minix-cs-amd64-smp-x11.qcow2">disk image (qcow2)</a>,
+          <a href="/job/minix-cs/lastSuccessfulBuild/artifact/images/SHA256SUMS">SHA256SUMS</a>,
+          <a href="/job/minix-cs/lastSuccessfulBuild/artifact/images/VERSION">VERSION</a>.''')
         parameters {
           stringParam('REF', 'master', 'The branch, tag or commit to build.')
-          booleanParam('X11', false, 'Also build X11. The images then have X11.')
+          booleanParam('X11', true, 'Also build X11. The images then have X11, and the installer of the USB image installs it.')
           stringParam('SUITES', 'smoke,regress', 'The test suites to run on nodes, separated by commas. Empty: no tests.')
         }
         properties {

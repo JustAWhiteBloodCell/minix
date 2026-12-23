@@ -6,3 +6,4 @@ pipeline-stage-view
 git
 matrix-auth
 timestamper
+antisamy-markup-formatter

@@ -1167,18 +1167,27 @@ test suites, and keeps the images of each build for download.
   | Parameter | Default | Meaning |
   |---|---|---|
   | `REF` | `master` | The branch, tag or commit to build |
-  | `X11` | off | Also build X11. The images then have X11 |
+  | `X11` | on | Also build X11. The images then have X11 |
   | `SUITES` | `smoke,regress` | The suites for `mxh check`. Empty: no tests |
 
-* A build does these steps: `mxh build --arch amd64 --smp`, the `packages`
+* A build does these steps: `mxh build --arch amd64 --smp --x11`, the `packages`
   suite (only for `master`; it makes the packages, see "Packages"), then
   `mxh share qcow2 usb` (make the two images and boot them), then
   `mxh check` with the suites.
 * The artifacts of a build are the disk image (`.qcow2`), the USB image
-  (`-usb.img`), `SHA256SUMS` and the logs of the test suites. Their names have the date and the commit
-  (see "Images for people"). The page of a build has a link for each file.
-  The images of the last good build are always at
-  `http://10.2.0.80:8080/job/minix-cs/lastSuccessfulBuild/artifact/images/`.
+  (`-usb.img`, with the installer `minix-install`), `SHA256SUMS`, `VERSION`
+  and the logs of the test suites. The names of the images do not have the
+  date and the commit, thus the links to the images of the last good build
+  do not change. The page of the job has these links:
+
+  | File | Link |
+  |---|---|
+  | USB image | `http://10.2.0.80:8080/job/minix-cs/lastSuccessfulBuild/artifact/images/minix-cs-amd64-smp-x11-usb.img` |
+  | Disk image | `http://10.2.0.80:8080/job/minix-cs/lastSuccessfulBuild/artifact/images/minix-cs-amd64-smp-x11.qcow2` |
+
+  `VERSION` tells the commit of the build and the names that `mxh share`
+  gave the images (see "Images for people"). A build without X11 has
+  images without `-x11` in their names.
 * A build that fails a test is "unstable" (yellow), not "failed" (red).
   Its images are available, and the link `lastSuccessfulBuild` includes
   it. Use `lastStableBuild` for the images of the last build that passed
