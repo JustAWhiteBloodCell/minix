@@ -22,7 +22,9 @@
  *
  * With "read", the call is a read(2) of a small file: VFS sends the request
  * to the file system with an asynchronous message, and the file system
- * must also run with the priority of the caller.
+ * must also run with the priority of the caller. MFS answers no read while it
+ * writes blocks to the disk, and update(8) calls sync(2) each 30 seconds. The
+ * program calls sync(2) first: then a later sync(2) has almost nothing to write.
  *
  * Usage: prio_donate [getpid | read]
  */
@@ -88,6 +90,7 @@ main(int argc, char **argv)
 		if (fd < 0 || write(fd, buf, sizeof(buf)) != sizeof(buf))
 			err(1, "%s", FILE_NAME);
 		unlink(FILE_NAME);
+		sync();
 	} else if (argc > 1 && strcmp(argv[1], "getpid") != 0)
 		errx(1, "usage: prio_donate [getpid | read]");
 

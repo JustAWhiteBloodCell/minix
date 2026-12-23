@@ -21,6 +21,10 @@
  * issue occurs only in some boots: it depends on the CPUs of the threads of
  * VFS.
  *
+ * A host that does not run all virtual CPUs of the node also makes a round slow.
+ * This does not last, thus the check fails only if all ROUNDS rounds are slow.
+ * In a boot with the issue, all rounds are slow.
+ *
  * Usage: vfs_turn
  */
 #include <sys/param.h>
@@ -34,6 +38,7 @@
 #include <unistd.h>
 
 #define STATS		10000
+#define ROUNDS		3
 #define MAX_RATIO	4	/* of the time for the same calls in one process */
 
 static double
@@ -72,6 +77,7 @@ main(void)
 	int ncpu;
 	size_t len = sizeof(ncpu);
 	double one, all;
+	int round;
 
 	if (sysctlbyname("hw.ncpu", &ncpu, &len, NULL, 0) != 0) {
 		perror("hw.ncpu");
@@ -83,9 +89,13 @@ main(void)
 	}
 	alarm(300);
 	(void)run(1);		/* the cache of the file system */
-	one = run(1);
-	all = run(ncpu);
-	if (all > one * ncpu * MAX_RATIO) {
+	for (round = 0; round < ROUNDS; round++) {
+		one = run(1);
+		all = run(ncpu);
+		if (all <= one * ncpu * MAX_RATIO)
+			break;
+	}
+	if (round == ROUNDS) {
 		printf("FAIL: %d processes took %.2f s, %.1f times the time of "
 		    "the same calls in one process (%.2f s for %d calls; at "
 		    "most %d)\n", ncpu, all, all / (one * ncpu), one, STATS,

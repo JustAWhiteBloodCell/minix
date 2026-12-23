@@ -233,31 +233,35 @@ kernel stack.
 ## Measurements
 
 `vfsbench OP NPROC CALLS` (`harness/guest/tools/vfsbench.c`) gives the time of
-the test divided by the calls of one process. `poolbench.sh` gives the same for
-a call to a service that does nothing else. The table has the median time of
-3 rounds in microseconds, with the same build and the boot option off and on.
-Node: QEMU with KVM, 8 CPUs. The host ran other nodes at the same time, thus
-the values are approximate.
+the test divided by the calls of one process. The table has this time in
+microseconds on a real computer with 8 CPUs: the median of 9 rounds (3 boots with
+3 rounds each), with the same build and the boot option off and on.
 
 | Call | Fast path | 1 process | 2 | 4 | 8 |
 |---|---|---|---|---|---|
-| pool service | off | 1.25 | 2.30 | 4.87 | 11.76 |
-| pool service | on | 1.04 | 1.07 | 1.12 | 1.32 |
-| `lseek` | off | 2.18 | 2.22 | 4.63 | 10.34 |
-| `lseek` | on | 1.68 | 2.39 | 2.35 | 3.35 |
-| `fstat` | off | 2.08 | 2.62 | 5.56 | 14.05 |
-| `fstat` | on | 2.17 | 2.60 | 2.95 | 5.88 |
-| `stat` | off | 2.48 | 3.37 | 7.18 | 20.06 |
-| `stat` | on | 3.17 | 3.54 | 4.46 | 9.25 |
+| `getpid` | off | 1.47 | 2.37 | 4.76 | 9.54 |
+| `getpid` | on | 1.43 | 1.67 | 1.82 | 2.38 |
+| `lseek` | off | 1.90 | 2.77 | 4.95 | 10.34 |
+| `lseek` | on | 1.88 | 2.39 | 2.60 | 3.34 |
+| `fstat` | off | 2.44 | 3.83 | 7.19 | 15.07 |
+| `fstat` | on | 2.48 | 3.12 | 3.34 | 4.41 |
+| `stat` | off | 2.83 | 4.53 | 8.92 | 18.94 |
+| `stat` | on | 2.93 | 3.54 | 3.73 | 5.06 |
 
-With a service that does nothing else, the kernel does the calls of 8
-processes at almost the same time. `stat` and `fstat` increase more with 8
-processes than `lseek`.
+One process needs the same time in both modes (at most 4% difference). With 8
+processes, the system does 3 to 4 times as many calls in the same time. `fork(2)`
+takes the same time in both modes, for 1 to 8 processes.
+
+`poolbench.sh` gives the time of a call to a service that does nothing else. In a
+QEMU node with 8 CPUs, the median of 3 rounds is 1.25, 2.30, 4.87 and 11.76
+microseconds for 1, 2, 4 and 8 processes with the fast path off, and 1.04, 1.07,
+1.12 and 1.32 with the fast path on: the kernel does these calls at almost the same
+time.
 
 ## Open items
 
-1. The fast path is off by default. Measure it on a real computer before a
-   change of the default.
+1. The fast path is off by default. The measurements above are a reason to set it
+   on by default. Run all suites with `ipc_fast=1` before that change.
 2. Only `SENDREC` to a service, the reply of a pool thread and page faults that
    a thread of VM handles use the fast path.
    The other calls use exclusive mode, and a CPU in exclusive mode stops the
