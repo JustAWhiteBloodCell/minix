@@ -863,6 +863,23 @@ Speed on KVM (`mxh bench`, median of 3 runs, 64 MiB with `dd bs=64k`):
 | `packages` | The packages of the base system (see "Packages"). It does not use a node. The suite makes the packages of the last amd64 SMP build. It installs `minix-curl` in an empty directory and checks that the packages of its shared libraries come with it. It installs all packages in an empty directory, and compares each file, its mode and its contents with the sets. It also checks that no file contains the path of the checkout. | 5 minutes |
 | `usb` | USB input (`minix/drivers/usb/xhci`). The suite starts the node again with the xHCI controller of QEMU, a USB keyboard, a USB mouse and a USB tablet, and reads `/dev/kbdmux0` and `/dev/sysmouse` (`harness/guest/usb/inputread.c`). It checks the key events in order, key repeat (with the guest clock), relative motion and buttons, absolute positions of the tablet, the removal and the addition of the keyboard, and a stop and start of the driver (a key while the driver is stopped must not give an interrupt storm). Then it adds a USB stick with QMP and checks the disk node `/dev/daN` and its partition, a read and a write, the removal of the stick (the node and `usb_storage` go), and the addition of the stick again. | 2 minutes |
 
+
+### The panel of a laptop: `screencam`
+
+The JetKVM shows only the HDMI output. To see the internal panel of a
+laptop, hang a webcam above the laptop and take a picture of the panel:
+
+    harness/bin/screencam -o /tmp/screen.jpg
+
+The program uses ffmpeg. It takes the first V4L2 device in
+`/dev/v4l/by-id` with "HD" and "Webcam" in its name, or the device in
+`SCREENCAM_DEVICE` or `--device`. It skips 30 frames, so that the
+exposure is stable, turns the picture by 180 degrees (the camera hangs
+upside down), and writes the path of the picture. `--watch SECONDS` takes
+a picture each SECONDS seconds (`--count N` stops after N pictures).
+`--crop W:H:X:Y` keeps only a part of the picture, and `--size WxH` sets
+the size (default 1920x1080).
+
 ### Parallel checks
 
 `mxh check` runs suites at the same time, each on its own new node. The

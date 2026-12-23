@@ -1,0 +1,98 @@
+#!/usr/bin/env python3
+"""screencam: take a picture of the screen of a real computer with a webcam.
+
+The JetKVM shows only the HDMI output of a computer. A webcam above a
+laptop shows its own panel. The camera hangs upside down, thus the program
+turns each picture by 180 degrees.
+
+    screencam [-o FILE] [--device DEV] [--size WxH] [--crop W:H:X:Y]
+              [--warmup N] [--watch SECONDS] [--count N]
+
+The program writes the path of each picture. With --watch it takes a
+picture each SECONDS seconds, to FILE with a number before the suffix
+(screen-0001.jpg, screen-0002.jpg and so on), until --count pictures or
+until Ctrl+C.
+
+The default device is the first V4L2 device in /dev/v4l/by-id with "HD" and
+"Webcam" in its name (index0), or SCREENCAM_DEVICE. The program uses
+ffmpeg.
+"""
+
+import argparse
+import glob
+import os
+import subprocess
+import sys
+import time
+
+
+def find_device():
+    """The webcam device: SCREENCAM_DEVICE, or the first HD webcam."""
+    if os.environ.get("SCREENCAM_DEVICE"):
+        return os.environ["SCREENCAM_DEVICE"]
+    for path in sorted(glob.glob("/dev/v4l/by-id/*-video-index0")):
+        name = os.path.basename(path)
+        if "HD" in name and "Webcam" in name:
+            return path
+    sys.exit("screencam: no HD webcam in /dev/v4l/by-id "
+             "(set SCREENCAM_DEVICE)")
+
+
+def capture(device, size, warmup, crop, out):
+    """Take one picture: skip 'warmup' frames so that the exposure is
+    stable, then write the next frame turned by 180 degrees."""
+    filters = "hflip,vflip"
+    if crop:
+        filters += ",crop=" + crop
+    cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+           "-f", "v4l2", "-input_format", "mjpeg", "-video_size", size,
+           "-i", device, "-vf", f"select=gte(n\\,{warmup}),{filters}",
+           "-frames:v", "1", "-q:v", "2", out]
+    r = subprocess.run(cmd, stdin=subprocess.DEVNULL, timeout=60)
+    if r.returncode != 0 or not os.path.exists(out):
+        sys.exit(f"screencam: ffmpeg failed ({r.returncode})")
+    print(out, flush=True)
+
+
+def numbered(path, n):
+    base, ext = os.path.splitext(path)
+    return f"{base}-{n:04d}{ext}"
+
+
+def main():
+    p = argparse.ArgumentParser(
+        description="Take a picture of a screen with a webcam that "
+                    "hangs upside down.")
+    p.add_argument("-o", "--output", default="screen.jpg",
+                   help="the picture file (default: screen.jpg)")
+    p.add_argument("--device", help="the V4L2 device of the webcam")
+    p.add_argument("--size", default="1920x1080",
+                   help="the size of the picture (default: 1920x1080)")
+    p.add_argument("--crop", metavar="W:H:X:Y",
+                   help="keep only this part of the turned picture")
+    p.add_argument("--warmup", type=int, default=30,
+                   help="frames to skip before the picture (default: 30)")
+    p.add_argument("--watch", type=float, metavar="SECONDS",
+                   help="take a picture each SECONDS seconds")
+    p.add_argument("--count", type=int, default=0,
+                   help="with --watch, stop after this number of pictures")
+    args = p.parse_args()
+    device = args.device or find_device()
+
+    if args.watch is None:
+        capture(device, args.size, args.warmup, args.crop, args.output)
+        return
+    n = 0
+    try:
+        while args.count == 0 or n < args.count:
+            n += 1
+            start = time.monotonic()
+            capture(device, args.size, args.warmup, args.crop,
+                    numbered(args.output, n))
+            time.sleep(max(0.0, args.watch - (time.monotonic() - start)))
+    except KeyboardInterrupt:
+        pass
+
+
+if __name__ == "__main__":
+    main()
