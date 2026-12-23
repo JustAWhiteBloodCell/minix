@@ -101,7 +101,11 @@ devman_node_del(endpoint_t devman, int id)
 
 /*
  * Set the driver of the node ID, which this process added: the endpoint of
- * the process that serves the device, or NONE.
+ * the process that serves the device, or NONE. The request is asynchronous
+ * and devman does not reply. The PCI server sends it while it serves RS (a
+ * driver stops), and RS is the signal manager of devman: a synchronous
+ * request then waits for ever when devman has a signal that RS did not
+ * handle yet, for example the SIGTERM of a shutdown.
  */
 int
 devman_node_set_driver(endpoint_t devman, int id, endpoint_t driver)
@@ -112,5 +116,5 @@ devman_node_set_driver(endpoint_t devman, int id, endpoint_t driver)
 	m.m_type = DEVMAN_SET_DRIVER;
 	m.DEVMAN_DEVICE_ID = id;
 	m.DEVMAN_ENDPOINT = driver;
-	return node_request(devman, &m);
+	return asynsend3(devman, &m, AMF_NOREPLY);
 }

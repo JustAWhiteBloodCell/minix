@@ -8,7 +8,10 @@
  *                   come from RS, and replied
  *   del EPERM       devman refused to delete the device of another
  *                   process (the ID in the second argument)
- *   driver EPERM    devman refused to set the driver of that device
+ *   driver sent     the service sent DEVMAN_SET_DRIVER for that device.
+ *                   The request is asynchronous and devman does not reply:
+ *                   the script checks that the driver of the device did
+ *                   not change
  *   FAIL ...        a request failed
  *
  * Then it waits until RS stops it. Each message that it receives after the
@@ -175,9 +178,12 @@ int main(int argc, char **argv)
 			    "the device of another process gave %d\n", r);
 			report(line);
 		}
-		r = request(DEVMAN_SET_DRIVER, atoi(argv[2]));
-		if (r == EPERM)
-			report("driver EPERM\n");
+		memset(&m, 0, sizeof(m));
+		m.m_type = DEVMAN_SET_DRIVER;
+		m.DEVMAN_DEVICE_ID = atoi(argv[2]);
+		m.DEVMAN_ENDPOINT = sef_self();
+		if ((r = asynsend3(devman_ep, &m, AMF_NOREPLY)) == OK)
+			report("driver sent\n");
 		else {
 			snprintf(line, sizeof(line), "FAIL DEVMAN_SET_DRIVER of "
 			    "the device of another process gave %d\n", r);

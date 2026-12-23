@@ -5,6 +5,8 @@
 # devman refuses a bind request that does not come from RS, that devman
 # refuses requests about the device of another process (the node "pci0" of
 # the PCI server), and that the device goes away when the service stops.
+# DEVMAN_SET_DRIVER is asynchronous: for that request, the script checks
+# that the driver of "pci0" did not change.
 #
 # devmand reads the events of devman. The boot scripts start devmand, and
 # devmand must continue to run after it writes a warning about the device
@@ -24,6 +26,7 @@ other=$(cat /sys/devices/pci0/devman_id 2>/dev/null)
 if [ -z "$other" ]; then
 	echo "FAIL /sys/devices/pci0 is not there"; exit 1
 fi
+other_driver=$(cat /sys/devices/pci0/driver)
 minix-service up "$PWD/devman_add_srv" -args "$out $other" \
 	-config "$PWD/devman_add_srv.conf" || exit 1
 i=0
@@ -47,7 +50,9 @@ grep -q "^bind EPERM" "$out" ||
     { echo "FAIL devman did not reply EPERM to DEVMAN_BIND"; fail=1; }
 grep -q "^del EPERM" "$out" ||
     { echo "FAIL devman deleted the device of another process"; fail=1; }
-grep -q "^driver EPERM" "$out" ||
+grep -q "^driver sent" "$out" ||
+    { echo "FAIL the service did not send DEVMAN_SET_DRIVER"; fail=1; }
+test "$(cat /sys/devices/pci0/driver)" = "$other_driver" ||
     { echo "FAIL devman set the driver of the device of another process"
       fail=1; }
 test -d /sys/devices/pci0 ||

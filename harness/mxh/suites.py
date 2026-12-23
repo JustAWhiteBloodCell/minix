@@ -3636,6 +3636,7 @@ def _usb_disk(cfg: Config, node: Node, log) -> int:
     first = gone = again = []
     mark = mark_again = parts = ""
     driver_gone = None
+    powered_off = False
     written = b""
     with tempfile.TemporaryDirectory(dir=cfg.state) as tmp:
         image = Path(tmp) / "stick.img"
@@ -3674,6 +3675,16 @@ def _usb_disk(cfg: Config, node: Node, log) -> int:
             if again:
                 mark_again = read_mark(again[0])
             time.sleep(1)
+            # With xhci, a shutdown stops a driver that has PCI functions
+            # while devman has the SIGTERM of the shutdown: RS asks the PCI
+            # server to release the functions, and the PCI server tells
+            # devman. If the PCI server waits for devman, it waits for RS
+            # (the signal manager of devman), and the shutdown stops.
+            node.run("sync; (sleep 1; poweroff) >/dev/null 2>&1 &", timeout=10)
+            deadline = time.monotonic() + 60
+            while node.machine.running() and time.monotonic() < deadline:
+                time.sleep(1)
+            powered_off = not node.machine.running()
             with open(node.machine.console_log, "rb") as f:
                 f.seek(start)
                 console = f.read().decode(errors="replace")
@@ -3694,6 +3705,7 @@ def _usb_disk(cfg: Config, node: Node, log) -> int:
         ("devmand stops usb_storage when the stick is removed", driver_gone == "0"),
         ("a stick that is added again works, as da0 again",
          again == ["da0"] and mark_again == USB_DISK_MARK.decode()),
+        ("the node powers off while xhci and usb_storage run", powered_off),
         ("no panic", "panic" not in console),
     ]
     failures = 0

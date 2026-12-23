@@ -88,6 +88,10 @@ Status: in work. Done:
   driver reserves a function, the PCI server sends `DEVMAN_SET_DRIVER`:
   the file `driver` gives the label of the driver, and devman sends an
   `ATTACH` event. When the driver stops, devman sends a `DETACH` event.
+* `DEVMAN_SET_DRIVER` is asynchronous, and devman does not reply. The PCI
+  server sends it while it serves RS, and RS is the signal manager of
+  devman. A synchronous request waits for ever if devman has a signal that
+  RS did not handle yet (for example the SIGTERM of a shutdown).
 * Only the process that added a node can delete it or set its driver.
 * libdevman has functions for bus drivers that give an error and do not
   stop the process when devman does not answer: `devman_node_add()`,

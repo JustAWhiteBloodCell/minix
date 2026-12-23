@@ -459,8 +459,10 @@ static int devman_del_device(struct devman_device *dev)
  * Set the driver of a device: the process that serves the device, or NONE.
  * The bus driver that added the device sends this request when a driver
  * takes the device or lets it go (for example the PCI server, when a driver
- * reserves a PCI function). The registry gives the label of the driver in
- * the "driver" file of the device, and sends an ATTACH or DETACH event.
+ * reserves a PCI function). The request is asynchronous: devman does not
+ * reply, and writes an error on the console. The registry gives the label
+ * of the driver in the "driver" file of the device, and sends an ATTACH or
+ * DETACH event.
  */
 int do_set_driver(message *msg)
 {
@@ -474,7 +476,12 @@ int do_set_driver(message *msg)
 		res = ENODEV;
 	else if (dev->owner != msg->m_source)
 		res = EPERM;
-	else if (driver != dev->driver) {
+	if (res != OK) {
+		printf("devman: DEVMAN_SET_DRIVER from %d for device %ld: %d\n",
+		    msg->m_source, msg->DEVMAN_DEVICE_ID, res);
+		return res;
+	}
+	if (driver != dev->driver) {
 		if (dev->driver != NONE) {
 			devman_device_event(DETACH_STRING, dev);
 			dev->driver = NONE;
@@ -489,7 +496,5 @@ int do_set_driver(message *msg)
 			devman_device_event(ATTACH_STRING, dev);
 		}
 	}
-
-	do_reply(msg, res);
-	return 0;
+	return OK;
 }
