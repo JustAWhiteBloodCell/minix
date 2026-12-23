@@ -331,6 +331,70 @@ static void *lkm_freebsd_cdev(struct linux_cdev *);
  */
 #define LKM_SHMEM_NPAGES	20
 
+/*
+ * Ranges of fictitious pages that contain other ranges. The fbdev
+ * emulation of i915 registers its frame buffer, which is in the GTT
+ * aperture, and then the i915 service registers all of the aperture. The
+ * shim gave EBUSY for the aperture, and the i915 service stopped. Check
+ * both sequences: a range around a registered range, and a range in a
+ * registered range. An address must always have the page of the first
+ * registered range that contains it. Ranges that overlap but do not
+ * contain each other give EBUSY. At the end, no range is registered.
+ */
+static int
+lkm_check_nested(void)
+{
+	vm_paddr_t sub = lkm_bar + PAGE_SIZE;
+	vm_page_t m, outer;
+	int error;
+
+	if ((error = vm_phys_fictitious_reg_range(sub, sub + PAGE_SIZE,
+	    VM_MEMATTR_UNCACHEABLE)) != 0) {
+		FAIL("the range of one page gives %d\n", error);
+		return (-error);
+	}
+	m = PHYS_TO_VM_PAGE(sub);
+	if ((error = vm_phys_fictitious_reg_range(lkm_bar,
+	    lkm_bar + lkm_bar_len, VM_MEMATTR_UNCACHEABLE)) != 0) {
+		FAIL("a range around a registered range gives %d\n", error);
+		return (-error);
+	}
+	if (m == NULL || PHYS_TO_VM_PAGE(sub) != m ||
+	    VM_PAGE_TO_PHYS(m) != sub) {
+		FAIL("the page of the first range changed\n");
+		return (-EINVAL);
+	}
+	if ((error = vm_phys_fictitious_reg_range(lkm_bar + lkm_bar_len -
+	    PAGE_SIZE, lkm_bar + lkm_bar_len + PAGE_SIZE,
+	    VM_MEMATTR_UNCACHEABLE)) != EBUSY) {
+		FAIL("a range that overlaps the end of a range gives %d, "
+		    "not EBUSY\n", error);
+		return (-EINVAL);
+	}
+	vm_phys_fictitious_unreg_range(sub, sub + PAGE_SIZE);
+	if ((outer = PHYS_TO_VM_PAGE(sub)) == NULL ||
+	    VM_PAGE_TO_PHYS(outer) != sub) {
+		FAIL("no page of the outer range after the unregister\n");
+		return (-EINVAL);
+	}
+	if ((error = vm_phys_fictitious_reg_range(sub, sub + PAGE_SIZE,
+	    VM_MEMATTR_UNCACHEABLE)) != 0) {
+		FAIL("a range in a registered range gives %d\n", error);
+		return (-error);
+	}
+	if (PHYS_TO_VM_PAGE(sub) != outer) {
+		FAIL("a range in a registered range changed the page\n");
+		return (-EINVAL);
+	}
+	vm_phys_fictitious_unreg_range(sub, sub + PAGE_SIZE);
+	vm_phys_fictitious_unreg_range(lkm_bar, lkm_bar + lkm_bar_len);
+	if (PHYS_TO_VM_PAGE(sub) != NULL) {
+		FAIL("a page after the unregister of all ranges\n");
+		return (-EINVAL);
+	}
+	return (0);
+}
+
 static int
 lkm_check_shmem(void)
 {
@@ -408,6 +472,8 @@ lkm_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 		    (uintmax_t)lkm_bar_len);
 		return (-ENXIO);
 	}
+	if ((error = lkm_check_nested()) != 0)
+		return (error);
 	if ((error = vm_phys_fictitious_reg_range(lkm_bar,
 	    lkm_bar + lkm_bar_len, VM_MEMATTR_UNCACHEABLE)) != 0) {
 		FAIL("vm_phys_fictitious_reg_range gives %d\n", error);

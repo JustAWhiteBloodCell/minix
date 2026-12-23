@@ -3,9 +3,11 @@
  *
  * A GTT mmap of i915 (vm_fault_gtt()) puts the pages of the aperture into
  * the mapping of the process. LinuxKPI needs a fictitious page for each of
- * them (PHYS_TO_VM_PAGE()). FreeBSD registers the range in the fbdev
- * emulation (intel_fbdev.c), which MINIX-CS does not have. Thus the i915
- * process registers the mappable aperture of each device after the attach.
+ * them (PHYS_TO_VM_PAGE()). FreeBSD registers only the frame buffer of the
+ * fbdev emulation (intel_fbdev.c). Thus the i915 process registers all of
+ * the mappable aperture of each device after the attach. The frame buffer
+ * of the fbdev emulation is in the aperture: the shim accepts a range that
+ * contains a different range (see vm_phys_fictitious_reg_range()).
  */
 #include <drm/drm_drv.h>
 #include <drm/drm_file.h>

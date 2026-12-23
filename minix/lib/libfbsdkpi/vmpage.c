@@ -466,15 +466,25 @@ kmem_free(void *addr, vm_size_t size)
 
 void	(*fbsdkpi_sg_pager_dealloc)(vm_object_t);
 
-/* The ranges of fictitious pages (vm_phys_fictitious_reg_range()). */
+/*
+ * The ranges of fictitious pages (vm_phys_fictitious_reg_range()), in the
+ * sequence of registration.
+ *
+ * A range can contain a different range: for example, i915 registers the
+ * GTT aperture, and the fbdev emulation of i915 registers its frame buffer,
+ * which is in the aperture. Each range has its own pages, but an address
+ * must have one fictitious page: PHYS_TO_VM_PAGE() gives the page of the
+ * first registered range that contains the address. Ranges that overlap
+ * but do not contain each other are an error (EBUSY).
+ */
 struct fict_range {
-	LIST_ENTRY(fict_range) link;
+	TAILQ_ENTRY(fict_range) link;
 	vm_paddr_t	 start;
 	vm_paddr_t	 end;
 	vm_page_t	 pages;
 };
-static LIST_HEAD(, fict_range) fict_ranges =
-    LIST_HEAD_INITIALIZER(fict_ranges);
+static TAILQ_HEAD(, fict_range) fict_ranges =
+    TAILQ_HEAD_INITIALIZER(fict_ranges);
 
 int
 vm_phys_fictitious_reg_range(vm_paddr_t start, vm_paddr_t end,
@@ -497,11 +507,16 @@ vm_phys_fictitious_reg_range(vm_paddr_t start, vm_paddr_t end,
 		fr->pages[i].busy_lock = VPB_UNBUSIED;
 	}
 	mtx_lock(&page_mtx);
-	LIST_FOREACH(o, &fict_ranges, link)
-		if (start < o->end && o->start < end)
-			break;
+	TAILQ_FOREACH(o, &fict_ranges, link) {
+		if (end <= o->start || o->end <= start)
+			continue;	/* no overlap */
+		if ((o->start <= start && end <= o->end) ||
+		    (start <= o->start && o->end <= end))
+			continue;	/* one range contains the other */
+		break;
+	}
 	if (o == NULL)
-		LIST_INSERT_HEAD(&fict_ranges, fr, link);
+		TAILQ_INSERT_TAIL(&fict_ranges, fr, link);
 	mtx_unlock(&page_mtx);
 	if (o != NULL) {
 		free(fr->pages, M_VMPAGE);
@@ -517,11 +532,11 @@ vm_phys_fictitious_unreg_range(vm_paddr_t start, vm_paddr_t end)
 	struct fict_range *fr;
 
 	mtx_lock(&page_mtx);
-	LIST_FOREACH(fr, &fict_ranges, link)
+	TAILQ_FOREACH(fr, &fict_ranges, link)
 		if (fr->start == start && fr->end == end)
 			break;
 	if (fr != NULL)
-		LIST_REMOVE(fr, link);
+		TAILQ_REMOVE(&fict_ranges, fr, link);
 	mtx_unlock(&page_mtx);
 	if (fr == NULL)
 		panic("vm_phys_fictitious_unreg_range: %#jx-%#jx is not a "
@@ -536,7 +551,7 @@ fict_find(vm_paddr_t pa)
 {
 	struct fict_range *fr;
 
-	LIST_FOREACH(fr, &fict_ranges, link)
+	TAILQ_FOREACH(fr, &fict_ranges, link)
 		if (pa >= fr->start && pa < fr->end)
 			return (&fr->pages[(pa - fr->start) / PAGE_SIZE]);
 	return (NULL);
