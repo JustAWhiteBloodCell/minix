@@ -46,3 +46,17 @@ scrub_check()
 	    grep "No known data errors" /tmp/zfs.out >/dev/null || {
 		FAIL "the scrub found errors"; cat /tmp/zfs.out; }
 }
+
+# The disk that came back with "zpool online" has all the data of the pool.
+# zpool online only requests the resilver (spa_async_request), and "zpool
+# wait -t resilver" sees only a resilver that has started: it can return
+# before the resilver starts. A scrub to its end also makes the missing data
+# of the disk empty (the DTL). A resilver that starts during the scrub stops
+# the scrub, and a scrub does not start during a resilver; the second wait is
+# for that resilver.
+resilvered()
+{
+	run zpool wait -t resilver $P
+	zpool scrub -w $P >/dev/null 2>&1
+	run zpool wait -t resilver $P
+}

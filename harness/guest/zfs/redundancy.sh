@@ -31,12 +31,12 @@ do
 	dd if=/dev/urandom of=/$P/new bs=1m count=10 2>/dev/null || FAIL "dd"
 	sum=$(md5 -q /$P/new)
 	run zpool online $P vnd1
-	run zpool wait -t resilver $P
+	resilvered
 	run zpool offline $P vnd0
 	[ "$(md5 -q /$P/new)" = "$sum" ] ||
 	    FAIL "$pool: the disk did not get the data"
 	run zpool online $P vnd0
-	run zpool wait -t resilver $P
+	resilvered
 	scrub_check
 	run zpool destroy $P
 done
