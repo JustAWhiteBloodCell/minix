@@ -536,7 +536,7 @@ Total for steps 0 to 3: approximately 16 to 19 weeks.
 `tar`, `find`, `grep`, `sed`, `awk`, `sort` and `xargs` run (the `fbsd`
 suite). The private operations of `_umtx_op` and the thread calls of
 group 2 are in step 1 also, because `libc.so.7` needs `libthr` for some
-programs. Not done: the libc ATF tests, the shared page of VFS (the shim
+programs. Not done: the shared page of VFS (the shim
 maps its own signal page), the lookup of `/compat/freebsd` in VFS (the
 shim does it), the `xsave` area in `ucontext_t`.
 
@@ -615,6 +615,32 @@ kernel: a SipHash of the physical address of the object, thus all
 processes that map the object find the same file, and the name does not
 tell the physical address. The file has the mode 0600: only processes of
 the same user share such an object.
+
+The FreeBSD libc ATF tests (`/usr/tests/lib/libc` of `tests.txz`) run
+with the shim. For them, the shim and MINIX-CS have:
+`getitimer` and `setitimer` with the 64-bit `tv_usec`, the remaining time
+of `nanosleep`, `clock_nanosleep` with `TIMER_ABSTIME`, `getpriority` and
+`setpriority`, `getfsstat` (`df`, `mount`), `kern.domainname`,
+`sendfile`, the status of a child that continued (`WIFCONTINUED`),
+datagram socket pairs (in UDS), `issetugid` after a `set*id` call (in
+PM), and the UTF-8 locales in `/compat/freebsd`. When a program gives a
+bad address that the shim reads or writes itself, the call gives
+`EFAULT`: the MINIX action of `SIGSEGV` and `SIGBUS` is always the
+handler of the shim. After a fault in the text of the shim, the handler
+finds the frame of the call (`entry.S` puts a mark below it) and ends
+the call with `EFAULT`; after a different fault, it starts the handler
+of the program or does the default action.
+
+Known differences that the libc tests show:
+
+* A FreeBSD pipe is bidirectional; a MINIX pipe is not. `popen(3)` with
+  the mode `"r+"` gives `EINVAL`.
+* `stat("/usr")` finds `/compat/freebsd/usr` first, but a lookup
+  relative to a descriptor of `/` (`fstatat`, as in `fts(3)`) finds the
+  MINIX `/usr` when `/compat/freebsd` does not have the name.
+* SysV message queues, `mincore`, `revoke`, `RLIMIT_FSIZE` and
+  `RLIMIT_NPROC` are not in MINIX-CS. An exit status has 8 bits in
+  `si_status`.
 
 A process descriptor of the shim is a descriptor of `/dev/null` and an
 entry in a table of the process. A process that gets the descriptor in
