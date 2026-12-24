@@ -244,8 +244,11 @@ fs_bread(dev_t dev, struct fsdriver_data *data, size_t bytes, off_t pos,
 }
 
 /*
- * Give VM a part of the disk, for a mapping of the block device. VM uses the
- * pages one time only: the next mapping reads the disk again.
+ * Give VM a part of a block device, for a mapping of the device: the disk of
+ * this file system, or an unmounted device when this is the root file system.
+ * VM uses the pages one time only: the next mapping reads the device again.
+ * The part of the last page after the end of the device is zero. A page after
+ * the end of the device gives 0 bytes: VM does not map it.
  */
 static ssize_t
 fs_bpeek(dev_t dev, struct fsdriver_data *unused __unused, size_t bytes,
@@ -256,8 +259,6 @@ fs_bpeek(dev_t dev, struct fsdriver_data *unused __unused, size_t bytes,
 	char *buf;
 	ssize_t r;
 
-	if (dev != fs_dev)
-		return EINVAL;
 	buf = mmap(NULL, bytes, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE,
 	    -1, 0);
 	if (buf == MAP_FAILED)
@@ -265,7 +266,11 @@ fs_bpeek(dev_t dev, struct fsdriver_data *unused __unused, size_t bytes,
 	data.endpt = SELF;
 	data.ptr = buf;
 	data.size = bytes;
-	if ((r = service_disk_raw(&data, bytes, pos, FALSE)) > 0) {
+	if (dev != fs_dev)
+		r = service_dev_raw(dev, &data, bytes, pos, FALSE);
+	else
+		r = service_disk_raw(&data, bytes, pos, FALSE);
+	if (r > 0) {
 		/* VM takes only pages that have memory: write to all. */
 		memset(buf + r, 0, bytes - r);
 		r = vm_set_cacheblock(buf, dev, pos, VMC_NO_INODE, 0, &flags,
