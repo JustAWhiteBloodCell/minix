@@ -181,6 +181,7 @@ handle_message(message *m_reply)
 #endif
 
 		call_slot = mp;
+		call_frame = FALSE;
 		result = do_call(call_index);
 		call_slot = NULL;
 

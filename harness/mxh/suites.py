@@ -1181,6 +1181,8 @@ REGRESS_CHECKS = [
     ("sigsuspend(2) lets two signals through, and each handler calls PM at "
      "once", "cc -O2 -o sig_suspend_two sig_suspend_two.c",
      "./sig_suspend_two"),
+    ("two signals that a sigreturn(2) lets through get correct signal frames",
+     "cc -O2 -o sig_return_two sig_return_two.c", "./sig_return_two"),
     ("a program can have 500 threads at the same time (the process tables had "
      "256 slots)",
      "cc -o thread_many thread_many.c -lpthread", "./thread_many"),

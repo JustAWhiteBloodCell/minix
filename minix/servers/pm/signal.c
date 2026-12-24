@@ -1352,12 +1352,20 @@ signals_itself(struct mproc *rmp)
  * signal that VFS counted or after the PM_SIGPROCMASK of the pselect(2).
  * A PM_SIGPROCMASK is not in this list: VFS must count its signal, else the
  * select of a pselect(2) does not see a signal that the new mask let through.
+ *
+ * A sigreturn(2) makes only one frame in this way. The kernel puts that frame
+ * at the restored stack pointer, in the place of the frame of the handler that
+ * returned. A second frame goes below the first one, on the stack of
+ * sigreturn(), where the message for the reply of PM is: the reply would
+ * change that frame. A further signal thus takes the usual path, which makes
+ * its frame after the reply.
  */
 
-  return rmp == call_slot &&
-	(call_nr == PM_KILL || call_nr == PM_THREAD_KILL ||
-	call_nr == PM_SIGRETURN) &&
-	!(rmp->mp_flags & (PROC_STOPPED | DELAY_CALL | PM_SUSPENDED));
+  if (rmp != call_slot ||
+      (rmp->mp_flags & (PROC_STOPPED | DELAY_CALL | PM_SUSPENDED)))
+	return FALSE;
+  return call_nr == PM_KILL || call_nr == PM_THREAD_KILL ||
+	(call_nr == PM_SIGRETURN && !call_frame);
 }
 
 /*===========================================================================*
@@ -1441,9 +1449,10 @@ sig_send(
  */
   struct sigmsg sigmsg;
   struct sigorigin *so;
-  int i, r, restart, sigflags, slot;
+  int i, r, restart, sigflags, slot, itself;
 
-  assert((rmp->mp_flags & PROC_STOPPED) || signals_itself(rmp));
+  itself = signals_itself(rmp);
+  assert((rmp->mp_flags & PROC_STOPPED) || itself);
 
   sigflags = rmp->mp_sigact[signo].sa_flags;
   slot = (int) (rmp - mproc);
@@ -1498,6 +1507,8 @@ sig_send(
   if (r != OK) {
 	panic("sys_sigsend failed: %d", r);
   }
+  if (itself)
+	call_frame = TRUE;
 
   /* Was the process suspended in PM? Then interrupt the blocking call. */
   if (rmp->mp_flags & PM_SUSPENDED) {
@@ -1525,7 +1536,7 @@ sig_send(
 	 * and restart_sigs() will resume the process later. A process that
 	 * signals itself is not stopped.
 	 */
-	assert((rmp->mp_flags & UNPAUSED) || signals_itself(rmp));
+	assert((rmp->mp_flags & UNPAUSED) || itself);
   }
 
   return(TRUE);

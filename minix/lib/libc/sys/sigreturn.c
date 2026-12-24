@@ -18,9 +18,10 @@ int sigreturn(struct sigcontext *scp)
    * handler at the same time. The message is on the stack. PM replies to it
    * after the kernel restored the registers, but the thread does not run
    * before it has the reply, thus nothing else uses this part of the stack
-   * yet. The exception is the frame of a new signal: PM can make it before the
-   * reply, in the place of the old frame. The stack of this function starts at
-   * the end of the old frame. 'gap' keeps the message out of that frame.
+   * yet. The exception is the frame of a new signal: PM can make one frame
+   * before the reply, in the place of the old frame (see signals_itself() in
+   * PM). The stack of this function starts at the end of the old frame. 'gap'
+   * keeps the message out of that frame.
    */
   struct {
 	message m;		/* at the lower address */

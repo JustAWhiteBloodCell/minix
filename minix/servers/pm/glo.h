@@ -20,6 +20,7 @@ struct pm_call {
   int pc_who_p, pc_who_e;	/* caller's proc number, endpoint */
   int pc_call_nr;		/* system call number */
   struct mproc *pc_caller;	/* the slot whose PM call is in work, or NULL */
+  int pc_frame;			/* the call made a signal frame in its caller */
 };
 EXTERN struct pm_call pm_calls[SRV_NR_SLOTS];
 
@@ -38,6 +39,7 @@ static inline struct pm_call *pm_call_cur(void)
 #define who_e		(pm_call_cur()->pc_who_e)
 #define call_nr		(pm_call_cur()->pc_call_nr)
 #define call_slot	(pm_call_cur()->pc_caller)
+#define call_frame	(pm_call_cur()->pc_frame)
 
 extern int (* const call_vec[])(void);
 EXTERN sigset_t core_sset;	/* which signals cause core images */

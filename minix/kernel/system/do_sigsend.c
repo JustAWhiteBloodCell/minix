@@ -38,6 +38,31 @@ int do_sigsend(struct proc * caller, message * m_ptr)
 		(vir_bytes)&smsg, (phys_bytes) sizeof(struct sigmsg))) != OK)
 	return r;
 
+  /* A message that the process did not get yet (it is stopped, or it did not
+   * run since the reply) goes to its memory first. The frame can cover the
+   * buffer of that message: for example, a second frame after a sigreturn(2)
+   * goes on the stack of sigreturn(), where the message for the reply of PM
+   * is. If the kernel copied the message later, the message would change the
+   * frame. The copy can fail with VMSUSPEND: then this call runs again, and
+   * the message is not delivered yet.
+   */
+  if (rp->p_misc_flags & MF_DELIVERMSG) {
+	if ((r = data_copy_vmcheck(caller, KERNEL,
+			(vir_bytes)&rp->p_delivermsg, rp->p_endpoint,
+			rp->p_delivermsg_vir, sizeof(message))) != OK)
+		return r;
+	rp->p_delivermsg.m_source = NONE;
+	rp->p_misc_flags &= ~(MF_DELIVERMSG | MF_MSGFAILED);
+	if (!(rp->p_misc_flags & MF_CONTEXT_SET))
+		rp->p_reg.retreg = OK;
+
+	/* A stop with RC_DELAY_REPLY waits for this delivery (see
+	 * switch_to_user()).
+	 */
+	if ((rp->p_misc_flags & MF_SIG_DELAY) && !RTS_ISSET(rp, RTS_SENDING))
+		sig_delay_done(rp);
+  }
+
   /* WARNING: the following code may be run more than once even for a single
    * signal delivery. Do not change registers here. See the comment below.
    */
