@@ -312,5 +312,12 @@ int sys_getpriority(struct shim_frame *f);
 int sys_setpriority(struct shim_frame *f);
 int sys_getsid(struct shim_frame *f);
 int sys_sched_yield(struct shim_frame *f);
+int sys_sched_get_priority_max(struct shim_frame *f);
+int sys_sched_get_priority_min(struct shim_frame *f);
+int sys_sched_getscheduler(struct shim_frame *f);
+int sys_sched_getparam(struct shim_frame *f);
+int sys_sched_setscheduler(struct shim_frame *f);
+int sys_sched_setparam(struct shim_frame *f);
+int sys_sched_rr_get_interval(struct shim_frame *f);
 
 #endif /* !FBSDSHIM_H */

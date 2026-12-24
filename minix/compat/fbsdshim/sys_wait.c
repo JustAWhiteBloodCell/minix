@@ -392,6 +392,119 @@ sys_sched_yield(struct shim_frame *f)
 	return 0;
 }
 
+/* The scheduling policies of FreeBSD. MINIX has one policy for user
+ * processes, which is SCHED_OTHER. Its priorities are the nice values, as
+ * on FreeBSD; the real-time policies have the priorities 0 to 31.
+ */
+#define FBSD_SCHED_FIFO		1
+#define FBSD_SCHED_OTHER	2
+#define FBSD_SCHED_RR		3
+#define FBSD_RTP_PRIO_MAX	31
+#define FBSD_PRIO_MIN		(-20)
+#define FBSD_PRIO_MAX		20
+#define FBSD_RR_INTERVAL_NS	100000000	/* the quantum of SCHED_RR */
+
+static int
+sched_range(uint64_t policy, int max, uint64_t *res)
+{
+	switch ((int) policy) {
+	case FBSD_SCHED_FIFO:
+	case FBSD_SCHED_RR:
+		*res = max ? FBSD_RTP_PRIO_MAX : 0;
+		return 0;
+	case FBSD_SCHED_OTHER:
+		*res = (uint64_t) (int64_t) (max ? FBSD_PRIO_MAX :
+		    FBSD_PRIO_MIN);
+		return 0;
+	default:
+		return FBSD_EINVAL;
+	}
+}
+
+/* sched_get_priority_max(int policy) */
+int
+sys_sched_get_priority_max(struct shim_frame *f)
+{
+	return sched_range(f->rdi, 1, &f->result);
+}
+
+/* sched_get_priority_min(int policy) */
+int
+sys_sched_get_priority_min(struct shim_frame *f)
+{
+	return sched_range(f->rdi, 0, &f->result);
+}
+
+/* sched_getscheduler(pid_t pid): each process has SCHED_OTHER. */
+int
+sys_sched_getscheduler(struct shim_frame *f)
+{
+	if ((int64_t) f->rdi < 0)
+		return FBSD_EINVAL;
+	f->result = FBSD_SCHED_OTHER;
+	return 0;
+}
+
+/* sched_getparam(pid_t pid, struct sched_param *param): the priority of
+ * SCHED_OTHER, which is 0 as on FreeBSD.
+ */
+int
+sys_sched_getparam(struct shim_frame *f)
+{
+	int *param = (int *) f->rsi;
+
+	if ((int64_t) f->rdi < 0)
+		return FBSD_EINVAL;
+	*param = 0;
+	f->result = 0;
+	return 0;
+}
+
+/* sched_setscheduler(pid_t pid, int policy, const struct sched_param *)
+ * and sched_setparam(pid_t pid, const struct sched_param *): only
+ * SCHED_OTHER with the priority 0. A real-time policy needs privileges
+ * that MINIX does not give: EPERM.
+ */
+static int
+sched_set(uint64_t pid, uint64_t policy, const int *param, uint64_t *res)
+{
+	if ((int64_t) pid < 0)
+		return FBSD_EINVAL;
+	if ((int) policy == FBSD_SCHED_FIFO || (int) policy == FBSD_SCHED_RR)
+		return FBSD_EPERM;
+	if ((int) policy != FBSD_SCHED_OTHER || *param != 0)
+		return FBSD_EINVAL;
+	*res = 0;
+	return 0;
+}
+
+int
+sys_sched_setscheduler(struct shim_frame *f)
+{
+	return sched_set(f->rdi, f->rsi, (const int *) f->rdx, &f->result);
+}
+
+int
+sys_sched_setparam(struct shim_frame *f)
+{
+	return sched_set(f->rdi, FBSD_SCHED_OTHER, (const int *) f->rsi,
+	    &f->result);
+}
+
+/* sched_rr_get_interval(pid_t pid, struct timespec *interval) */
+int
+sys_sched_rr_get_interval(struct shim_frame *f)
+{
+	int64_t *ts = (int64_t *) f->rsi;
+
+	if ((int64_t) f->rdi < 0)
+		return FBSD_EINVAL;
+	ts[0] = 0;
+	ts[1] = FBSD_RR_INTERVAL_NS;
+	f->result = 0;
+	return 0;
+}
+
 /* A FreeBSD struct timespec as a struct timeval, rounded up: the call
  * must not return before the time-out.
  */

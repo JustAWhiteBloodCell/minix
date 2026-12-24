@@ -76,6 +76,7 @@
 #include <poll.h>
 #include <spawn.h>
 #include <semaphore.h>
+#include <sched.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -1039,6 +1040,36 @@ procdesc(void)
 #define CREATE_SUBDIR	CREATE_DIR "/fbsd_calls_dir"
 #define IN_COMPAT(p)	"/compat/freebsd" p
 
+/*
+ * The calls of sched(3): Qt reads the priority range of a policy for the
+ * priorities of its threads. The shim had no system calls 327 to 334.
+ */
+static void
+sched_calls(void)
+{
+	struct sched_param sp = { 0 };
+	struct timespec ts = { 1, 1 };
+
+	CHECK(sched_get_priority_min(SCHED_OTHER) == -20 &&
+	    sched_get_priority_max(SCHED_OTHER) == 20 &&
+	    sched_get_priority_min(SCHED_FIFO) == 0 &&
+	    sched_get_priority_max(SCHED_RR) == 31,
+	    "sched_get_priority_min and max");
+	CHECK(sched_get_priority_max(99) == -1 && errno == EINVAL,
+	    "sched_get_priority_max of a bad policy");
+	CHECK(sched_getscheduler(0) == SCHED_OTHER, "sched_getscheduler");
+	sp.sched_priority = 5;
+	CHECK(sched_getparam(0, &sp) == 0 && sp.sched_priority == 0,
+	    "sched_getparam");
+	CHECK(sched_setscheduler(0, SCHED_OTHER, &sp) == 0,
+	    "sched_setscheduler SCHED_OTHER");
+	sp.sched_priority = 1;
+	CHECK(sched_setscheduler(0, SCHED_FIFO, &sp) == -1 && errno == EPERM,
+	    "sched_setscheduler SCHED_FIFO");
+	CHECK(sched_rr_get_interval(0, &ts) == 0 && ts.tv_sec == 0 &&
+	    ts.tv_nsec > 0, "sched_rr_get_interval");
+}
+
 static void
 compat_paths(void)
 {
@@ -1148,6 +1179,7 @@ main(int argc, char **argv)
 	procdesc();
 	compat_paths();
 	proc_info();
+	sched_calls();
 	printf("%s: %s\n", argv[0], fail ? "FAIL" : "PASS");
 	return fail;
 }
