@@ -1013,6 +1013,17 @@ FBSD_COMMANDS = [
      "/compat/freebsd/bin/sh -c 'echo one; /bin/echo two; ls -d /compat/freebsd/bin'"
      " > /tmp/fbsd/sh.out && cat /tmp/fbsd/sh.out && "
      "printf 'one\\ntwo\\n/compat/freebsd/bin\\n' | cmp - /tmp/fbsd/sh.out"),
+    # An absolute symbolic link in /compat/freebsd (/usr/local/bin/firefox)
+    # points into /compat/freebsd. The shim looks up the target there after
+    # the lookup of VFS fails; its second PM_EXEC used the message of the
+    # reply to the first one and failed with EFAULT.
+    ("execve of an absolute symbolic link in /compat/freebsd runs its target "
+     "in /compat/freebsd",
+     "/compat/freebsd/bin/sh -c '"
+     "set -e; cp /bin/echo /libexec/mxh_echo; ln -sf /libexec/mxh_echo /bin/mxh_echo; "
+     "test -f /compat/freebsd/libexec/mxh_echo; test -L /compat/freebsd/bin/mxh_echo; "
+     "test \"$(/bin/mxh_echo link ok)\" = \"link ok\"; rm /bin/mxh_echo /libexec/mxh_echo; "
+     "echo exec link ok'"),
     # In a FreeBSD program, /usr/bin/tar and the other names find the
     # FreeBSD programs in /compat/freebsd first.
     ("FreeBSD tar and find copy a directory tree; grep, sed, awk, sort and "

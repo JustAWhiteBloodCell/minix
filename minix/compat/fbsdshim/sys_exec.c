@@ -96,6 +96,24 @@ user_sp(void)
 	return sp;
 }
 
+/* PM_EXEC of the program 'name' with the frame 'buf' of 'size' bytes. The
+ * reply overwrites the message: each call makes a new one.
+ */
+static int
+pm_exec(const char *name, vir_bytes buf, size_t size, vir_bytes ps_str)
+{
+	message m;
+	uint64_t res;
+
+	memset(&m, 0, sizeof(m));
+	m.m_lc_pm_exec.name = (vir_bytes) name;
+	m.m_lc_pm_exec.namelen = strlen(name) + 1;
+	m.m_lc_pm_exec.frame = buf;
+	m.m_lc_pm_exec.framelen = size;
+	m.m_lc_pm_exec.ps_str = ps_str;
+	return shim_call(PM_PROC_NR, PM_EXEC, &m, &res);
+}
+
 /* Start the program 'path' with PM_EXEC. A program with an absolute path
  * in FBSD_ROOT runs before the program of MINIX with that path.
  */
@@ -107,10 +125,8 @@ exec_program(const char *path, char *const *argv, char *const *envp)
 	int argc = 0, envc = 0, r, i;
 	char *frame, *fp, **fpw, *strings;
 	struct ps_strings *psp;
-	vir_bytes vsp, buf;
+	vir_bytes vsp, buf, ps_str;
 	struct shim_frame mf;
-	message m;
-	uint64_t res;
 
 	for (i = 0; argv != NULL && argv[i] != NULL; i++, argc++)
 		size += sizeof(char *) + strlen(argv[i]) + 1;
@@ -159,34 +175,20 @@ exec_program(const char *path, char *const *argv, char *const *envp)
 	psp->ps_envstr = psp->ps_argvstr + argc + 1;
 	psp->ps_nenvstr = envc;
 
+	ps_str = vsp + ((char *) psp - frame);
 	r = FBSD_ENOENT;
 	rlen = sizeof(FBSD_ROOT) - 1;
 	plen = strlen(path);
 	if (path[0] == '/' && rlen + plen < sizeof(cpath)) {
 		memcpy(cpath, FBSD_ROOT, rlen);
 		memcpy(cpath + rlen, path, plen + 1);
-		memset(&m, 0, sizeof(m));
-		m.m_lc_pm_exec.name = (vir_bytes) cpath;
-		m.m_lc_pm_exec.namelen = rlen + plen + 1;
-		m.m_lc_pm_exec.frame = buf;
-		m.m_lc_pm_exec.framelen = size;
-		m.m_lc_pm_exec.ps_str = vsp + ((char *) psp - frame);
-		r = shim_call(PM_PROC_NR, PM_EXEC, &m, &res);
+		r = pm_exec(cpath, buf, size, ps_str);
 		if ((r == FBSD_ENOENT || r == FBSD_ENOTDIR) &&
-		    compat_resolve(cpath, sizeof(cpath), 1)) {
-			m.m_lc_pm_exec.namelen = strlen(cpath) + 1;
-			r = shim_call(PM_PROC_NR, PM_EXEC, &m, &res);
-		}
+		    compat_resolve(cpath, sizeof(cpath), 1))
+			r = pm_exec(cpath, buf, size, ps_str);
 	}
-	if (r == FBSD_ENOENT || r == FBSD_ENOTDIR) {
-		memset(&m, 0, sizeof(m));
-		m.m_lc_pm_exec.name = (vir_bytes) path;
-		m.m_lc_pm_exec.namelen = plen + 1;
-		m.m_lc_pm_exec.frame = buf;
-		m.m_lc_pm_exec.framelen = size;
-		m.m_lc_pm_exec.ps_str = vsp + ((char *) psp - frame);
-		r = shim_call(PM_PROC_NR, PM_EXEC, &m, &res);
-	}
+	if (r == FBSD_ENOENT || r == FBSD_ENOTDIR)
+		r = pm_exec(path, buf, size, ps_str);
 
 	mf.rdi = buf;
 	mf.rsi = size;
