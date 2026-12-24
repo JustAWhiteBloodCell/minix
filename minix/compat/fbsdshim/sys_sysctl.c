@@ -35,6 +35,7 @@ struct node {
 
 static int pagesizes(void *oldp, size_t *oldlenp);
 static int usrstack(void *oldp, size_t *oldlenp);
+static int vm_guest(void *oldp, size_t *oldlenp);
 static int availpages(void *oldp, size_t *oldlenp);
 static int mib_sysctl(const int *name, unsigned int namelen, void *oldp,
     size_t *oldlenp);
@@ -74,6 +75,11 @@ static const struct node nodes[] = {
 	    { 6, 3 }, NULL },
 	{ "kern.smp.maxcpus", { 1, FBSD_OID_AUTO + 0, 2 }, 3, K_INT, NULL,
 	    256, { 0 }, NULL },
+	{ "kern.vm_guest", { 1, FBSD_OID_AUTO + 1 }, 2, K_FUNC, NULL, 0,
+	    { 0 }, vm_guest },
+	/* The size of cpuset_t (CPU_SETSIZE 1024) */
+	{ "kern.sched.cpusetsize", { 1, FBSD_OID_AUTO + 2, 1 }, 3, K_INT,
+	    NULL, 128, { 0 }, NULL },
 };
 
 #define NNODES	(sizeof(nodes) / sizeof(nodes[0]))
@@ -115,6 +121,31 @@ copy_out(const void *val, size_t size, void *oldp, size_t *oldlenp)
 	memcpy(oldp, val, size);
 	*oldlenp = size;
 	return 0;
+}
+
+/* kern.vm_guest: the hypervisor, from the CPUID instruction ("none" on
+ * a real computer). Tests of FreeBSD use it to accept a less exact time.
+ */
+static int
+vm_guest(void *oldp, size_t *oldlenp)
+{
+	uint32_t a, b, c, d;
+	char vendor[13];
+	const char *name = "none";
+
+	__asm__ volatile("cpuid" : "=a"(a), "=b"(b), "=c"(c), "=d"(d) :
+	    "a"(1), "c"(0));
+	if (c & (1U << 31)) {
+		__asm__ volatile("cpuid" : "=a"(a), "=b"(b), "=c"(c),
+		    "=d"(d) : "a"(0x40000000), "c"(0));
+		memcpy(vendor, &b, 4);
+		memcpy(vendor + 4, &c, 4);
+		memcpy(vendor + 8, &d, 4);
+		vendor[12] = '\0';
+		name = str_eq(vendor, "KVMKVMKVM", 9) ? "kvm" :
+		    "generic";
+	}
+	return copy_out(name, strlen(name) + 1, oldp, oldlenp);
 }
 
 /* kern.usrstack: the top of the stack of the main thread. */

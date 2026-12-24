@@ -8,7 +8,9 @@
  * posix_fallocate; shm_open with SHM_ANON and with a name, shm_unlink and
  * memfd_create; msync and mlock; FIONBIO, FIOASYNC, FIOCLEX and FIONCLEX
  * on a socket; a semaphore that two processes share; eventfd;
- * posix_spawn (rfork with RFSPAWN); getifaddrs.
+ * posix_spawn (rfork with RFSPAWN); getifaddrs; getcwd(3) (__getcwd) in
+ * a directory of /compat/freebsd; fdopendir(3) (fcntl F_ISUNIONSTACK);
+ * the sysctl kern.vm_guest.
  *
  * Root cause that it shows if it fails: the call in the shim
  * (minix/compat/fbsdshim).
@@ -18,6 +20,7 @@
  */
 #include <sys/types.h>
 #include <sys/eventfd.h>
+#include <sys/sysctl.h>
 #include <sys/file.h>
 #include <sys/filio.h>
 #include <sys/ioctl.h>
@@ -29,6 +32,7 @@
 #include <sys/time.h>
 #include <sys/wait.h>
 
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <ifaddrs.h>
@@ -317,6 +321,35 @@ evfd(void)
 extern char **environ;
 
 static void
+dirs(void)
+{
+	char buf[1024], guest[32];
+	size_t len = sizeof(guest);
+	DIR *d;
+	int fd, n = 0;
+
+	CHECK(chdir("/compat/freebsd/usr/lib") == 0, "chdir");
+	CHECK(getcwd(buf, sizeof(buf)) != NULL &&
+	    strstr(buf, "/compat/freebsd/usr/lib") != NULL,
+	    "getcwd in /compat/freebsd/usr/lib: %s (errno %d)", buf, errno);
+	CHECK(chdir("/") == 0 && getcwd(buf, sizeof(buf)) != NULL &&
+	    strcmp(buf, "/") == 0, "getcwd in /: %s", buf);
+
+	fd = open("/tmp", O_RDONLY | O_DIRECTORY);
+	d = fd >= 0 ? fdopendir(fd) : NULL;
+	CHECK(d != NULL, "fdopendir: errno %d", errno);
+	if (d != NULL) {
+		while (readdir(d) != NULL)
+			n++;
+		closedir(d);
+	}
+	CHECK(n >= 2, "readdir after fdopendir: %d entries", n);
+
+	CHECK(sysctlbyname("kern.vm_guest", guest, &len, NULL, 0) == 0 &&
+	    len > 1, "sysctl kern.vm_guest: errno %d", errno);
+}
+
+static void
 spawn_ifaddrs(void)
 {
 	char *argv[] = { "/bin/sh", "-c", "exit 7", NULL };
@@ -349,6 +382,7 @@ main(int argc, char **argv)
 	pshared();
 	evfd();
 	spawn_ifaddrs();
+	dirs();
 	printf("%s: %s\n", argv[0], fail ? "FAIL" : "PASS");
 	return fail;
 }

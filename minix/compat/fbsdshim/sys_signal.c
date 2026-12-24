@@ -20,11 +20,6 @@
 #include <minix/callnr.h>
 #include <minix/com.h>
 
-/* FreeBSD signals 1 to 31 have the same numbers as MINIX signals; their
- * bits in a sigset_t are the same too.
- */
-#define FBSD_SIG_LAST_SAME	31
-#define SIGSET_SAME		0x7fffffffU
 #define FBSD_NSIG		128
 
 /* struct sigaction of FreeBSD. */
@@ -139,7 +134,8 @@ typedef char check_fp[sizeof(((struct sigcontext *) 0)->sc_fpu_state) == 512 ?
     1 : -1];
 
 /* The actions of the program. MINIX has actions only for the signals 1 to
- * 31; the others (for example SIGTHR, 32) are kept here only.
+ * FBSD_SIG_LAST_SAME; the others (for example SIGLIBRT, 33) are kept here
+ * only.
  */
 static struct fbsd_sigaction actions[FBSD_NSIG];
 
@@ -220,8 +216,11 @@ sys_sigaction(struct shim_frame *f)
 		memset(&ma, 0, sizeof(ma));
 		sigset_in(act->mask, &ma.sa_mask);
 		ma.sa_flags = act->flags;
+		/* SIGTHR is ignored by default; MINIX SIGPWR ends the
+		 * process.
+		 */
 		if (act->handler == FBSD_SIG_DFL)
-			ma.sa_handler = SIG_DFL;
+			ma.sa_handler = sig == FBSD_SIGTHR ? SIG_IGN : SIG_DFL;
 		else if (act->handler == FBSD_SIG_IGN)
 			ma.sa_handler = SIG_IGN;
 		else {

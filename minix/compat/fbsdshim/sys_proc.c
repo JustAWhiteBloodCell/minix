@@ -12,9 +12,6 @@
 #include <signal.h>
 #include <time.h>
 
-/* FreeBSD signals 1 to 31 have the same numbers as MINIX signals. */
-#define FBSD_SIG_LAST_SAME	31
-
 int
 sys_exit(struct shim_frame *f)
 {
@@ -157,11 +154,6 @@ sys_kill(struct shim_frame *f)
 	m.m_lc_pm_sig.nr = sig;
 	return shim_call(PM_PROC_NR, PM_KILL, &m, &f->result);
 }
-
-/* The signals of a FreeBSD sigset_t that MINIX has: 1 to 31, bits 0 to 30.
- * The layout of the set is the same.
- */
-#define SIGSET_SAME	0x7fffffffU
 
 /* sigprocmask(int how, const sigset_t *set, sigset_t *oset). The values of
  * 'how' are the same.
@@ -434,13 +426,25 @@ sys_getrusage(struct shim_frame *f)
 	return shim_call(PM_PROC_NR, PM_GETRUSAGE, &m, &f->result);
 }
 
-/* sigqueue(pid_t pid, int signo, const union sigval value): kill. The
- * receiver does not get the value.
+#define FBSD_SIGQUEUE_TID	0x80000000U
+
+/* sigqueue(pid_t pid, int signo, const union sigval value): kill, or
+ * thr_kill if signo has __SIGQUEUE_TID (pthread_sigqueue(3)). The
+ * receiver does not get the value: MINIX has no queued signals.
  */
 int
 sys_sigqueue(struct shim_frame *f)
 {
-	return sys_kill(f);
+	struct shim_frame tf;
+	int r;
+
+	if (!((uint32_t) f->rsi & FBSD_SIGQUEUE_TID))
+		return sys_kill(f);
+	tf = *f;
+	tf.rsi = (uint32_t) f->rsi & ~FBSD_SIGQUEUE_TID;
+	r = sys_thr_kill(&tf);
+	f->result = tf.result;
+	return r;
 }
 
 /* getdtablesize(void): the soft limit of RLIMIT_NOFILE */

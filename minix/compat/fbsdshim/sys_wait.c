@@ -10,8 +10,6 @@
 #include <minix/callnr.h>
 #include <minix/com.h>
 
-#define SIGSET_SAME	0x7fffffffU
-
 /* The struct timeval of FreeBSD and of MINIX have the same layout on
  * amd64: a 64-bit time_t, and the microseconds in the next 8 bytes (a long
  * on FreeBSD, an int and padding on MINIX). The shim copies it.

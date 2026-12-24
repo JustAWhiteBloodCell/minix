@@ -541,6 +541,7 @@ sys_readlinkat(struct shim_frame *f)
 #define FBSD_F_SETLK		12
 #define FBSD_F_SETLKW		13
 #define FBSD_F_DUPFD_CLOEXEC	17
+#define FBSD_F_ISUNIONSTACK	21
 
 /* fcntl in VFS, with the MINIX command and flags */
 int
@@ -592,6 +593,12 @@ sys_fcntl(struct shim_frame *f)
 		return vfs_fcntl(fd, F_SETLK, 0, f->rdx, &f->result);
 	case FBSD_F_SETLKW:
 		return vfs_fcntl(fd, F_SETLKW, 0, f->rdx, &f->result);
+	case FBSD_F_ISUNIONSTACK:
+		/* fdopendir(3) asks it. MINIX-CS has no union mounts. */
+		if ((r = vfs_fcntl(fd, F_GETFD, 0, 0, &f->result)) != 0)
+			return r;
+		f->result = 0;
+		return 0;
 	default:
 		return FBSD_EINVAL;
 	}
@@ -720,6 +727,114 @@ sys_getdirentries(struct shim_frame *f)
 		used += len;
 	}
 	f->result = used;
+	return 0;
+}
+
+/* Find the entry of the directory 'dir' that is the file 'cur' (the same
+ * device and inode). Write its name into 'name'.
+ */
+static int
+dir_find(const char *dir, const struct stat *cur, char *name)
+{
+	char dbuf[2048], path[PATH_MAX];
+	struct shim_frame of;
+	struct dirent *d;
+	struct stat st;
+	message m;
+	uint64_t got, res;
+	size_t off, dlen = strlen(dir);
+	int fd, r = FBSD_ENOENT;
+
+	memset(&of, 0, sizeof(of));
+	of.rdi = (uint64_t) dir;
+	of.rsi = 0x00020000 | FBSD_O_CLOEXEC;	/* O_DIRECTORY of FreeBSD */
+	if ((r = sys_open(&of)) != 0)
+		return r;
+	r = FBSD_ENOENT;
+	fd = (int) of.result;
+	while (r == FBSD_ENOENT) {
+		memset(&m, 0, sizeof(m));
+		m.m_lc_vfs_readwrite.fd = fd;
+		m.m_lc_vfs_readwrite.buf = (vir_bytes) dbuf;
+		m.m_lc_vfs_readwrite.len = sizeof(dbuf);
+		if (shim_call(VFS_PROC_NR, VFS_GETDENTS, &m, &got) != 0 ||
+		    got == 0)
+			break;
+		for (off = 0; off < got && r == FBSD_ENOENT;
+		    off += d->d_reclen) {
+			d = (struct dirent *) (dbuf + off);
+			if (d->d_reclen == 0)
+				break;
+			if ((d->d_namlen == 1 && d->d_name[0] == '.') ||
+			    (d->d_namlen == 2 && d->d_name[0] == '.' &&
+			    d->d_name[1] == '.') ||
+			    dlen + 1 + d->d_namlen + 1 > sizeof(path))
+				continue;
+			/* A mount point has a different inode in the
+			 * directory: stat each entry.
+			 */
+			memcpy(path, dir, dlen);
+			path[dlen] = '/';
+			memcpy(path + dlen + 1, d->d_name, d->d_namlen + 1);
+			if (shim_stat(path, &st) != 0 ||
+			    st.st_dev != cur->st_dev || st.st_ino != cur->st_ino)
+				continue;
+			memcpy(name, d->d_name, d->d_namlen + 1);
+			r = 0;
+		}
+	}
+	memset(&m, 0, sizeof(m));
+	m.m_lc_vfs_close.fd = fd;
+	(void) shim_call(VFS_PROC_NR, VFS_CLOSE, &m, &res);
+	return r;
+}
+
+/* __getcwd(char *buf, size_t size). The path of the working directory,
+ * found up to the root with "..", as the MINIX libc does it but without
+ * chdir. The lookups are relative, thus FBSD_ROOT does not change them:
+ * the path is the MINIX path.
+ */
+int
+sys___getcwd(struct shim_frame *f)
+{
+	char *buf = (char *) f->rdi;
+	size_t size = f->rsi, len;
+	char up[PATH_MAX], name[NAME_MAX + 1], out[PATH_MAX];
+	struct stat cur, above;
+	char *p = out + sizeof(out) - 1;
+	size_t ulen = 1;
+	int r;
+
+	*p = '\0';
+	strcpy(up, ".");
+	if ((r = shim_stat(up, &cur)) != 0)
+		return r;
+	for (;;) {
+		if (ulen + 3 >= sizeof(up))
+			return FBSD_ENAMETOOLONG;
+		strcpy(up + ulen, ulen == 1 ? "." : "/..");
+		ulen += ulen == 1 ? 1 : 3;
+		if ((r = shim_stat(up, &above)) != 0)
+			return r;
+		if (above.st_dev == cur.st_dev && above.st_ino == cur.st_ino)
+			break;
+		if ((r = dir_find(up, &cur, name)) != 0)
+			return r;
+		len = strlen(name);
+		if ((size_t) (p - out) < len + 1)
+			return FBSD_ENAMETOOLONG;
+		p -= len;
+		memcpy(p, name, len);
+		*--p = '/';
+		cur = above;
+	}
+	if (*p == '\0')
+		*--p = '/';
+	len = strlen(p) + 1;
+	if (len > size)
+		return FBSD_ERANGE;
+	memcpy(buf, p, len);
+	f->result = 0;
 	return 0;
 }
 

@@ -579,6 +579,16 @@ of packages run, but some of them use FreeBSD base programs, for example
 `TMPDIR` with free space of two times the catalogue (`/usr/tmp` on a
 node).
 
+The FreeBSD libthr ATF tests (`tests.txz` of the release,
+`/usr/tests/lib/libthr`) run with the shim: 60 of 70 test cases pass. For
+them, the shim has the condition variables of `_umtx_op` (`CV_WAIT`,
+`CV_SIGNAL`, `CV_BROADCAST`, for `pthread_barrier` and process-shared
+conditions), `SIGTHR` (FreeBSD signal 32 is MINIX signal 32, ignored by
+default), `__getcwd`, `pthread_sigqueue` (the `__SIGQUEUE_TID` form of
+`sigqueue`), and the sysctl names `kern.vm_guest` and
+`kern.sched.cpusetsize`. Not done: the value of `sigqueue`, because MINIX
+has no queued signals.
+
 The wait table of `_umtx_op` is in the process. Thus a wake-up from a
 different process does not come to a thread that waits on an object in
 shared memory. Until prerequisite 4 is done, such a wait (a semaphore

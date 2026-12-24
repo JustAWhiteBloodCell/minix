@@ -107,7 +107,7 @@ sys_thr_kill(struct shim_frame *f)
 {
 	message m;
 
-	if (f->rsi == 0 || f->rsi > 31)
+	if (f->rsi == 0 || f->rsi > FBSD_SIG_LAST_SAME)
 		return FBSD_EINVAL;
 	memset(&m, 0, sizeof(m));
 	m.m_lc_pm_lwp.lwp = (int) f->rdi;
@@ -312,6 +312,9 @@ park(struct waiter *w, struct minix_park *mp)
 #define UMTX_OP_MUTEX_TRYLOCK		4
 #define UMTX_OP_MUTEX_LOCK		5
 #define UMTX_OP_MUTEX_UNLOCK		6
+#define UMTX_OP_CV_WAIT			8
+#define UMTX_OP_CV_SIGNAL		9
+#define UMTX_OP_CV_BROADCAST		10
 #define UMTX_OP_WAIT_UINT		11
 #define UMTX_OP_RW_RDLOCK		12
 #define UMTX_OP_RW_WRLOCK		13
@@ -643,6 +646,91 @@ sem2_wake(struct fbsd_usem2 *sem)
 	return 0;
 }
 
+/* struct ucond of FreeBSD: a condition variable in the kernel, for
+ * pthread_cond of process-shared conditions and pthread_barrier.
+ */
+struct fbsd_ucond {
+	volatile uint32_t c_has_waiters;
+	uint32_t c_flags;
+	uint32_t c_clockid;
+	uint32_t c_spare[1];
+};
+
+#define CVWAIT_ABSTIME		0x02
+#define CVWAIT_CLOCKID		0x04
+
+/* CV_WAIT: unlock the mutex 'm' and wait on 'cv'. The waiter is in the
+ * table before the unlock, thus a signal after the unlock wakes it. The
+ * call returns with the mutex unlocked.
+ */
+static int
+cv_wait(struct fbsd_ucond *cv, struct fbsd_umutex *m, struct minix_park *mp)
+{
+	struct waiter w;
+	int r;
+
+	waiter_init(&w);
+	lock_table();
+	__atomic_store_n(&cv->c_has_waiters, 1, __ATOMIC_RELEASE);
+	enqueue(&w, (vir_bytes) cv, 0);
+	unlock_table();
+	if ((r = mutex_unlock(m)) != 0) {
+		lock_table();
+		if (!w.woken)
+			dequeue(&w);
+		unlock_table();
+		return r;
+	}
+	return park(&w, mp);
+}
+
+/* CV_SIGNAL and CV_BROADCAST: wake one or all waiters of 'cv'. */
+static int
+cv_wake(struct fbsd_ucond *cv, int all)
+{
+	int lwp, count;
+
+	if (all) {
+		lock_table();
+		__atomic_store_n(&cv->c_has_waiters, 0, __ATOMIC_RELEASE);
+		unlock_table();
+		(void) umtx_wake((vir_bytes) cv, 0, 0x7fffffff);
+		return 0;
+	}
+	lock_table();
+	count = take((vir_bytes) cv, 0, 1, &lwp, 1);
+	if (!waiting((vir_bytes) cv, 0))
+		__atomic_store_n(&cv->c_has_waiters, 0, __ATOMIC_RELEASE);
+	unlock_table();
+	unpark_all(&lwp, count);
+	return 0;
+}
+
+/* The time-out of CV_WAIT: a struct timespec, relative unless
+ * CVWAIT_ABSTIME. The clock is c_clockid with CVWAIT_CLOCKID, else
+ * CLOCK_REALTIME.
+ */
+static int
+cv_timeout_in(const struct fbsd_ucond *cv, uint64_t flags, uint64_t addr,
+	struct minix_park *mp)
+{
+	const struct timespec *ts = (const struct timespec *) addr;
+
+	if (addr == 0)
+		return 0;
+	memset(mp, 0, sizeof(*mp));
+	mp->mp_clock = (flags & CVWAIT_CLOCKID) &&
+	    cv->c_clockid != FBSD_CLOCK_REALTIME ? CLOCK_MONOTONIC :
+	    CLOCK_REALTIME;
+	if (flags & CVWAIT_ABSTIME)
+		mp->mp_flags = TIMER_ABSTIME;
+	mp->mp_sec = ts->tv_sec;
+	mp->mp_nsec = ts->tv_nsec;
+	if (mp->mp_nsec < 0 || mp->mp_nsec >= 1000000000)
+		return FBSD_EINVAL;
+	return 1;
+}
+
 /* A wait on an object in memory that other processes share. The wait
  * table of the shim is in the process, thus a wake-up of a different
  * process does not come. The thread wakes up after SHARED_SLICE_MS at
@@ -716,6 +804,19 @@ sys_umtx_op(struct shim_frame *f)
 		break;
 	}
 
+	if (op == UMTX_OP_CV_WAIT) {
+		struct fbsd_ucond *cv = (struct fbsd_ucond *) obj;
+
+		if ((r = cv_timeout_in(cv, val, f->r8, &tm)) < 0)
+			return r;
+		if (r > 0)
+			mp = &tm;
+		if (cv->c_flags & USYNC_PROCESS_SHARED)
+			sliced = shared_slice(&mp, &slice);
+		r = cv_wait(cv, (struct fbsd_umutex *) f->r10, mp);
+		return (sliced && r == FBSD_ETIMEDOUT) ? 0 : r;
+	}
+
 	/* Waits that a different process can end. */
 	if (op == UMTX_OP_WAIT_UINT || (op == UMTX_OP_SEM2_WAIT &&
 	    (((struct fbsd_usem2 *) obj)->flags & USYNC_PROCESS_SHARED)) ||
@@ -772,6 +873,10 @@ sys_umtx_op(struct shim_frame *f)
 		return sem2_wait((struct fbsd_usem2 *) obj, mp);
 	case UMTX_OP_SEM2_WAKE:
 		return sem2_wake((struct fbsd_usem2 *) obj);
+	case UMTX_OP_CV_SIGNAL:
+		return cv_wake((struct fbsd_ucond *) obj, 0);
+	case UMTX_OP_CV_BROADCAST:
+		return cv_wake((struct fbsd_ucond *) obj, 1);
 	default:
 		return FBSD_EINVAL;
 	}

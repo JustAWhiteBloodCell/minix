@@ -199,7 +199,7 @@ static const shim_handler_t table[FBSD_SYS_MAXSYSCALL] = {
 	[FBSD_SYS_getpgid]	= sys_getpgid,
 	[FBSD_SYS_getsid]	= sys_getsid,
 	[FBSD_SYS_sched_yield]	= sys_sched_yield,
-	[FBSD_SYS___getcwd]	= sys_nosys_quiet,
+	[FBSD_SYS___getcwd]	= sys___getcwd,
 	[FBSD_SYS_cap_enter]	= sys_nosys_quiet,
 	[FBSD_SYS_cap_rights_limit] = sys_nosys_quiet,
 	[FBSD_SYS_cap_ioctls_limit] = sys_nosys_quiet,
@@ -208,8 +208,7 @@ static const shim_handler_t table[FBSD_SYS_MAXSYSCALL] = {
 };
 
 /* A call that the shim does not have, where the FreeBSD libc has a way
- * without it: ENOSYS without a message. __getcwd: getcwd(3) then walks up
- * the directories; sigfastblock: libthr then uses sigprocmask; Capsicum
+ * without it: ENOSYS without a message. sigfastblock: libthr then uses sigprocmask; Capsicum
  * (cap_*): the capsicum_helpers(3) of the programs accept ENOSYS.
  */
 static int

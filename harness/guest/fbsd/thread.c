@@ -3,8 +3,10 @@
  * It checks pthread_create(3) and pthread_join(3) (thr_new, thr_exit),
  * a mutex that 4 threads use at the same time, a condition variable, a
  * rwlock, a semaphore, pthread_cond_timedwait(3) with a time-out, and
- * pthread_kill(3) (thr_kill), and the join of many threads that end at
- * once.
+ * pthread_kill(3) (thr_kill), the join of many threads that end at
+ * once, a barrier (_umtx_op CV_WAIT and CV_BROADCAST), pthread_cancel(3)
+ * of a thread in pthread_cond_wait(3) (SIGTHR), and pthread_attr_get_np(3)
+ * (sysctl kern.sched.cpusetsize).
  *
  * Root causes that it shows if it fails: the thread calls and _umtx_op of
  * the shim (minix/compat/fbsdshim/sys_thr.c). The join stops if the shim
@@ -16,6 +18,7 @@
  */
 #include <errno.h>
 #include <pthread.h>
+#include <pthread_np.h>
 #include <semaphore.h>
 #include <signal.h>
 #include <stdio.h>
@@ -128,6 +131,70 @@ sleeper(void *arg)
 	return (void *) (long) usr1;
 }
 
+static pthread_barrier_t barrier;
+static int passed[NTHREADS];
+
+static void *
+barrier_thread(void *arg)
+{
+	long i = (long) arg;
+	int r;
+
+	r = pthread_barrier_wait(&barrier);
+	passed[i] = r == 0 || r == PTHREAD_BARRIER_SERIAL_THREAD;
+	return (void *) (long) (r == PTHREAD_BARRIER_SERIAL_THREAD);
+}
+
+static void *
+cancelled(void *arg)
+{
+	(void) arg;
+	pthread_mutex_lock(&mtx);
+	pthread_cleanup_push((void (*)(void *)) pthread_mutex_unlock, &mtx);
+	for (;;)
+		pthread_cond_wait(&cond, &mtx);
+	pthread_cleanup_pop(1);
+	return NULL;
+}
+
+static void
+more(void)
+{
+	pthread_t t[NTHREADS];
+	pthread_attr_t attr;
+	void *res;
+	long serial = 0;
+	int i;
+
+	stage("barrier");
+	pthread_barrier_init(&barrier, NULL, NTHREADS);
+	for (i = 0; i < NTHREADS; i++)
+		pthread_create(&t[i], NULL, barrier_thread, (void *) (long) i);
+	for (i = 0; i < NTHREADS; i++) {
+		pthread_join(t[i], &res);
+		serial += (long) res;
+		CHECK(passed[i], "pthread_barrier_wait of thread %d", i);
+	}
+	CHECK(serial == 1, "%ld threads got PTHREAD_BARRIER_SERIAL_THREAD",
+	    serial);
+
+	stage("cancel");
+	pthread_create(&t[0], NULL, cancelled, NULL);
+	usleep(20000);
+	CHECK(pthread_cancel(t[0]) == 0, "pthread_cancel");
+	res = NULL;
+	CHECK(pthread_join(t[0], &res) == 0 && res == PTHREAD_CANCELED,
+	    "pthread_join of a cancelled thread: %p", res);
+	CHECK(pthread_mutex_trylock(&mtx) == 0, "the mutex after the cancel");
+	pthread_mutex_unlock(&mtx);
+
+	stage("attr_get_np");
+	CHECK(pthread_attr_init(&attr) == 0 &&
+	    pthread_attr_get_np(pthread_self(), &attr) == 0,
+	    "pthread_attr_get_np");
+	pthread_attr_destroy(&attr);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -205,6 +272,8 @@ main(int argc, char **argv)
 	res = NULL;
 	pthread_join(t[0], &res);
 	CHECK(res == (void *) 1L, "SIGUSR1 to a thread");
+
+	more();
 
 	printf("%s: %s\n", argv[0], fail ? "FAIL" : "PASS");
 	return fail;
