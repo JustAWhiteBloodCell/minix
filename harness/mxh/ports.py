@@ -203,6 +203,48 @@ def pkg_config_dirs(root: Path) -> list[str]:
             f"{root}/usr/share/pkgconfig", f"{root}/usr/lib/pkgconfig"]
 
 
+# The pkg-config variables that give a path on the target, which a port
+# compiles into its programs or installs files below: the X server finds the
+# DRI drivers of Mesa in dridriverdir of dri.pc, and an input driver
+# installs its headers in sdkdir and its module in moduledir of
+# xorg-server.pc.
+TARGET_VARIABLES = ("dridriverdir", "sdkdir", "moduledir")
+
+
+def pkg_config_wrapper(cfg: Config) -> Path:
+    """Write the pkg-config command of the ports builds.
+
+    PKG_CONFIG_SYSROOT_DIR puts the sysroot before the -I and -L paths of
+    --cflags and --libs, and before the paths that --variable gives. A port
+    uses most variables in the build, for example xcbincludedir of
+    xcb-proto, thus the sysroot is correct for them. The wrapper removes
+    the sysroot for the variables of TARGET_VARIABLES.
+    """
+    path = work_dir(cfg) / "pkg-config"
+    names = "|".join(TARGET_VARIABLES)
+    path.write_text(f'''#!/bin/sh
+for arg; do
+	case "$arg" in
+	--variable={names.replace("|", "|--variable=")}) unset PKG_CONFIG_SYSROOT_DIR ;;
+	esac
+done
+exec /usr/bin/pkg-config "$@"
+''')
+    path.chmod(0o755)
+    return path
+
+
+def check_dest(port: Port, dest: Path) -> None:
+    """Make sure that port installed its files only below the prefix."""
+    prefix = Path(PREFIX).relative_to("/")
+    outside = [str(p.relative_to(dest)) for p in dest.rglob("*")
+               if p.name != ".mxh-port" and not p.is_dir()
+               and not p.relative_to(dest).is_relative_to(prefix)]
+    if outside:
+        raise HarnessError(f"port {port.name} installed files outside {PREFIX}: "
+                           + ", ".join(sorted(outside)[:5]))
+
+
 def cross_file(cfg: Config, obj: Path, root: Path) -> Path:
     """Write the meson cross file for the tools of obj and the sysroot root."""
     tools = build.tool_dir(obj) / "bin"
@@ -218,7 +260,7 @@ nm = '{prefix}nm'
 strip = '{prefix}strip'
 ranlib = '{prefix}ranlib'
 objcopy = '{prefix}objcopy'
-pkg-config = 'pkg-config'
+pkg-config = '{pkg_config_wrapper(cfg)}'
 
 [built-in options]
 c_args = [{flags}]
@@ -262,7 +304,8 @@ def _script(cfg: Config, port: Port, src: Path, out: Path, dest: Path, cross: Pa
     return (f"set -e; rm -rf {out}; mkdir -p {out}; "
             f"export ACLOCAL_PATH={root}{PREFIX}/share/aclocal; "
             f"(cd {src} && autoreconf -fi); cd {out}; "
-            f"export PKG_CONFIG_LIBDIR={pc} PKG_CONFIG_SYSROOT_DIR={root}; "
+            f"export PKG_CONFIG_LIBDIR={pc} PKG_CONFIG_SYSROOT_DIR={root} "
+            f"PKG_CONFIG={pkg_config_wrapper(cfg)}; "
             f"CC='ccache {prefix}clang --sysroot={root}' "
             f"CXX='ccache {prefix}clang++ --sysroot={root}' "
             f"AR={prefix}ar RANLIB={prefix}ranlib NM={prefix}nm STRIP={prefix}strip "
@@ -309,6 +352,7 @@ def build_ports(cfg: Config, names: list[str], smp: bool = True) -> Path:
                 cfg, ["sh", "-c", script],
                 {"CCACHE_DIR": str(ccache), "CCACHE_BASEDIR": str(work)},
                 log=log, containerfile_dir=containerfile_dir(cfg))
+            check_dest(port, dest)
             stamp.write_text(key)
         # The port goes into the sysroot for the ports that depend on it,
         # and into the stage for the nodes.
