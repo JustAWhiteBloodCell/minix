@@ -180,6 +180,7 @@ int do_sigsend(struct proc * caller, message * m_ptr)
 	fr.sf_si.si_code = smsg.sm_code;
 	fr.sf_si.si_pid = smsg.sm_pid;
 	fr.sf_si.si_uid = smsg.sm_uid;
+	fr.sf_si.si_value.sival_ptr = (void *) smsg.sm_value;
 	if (smsg.sm_code == SI_NOINFO && rp->p_fault.signo == smsg.sm_signo) {
 		fr.sf_si.si_code = rp->p_fault.code;
 		fr.sf_si.si_pid = 0;

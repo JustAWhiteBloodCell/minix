@@ -29,6 +29,7 @@ struct sigorigin {
   int so_code;			/* si_code: SI_USER, or SI_NOINFO */
   pid_t so_pid;			/* si_pid: the sender of kill() */
   uid_t so_uid;			/* si_uid: the real user ID of the sender */
+  intptr_t so_value;		/* si_value: the value of sigqueue() */
 };
 EXTERN struct sigorigin mpsigorigin[NR_PROCS][_NSIG];
 
@@ -40,6 +41,7 @@ EXTERN struct mproc {
   char mp_exec_ready;		/* EXEC_WAIT: the leader is out of its call */
   unsigned char mp_sigstatus;	/* signal # and core flag of killed procs */
   char mp_eventsub;		/* process event subscriber, or NO_EVENTSUB */
+  char mp_reaper;		/* leader: the process is a reaper */
   pid_t mp_pid;			/* process id */
   endpoint_t mp_endpoint;	/* kernel endpoint id */
   pid_t mp_procgrp;		/* pid of process group (used for signals) */

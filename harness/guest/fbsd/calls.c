@@ -10,7 +10,9 @@
  * on a socket; a semaphore that two processes share; eventfd;
  * posix_spawn (rfork with RFSPAWN); getifaddrs; getcwd(3) (__getcwd) in
  * a directory of /compat/freebsd; fdopendir(3) (fcntl F_ISUNIONSTACK);
- * the sysctl kern.vm_guest.
+ * the sysctl kern.vm_guest; sigqueue(2) with a value; procctl(2) with PROC_REAP_*: a reaper gets the
+ * orphans below it, PROC_REAP_STATUS counts them and PROC_REAP_KILL
+ * signals them.
  *
  * Root cause that it shows if it fails: the call in the shim
  * (minix/compat/fbsdshim).
@@ -19,6 +21,7 @@
  * check fails.
  */
 #include <sys/types.h>
+#include <sys/procctl.h>
 #include <sys/eventfd.h>
 #include <sys/sysctl.h>
 #include <sys/file.h>
@@ -370,6 +373,116 @@ spawn_ifaddrs(void)
 	freeifaddrs(ifa);
 }
 
+static volatile sig_atomic_t got_value;
+static volatile int got_code;
+
+static void
+on_queued(int sig, siginfo_t *si, void *ctx)
+{
+	(void) sig;
+	(void) ctx;
+	got_code = si->si_code;
+	got_value = si->si_value.sival_int;
+}
+
+static void
+queued(void)
+{
+	struct sigaction sa;
+	union sigval v;
+
+	memset(&sa, 0, sizeof(sa));
+	sa.sa_sigaction = on_queued;
+	sa.sa_flags = SA_SIGINFO;
+	sigaction(SIGUSR2, &sa, NULL);
+
+	v.sival_int = 4711;
+	got_value = 0;
+	CHECK(sigqueue(getpid(), SIGUSR2, v) == 0, "sigqueue");
+	CHECK(got_value == 4711 && got_code == SI_QUEUE,
+	    "sigqueue: value %d code %d", (int) got_value, got_code);
+}
+
+static void
+reaper(void)
+{
+	struct procctl_reaper_status rs;
+	struct procctl_reaper_kill rk;
+	int status, n, fds[2];
+	pid_t child, grand = 0, w;
+	char c;
+
+	CHECK(procctl(P_PID, getpid(), PROC_REAP_STATUS, &rs) == 0 &&
+	    !(rs.rs_flags & REAPER_STATUS_OWNED) &&
+	    (rs.rs_flags & REAPER_STATUS_REALINIT) && rs.rs_reaper == 1,
+	    "PROC_REAP_STATUS before: flags %#x reaper %d", rs.rs_flags,
+	    (int) rs.rs_reaper);
+	CHECK(procctl(P_PID, getpid(), PROC_REAP_ACQUIRE, NULL) == 0,
+	    "PROC_REAP_ACQUIRE");
+	CHECK(procctl(P_PID, getpid(), PROC_REAP_ACQUIRE, NULL) == -1 &&
+	    errno == EBUSY, "PROC_REAP_ACQUIRE twice");
+
+	/* A child starts two grandchildren that wait, and exits: the
+	 * grandchildren are orphans, and this process is their parent.
+	 */
+	if (pipe(fds) != 0) {
+		CHECK(0, "pipe");
+		return;
+	}
+	if ((child = fork()) == 0) {
+		for (n = 0; n < 2; n++)
+			if (fork() == 0) {
+				/* Without a reaper, the grandchild must not
+				 * keep the output open for long.
+				 */
+				close(fds[0]);
+				dup2(open("/dev/null", O_WRONLY), 1);
+				dup2(1, 2);
+				alarm(10);
+				write(fds[1], "g", 1);
+				pause();
+				_exit(0);
+			}
+		_exit(0);
+	}
+	close(fds[1]);
+	CHECK(waitpid(child, &status, 0) == child, "waitpid of the child");
+	for (n = 0; n < 2 && read(fds[0], &c, 1) == 1; n++)
+		;
+	close(fds[0]);
+
+	CHECK(procctl(P_PID, 0, PROC_REAP_STATUS, &rs) == 0 &&
+	    (rs.rs_flags & REAPER_STATUS_OWNED) &&
+	    !(rs.rs_flags & REAPER_STATUS_REALINIT) &&
+	    rs.rs_children == 2 && rs.rs_descendants == 2 &&
+	    rs.rs_reaper == getpid() && rs.rs_pid > 0,
+	    "PROC_REAP_STATUS: flags %#x children %u descendants %u "
+	    "reaper %d pid %d", rs.rs_flags, rs.rs_children,
+	    rs.rs_descendants, (int) rs.rs_reaper, (int) rs.rs_pid);
+
+	memset(&rk, 0, sizeof(rk));
+	rk.rk_sig = SIGTERM;
+	CHECK(procctl(P_PID, 0, PROC_REAP_KILL, &rk) == 0 &&
+	    rk.rk_killed == 2 && rk.rk_fpid == -1,
+	    "PROC_REAP_KILL: killed %u fpid %d", rk.rk_killed,
+	    (int) rk.rk_fpid);
+	for (n = 0; n < 2; n++) {
+		w = waitpid(-1, &status, 0);
+		CHECK(w > 0 && WIFSIGNALED(status) &&
+		    WTERMSIG(status) == SIGTERM,
+		    "waitpid of an orphan: %d status %#x", (int) w, status);
+		if (w > 0)
+			grand = w;
+	}
+	CHECK(grand != 0 && waitpid(-1, &status, WNOHANG) == -1 &&
+	    errno == ECHILD, "an orphan is left");
+
+	CHECK(procctl(P_PID, 0, PROC_REAP_RELEASE, NULL) == 0,
+	    "PROC_REAP_RELEASE");
+	CHECK(procctl(P_PID, 0, PROC_REAP_RELEASE, NULL) == -1 &&
+	    errno == EINVAL, "PROC_REAP_RELEASE twice");
+}
+
 int
 main(int argc, char **argv)
 {
@@ -383,6 +496,8 @@ main(int argc, char **argv)
 	evfd();
 	spawn_ifaddrs();
 	dirs();
+	queued();
+	reaper();
 	printf("%s: %s\n", argv[0], fail ? "FAIL" : "PASS");
 	return fail;
 }

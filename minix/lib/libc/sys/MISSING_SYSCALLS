@@ -39,8 +39,6 @@ semconfig
 setpgrp
 setregid
 setreuid
-sigqueue
-sigqueueinfo
 sigstack
 swapctl
 swapon

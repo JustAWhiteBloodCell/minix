@@ -571,6 +571,34 @@ _ASSERT_MSG_SIZE(mess_lc_pm_park);
 #define PM_PARK_TIMEOUT	0x1	/* the call has a time-out */
 #define PM_PARK_ABSTIME	0x2	/* the time-out is a time, not an interval */
 
+/* PM_SIGQUEUE */
+typedef struct {
+	int64_t value;		/* si_value (union sigval) */
+	pid_t pid;		/* process, as for kill(2) */
+	int lwp;		/* PM_SIGQUEUE_LWP: thread ID, 0 for the caller */
+	int nr;			/* signal number */
+	int flags;		/* PM_SIGQUEUE_LWP */
+} mess_lc_pm_sigqueue;
+_ASSERT_MSG_SIZE(mess_lc_pm_sigqueue);
+
+#define PM_SIGQUEUE_LWP	0x1	/* to a thread of the caller's process */
+
+/* PM_REAPER */
+typedef struct {
+	int op;			/* PM_REAPER_ACQUIRE, _RELEASE, _STATUS, _KILL */
+	int sig;		/* KILL: signal number */
+	int flags;		/* KILL: PM_REAPER_CHILDREN */
+	vir_bytes addr;		/* STATUS, KILL: struct pm_reaper_info */
+} mess_lc_pm_reaper;
+_ASSERT_MSG_SIZE(mess_lc_pm_reaper);
+
+#define PM_REAPER_ACQUIRE	1	/* the caller becomes a reaper */
+#define PM_REAPER_RELEASE	2	/* the caller stops being a reaper */
+#define PM_REAPER_STATUS	3	/* give the state of the reaper */
+#define PM_REAPER_KILL		4	/* signal the processes of the reaper */
+
+#define PM_REAPER_CHILDREN	0x1	/* KILL: only the children */
+
 /* PM_THREAD_UNPARK, PM_THREAD_KILL, PM_THREAD_NAME */
 typedef struct {
 	int lwp;		/* thread ID; 0 for the caller */
@@ -2492,6 +2520,8 @@ typedef struct noxfer_message {
 		mess_lc_pm_settls	m_lc_pm_settls;
 		mess_lc_pm_thread	m_lc_pm_thread;
 		mess_lc_pm_park		m_lc_pm_park;
+		mess_lc_pm_sigqueue	m_lc_pm_sigqueue;
+		mess_lc_pm_reaper	m_lc_pm_reaper;
 		mess_lc_pm_lwp		m_lc_pm_lwp;
 		mess_lc_pm_sigwait	m_lc_pm_sigwait;
 		mess_lc_pm_sigset	m_lc_pm_sigset;

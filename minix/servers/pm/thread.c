@@ -96,6 +96,7 @@ do_thread_create(void)
 	rmc->mp_endpoint = ep;
 	rmc->mp_leader = (int) (leader - mproc);
 	rmc->mp_parent = rmc->mp_leader;
+	rmc->mp_reaper = FALSE;
 	rmc->mp_creator = who_p;
 	rmc->mp_threads = 0;
 	rmc->mp_eventsub = NO_EVENTSUB;
@@ -378,7 +379,7 @@ group_exit(struct mproc *rmp, int exit_status, int dump_core)
 /*===========================================================================*
  *				group_thread				     *
  *===========================================================================*/
-static struct mproc *
+struct mproc *
 group_thread(int lwp)
 {
 /* Return the slot of thread 'lwp' in the process of the caller, or NULL if

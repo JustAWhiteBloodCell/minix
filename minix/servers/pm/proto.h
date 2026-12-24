@@ -35,8 +35,13 @@ int do_wait4(void);
 int wait_test(struct mproc *rmp, struct mproc *child);
 void job_tell_parent(struct mproc *child);
 
+/* reaper.c */
+int do_reaper(void);
+int reaper_of(int slot);
+
 /* thread.c */
 struct mproc *group_leader(struct mproc *rmp);
+struct mproc *group_thread(int lwp);
 int do_thread_create(void);
 int do_thread_exit(void);
 int do_thread_park(void);
@@ -98,6 +103,7 @@ int do_kill(void);
 int do_srv_kill(void);
 int process_ksig(endpoint_t proc_nr_e, int signo);
 int check_sig(pid_t proc_id, int signo, int ksig);
+int check_sig_user(pid_t proc_id, int signo);
 void sig_proc(struct mproc *rmp, int signo, int trace, int ksig);
 int do_sigaction(void);
 int do_sigaltstack(void);
@@ -106,6 +112,7 @@ int do_sigprocmask(void);
 int do_sigreturn(void);
 int do_sigsuspend(void);
 int do_sigtimedwait(void);
+int do_sigqueue(void);
 void check_pending(struct mproc *rmp);
 int orphaned_procgrp(struct mproc *rmp);
 int do_job_access(void);

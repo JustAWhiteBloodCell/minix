@@ -118,6 +118,7 @@ do_fork(void)
   rmc->mp_threads = 0;
   rmc->mp_execed = FALSE;
   rmc->mp_job_driver = NONE;
+  rmc->mp_reaper = FALSE;
   if (!(rmc->mp_trace_flags & TO_TRACEFORK)) {
 	rmc->mp_tracer = NO_TRACER;		/* no tracer attached */
 	rmc->mp_trace_flags = 0;
@@ -224,6 +225,7 @@ do_srv_fork(void)
   rmc->mp_sigact = mpsigact[next_child];	/* restore mp_sigact ptr */
   memcpy(rmc->mp_sigact, rmp->mp_sigact, sizeof(mpsigact[next_child]));
   rmc->mp_parent = who_p;			/* record child's parent */
+  rmc->mp_reaper = FALSE;
   if (!(rmc->mp_trace_flags & TO_TRACEFORK)) {
 	rmc->mp_tracer = NO_TRACER;		/* no tracer attached */
 	rmc->mp_trace_flags = 0;
@@ -315,6 +317,7 @@ exit_proc(
  * become a zombie.
  */
   register int proc_nr, proc_nr_e;
+  int reaper;
   int r;
   clock_t user_time, sys_time;
   message m;
@@ -432,7 +435,11 @@ exit_proc(
   if (rmp->mp_flags & PRIV_PROC)
 	zombify(rmp);
 
-  /* If the process has children, disinherit them.  INIT is the new parent. */
+  /* If the process has children, disinherit them. The reaper of the process
+   * is the new parent: INIT, or a process that called procctl(2) with
+   * PROC_REAP_ACQUIRE.
+   */
+  reaper = reaper_of(proc_nr);
   FOR_EACH_PROC(rmp) {
 	if (!(rmp->mp_flags & IN_USE)) continue;
 	if (rmp->mp_tracer == proc_nr) {
@@ -441,7 +448,7 @@ exit_proc(
 	}
 	if (rmp->mp_parent == proc_nr) {
 		/* 'rmp' now points to a child to be disinherited. */
-		rmp->mp_parent = INIT_PROC_NR;
+		rmp->mp_parent = reaper;
 
 		/* If the process is making a VFS call, remember that we set
 		 * a new parent. This prevents FORK from replying to the wrong

@@ -32,7 +32,6 @@
 #define FBSD_CRTS_IFLOW		0x00020000U
 #define FBSD_O_RDWR		0x0002
 #define FBSD_O_NOCTTY		0x8000
-#define FBSD_O_CLOEXEC		0x00100000
 
 struct fbsd_fiodgname_arg {
 	int len;

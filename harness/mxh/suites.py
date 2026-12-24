@@ -1345,6 +1345,8 @@ REGRESS_CHECKS = [
      "cc -o mqueue mqueue.c", "./mqueue"),
     ("eventfd(2): a counter, the semaphore mode, waits, signals and select",
      "cc -o eventfd eventfd.c", "./eventfd"),
+    ("sigqueue(2): a signal carries a value to a handler of SA_SIGINFO",
+     "cc -o sigqueue sigqueue.c", "./sigqueue"),
     ("POSIX asynchronous I/O",
      "cc -o aio aio.c", "./aio"),
     ("POSIX asynchronous I/O, static program",

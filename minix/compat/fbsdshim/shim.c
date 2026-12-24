@@ -205,11 +205,14 @@ static const shim_handler_t table[FBSD_SYS_MAXSYSCALL] = {
 	[FBSD_SYS_cap_ioctls_limit] = sys_nosys_quiet,
 	[FBSD_SYS_cap_fcntls_limit] = sys_nosys_quiet,
 	[FBSD_SYS_sigfastblock]	= sys_nosys_quiet,
+	[FBSD_SYS_procctl]	= sys_procctl,
+	[FBSD_SYS_kenv]		= sys_kenv,
 };
 
-/* A call that the shim does not have, where the FreeBSD libc has a way
- * without it: ENOSYS without a message. sigfastblock: libthr then uses sigprocmask; Capsicum
- * (cap_*): the capsicum_helpers(3) of the programs accept ENOSYS.
+/* A call that the shim does not have, where the programs have a way
+ * without it: ENOSYS without a message. sigfastblock: libthr then uses
+ * sigprocmask; Capsicum (cap_*): the capsicum_helpers(3) of the programs
+ * accept ENOSYS.
  */
 static int
 sys_nosys_quiet(struct shim_frame *f)

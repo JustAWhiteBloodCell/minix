@@ -31,6 +31,8 @@ struct shim_frame {
 
 typedef int (*shim_handler_t)(struct shim_frame *f);
 
+#define FBSD_O_CLOEXEC		0x00100000	/* open(2) flag */
+
 /* FreeBSD signals 1 to 32 have the same numbers as MINIX signals, and the
  * same bits in a sigset_t (word 0). MINIX signal 32 (SIGPWR) carries
  * FreeBSD SIGTHR, which libthr uses to cancel and suspend threads. The
@@ -44,6 +46,7 @@ typedef int (*shim_handler_t)(struct shim_frame *f);
 #define FBSD_EPERM	1
 #define FBSD_EINTR	4
 #define FBSD_E2BIG	7
+#define FBSD_ENOEXEC	8
 #define FBSD_ENOENT	2
 #define FBSD_ESRCH	3
 #define FBSD_EBADF	9
@@ -53,6 +56,7 @@ typedef int (*shim_handler_t)(struct shim_frame *f);
 #define FBSD_ENOTDIR	20
 #define FBSD_EINVAL	22
 #define FBSD_ERANGE	34
+#define FBSD_ELOOP	62
 #define FBSD_ENAMETOOLONG	63
 #define FBSD_EAGAIN	35
 #define FBSD_ETIMEDOUT	60
@@ -162,6 +166,8 @@ int sys_mkfifo(struct shim_frame *f);
 int sys_eaccess(struct shim_frame *f);
 int sys_rfork(struct shim_frame *f);
 int sys___getcwd(struct shim_frame *f);
+int sys_kenv(struct shim_frame *f);
+int sys_procctl(struct shim_frame *f);
 int sys_setuid(struct shim_frame *f);
 int sys_seteuid(struct shim_frame *f);
 int sys_setgid(struct shim_frame *f);

@@ -76,6 +76,21 @@ typedef struct {
  * The structure contain all the information that KERNEL needs to build
  * the signal stack.
  */
+/* The result of PM_REAPER_STATUS and PM_REAPER_KILL. The reaper of a
+ * process is the nearest ancestor that is a reaper, or INIT. The
+ * descendants of a reaper are the processes that have it as reaper.
+ */
+struct pm_reaper_info {
+  int ri_owned;			/* STATUS: the caller is a reaper */
+  int ri_init;			/* STATUS: the reaper is INIT */
+  int ri_children;		/* STATUS: number of children of the reaper */
+  int ri_descendants;		/* STATUS: number of its descendants */
+  pid_t ri_reaper;		/* STATUS: pid of the reaper */
+  pid_t ri_pid;			/* STATUS: pid of a child, or -1 */
+  int ri_killed;		/* KILL: number of processes signaled */
+  pid_t ri_fpid;		/* KILL: first pid that failed, or -1 */
+};
+
 struct sigmsg {
   int sm_signo;			/* signal number being caught */
   sigset_t sm_mask;		/* mask to restore when handler returns */
@@ -89,6 +104,7 @@ struct sigmsg {
 				 * code of a fault */
   pid_t sm_pid;			/* si_pid: sender of kill(), or 0 */
   uid_t sm_uid;			/* si_uid: real user ID of the sender */
+  intptr_t sm_value;		/* si_value: value of sigqueue(), or 0 */
 };
 
 /* Structure used for computing per-process average CPU utilization. */

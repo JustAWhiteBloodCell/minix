@@ -11,6 +11,7 @@
  *   do_sigreturn:	perform the SIGRETURN system call
  *   do_sigsuspend:	perform the SIGSUSPEND system call
  *   do_sigtimedwait:	perform the SIGTIMEDWAIT system call
+ *   do_sigqueue:	perform the SIGQUEUE system call
  *   do_kill:		perform the KILL system call
  *   process_ksig:	process a signal an behalf of the kernel
  *   sig_proc:		interrupt or terminate a signaled process
@@ -420,13 +421,63 @@ int do_sigreturn(void)
 int do_kill(void)
 {
 /* Perform the kill(pid, signo) system call. */
+
+  return check_sig_user(m_in.m_lc_pm_sig.pid, m_in.m_lc_pm_sig.nr);
+}
+
+/*===========================================================================*
+ *				check_sig_user				     *
+ *===========================================================================*/
+int check_sig_user(pid_t proc_id, int signo)
+{
+/* Send a signal from the caller, as kill(2) does: the origin is SI_USER. */
   struct sigorigin origin;
 
   origin.so_code = SI_USER;
   origin.so_pid = mp->mp_pid;
   origin.so_uid = mp->mp_realuid;
-  return check_sig_from(m_in.m_lc_pm_sig.pid, m_in.m_lc_pm_sig.nr,
-	FALSE /* ksig */, &origin);
+  origin.so_value = 0;
+  return check_sig_from(proc_id, signo, FALSE /* ksig */, &origin);
+}
+
+/*===========================================================================*
+ *				do_sigqueue				     *
+ *===========================================================================*/
+int do_sigqueue(void)
+{
+/* Perform the sigqueueinfo(pid, info) system call: send a signal with a value
+ * for the si_value of a handler of SA_SIGINFO. With PM_SIGQUEUE_LWP, the
+ * signal goes to thread 'lwp' of the process of the caller
+ * (pthread_sigqueue(3)).
+ * PM keeps one pending signal of each number: the value of a signal that is
+ * pending already is lost, as for kill(2).
+ */
+  struct sigorigin origin;
+  struct mproc *rmp;
+  int signo;
+
+  origin.so_code = SI_QUEUE;
+  origin.so_pid = mp->mp_pid;
+  origin.so_uid = mp->mp_realuid;
+  origin.so_value = (intptr_t) m_in.m_lc_pm_sigqueue.value;
+  signo = m_in.m_lc_pm_sigqueue.nr;
+  if (!(m_in.m_lc_pm_sigqueue.flags & PM_SIGQUEUE_LWP))
+	return check_sig_from(m_in.m_lc_pm_sigqueue.pid, signo,
+	    FALSE /* ksig */, &origin);
+
+  if (signo < 0 || signo >= _NSIG)
+	return EINVAL;
+  if ((rmp = group_thread(m_in.m_lc_pm_sigqueue.lwp)) == NULL ||
+      (group_leader(rmp)->mp_flags & GROUP_EXIT))
+	return ESRCH;
+  if (signo != 0)
+	sig_proc_from(rmp, signo, TRUE /*trace*/, FALSE /*ksig*/, &origin);
+
+  /* The signal can end the caller. Then the caller gets no reply. */
+  if (!(mp->mp_flags & IN_USE) || (mp->mp_flags & EXITING) ||
+      (group_leader(mp)->mp_flags & GROUP_EXIT))
+	return SUSPEND;
+  return OK;
 }
 
 /*===========================================================================*
@@ -801,6 +852,7 @@ sig_proc_from(
 		so->so_code = SI_NOINFO;
 		so->so_pid = 0;
 		so->so_uid = 0;
+		so->so_value = 0;
 	}
   }
 
@@ -1380,6 +1432,7 @@ sig_send(
   sigmsg.sm_code = so->so_code;
   sigmsg.sm_pid = so->so_pid;
   sigmsg.sm_uid = so->so_uid;
+  sigmsg.sm_value = so->so_value;
   sigmsg.sm_altstack_lo = sigmsg.sm_altstack_hi = 0;
   if ((sigflags & SA_ONSTACK) && altstack_enabled(&rmp->mp_sigaltstack)) {
 	sigmsg.sm_altstack_lo = (vir_bytes) rmp->mp_sigaltstack.ss_sp;

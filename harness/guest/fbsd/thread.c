@@ -5,8 +5,9 @@
  * rwlock, a semaphore, pthread_cond_timedwait(3) with a time-out, and
  * pthread_kill(3) (thr_kill), the join of many threads that end at
  * once, a barrier (_umtx_op CV_WAIT and CV_BROADCAST), pthread_cancel(3)
- * of a thread in pthread_cond_wait(3) (SIGTHR), and pthread_attr_get_np(3)
- * (sysctl kern.sched.cpusetsize).
+ * of a thread in pthread_cond_wait(3) (SIGTHR), pthread_attr_get_np(3)
+ * (sysctl kern.sched.cpusetsize), and pthread_sigqueue(3) (sigqueue with
+ * __SIGQUEUE_TID): the thread gets the value.
  *
  * Root causes that it shows if it fails: the thread calls and _umtx_op of
  * the shim (minix/compat/fbsdshim/sys_thr.c). The join stops if the shim
@@ -195,6 +196,62 @@ more(void)
 	pthread_attr_destroy(&attr);
 }
 
+static volatile sig_atomic_t got_value;
+static void *volatile got_thread;
+
+static void
+on_queued(int sig, siginfo_t *si, void *ctx)
+{
+	(void) sig;
+	(void) ctx;
+	got_value = si->si_value.sival_int;
+	got_thread = (void *) pthread_self();
+}
+
+static void *
+queue_target(void *arg)
+{
+	sigset_t set;
+	int i;
+
+	(void) arg;
+	sigemptyset(&set);
+	pthread_sigmask(SIG_SETMASK, &set, NULL);
+	for (i = 0; i < 2000 && got_value == 0; i++)
+		usleep(1000);
+	return NULL;
+}
+
+/* The main thread blocks the signal: only the target can take it. */
+static void
+queued(void)
+{
+	struct sigaction sa;
+	union sigval v;
+	sigset_t set, old;
+	pthread_t t;
+
+	stage("sigqueue");
+	memset(&sa, 0, sizeof(sa));
+	sa.sa_sigaction = on_queued;
+	sa.sa_flags = SA_SIGINFO;
+	sigaction(SIGUSR2, &sa, NULL);
+	sigemptyset(&set);
+	sigaddset(&set, SIGUSR2);
+	pthread_sigmask(SIG_BLOCK, &set, &old);
+	if (pthread_create(&t, NULL, queue_target, NULL) != 0) {
+		CHECK(0, "pthread_create");
+		return;
+	}
+	v.sival_int = 815;
+	CHECK(pthread_sigqueue(t, SIGUSR2, v) == 0, "pthread_sigqueue");
+	pthread_join(t, NULL);
+	CHECK(got_value == 815 && got_thread == (void *) t,
+	    "pthread_sigqueue: value %d, thread %s", (int) got_value,
+	    got_thread == (void *) t ? "ok" : "wrong");
+	pthread_sigmask(SIG_SETMASK, &old, NULL);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -274,6 +331,7 @@ main(int argc, char **argv)
 	CHECK(res == (void *) 1L, "SIGUSR1 to a thread");
 
 	more();
+	queued();
 
 	printf("%s: %s\n", argv[0], fail ? "FAIL" : "PASS");
 	return fail;

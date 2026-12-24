@@ -572,10 +572,15 @@ shim has `__specialfd` (`eventfd`, with the `eventfd` driver of
 MINIX-CS), the interface list of the routing `sysctl` (`getifaddrs`),
 `CLOCK_SECOND` (`time(3)`), the `set*id` and `setgroups` calls, `rfork`
 for `fork` and `posix_spawn`, and the lookup of `/compat/freebsd` for
-`statfs` and for a relative path from a descriptor of `/`. Not done:
-`procctl` (a reaper for the processes of package scripts). The scripts
-of packages run, but some of them use FreeBSD base programs, for example
-`service`, that are not in `/compat/freebsd`. `pkg` needs a
+`statfs` and for a relative path from a descriptor of `/`, and `procctl`
+with `PROC_REAP_*` (`pkg` collects the processes of package scripts with
+a reaper). PM keeps the reaper: the children of a process that exits go
+to its reaper, not to INIT. The scripts of packages run with the FreeBSD
+`sh`: the shim starts the interpreter of a script (`#!`) itself, with the
+lookup in `/compat/freebsd` first. A script that uses FreeBSD base
+programs needs them in `/compat/freebsd`, for example `service`,
+`/etc/rc.subr` and `/etc/rc.d/ldconfig` (with `kenv`, which gives an
+empty kernel environment). `pkg` needs a
 `TMPDIR` with free space of two times the catalogue (`/usr/tmp` on a
 node).
 
@@ -586,8 +591,10 @@ them, the shim has the condition variables of `_umtx_op` (`CV_WAIT`,
 conditions), `SIGTHR` (FreeBSD signal 32 is MINIX signal 32, ignored by
 default), `__getcwd`, `pthread_sigqueue` (the `__SIGQUEUE_TID` form of
 `sigqueue`), and the sysctl names `kern.vm_guest` and
-`kern.sched.cpusetsize`. Not done: the value of `sigqueue`, because MINIX
-has no queued signals.
+`kern.sched.cpusetsize`. `sigqueue` gives its value to the `si_value` of
+the handler: PM has `sigqueueinfo` for MINIX and the shim. PM keeps one
+pending signal of each number, thus the value of a signal that is pending
+already is lost.
 
 The wait table of `_umtx_op` is in the process. Thus a wake-up from a
 different process does not come to a thread that waits on an object in

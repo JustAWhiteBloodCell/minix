@@ -73,16 +73,12 @@ user_sp(void)
 	return sp;
 }
 
-/* execve(const char *fname, char **argv, char **envv). A program with an
- * absolute path in FBSD_ROOT runs before the program of MINIX with that
- * path.
+/* Start the program 'path' with PM_EXEC. A program with an absolute path
+ * in FBSD_ROOT runs before the program of MINIX with that path.
  */
-int
-sys_execve(struct shim_frame *f)
+static int
+exec_program(const char *path, char *const *argv, char *const *envp)
 {
-	const char *path = (const char *) f->rdi;
-	char *const *argv = (char *const *) f->rsi;
-	char *const *envp = (char *const *) f->rdx;
 	char cpath[PATH_MAX];
 	size_t size = FRAME_MIN, n, rlen, plen;
 	int argc = 0, envc = 0, r, i;
@@ -165,6 +161,150 @@ sys_execve(struct shim_frame *f)
 	}
 
 	mf.rdi = buf;
+	mf.rsi = size;
+	(void) sys_munmap(&mf);
+	return r;
+}
+
+/* The longest first line of a script that the shim reads, and the most
+ * words after the interpreter.
+ */
+#define SCRIPT_LINE	1024
+#define SCRIPT_WORDS	8
+#define SCRIPT_DEPTH	4
+
+/* Read at most 'size' bytes of the start of file 'path' into 'buf'.
+ * Return the number of bytes, or a FreeBSD errno value below 0.
+ */
+static ssize_t
+read_start(const char *path, char *buf, size_t size)
+{
+	struct shim_frame of;
+	ssize_t got;
+	int fd, r;
+
+	memset(&of, 0, sizeof(of));
+	of.rdi = (uint64_t) path;
+	of.rsi = FBSD_O_CLOEXEC;		/* O_RDONLY */
+	if ((r = sys_open(&of)) != 0)
+		return -r;
+	fd = (int) of.result;
+	memset(&of, 0, sizeof(of));
+	of.rdi = (uint64_t) fd;
+	of.rsi = (uint64_t) buf;
+	of.rdx = size;
+	r = sys_read(&of);
+	got = r == 0 ? (ssize_t) of.result : 0;
+	memset(&of, 0, sizeof(of));
+	of.rdi = (uint64_t) fd;
+	(void) sys_close(&of);
+	return got;
+}
+
+/* If 'path' is a script ("#!" at the start), split its first line into
+ * 'words' (the interpreter first) in 'line'. Return the number of words,
+ * 0 if it is not a script, or a FreeBSD errno value below 0.
+ */
+static int
+script_words(const char *path, char *line, char **words)
+{
+	ssize_t got;
+	char *p;
+	int n = 0;
+
+	if ((got = read_start(path, line, SCRIPT_LINE - 1)) < 0)
+		return (int) got;
+	if (got < 2 || line[0] != '#' || line[1] != '!')
+		return 0;
+	line[got] = '\0';
+	for (p = line + 2; *p != '\0' && *p != '\n'; ) {
+		while (*p == ' ' || *p == '\t')
+			*p++ = '\0';
+		if (*p == '\0' || *p == '\n')
+			break;
+		if (n == SCRIPT_WORDS + 1)
+			return -FBSD_ENOEXEC;
+		words[n++] = p;
+		while (*p != '\0' && *p != '\n' && *p != ' ' && *p != '\t')
+			p++;
+	}
+	*p = '\0';
+	return n > 0 ? n : -FBSD_ENOEXEC;
+}
+
+/* execve(const char *fname, char **argv, char **envv). The shim runs the
+ * interpreter of a script itself, with the lookup in FBSD_ROOT first: VFS
+ * would find the interpreter in the MINIX root only, for example the
+ * MINIX /bin/sh for a FreeBSD shell script. As on FreeBSD, the
+ * interpreter gets the words of the first line, the path of the script,
+ * and the arguments after argv[0].
+ *
+ * The child of posix_spawn(3) (rfork with RFSPAWN) calls execve on a small
+ * stack: the lines and the argument lists of a script are in memory of
+ * mmap, not on the stack.
+ */
+int
+sys_execve(struct shim_frame *f)
+{
+	const char *path = (const char *) f->rdi;
+	char *const *argv = (char *const *) f->rsi;
+	char *const *envp = (char *const *) f->rdx;
+	char start[2], *words[SCRIPT_WORDS + 1], *lines, **nargv;
+	struct shim_frame mf;
+	size_t argc, max, size;
+	ssize_t got;
+	int depth, n, i, r;
+
+	if ((got = read_start(path, start, sizeof(start))) < 0)
+		return (int) -got;
+	if (got < 2 || start[0] != '#' || start[1] != '!')
+		return exec_program(path, argv, envp);
+
+	/* Each level of interpreter has a line and an argument list of at
+	 * most 'max' entries.
+	 */
+	for (argc = 0; argv != NULL && argv[argc] != NULL; argc++)
+		;
+	max = SCRIPT_DEPTH * (SCRIPT_WORDS + 2) + argc + 1;
+	size = SCRIPT_DEPTH * (SCRIPT_LINE + max * sizeof(char *));
+	memset(&mf, 0, sizeof(mf));
+	mf.rsi = size;
+	mf.rdx = PROT_READ | PROT_WRITE;
+	mf.r10 = 0x1000 | 0x0002;		/* MAP_ANON | MAP_PRIVATE */
+	mf.r8 = (uint64_t) -1;
+	if ((r = sys_mmap(&mf)) != 0)
+		return r;
+	nargv = (char **) mf.result;
+	lines = (char *) (nargv + SCRIPT_DEPTH * max);
+
+	for (depth = 0; ; depth++) {
+		if ((n = script_words(path, lines + depth * SCRIPT_LINE,
+		    words)) < 0) {
+			r = -n;
+			break;
+		}
+		if (n == 0) {
+			r = exec_program(path, argv, envp);
+			break;
+		}
+		if (depth == SCRIPT_DEPTH - 1) {
+			r = FBSD_ELOOP;
+			break;
+		}
+		for (argc = 0; argv != NULL && argv[argc] != NULL; argc++)
+			;
+		for (i = 0; i < n; i++)
+			nargv[depth * max + i] = words[i];
+		nargv[depth * max + n] = (char *) path;
+		for (i = 1; i < (int) argc; i++)
+			nargv[depth * max + n + i] = argv[i];
+		nargv[depth * max + n + (argc > 0 ? argc : 1)] = NULL;
+		argv = &nargv[depth * max];
+		path = words[0];
+	}
+
+	memset(&mf, 0, sizeof(mf));
+	mf.rdi = (uint64_t) nargv;
 	mf.rsi = size;
 	(void) sys_munmap(&mf);
 	return r;
@@ -268,7 +408,6 @@ sys_getgroups(struct shim_frame *f)
 #define FBSD_PD_DAEMON		0x01
 #define FBSD_PD_CLOEXEC		0x02
 #define FBSD_PD_NOWAITPID	0x04
-#define FBSD_O_CLOEXEC		0x00100000
 #define NPROCDESC		64
 
 static struct procdesc {

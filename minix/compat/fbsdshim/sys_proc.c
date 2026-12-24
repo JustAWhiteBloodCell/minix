@@ -428,23 +428,167 @@ sys_getrusage(struct shim_frame *f)
 
 #define FBSD_SIGQUEUE_TID	0x80000000U
 
-/* sigqueue(pid_t pid, int signo, const union sigval value): kill, or
- * thr_kill if signo has __SIGQUEUE_TID (pthread_sigqueue(3)). The
- * receiver does not get the value: MINIX has no queued signals.
+/* sigqueue(pid_t pid, int signo, const union sigval value): send signal
+ * 'signo' with 'value' for si_value. With __SIGQUEUE_TID in 'signo', 'pid'
+ * is a thread of the caller's process (pthread_sigqueue(3)).
  */
 int
 sys_sigqueue(struct shim_frame *f)
 {
-	struct shim_frame tf;
-	int r;
+	uint32_t fsig = (uint32_t) f->rsi;
+	message m;
+	int sig;
 
-	if (!((uint32_t) f->rsi & FBSD_SIGQUEUE_TID))
-		return sys_kill(f);
-	tf = *f;
-	tf.rsi = (uint32_t) f->rsi & ~FBSD_SIGQUEUE_TID;
-	r = sys_thr_kill(&tf);
-	f->result = tf.result;
-	return r;
+	if ((sig = fbsd_sig(fsig & ~FBSD_SIGQUEUE_TID)) < 0)
+		return FBSD_EINVAL;
+	memset(&m, 0, sizeof(m));
+	m.m_lc_pm_sigqueue.pid = (pid_t) f->rdi;
+	m.m_lc_pm_sigqueue.nr = sig;
+	m.m_lc_pm_sigqueue.value = (int64_t) f->rdx;
+	if (fsig & FBSD_SIGQUEUE_TID) {
+		m.m_lc_pm_sigqueue.lwp = (int) f->rdi;
+		m.m_lc_pm_sigqueue.flags = PM_SIGQUEUE_LWP;
+	}
+	return shim_call(PM_PROC_NR, PM_SIGQUEUE, &m, &f->result);
+}
+
+/* procctl(2): the commands and the structures of the reaper. */
+#define FBSD_P_PID			0
+#define FBSD_PROC_REAP_ACQUIRE		2
+#define FBSD_PROC_REAP_RELEASE		3
+#define FBSD_PROC_REAP_STATUS		4
+#define FBSD_PROC_REAP_KILL		6
+#define FBSD_REAPER_STATUS_OWNED	0x00000001
+#define FBSD_REAPER_STATUS_REALINIT	0x00000002
+#define FBSD_REAPER_KILL_CHILDREN	0x00000001
+#define FBSD_REAPER_KILL_SUBTREE	0x00000002
+
+struct fbsd_reaper_status {
+	uint32_t rs_flags;
+	uint32_t rs_children;
+	uint32_t rs_descendants;
+	int32_t rs_reaper;
+	int32_t rs_pid;
+	uint32_t rs_pad0[15];
+};
+
+struct fbsd_reaper_kill {
+	int32_t rk_sig;
+	uint32_t rk_flags;
+	int32_t rk_subtree;
+	uint32_t rk_killed;
+	int32_t rk_fpid;
+	uint32_t rk_pad0[15];
+};
+
+/* procctl(idtype_t idtype, id_t id, int cmd, void *data). The commands of
+ * the reaper for the caller's own process go to PM. FreeBSD gives EINVAL
+ * for a command that it does not know: the shim does this for the other
+ * commands too.
+ */
+int
+sys_procctl(struct shim_frame *f)
+{
+	struct fbsd_reaper_status *rs = (struct fbsd_reaper_status *) f->r10;
+	struct fbsd_reaper_kill *rk = (struct fbsd_reaper_kill *) f->r10;
+	struct pm_reaper_info ri;
+	message m;
+	uint64_t res;
+	int r, sig;
+
+	if ((int) f->rdi != FBSD_P_PID)
+		return FBSD_EINVAL;
+	if ((pid_t) f->rsi != 0) {
+		struct shim_frame pf;
+
+		memset(&pf, 0, sizeof(pf));
+		if ((r = sys_getpid(&pf)) != 0)
+			return r;
+		if ((pid_t) f->rsi != (pid_t) pf.result)
+			return FBSD_EINVAL;
+	}
+	memset(&m, 0, sizeof(m));
+	memset(&ri, 0, sizeof(ri));
+	m.m_lc_pm_reaper.addr = (vir_bytes) &ri;
+	switch ((int) f->rdx) {
+	case FBSD_PROC_REAP_ACQUIRE:
+		m.m_lc_pm_reaper.op = PM_REAPER_ACQUIRE;
+		break;
+	case FBSD_PROC_REAP_RELEASE:
+		m.m_lc_pm_reaper.op = PM_REAPER_RELEASE;
+		break;
+	case FBSD_PROC_REAP_STATUS:
+		m.m_lc_pm_reaper.op = PM_REAPER_STATUS;
+		break;
+	case FBSD_PROC_REAP_KILL:
+		if (rk->rk_flags & ~(FBSD_REAPER_KILL_CHILDREN |
+		    FBSD_REAPER_KILL_SUBTREE))
+			return FBSD_EINVAL;
+		if (rk->rk_flags & FBSD_REAPER_KILL_SUBTREE)
+			return FBSD_EINVAL;
+		if ((sig = fbsd_sig((uint64_t) rk->rk_sig)) <= 0)
+			return FBSD_EINVAL;
+		m.m_lc_pm_reaper.op = PM_REAPER_KILL;
+		m.m_lc_pm_reaper.sig = sig;
+		if (rk->rk_flags & FBSD_REAPER_KILL_CHILDREN)
+			m.m_lc_pm_reaper.flags = PM_REAPER_CHILDREN;
+		break;
+	default:
+		return FBSD_EINVAL;
+	}
+	if ((r = shim_call(PM_PROC_NR, PM_REAPER, &m, &res)) != 0)
+		return r;
+	switch ((int) f->rdx) {
+	case FBSD_PROC_REAP_STATUS:
+		memset(rs, 0, sizeof(*rs));
+		rs->rs_flags = (ri.ri_owned ? FBSD_REAPER_STATUS_OWNED : 0) |
+		    (ri.ri_init ? FBSD_REAPER_STATUS_REALINIT : 0);
+		rs->rs_children = (uint32_t) ri.ri_children;
+		rs->rs_descendants = (uint32_t) ri.ri_descendants;
+		rs->rs_reaper = ri.ri_reaper;
+		rs->rs_pid = ri.ri_pid;
+		break;
+	case FBSD_PROC_REAP_KILL:
+		rk->rk_killed = (uint32_t) ri.ri_killed;
+		rk->rk_fpid = ri.ri_fpid;
+		if (ri.ri_killed == 0) {
+			f->result = 0;
+			return FBSD_ESRCH;
+		}
+		break;
+	}
+	f->result = 0;
+	return 0;
+}
+
+#define FBSD_KENV_GET		0
+#define FBSD_KENV_SET		1
+#define FBSD_KENV_UNSET		2
+#define FBSD_KENV_DUMP		3
+#define FBSD_KENV_DUMP_LOADER	4
+#define FBSD_KENV_DUMP_STATIC	5
+
+/* kenv(int action, const char *name, char *value, int len): the kernel
+ * environment of the boot loader. MINIX has none: the environment is
+ * empty, and a change gives EPERM.
+ */
+int
+sys_kenv(struct shim_frame *f)
+{
+	switch ((int) f->rdi) {
+	case FBSD_KENV_GET:
+		return FBSD_ENOENT;
+	case FBSD_KENV_DUMP:
+	case FBSD_KENV_DUMP_LOADER:
+	case FBSD_KENV_DUMP_STATIC:
+		f->result = 0;
+		return 0;
+	case FBSD_KENV_SET:
+	case FBSD_KENV_UNSET:
+		return FBSD_EPERM;
+	default:
+		return FBSD_EINVAL;
+	}
 }
 
 /* getdtablesize(void): the soft limit of RLIMIT_NOFILE */
