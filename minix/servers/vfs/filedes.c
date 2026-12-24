@@ -571,9 +571,6 @@ close_filp(struct filp * f, int may_suspend)
 }
 
 /*===========================================================================*
- *				do_copyfd				     *
- *===========================================================================*/
-/*===========================================================================*
  *				copyfd_newcdev				     *
  *===========================================================================*/
 static int copyfd_newcdev(struct fproc *rfp, devmajor_t major,
@@ -707,6 +704,34 @@ static int copyfd_cdev(struct fproc *rfp, int fd, int what, int flags)
   return(close_fd(rfp, fd, FALSE /*may_suspend*/));
 }
 
+/*
+ * The most sockets of its own that a socket driver can hold in flight. Each
+ * such socket also uses a socket of the driver: without a limit, sockets in
+ * flight (in SCM_RIGHTS) can take all the sockets of the driver.
+ */
+#define SOCK_INFLIGHT_MAX	(OPEN_MAX / 2)
+
+/* Is f a socket of the socket driver 'endpt'? */
+static int own_socket(const struct filp *f, endpoint_t endpt)
+{
+  struct vnode *vp;
+  struct smap *sp;
+
+  return(f != NULL && (vp = f->filp_vno) != NULL && S_ISSOCK(vp->v_mode) &&
+	(sp = get_smap_by_dev(vp->v_sdev, NULL)) != NULL &&
+	sp->smap_endpt == endpt);
+}
+
+/* The sockets of its own that the socket driver 'rfp' holds. */
+static int own_sockets(const struct fproc *rfp)
+{
+  int fd, n = 0;
+
+  for (fd = 0; fd < rfp->fp_fdt->fd_nofile_cur; fd++)
+	n += own_socket(rfp->fp_fdt->fd_filp[fd], rfp->fp_endpoint);
+  return(n);
+}
+
 /*===========================================================================*
  *				do_copyfd				     *
  *===========================================================================*/
@@ -779,7 +804,12 @@ int do_copyfd(void)
 	 * reference, sdev_close() sends the close without a wait, thus the
 	 * driver and VFS do not wait for each other. A socket that is in
 	 * flight in a cycle of sockets stays open until the driver closes it.
+	 * EDEADLK when the driver holds SOCK_INFLIGHT_MAX of its sockets.
 	 */
+	if (own_socket(rfilp, who_e) && own_sockets(fp) >= SOCK_INFLIGHT_MAX) {
+		r = EDEADLK;
+		break;
+	}
 	rfp = fp;
 	flags &= ~COPYFD_CLOEXEC;
 

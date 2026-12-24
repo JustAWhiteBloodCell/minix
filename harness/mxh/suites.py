@@ -1436,6 +1436,8 @@ REGRESS_CHECKS = [
      "cc -o socketpair_dgram socketpair_dgram.c", "./socketpair_dgram"),
     ("issetugid(2) after a change of a user or group ID",
      "cc -o issetugid issetugid.c", "./issetugid"),
+    ("sockets in flight in SCM_RIGHTS do not take all the sockets of UDS",
+     "cc -o uds_inflight uds_inflight.c", "./uds_inflight"),
     ("a signal directly after EV_ADD of EVFILT_SIGNAL counts (the kill "
      "overtook the message of VFS to PM)",
      "cc -o kqueue_sigorder kqueue_sigorder.c", "./kqueue_sigorder"),
