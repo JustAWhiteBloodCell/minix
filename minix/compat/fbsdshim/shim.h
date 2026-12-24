@@ -224,6 +224,7 @@ int sys_sigtimedwait(struct shim_frame *f);
 int sys_sigwaitinfo(struct shim_frame *f);
 int sys_sigwait(struct shim_frame *f);
 int sys_clock_getres(struct shim_frame *f);
+int sys_clock_getcpuclockid2(struct shim_frame *f);
 int sys_setrlimit(struct shim_frame *f);
 int sys_getrusage(struct shim_frame *f);
 int sys_sigqueue(struct shim_frame *f);

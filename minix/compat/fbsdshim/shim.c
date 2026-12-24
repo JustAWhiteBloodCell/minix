@@ -128,6 +128,7 @@ static const shim_handler_t table[FBSD_SYS_MAXSYSCALL] = {
 	[FBSD_SYS_sigwaitinfo]	= sys_sigwaitinfo,
 	[FBSD_SYS_sigwait]	= sys_sigwait,
 	[FBSD_SYS_clock_getres]	= sys_clock_getres,
+	[FBSD_SYS_clock_getcpuclockid2] = sys_clock_getcpuclockid2,
 	[FBSD_SYS_setrlimit]	= sys_setrlimit,
 	[FBSD_SYS_getrusage]	= sys_getrusage,
 	[FBSD_SYS_sigqueue]	= sys_sigqueue,

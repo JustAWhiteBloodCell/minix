@@ -210,16 +210,38 @@ sys_sigprocmask(struct shim_frame *f)
 	return 0;
 }
 
-#define FBSD_CLOCK_SECOND	13
+#define FBSD_CLOCK_SECOND		13
+#define FBSD_CLOCK_THREAD_CPUTIME_ID	14
+#define FBSD_CLOCK_PROCESS_CPUTIME_ID	15
+/* The CPU clock of a process or a thread (clock_getcpuclockid2) */
+#define FBSD_CPUCLOCK_BIT		0x80000000U
+#define FBSD_CPUCLOCK_PROCESS_BIT	0x40000000U
+#define FBSD_CPUCLOCK_ID_MASK		0x3fffffffU
+#define FBSD_CPUCLOCK_WHICH_PID		0
+#define FBSD_CPUCLOCK_WHICH_TID		1
 
 /* The MINIX clock of a FreeBSD clock: REALTIME (0) and MONOTONIC (4 on
- * FreeBSD, 3 on MINIX), with the FAST, PRECISE and UPTIME forms, and
- * SECOND (the REALTIME seconds), which time(3) uses.
+ * FreeBSD, 3 on MINIX), with the FAST, PRECISE and UPTIME forms, SECOND
+ * (the REALTIME seconds), which time(3) uses, and the CPU clocks. The CPU
+ * clock of a thread of MINIX has the low bits of the thread ID.
  */
 static int
 clock_in(uint64_t id)
 {
+	uint32_t sel = (uint32_t) id & FBSD_CPUCLOCK_ID_MASK;
+
+	if ((uint32_t) id & FBSD_CPUCLOCK_BIT) {
+		if (id > 0xffffffffU || sel > __CLOCK_CPUTIME_MASK)
+			return -1;
+		return (int) (((uint32_t) id & FBSD_CPUCLOCK_PROCESS_BIT) ?
+		    CLOCK_PROCESS_CPUTIME_ID | sel :
+		    CLOCK_THREAD_CPUTIME_ID | (sel & __CLOCK_CPUTIME_MASK));
+	}
 	switch (id) {
+	case FBSD_CLOCK_THREAD_CPUTIME_ID:
+		return CLOCK_THREAD_CPUTIME_ID;
+	case FBSD_CLOCK_PROCESS_CPUTIME_ID:
+		return CLOCK_PROCESS_CPUTIME_ID;
 	case 0:				/* CLOCK_REALTIME */
 	case FBSD_CLOCK_SECOND:
 	case 9:				/* CLOCK_REALTIME_PRECISE */
@@ -263,6 +285,50 @@ int
 sys_clock_gettime(struct shim_frame *f)
 {
 	return clock_call(PM_CLOCK_GETTIME, f);
+}
+
+/* clock_getcpuclockid2(id_t id, int which, clockid_t *clock_id). The ID 0
+ * is the caller. The clock of a process or thread that does not exist
+ * gives ESRCH.
+ */
+int
+sys_clock_getcpuclockid2(struct shim_frame *f)
+{
+	struct shim_frame cf;
+	int64_t ts[2];
+	uint32_t clk;
+	long tid = 0;
+	int r;
+
+	if ((int64_t) f->rdi < 0 || f->rdi > FBSD_CPUCLOCK_ID_MASK)
+		return FBSD_ESRCH;
+	switch ((int) f->rsi) {
+	case FBSD_CPUCLOCK_WHICH_PID:
+		memset(&cf, 0, sizeof(cf));
+		if (f->rdi == 0 && (r = sys_getpid(&cf)) != 0)
+			return r;
+		clk = FBSD_CPUCLOCK_BIT | FBSD_CPUCLOCK_PROCESS_BIT |
+		    (uint32_t) (f->rdi != 0 ? f->rdi : cf.result);
+		break;
+	case FBSD_CPUCLOCK_WHICH_TID:
+		memset(&cf, 0, sizeof(cf));
+		cf.rdi = (uint64_t) &tid;
+		if (f->rdi == 0 && (r = sys_thr_self(&cf)) != 0)
+			return r;
+		clk = FBSD_CPUCLOCK_BIT | (uint32_t) (f->rdi != 0 ? f->rdi :
+		    (uint64_t) tid);
+		break;
+	default:
+		return FBSD_EINVAL;
+	}
+	memset(&cf, 0, sizeof(cf));
+	cf.rdi = clk;
+	cf.rsi = (uint64_t) ts;
+	if ((r = sys_clock_gettime(&cf)) != 0)
+		return r == FBSD_EINVAL ? FBSD_ESRCH : r;
+	*(uint32_t *) f->rdx = clk;
+	f->result = 0;
+	return 0;
 }
 
 /* clock_getres(clockid_t id, struct timespec *ts) */

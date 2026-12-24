@@ -36,7 +36,8 @@
  * library of MINIX in the library directories; new files, directories and
  * renames in a directory that /compat/freebsd has; the sysctl kern.proc
  * (kinfo_proc), kern.proc.pathname and kern.pid_max; LOCAL_PEERCRED of a
- * local socket; the base of %gs (sysarch AMD64_SET_GSBASE).
+ * local socket; the base of %gs (sysarch AMD64_SET_GSBASE); the CPU clocks
+ * of the process and of a thread.
  *
  * Root cause that it shows if it fails: the call in the shim
  * (minix/compat/fbsdshim).
@@ -1148,6 +1149,36 @@ compat_paths(void)
  * stays after a system call and a context switch, a child of fork(2) has
  * it, and execve(2) clears it.
  */
+/*
+ * The CPU clocks: CLOCK_THREAD_CPUTIME_ID, CLOCK_PROCESS_CPUTIME_ID, and
+ * the clocks of clock_getcpuclockid(3) and of clock_getcpuclockid2(2),
+ * which pthread_getcpuclockid(3) uses. Firefox uses the clock of a thread.
+ */
+static void
+cpu_clocks(void)
+{
+	struct timespec ts;
+	clockid_t clk;
+	volatile unsigned long n;
+
+	for (n = 0; n < 20000000; n++)
+		;
+	CHECK(clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts) == 0 &&
+	    (ts.tv_sec > 0 || ts.tv_nsec > 0), "CLOCK_THREAD_CPUTIME_ID");
+	CHECK(clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &ts) == 0 &&
+	    (ts.tv_sec > 0 || ts.tv_nsec > 0), "CLOCK_PROCESS_CPUTIME_ID");
+	CHECK(clock_getcpuclockid(0, &clk) == 0 &&
+	    clock_gettime(clk, &ts) == 0 && (ts.tv_sec > 0 || ts.tv_nsec > 0),
+	    "clock_getcpuclockid of the process");
+	CHECK(clock_getcpuclockid(getpid(), &clk) == 0 &&
+	    clock_gettime(clk, &ts) == 0, "clock_getcpuclockid of getpid()");
+	CHECK(clock_getcpuclockid2(0, CPUCLOCK_WHICH_TID, &clk) == 0 &&
+	    clock_gettime(clk, &ts) == 0 && (ts.tv_sec > 0 || ts.tv_nsec > 0),
+	    "clock_getcpuclockid2 of the thread");
+	CHECK(clock_getcpuclockid(0x3ffffff0, &clk) == ESRCH,
+	    "clock_getcpuclockid of a process that does not exist");
+}
+
 static void
 gs_base(void)
 {
@@ -1271,6 +1302,7 @@ main(int argc, char **argv)
 	compat_paths();
 	proc_info(&prog);
 	gs_base();
+	cpu_clocks();
 	sched_calls();
 	printf("%s: %s\n", argv[0], fail ? "FAIL" : "PASS");
 	return fail;
