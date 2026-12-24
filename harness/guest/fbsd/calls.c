@@ -30,7 +30,8 @@
  * symbolic link in /compat/freebsd, chdir into /compat/freebsd and getcwd;
  * System V shared memory (shmget, shmat, shmctl, shmdt) with fork; revoke;
  * setlogin and getlogin; no mapping of the program in the region of the
- * shim, and a system call from a mapping near the shim.
+ * shim, and a system call from a mapping near the shim; poll(2) on a
+ * process descriptor of pdfork(2) waits for the exit of the child.
  *
  * Root cause that it shows if it fails: the call in the shim
  * (minix/compat/fbsdshim).
@@ -41,6 +42,7 @@
 #include <sys/types.h>
 #include <sys/uio.h>
 #include <sys/procctl.h>
+#include <sys/procdesc.h>
 #include <sys/eventfd.h>
 #include <sys/sysctl.h>
 #include <sys/file.h>
@@ -951,6 +953,44 @@ shim_region(void)
 	    "(status %#x)", status);
 }
 
+/*
+ * A process descriptor is readable only after the child exits. Qt starts
+ * its children with pdfork, polls the descriptor, and then calls wait4
+ * without WNOHANG: a descriptor that was always readable (one of
+ * /dev/null) made lxqt-session wait for openbox to exit.
+ */
+static void
+procdesc(void)
+{
+	struct pollfd pfd;
+	int fd, status, n;
+	pid_t pid, child;
+
+	child = pdfork(&fd, 0);
+	if (child == 0) {
+		usleep(1500 * 1000);
+		_exit(7);
+	}
+	CHECK(child > 0, "pdfork");
+	if (child < 0)
+		return;
+	CHECK(pdgetpid(fd, &pid) == 0 && pid == child, "pdgetpid");
+
+	pfd.fd = fd;
+	pfd.events = POLLIN;
+	pfd.revents = 0;
+	n = poll(&pfd, 1, 300);
+	CHECK(n == 0, "poll of the descriptor of a child that runs gives %d "
+	    "(revents %#x)", n, pfd.revents);
+	n = poll(&pfd, 1, 10000);
+	CHECK(n == 1 && (pfd.revents & (POLLIN | POLLHUP)),
+	    "poll of the descriptor of a child that exited gives %d", n);
+	CHECK(waitpid(child, &status, WNOHANG) == child &&
+	    WIFEXITED(status) && WEXITSTATUS(status) == 7,
+	    "wait for the child of pdfork");
+	close(fd);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -975,6 +1015,7 @@ main(int argc, char **argv)
 	sysv_shm();
 	reaper();
 	shim_region();
+	procdesc();
 	printf("%s: %s\n", argv[0], fail ? "FAIL" : "PASS");
 	return fail;
 }

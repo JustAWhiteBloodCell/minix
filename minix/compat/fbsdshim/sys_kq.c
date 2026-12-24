@@ -20,7 +20,6 @@
 #include <minix/callnr.h>
 #include <minix/com.h>
 
-#define FBSD_KQUEUE_CLOEXEC	0x01
 #define FBSD_EVFILT_TIMER	(-7)
 #define FBSD_EVFILT_LAST	(-7)	/* the last filter in the same order */
 #define FBSD_EVFILT_USER	(-11)
@@ -186,4 +185,25 @@ sys_kevent(struct shim_frame *f)
 		kev_out(&events[i], &fevents[i]);
 	f->result = res;
 	return 0;
+}
+
+/* Make the kqueue 'kq' of a process descriptor (pdfork in sys_exec.c)
+ * readable when the process 'pid' exits, as a process descriptor of
+ * FreeBSD is. VFS does not know a process that has exited: then a user
+ * event that is triggered makes the kqueue readable. Returns 0 or a
+ * FreeBSD errno.
+ */
+int
+shim_procdesc_watch(int kq, pid_t pid)
+{
+	struct kevent k;
+	uint64_t res;
+	int r;
+
+	EV_SET(&k, pid, EVFILT_PROC, EV_ADD, NOTE_EXIT, 0, 0);
+	if ((r = kevent_call(kq, &k, 1, NULL, 0, NULL, &res)) == FBSD_ESRCH) {
+		EV_SET(&k, 0, EVFILT_USER, EV_ADD, NOTE_TRIGGER, 0, 0);
+		r = kevent_call(kq, &k, 1, NULL, 0, NULL, &res);
+	}
+	return r;
 }

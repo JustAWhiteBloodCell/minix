@@ -406,9 +406,11 @@ sys_getgroups(struct shim_frame *f)
 }
 
 /* Process descriptors (pdfork, pdkill, pdgetpid). MINIX-CS has no process
- * descriptor in VFS: a process descriptor is a descriptor of /dev/null,
- * and the shim keeps its process ID in a table of the process. The table
- * goes to a child of fork with the descriptors.
+ * descriptor in VFS: a process descriptor is a kqueue with an EVFILT_PROC
+ * event for the exit of the child, so that poll(2) and select(2) give it
+ * as readable when the child has exited (Qt waits for its children so).
+ * The shim keeps the process ID in a table of the process. The table goes
+ * to a child of fork; the kqueue does not.
  *
  * Differences from FreeBSD: a process that gets the descriptor from a
  * different process (SCM_RIGHTS) cannot use it with pdkill or pdgetpid.
@@ -450,7 +452,7 @@ sys_pdfork(struct shim_frame *f)
 {
 	int *fdp = (int *) f->rdi;
 	struct procdesc *pd;
-	struct shim_frame of;
+	struct shim_frame of, kf;
 	message m;
 	int fd, r;
 
@@ -459,16 +461,24 @@ sys_pdfork(struct shim_frame *f)
 		return FBSD_EINVAL;
 	if ((pd = procdesc_find(-1)) == NULL)
 		return 23;			/* ENFILE */
+	/* The kqueue first: the child does not get it. */
 	memset(&of, 0, sizeof(of));
-	of.rdi = (uint64_t) "/dev/null";
-	of.rsi = (f->rsi & FBSD_PD_CLOEXEC) ? FBSD_O_CLOEXEC : 0;
-	if ((r = sys_open(&of)) != 0)
+	of.rdi = (f->rsi & FBSD_PD_CLOEXEC) ? FBSD_KQUEUE_CLOEXEC : 0;
+	if ((r = sys_kqueuex(&of)) != 0)
 		return r;
 	fd = (int) of.result;
 	memset(&m, 0, sizeof(m));
-	if ((r = shim_call(PM_PROC_NR, PM_FORK, &m, &f->result)) != 0 ||
-	    f->result == 0) {
-		/* An error, or the child: it does not have the descriptor. */
+	if ((r = shim_call(PM_PROC_NR, PM_FORK, &m, &f->result)) == 0 &&
+	    f->result == 0)
+		return 0;	/* the child */
+	if (r == 0 && (r = shim_procdesc_watch(fd, (pid_t) f->result)) != 0) {
+		/* The caller cannot know the child: stop it. */
+		memset(&kf, 0, sizeof(kf));
+		kf.rdi = f->result;
+		kf.rsi = 9;			/* SIGKILL */
+		(void) sys_kill(&kf);
+	}
+	if (r != 0) {
 		of.rdi = (uint64_t) fd;
 		(void) sys_close(&of);
 		return r;

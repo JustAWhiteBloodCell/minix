@@ -180,6 +180,8 @@ int sys_pdfork(struct shim_frame *f);
 int sys_pdgetpid(struct shim_frame *f);
 int sys_pdkill(struct shim_frame *f);
 void shim_procdesc_close(int fd);
+int shim_procdesc_watch(int kq, pid_t pid);
+#define FBSD_KQUEUE_CLOEXEC	0x01	/* kqueuex(2) */
 int sys_posix_openpt(struct shim_frame *f);
 int sys_kqueue(struct shim_frame *f);
 int sys_kqueuex(struct shim_frame *f);
