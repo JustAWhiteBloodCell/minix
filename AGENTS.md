@@ -55,6 +55,14 @@ tell how to use it.
   directory: `.mxh` of that checkout, or `MXH_STATE`. Thus:
   * In a git worktree, build without `MXH_STATE`. The first build in a
     new state directory is a full build (approximately 30 to 60 minutes).
+  * For the first build in a new worktree, add `--prebuilt`. The build
+    then installs the packages that the CI computer published for an
+    earlier commit of master, and builds only the kernel and the services
+    (approximately 3 minutes). If other files changed after that commit
+    (a header, a library, a command, a makefile), or the build tools are
+    not in the cache, it makes a full build. See "Builds from published
+    packages" in `harness/README.md`. After the first build, build without
+    `--prebuilt`.
   * Never build with `MXH_STATE` set to the state directory of a
     different checkout. The build then writes the objects and the
     `latest` snapshot of that checkout with your sources.
