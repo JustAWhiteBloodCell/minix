@@ -996,7 +996,10 @@ def _fbsdkpi(cfg: Config, node: Node, log) -> int:
 
 # The FreeBSD programs of harness/guest/fbsd (docs/freebsd-compat.md). The
 # host compiles each one static and dynamic against FreeBSD 15 (freebsd.py).
-FBSD_PROGRAMS = ["hello", "misc", "proc", "signal", "sock", "thread", "tty", "kq", "calls"]
+FBSD_PROGRAMS = ["hello", "misc", "proc", "signal", "sock", "thread", "tty", "kq", "calls",
+                 "ctors"]
+# FBSD_PROGRAMS that the host also compiles as PIE (linked at 0).
+FBSD_PIE = ["ctors"]
 # More compiler flags of some FBSD_PROGRAMS. Only "thread" uses libthr: it
 # puts its own function between the signal trampoline and a handler.
 FBSD_FLAGS = {"thread": ["-pthread"], "tty": ["-lutil"]}
@@ -1050,7 +1053,10 @@ def _fbsd(cfg: Config, node: Node, log) -> int:
     built = []
     for name in FBSD_PROGRAMS:
         source = cfg.guest_dir / "fbsd" / f"{name}.c"
-        for suffix, flags in (("_static", ["-static"]), ("_dyn", [])):
+        variants = [("_static", ["-static"]), ("_dyn", [])]
+        if name in FBSD_PIE:
+            variants.append(("_pie", ["-fPIE", "-pie"]))
+        for suffix, flags in variants:
             try:
                 freebsd.compile(cfg, [source], out / f"{name}{suffix}",
                                 flags + FBSD_FLAGS.get(name, []))

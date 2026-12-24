@@ -167,11 +167,12 @@ static int load_elf(struct exec_info *execi, int with_stack)
 		return e;
 	 }
 
-	/* this function can load the dynamic linker, but that
-	 * shouldn't require an interpreter itself.
+	/* A new image starts with the dynamic linker, which does not need
+	 * an interpreter itself. A program with an interpreter can go into
+	 * an image that has its dynamic linker (libexec_load_elf_segments()).
 	 */
 	i = elf_has_interpreter(execi->hdr, execi->hdr_len, NULL, 0);
-	if(i > 0) {
+	if(i > 0 && with_stack) {
 	      return ENOEXEC;
 	}
 
@@ -356,8 +357,8 @@ int libexec_load_elf(struct exec_info *execi)
 }
 
 /* Load an ELF image into a process that already has a program and a stack,
- * for example the FreeBSD shim (docs/freebsd-compat.md). The caller sets
- * clearproc to NULL.
+ * for example the FreeBSD shim, or a FreeBSD program next to its dynamic
+ * linker (docs/freebsd-compat.md). The caller sets clearproc to NULL.
  */
 int libexec_load_elf_segments(struct exec_info *execi)
 {

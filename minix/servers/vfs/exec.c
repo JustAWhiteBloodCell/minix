@@ -51,8 +51,16 @@ struct vfs_exec_info {
     char execname[PATH_MAX];		/* Full executable invocation */
     int vmfd;
     int vmfd_used;
+    struct filp *vmfilp;		/* The filp of vmfd, locked */
     int fbsd;				/* A FreeBSD program */
+    struct vfs_exec_info *prog;		/* FreeBSD: the program of the dynamic
+					 * linker, mapped by VFS */
 };
+
+/* A FreeBSD program linked at 0 (PIE) goes to this address, as on FreeBSD
+ * (ET_DYN_LOAD_ADDR of FreeBSD amd64).
+ */
+#define FBSD_ET_DYN_BASE	0x01021000
 
 static int patch_stack(struct vnode *vp, char stack[ARG_MAX],
 	size_t *stk_bytes, char path[PATH_MAX], vir_bytes *vsp);
@@ -67,6 +75,10 @@ static int stack_prepare_fbsd(struct vfs_exec_info *execi,
 static int shim_open(struct vfs_exec_info *si);
 static int shim_map(struct vfs_exec_info *execi, struct vfs_exec_info *si);
 static int map_header(struct vfs_exec_info *execi);
+static void vm_fd_open(struct vfs_exec_info *execi);
+static void exec_release(struct vfs_exec_info *execi);
+static int prog_keep(struct vfs_exec_info *execi, struct vfs_exec_info *pi);
+static int prog_map(struct vfs_exec_info *execi, struct vfs_exec_info *pi);
 static int read_seg(struct exec_info *execi, off_t off, vir_bytes seg_addr, size_t seg_bytes);
 static int align_stack(char *stack, size_t *stk_bytes, vir_bytes *vsp);
 
@@ -213,15 +225,14 @@ int pm_exec(vir_bytes path, size_t path_len, vir_bytes frame, size_t frame_len,
   static char mbuf[ARG_MAX];	/* buffer for stack and zeroes */
   struct vfs_exec_info execi;
   static struct vfs_exec_info shim;	/* the FreeBSD shim; lock_exec() */
+  static struct vfs_exec_info prog;	/* a FreeBSD program; lock_exec() */
   int i;
   static char fullpath[PATH_MAX],
   	elf_interpreter[PATH_MAX],
 	firstexec[PATH_MAX],
 	finalexec[PATH_MAX];
   struct lookup resolve;
-  struct fproc *vmfp = fproc_addr(VM_PROC_NR);
   stackhook_t makestack = NULL;
-  struct filp *newfilp = NULL;
 
   lock_exec();
 
@@ -229,6 +240,8 @@ int pm_exec(vir_bytes path, size_t path_len, vir_bytes frame, size_t frame_len,
   memset(&execi, 0, sizeof(execi));
   execi.vmfd = -1;
   memset(&shim, 0, sizeof(shim));
+  memset(&prog, 0, sizeof(prog));
+  prog.vmfd = -1;
 
   /* passed from exec() libc code */
   execi.userflags = 0;
@@ -320,11 +333,19 @@ int pm_exec(vir_bytes path, size_t path_len, vir_bytes frame, size_t frame_len,
 	/* Switch the executable vnode to the interpreter */
 	execi.is_dyn = 1;
 
-	/* The interpreter (loader) needs an fd to the main program,
-	 * which is currently in finalexec
-	 */
-	if ((r = execi.elf_main_fd =
+	if (execi.fbsd) {
+		/* As the FreeBSD kernel, VFS maps a FreeBSD program and
+		 * gives its program headers to ld-elf.so.1 (AT_PHDR).
+		 * ld-elf.so.1 reads only the last PT_NOTE segment of a
+		 * program that it maps itself, and then can miss the note
+		 * that tells it to call the constructors of the program.
+		 */
+		FAILCHECK(prog_keep(&execi, &prog));
+	} else if ((r = execi.elf_main_fd =
 	    common_open(finalexec, O_RDONLY, 0, TRUE /*for_exec*/)) < 0) {
+		/* The interpreter (loader) needs an fd to the main
+		 * program, which is currently in finalexec.
+		 */
 		printf("VFS: exec: dynamic: open main exec failed %s (%d)\n",
 			fullpath, r);
 		FAILCHECK(r);
@@ -366,25 +387,7 @@ int pm_exec(vir_bytes path, size_t path_len, vir_bytes frame, size_t frame_len,
   }
 
   /* We also want an FD for VM to mmap() the process in if possible. */
-  {
-	struct vnode *vp = execi.vp;
-	assert(vp);
-	if ((vp->v_vmnt->m_fs_flags & RES_HASPEEK) &&
-			major(vp->v_dev) != MEMORY_MAJOR) {
-		int newfd = -1;
-		if(get_fd(vmfp, 0, R_BIT, &newfd, &newfilp) == OK) {
-			assert(newfd >= 0 && newfd < vmfp->fp_fdt->fd_size);
-			assert(!vmfp->fp_fdt->fd_filp[newfd]);
-			newfilp->filp_count = 1;
-			newfilp->filp_vno = vp;
-			newfilp->filp_flags = O_RDONLY;
-			vmfp->fp_fdt->fd_filp[newfd] = newfilp;
-			/* dup_vnode(vp); */
-			execi.vmfd = newfd;
-			execi.args.memmap = vfs_memmap;
-		}
-	}
-  }
+  vm_fd_open(&execi);
 
   /* callback functions and data */
   execi.args.copymem = read_seg;
@@ -409,6 +412,8 @@ int pm_exec(vir_bytes path, size_t path_len, vir_bytes frame, size_t frame_len,
 
   if (execi.fbsd) {
 	FAILCHECK(shim_map(&execi, &shim));
+	if (prog.vp != NULL)
+		FAILCHECK(prog_map(&execi, &prog));
 	makestack = stack_prepare_fbsd;
   }
 
@@ -447,17 +452,8 @@ pm_execfinal:
 	unlock_vnode(shim.vp);
 	put_vnode(shim.vp);
   }
-  if(newfilp) unlock_filp(newfilp);
-  else if (execi.vp != NULL) {
-	unlock_vnode(execi.vp);
-	put_vnode(execi.vp);
-  }
-
-  if(execi.vmfd >= 0 && !execi.vmfd_used) {
-	if(OK != close_fd(vmfp, execi.vmfd, FALSE /*may_suspend*/)) {
-		printf("VFS: unexpected close fail of vm fd\n");
-	}
-  }
+  exec_release(&prog);
+  exec_release(&execi);
 
   unlock_exec();
 
@@ -652,10 +648,20 @@ static int stack_prepare_fbsd(struct vfs_exec_info *execi, char *frame,
 		return r;
 
 	if (execi->is_dyn) {
-		/* ld-elf.so.1 maps the main program from AT_EXECFD. */
+		/* The program that VFS mapped (prog_map()), and the
+		 * address of ld-elf.so.1.
+		 */
+		const struct vfs_exec_info *pi = execi->prog;
+		const Elf_Ehdr *ph = (const Elf_Ehdr *) pi->args.hdr;
+
+		if ((r = elf_phdr(pi->args.hdr, pi->args.hdr_len,
+		    &phdr_addr)) != OK)
+			return r;
+		aux_put(&ar, AT_PHDR, phdr_addr + pi->args.load_offset);
+		aux_put(&ar, AT_PHENT, ph->e_phentsize);
+		aux_put(&ar, AT_PHNUM, ph->e_phnum);
+		aux_put(&ar, AT_ENTRY, pi->args.pc);
 		aux_put(&ar, AT_BASE, execi->args.load_base);
-		aux_put(&ar, AT_ENTRY, execi->args.pc);
-		aux_put(&ar, AT_EXECFD, execi->elf_main_fd);
 	} else {
 		if (elf_phdr(execi->args.hdr, execi->args.hdr_len,
 		    &phdr_addr) == OK) {
@@ -679,6 +685,103 @@ static int stack_prepare_fbsd(struct vfs_exec_info *execi, char *frame,
 	aux_finish(&ar, FBSD_AT_EXECPATH, frame, *vsp);
 
 	return OK;
+}
+
+/*===========================================================================*
+ *				vm_fd_open				     *
+ *===========================================================================*/
+static void vm_fd_open(struct vfs_exec_info *execi)
+{
+/* Give VM a descriptor of the file of 'execi', so that VM maps the segments
+ * from the file instead of a copy. Without one, VFS copies the segments.
+ */
+  struct fproc *vmfp = fproc_addr(VM_PROC_NR);
+  struct vnode *vp = execi->vp;
+  struct filp *fil;
+  int fd = -1;
+
+  assert(vp != NULL);
+  if (!(vp->v_vmnt->m_fs_flags & RES_HASPEEK) ||
+      major(vp->v_dev) == MEMORY_MAJOR)
+	return;
+  if (get_fd(vmfp, 0, R_BIT, &fd, &fil) != OK)
+	return;
+  assert(fd >= 0 && fd < vmfp->fp_fdt->fd_size);
+  assert(!vmfp->fp_fdt->fd_filp[fd]);
+
+  /* The filp takes the reference of 'execi' to the vnode. */
+  fil->filp_count = 1;
+  fil->filp_vno = vp;
+  fil->filp_flags = O_RDONLY;
+  vmfp->fp_fdt->fd_filp[fd] = fil;
+  execi->vmfd = fd;
+  execi->vmfilp = fil;
+  execi->args.memmap = vfs_memmap;
+}
+
+/*===========================================================================*
+ *				exec_release				     *
+ *===========================================================================*/
+static void exec_release(struct vfs_exec_info *execi)
+{
+/* Release the vnode of 'execi', and the descriptor of VM if VM did not
+ * map the file.
+ */
+  if (execi->vmfilp != NULL)
+	unlock_filp(execi->vmfilp);
+  else if (execi->vp != NULL) {
+	unlock_vnode(execi->vp);
+	put_vnode(execi->vp);
+  }
+
+  if (execi->vmfd >= 0 && !execi->vmfd_used &&
+      close_fd(fproc_addr(VM_PROC_NR), execi->vmfd, FALSE) != OK)
+	printf("VFS: unexpected close fail of vm fd\n");
+}
+
+/*===========================================================================*
+ *				prog_keep				     *
+ *===========================================================================*/
+static int prog_keep(struct vfs_exec_info *execi, struct vfs_exec_info *pi)
+{
+/* Keep the FreeBSD program of 'execi' in 'pi' before 'execi' changes to
+ * its dynamic linker: its vnode, and a copy of its header.
+ */
+  static char hdr[10 * PAGE_SIZE] __aligned(8);
+
+  pi->vp = execi->vp;
+  pi->vmp = execi->vmp;
+  execi->vp = NULL;
+
+  pi->args.hdr_len = MIN(execi->args.hdr_len, sizeof(hdr));
+  memcpy(hdr, execi->args.hdr, pi->args.hdr_len);
+  pi->args.hdr = hdr;
+  execi->prog = pi;
+  return OK;
+}
+
+/*===========================================================================*
+ *				prog_map				     *
+ *===========================================================================*/
+static int prog_map(struct vfs_exec_info *execi, struct vfs_exec_info *pi)
+{
+/* Map the FreeBSD program 'pi' into the new image of the process, next to
+ * its dynamic linker: at its addresses, or at FBSD_ET_DYN_BASE if it is
+ * linked at 0.
+ */
+  pi->args.copymem = read_seg;
+  pi->args.clearmem = libexec_clear_sys_memset;
+  pi->args.allocmem_prealloc_cleared = libexec_alloc_mmap_prealloc_cleared;
+  pi->args.allocmem_prealloc_junk = libexec_alloc_mmap_prealloc_junk;
+  pi->args.allocmem_ondemand = libexec_alloc_mmap_ondemand;
+  pi->args.opaque = pi;
+  pi->args.proc_e = execi->args.proc_e;
+  pi->args.filesize = pi->vp->v_size;
+  if (((Elf_Ehdr *) pi->args.hdr)->e_type == ET_DYN)
+	pi->args.load_offset = FBSD_ET_DYN_BASE;
+  vm_fd_open(pi);
+
+  return libexec_load_elf_segments(&pi->args);
 }
 
 /*===========================================================================*
