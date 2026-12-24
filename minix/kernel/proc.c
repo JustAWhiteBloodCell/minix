@@ -916,7 +916,12 @@ static int cpu_can_take(unsigned cpu)
 	return TRUE;
 }
 
-/* Tell if p can run on each CPU. */
+/*
+ * Tell if p can move to a different CPU now. A thread of a receive pool moves
+ * only while it does a call for a client (it has a donation): a thread without
+ * a call stays on its CPU, where it waits for the calls of that CPU. A new
+ * thread thus starts on the CPU that SCHED gave it.
+ */
 static int can_push(struct proc *p)
 {
 	struct proc *leader;
@@ -926,7 +931,8 @@ static int can_push(struct proc *p)
 	if (is_user_proc(p))
 		return TRUE;
 	leader = priv_leader(p);
-	return leader != p && (leader->p_misc_flags & MF_POOL_LEADER);
+	return leader != p && (leader->p_misc_flags & MF_POOL_LEADER) &&
+	    p->p_donations != NULL;
 }
 
 /*
@@ -1033,14 +1039,12 @@ static void move_ready(struct proc *p, unsigned cpu)
 /*
  * This CPU has no ready process. Take the ready process with the highest
  * priority that waits on a different CPU while that CPU runs a different
- * process. A thread of a receive pool moves only while it does a call for a
- * client (it has a donation): a thread without a call stays on its CPU, where
- * it waits for the calls of that CPU. A process whose FPU state is only in the
- * FPU of its CPU stays: a request to that CPU would release the big kernel
- * lock while this CPU is between two states. Return TRUE if this CPU took a
- * process. A CPU can become idle just
- * after a different CPU did its checks for an idle push: this CPU then takes
- * the work itself. The caller holds the big kernel lock in exclusive mode.
+ * process, and that can move (can_push()). A process whose FPU state is only
+ * in the FPU of its CPU stays: a request to that CPU would release the big
+ * kernel lock while this CPU is between two states. Return TRUE if this CPU
+ * took a process. A CPU can become idle just after a different CPU did its
+ * checks for an idle push: this CPU then takes the work itself. The caller
+ * holds the big kernel lock in exclusive mode.
  */
 static int idle_steal(void)
 {
@@ -1062,7 +1066,6 @@ static int idle_steal(void)
 			for (p = get_cpu_var(cpu, run_q_head)[q]; p != NULL;
 			    p = p->p_nextready) {
 				if (p == cur || !can_push(p) ||
-				    (!is_user_proc(p) && p->p_donations == NULL) ||
 				    (get_cpu_var(cpu, fpu_owner) == p &&
 				    !get_cpu_var(cpu, fpu_saved)))
 					continue;
