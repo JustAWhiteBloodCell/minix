@@ -732,6 +732,9 @@ static void clear_ipc(
       while (*xpp) {		/* check entire queue */
           if (*xpp == rc) {			/* process is on the queue */
               *xpp = (*xpp)->p_q_link;		/* replace by next process */
+              /* The next send of the process puts it at the end of a
+               * queue: its link must not point into this queue. */
+              rc->p_q_link = NULL;
 #if DEBUG_ENABLE_IPC_WARNINGS
 	      printf("endpoint %d / %s removed from queue at %d\n",
 	          rc->p_endpoint, rc->p_name, rc->p_sendto_e);

@@ -390,6 +390,12 @@ struct vnode *use_vnode(const struct node_details *res, tll_access_t locktype,
 	return(vp);
   }
 
+  /* The file system can end after its reply: then its mounts are gone. */
+  if ((vmp = find_vmnt(res->fs_e, res->inode_nr)) == NULL) {
+	busy_leave(&table_busy);
+	err_code = EIO;
+	return(NULL);
+  }
   if ((vp = get_free_vnode()) == NULL) {
 	busy_leave(&table_busy);
 	(void) req_putnode(res->fs_e, res->inode_nr, 1);
@@ -398,9 +404,6 @@ struct vnode *use_vnode(const struct node_details *res, tll_access_t locktype,
   }
   if (!tll_trylock(&vp->v_lock, first_lock))
 	panic("use_vnode: a free vnode has a lock");
-
-  if ((vmp = find_vmnt(res->fs_e, res->inode_nr)) == NULL)
-	panic("use_vnode: vmnt not found");
 
   set_vnode_inode(vp, res->fs_e, res->inode_nr);
   vp->v_mode = res->fmode;

@@ -8,6 +8,10 @@
  * statvfs(2) gives in f_files the checksum of the source, and in f_ffree the
  * number of sync requests that the mount got.
  *
+ * The name "end" in a lookup and the source "end" in a mount make the server
+ * end: it waits for 1 second and exits. In the meantime VFS waits for the
+ * reply, and other requests to the server wait in the kernel.
+ *
  * With the argument "threads", threads do the requests.
  */
 #include <minix/drivers.h>
@@ -39,6 +43,14 @@ static struct fs {
 	int dir_refs;
 	struct file files[NR_FILES];
 } *mounts[FS_MAX_MOUNTS + 1];
+
+static void
+end_server(void)
+{
+
+	(void)tickdelay(sys_hz());
+	exit(1);
+}
 
 static struct fs *
 fs_of(ino_t ino)
@@ -94,6 +106,8 @@ fs_mount(unsigned int mnt, const char *source, dev_t dev, unsigned int flags,
 			return EBUSY;
 	if (strcmp(source, "refuse") == 0)
 		return ENXIO;
+	if (strcmp(source, "end") == 0)
+		end_server();
 	if (mounts[mnt] != NULL)
 		panic("mount %u is in use", mnt);
 	if ((mounts[mnt] = calloc(1, sizeof(struct fs))) == NULL)
@@ -126,6 +140,8 @@ fs_lookup(ino_t dir, char *name, struct fsdriver_node *node, int *is_mountpt)
 	int i;
 
 	*is_mountpt = FALSE;
+	if (strcmp(name, "end") == 0)
+		end_server();
 	if (strcmp(name, ".") == 0)
 		;
 	else if (strcmp(name, "..") == 0)

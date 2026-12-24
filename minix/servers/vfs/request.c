@@ -324,7 +324,8 @@ int req_ftrunc(endpoint_t fs_e, ino_t inode_nr, off_t start, off_t end)
   message m;
   struct vmnt *vmp;
 
-  vmp = find_vmnt(fs_e, inode_nr);
+  /* A file of a file server that ended has no vmnt. */
+  if ((vmp = find_vmnt(fs_e, inode_nr)) == NULL) return(EIO);
 
   /* Fill in request message */
   m.m_type = REQ_FTRUNC;
@@ -362,8 +363,10 @@ static int req_getdents_actual(
   cp_grant_id_t grant_id;
   struct vmnt *vmp;
 
-  vmp = find_vmnt(fs_e, inode_nr);
-  assert(vmp != NULL);
+  /* A file of a file server that ended has no vmnt. */
+  if ((vmp = find_vmnt(fs_e, inode_nr)) == NULL) return(EIO);
+  /* An FS without 64-bit offsets cannot take a larger position. */
+  if (!(vmp->m_fs_flags & RES_64BIT) && pos > INT_MAX) return(EINVAL);
 
   if (direct) {
 	grant_id = req_grant_direct(fs_e, buf, size, CPF_WRITE);
@@ -381,10 +384,6 @@ static int req_getdents_actual(
   m.m_vfs_fs_getdents.grant = grant_id;
   m.m_vfs_fs_getdents.mem_size = size;
   m.m_vfs_fs_getdents.seek_pos = pos;
-  if (!(vmp->m_fs_flags & RES_64BIT) && (pos > INT_MAX)) {
-	/* FS does not support 64-bit off_t and 32 bits is not enough */
-	return EINVAL;
-  }
 
   r = fs_change(fs_e, &m, inode_nr, 0, FALSE);
 
@@ -935,7 +934,9 @@ static int req_readwrite_actual(endpoint_t fs_e, ino_t inode_nr, off_t pos,
   cp_grant_id_t grant_id;
   message m;
 
-  vmp = find_vmnt(fs_e, inode_nr);
+  /* A file of a file server that ended has no vmnt. */
+  if ((vmp = find_vmnt(fs_e, inode_nr)) == NULL) return(EIO);
+  if (!(vmp->m_fs_flags & RES_64BIT) && pos > INT_MAX) return(EINVAL);
 
   grant_id = req_grant_magic(fs_e, user_e, user_addr, num_of_bytes,
 			     (rw_flag==READING ? CPF_WRITE:CPF_READ) | cpflag);
@@ -947,9 +948,6 @@ static int req_readwrite_actual(endpoint_t fs_e, ino_t inode_nr, off_t pos,
   m.m_vfs_fs_readwrite.inode = inode_nr;
   m.m_vfs_fs_readwrite.grant = grant_id;
   m.m_vfs_fs_readwrite.seek_pos = pos;
-  if ((!(vmp->m_fs_flags & RES_64BIT)) && (pos > INT_MAX)) {
-	return EINVAL;
-  }
   m.m_vfs_fs_readwrite.nbytes = num_of_bytes;
 
   /* Send/rec request */

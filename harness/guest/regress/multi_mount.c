@@ -341,7 +341,74 @@ many(void)
 	}
 }
 
-/* multi_mount LABEL DIR checks|leave|gone */
+/*
+ * A second mount waits until the first mount of the server ends. The server
+ * ends during the first mount (source "end"). Root cause: after its wait, the
+ * second mount sent its request to the server that had ended. The exit of the
+ * server did not see that mount, thus no thread stopped the request: the mount
+ * waited for ever with its vmnt locked, and sync(2) waited for that vmnt.
+ */
+static void
+end_mount(void)
+{
+	pid_t pid;
+	int st;
+
+	if ((pid = fork()) == 0)
+		_exit(do_mount("end", "d") == 0);
+	usleep(300000);
+	CHECK(do_mount("one", "a") != 0,
+	    "mount on a server that ended works");
+	CHECK(waitpid(pid, &st, 0) == pid && WIFEXITED(st) &&
+	    WEXITSTATUS(st) == 0, "the mount that ends the server works");
+	sync();
+}
+
+/*
+ * Requests of VFS wait in the kernel for the server when it ends (name "end").
+ * Root cause: the kernel took the waiting threads of VFS from the queue of the
+ * server, but the first one kept its link to the next one. Its next request,
+ * to a different server, failed an assertion of the kernel (a panic).
+ */
+static void
+end_queue(void)
+{
+	pid_t pid[PROCS * 2];
+	struct stat st;
+	char path[32];
+	int i, j, status;
+
+	/* The kernel takes the threads from the queue in the order of the
+	 * process table. The link stays only if this order is not the reverse
+	 * of the queue: with more threads, this is more probable.
+	 */
+	must_mount("one", "a");
+	for (i = 0; i < PROCS * 2; i++)
+		if ((pid[i] = fork()) == 0)
+			_exit(stat("a/end", &st) == 0);
+	for (i = 0; i < PROCS * 2; i++)
+		CHECK(waitpid(pid[i], &status, 0) == pid[i] &&
+		    WIFEXITED(status) && WEXITSTATUS(status) == 0,
+		    "stat of a file of the server that ended works");
+
+	/* All threads of VFS make requests to a different server. */
+	for (i = 0; i < PROCS * 2; i++) {
+		if ((pid[i] = fork()) != 0)
+			continue;
+		for (j = 0; j < 100; j++) {
+			snprintf(path, sizeof(path), "e%d", i);
+			if (mkdir(path, 0755) != 0 || rmdir(path) != 0)
+				_exit(1);
+		}
+		_exit(0);
+	}
+	for (i = 0; i < PROCS * 2; i++)
+		CHECK(waitpid(pid[i], &status, 0) == pid[i] &&
+		    WIFEXITED(status) && WEXITSTATUS(status) == 0,
+		    "mkdir and rmdir after the end of the server");
+}
+
+/* multi_mount LABEL DIR checks|leave|gone|endmount|endqueue */
 int
 main(int argc, char *argv[])
 {
@@ -371,6 +438,15 @@ main(int argc, char *argv[])
 			    strerror(errno));
 		}
 		sync();
+		return failures != 0;
+	}
+
+	if (strcmp(argv[3], "endmount") == 0) {
+		end_mount();
+		return failures != 0;
+	}
+	if (strcmp(argv[3], "endqueue") == 0) {
+		end_queue();
 		return failures != 0;
 	}
 

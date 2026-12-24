@@ -308,11 +308,15 @@ void vmnt_unmap_by_endpt(endpoint_t proc_e)
 	if (vmp->m_flags & VMNT_CANSTAT) free_nonedev(vmp->m_dev);
 	mark_vmnt_free(vmp);
 	fs_cancel(vmp);
-	/* A mount that was not complete has no vnodes. */
+	/* A mount that was not complete has no vnodes. An unmount in
+	 * progress keeps the root node: it resets the root node itself.
+	 */
 	if (vmp->m_mounted_on != NULL) vnodes[n++] = vmp->m_mounted_on;
-	if (vmp->m_root_node != NULL && (vmp->m_flags & VMNT_CANSTAT))
+	vmp->m_mounted_on = NULL;
+	if (vmp->m_root_node != NULL && (vmp->m_flags & VMNT_CANSTAT)) {
 		vnodes[n++] = vmp->m_root_node;
-	vmp->m_mounted_on = vmp->m_root_node = NULL;
+		vmp->m_root_node = NULL;
+	}
   }
   invalidate_filp_by_endpt(proc_e);
   for (i = 0; i < n; i++)

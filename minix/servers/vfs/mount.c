@@ -293,6 +293,12 @@ char mount_label[LABEL_MAX] )
 	else
 		r = EBUSY;	/* the FS can have only one mount */
   }
+  /* The FS can end while this thread waits. Its exit does not find this mount
+   * before use_vmnt(): then no thread stops the request to the FS, and the mount
+   * waits for ever with the vmnt locked.
+   */
+  if (r == OK && (rfp->fp_endpoint != fs_e || (rfp->fp_flags & FP_EXITING)))
+	r = EINVAL;
   if (r != OK) {
 	mark_vmnt_free(new_vmp);
 	unlock_vnode(root_node);
@@ -581,9 +587,12 @@ int unmount(
   /* Tell FS to drop all inode references for root inode except 1. */
   vnode_clean_refs(vmp->m_root_node);
 
-  if (vmp->m_mounted_on) {
-	put_vnode(vmp->m_mounted_on);
+  /* put_vnode() can wait. If the FS ends in the meantime,
+   * vmnt_unmap_by_endpt() must not put the mount point a second time.
+   */
+  if ((vp = vmp->m_mounted_on) != NULL) {
 	vmp->m_mounted_on = NULL;
+	put_vnode(vp);
   }
 
   vmp->m_comm.c_max_reqs = 1;	/* Force max concurrent reqs to just one, so
