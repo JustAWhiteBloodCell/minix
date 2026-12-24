@@ -269,6 +269,8 @@ start)
 
     up mqueue -major 135
 
+    up eventfd -major 142
+
     up dtrace -major 136
 
     up log -major 15

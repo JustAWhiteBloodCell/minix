@@ -2908,6 +2908,7 @@
 ./usr/include/sys/errno.h                               minix-comp
 ./usr/include/sys/evcnt.h                               minix-comp
 ./usr/include/sys/event.h                               minix-comp
+./usr/include/sys/eventfd.h                             minix-comp
 ./usr/include/sys/exec.h                                minix-comp
 ./usr/include/sys/exec_aout.h                           minix-comp
 ./usr/include/sys/exec_coff.h                           minix-comp
@@ -2940,6 +2941,7 @@
 ./usr/include/sys/ioc_fbd.h                             minix-comp
 ./usr/include/sys/ioc_file.h                            minix-comp
 ./usr/include/sys/ioc_memory.h                          minix-comp
+./usr/include/sys/ioc_eventfd.h                         minix-comp
 ./usr/include/sys/ioc_mqueue.h                          minix-comp
 ./usr/include/sys/ioc_net.h                             minix-comp
 ./usr/include/sys/ioc_sound.h                           minix-comp

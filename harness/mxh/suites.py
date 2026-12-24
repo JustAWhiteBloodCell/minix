@@ -1338,6 +1338,8 @@ REGRESS_CHECKS = [
      "cc -o msgqueue msgqueue.c", "./msgqueue"),
     ("POSIX message queues",
      "cc -o mqueue mqueue.c", "./mqueue"),
+    ("eventfd(2): a counter, the semaphore mode, waits, signals and select",
+     "cc -o eventfd eventfd.c", "./eventfd"),
     ("POSIX asynchronous I/O",
      "cc -o aio aio.c", "./aio"),
     ("POSIX asynchronous I/O, static program",

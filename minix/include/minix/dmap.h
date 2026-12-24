@@ -84,8 +84,9 @@
 #define NBAUDIO_MAJOR		 138	/* 138 = /dev/audio0 (NetBSD audio) */
 #define FDESC_MAJOR		 139	/* 139 = /dev/fd/N (VFS: dup of fd N) */
 #define DRM_MAJOR		 140	/* 140 = /dev/dri/card0 (DRM drivers) */
+#define EVENTFD_MAJOR		 142	/* 142 = /dev/eventfd (eventfd) */
 
-#define NR_DEVICES   		 141	/* number of (major) devices */
+#define NR_DEVICES   		 143	/* number of (major) devices */
 
 /* Minor device numbers for memory driver. */
 #  define RAM_DEV_OLD  		   0	/* minor device for /dev/ram */
