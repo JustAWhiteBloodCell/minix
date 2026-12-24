@@ -2,8 +2,9 @@
 
 This document tells how MINIX-CS can run FreeBSD/amd64 programs without
 changes, as FreeBSD runs Linux programs ("the Linuxulator"). It is a design
-only. No code exists yet. The section "Decisions" lists what the owner of
-the project must select.
+and a plan of work. The section "Decisions" records the choices of the owner
+of the project (2026-12-24). The section "Steps and estimate" gives the
+state of the work.
 
 ## Goals
 
@@ -271,15 +272,19 @@ FreeBSD, thread IDs are above `PID_MAX`. Programs do not depend on this.
 `WAIT_UINT`, `WAIT_UINT_PRIVATE`, `WAKE_PRIVATE`, the mutex operations
 (`MUTEX_LOCK`, `MUTEX_WAIT`, `MUTEX_WAKE2`), condition variables, read and
 write locks, semaphores (`SEM2_WAIT`, `SEM2_WAKE`), `SHM`, and the robust
-lists. All of them become two operations of the kernel: "wait on this user
-address if it holds this value, with a time limit" and "wake N waiters on
-this address". The shim does the rest with atomic operations, as the
-FreeBSD kernel does. Priority inheritance (`UMUTEX_PRIO_INHERIT`) works
+lists. All of them become two operations: "wait on this user address if it
+holds this value, with a time limit" and "wake N waiters on this address".
+For the private operations, the shim keeps a queue of waiters for each
+address in the process, and the threads wait with the park and unpark
+calls of the kernel (`minix/kernel/park.c`). No server takes part. The
+shared operations (a mutex in shared memory of two processes) need a wait
+on a physical address in the kernel; they come later. The shim does the
+rest with atomic operations, as the FreeBSD kernel does. Priority inheritance (`UMUTEX_PRIO_INHERIT`) works
 first as a normal mutex. The section "Open items" records this.
 
-**Exec in a process with threads.** `kernel-threads.md` rule 6: `exec` from
-a group with more than one thread fails. FreeBSD programs with threads
-call `exec` (Firefox, Qt, Go programs). This rule must go before group 2.
+**Exec in a process with threads.** FreeBSD programs with threads call
+`exec` (Firefox, Qt, Go programs). PM ends the other threads and does the
+`exec` in the leader slot (`do_exec()` in `minix/servers/pm/exec.c`).
 
 ## Signals
 
@@ -425,7 +430,7 @@ on it, or change it:
 |---|---|
 | The translation (place C) | It runs in the thread of the caller, on its CPU. There is no compatibility server. This is the main reason for place C |
 | The kernel redirect | No lock, no other process. It must stay so |
-| `_umtx_op` | It needs wait and wake in the kernel, keyed on the address, with a lock for each hash bucket. Today `_lwp_park` and `_lwp_unpark` go through PM, and PM is the bottleneck on the NUC (approximately 11 PM messages for each DRM `ioctl`). FreeBSD `libthr` would put all contention of all FreeBSD threads through PM. The kernel wait is thus a prerequisite of group 2, and native programs get it too |
+| `_umtx_op` | The waits use the park and unpark calls of the kernel, not PM. Through PM, all contention of all FreeBSD threads would go through one server, which is against principle 1 |
 | `thr_new`, `fork`, signals | Calls of PM. They scale only with PM threads (`pm-threads.md`) |
 | `sysctl` | MIB has one thread. The names that programs read often (`hw.ncpu`, `hw.pagesize`, `kern.osreldate`, `kern.usrstack`) come from the auxiliary vector, without a message |
 | `getpid`, `getppid`, `getuid` | The shim keeps the values, and clears them at `fork` and at `setuid` |
@@ -483,14 +488,14 @@ It does not include the prerequisites.
 
 Total for steps 0 to 3: approximately 16 to 19 weeks.
 
-Prerequisites (they also help native programs):
+Prerequisites:
 
-1. Wait and wake in the kernel on a user address (the fix for the PM park
-   bottleneck). Needed for step 2.
-2. `exec` in a process with more than one thread (`kernel-threads.md`,
-   rule 6). Needed for step 2.
+1. Park and unpark in the kernel (`minix/kernel/park.c`). Done.
+2. `exec` in a process with more than one thread. Done.
 3. PM threads (`pm-threads.md`) and lookups in shared mode in VFS
    (`lock-removal.md`). Needed for speed, not for correct operation.
+4. A wait on a physical address in the kernel, for the shared `_umtx_op`
+   operations. Needed for step 3.
 
 ## Relation to other work
 
@@ -511,20 +516,18 @@ Prerequisites (they also help native programs):
 
 ## Decisions
 
-1. Place C (a shim in the process) in place of a server or a replacement
-   libc. Recommended.
-2. The programs see `kern.ostype` = `FreeBSD`, and `uname` gives `FreeBSD`.
-   Recommended, because programs select code from it. The alternative is
-   `MINIX-CS`, which makes some FreeBSD programs take wrong paths.
-3. FreeBSD 14 and 15, or 15 only. 14 doubles the tests for few more
-   packages. Recommended: 15 first, 14 if a package needs it.
-4. The order of this work and the NetBSD shim. Recommended: the common
-   parts with the FreeBSD table first, because it gives the packages for
-   the desktop. The NetBSD table after.
-5. The source of the FreeBSD files: the pkgbase repository of FreeBSD on
-   the Internet, or a copy on the package server of the project
-   (`packaging.md`). Recommended: a copy on the project server, with the
-   signature of FreeBSD checked at the download.
+The owner of the project selected these on 2026-12-24:
+
+1. Place C: a shim in the process, not a server and not a replacement
+   libc.
+2. The programs see `kern.ostype` = `FreeBSD`, and `uname` gives `FreeBSD`,
+   because programs select code from it.
+3. FreeBSD 15 first. FreeBSD 14 only if a package needs it.
+4. The common parts with the FreeBSD table first, because they give the
+   packages for the desktop. The NetBSD table after.
+5. The FreeBSD files come from a copy on the package server of the project
+   (`packaging.md`). The harness checks the signature of FreeBSD at the
+   download.
 
 ## Open items
 
