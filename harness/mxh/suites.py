@@ -1639,6 +1639,9 @@ UFS_CHECKS = [
      "no error", "cc -o ufs_stress ufs_stress.c", "sh stress.sh"),
     ("UFS on the RAM disk; \"ramdisk SIZE\" uses /dev/md0",
      "true", "sh ramdisk.sh"),
+    ("the pages of a shared mapping of a removed file do not go to a new "
+     "file with the same number (a sync wrote them to a directory: \"ffs_write: "
+     "dir write\")", "cc -o ufs_mapreuse ufs_mapreuse.c", "sh mapreuse.sh"),
     ("an unmount stops the UFS file server at once (the leader dropped the "
      "SIGTERM of RS, and RS killed the server after 3 s)",
      "true", "sh umount_stop.sh"),

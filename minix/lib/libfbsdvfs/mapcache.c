@@ -14,6 +14,12 @@
  *   sync examine the poked pages first, and write the pages that changed.
  * - A truncation clears or removes the pages.
  *
+ * A page also has the generation number of its file. The file system can
+ * give the number of a removed file to a new file. A new regular file
+ * removes the pages of the number (mapcache_forget()), but a directory, a
+ * device or a symbolic link does not: a page with a different generation is
+ * of a file that is gone, and it is never written.
+ *
  * VM finds a page by the number of the file and the offset in it. Each page
  * also needs a place on the disk. The pages here are not blocks of the disk,
  * thus they get places after the end of all disks, and each place is used one
@@ -53,6 +59,7 @@ struct mpage {
 	LIST_ENTRY(mpage)	hash;
 	TAILQ_ENTRY(mpage)	lru;	/* if 'va' is not NULL */
 	ino_t			ino;
+	unsigned int		gen;	/* the generation of the file */
 	off_t			off;
 	off_t			place;	/* the offset on the disk for VM */
 	char			*va;	/* the mapping of the server */
@@ -199,13 +206,25 @@ file_write(ino_t ino, char *buf, size_t len, off_t off)
 	return fbsdvfs_write(ino, &data, len, off);
 }
 
+/* Remove a page from the table and from the cache of VM. */
+static void
+page_forget(struct stripe *s, struct mpage *p)
+{
+
+	(void)vm_forget_cacheblock(map_dev, p->place, PAGE_SIZE);
+	page_free(s, p);
+}
+
 /*
  * Write a poked page to the file system. With 'force', write it also if it
  * did not change: the write gives a page in a hole its blocks. The part after
- * the end of the file is not written: the size does not change.
+ * the end of the file is not written: the size does not change. 'size' and
+ * 'gen' are of the file that has the number of the page now: if 'gen' is not
+ * the generation of the page, the page is of a removed file and it goes.
  */
 static int
-page_flush(struct stripe *s, struct mpage *p, off_t size, int force)
+page_flush(struct stripe *s, struct mpage *p, off_t size, unsigned int gen,
+    int force)
 {
 	char buf[PAGE_SIZE] __aligned(8);
 	ino_t ino = p->ino;
@@ -213,6 +232,10 @@ page_flush(struct stripe *s, struct mpage *p, off_t size, int force)
 	size_t len;
 	long r;
 
+	if (p->gen != gen) {
+		page_forget(s, p);
+		return OK;
+	}
 	if (off >= size || page_map(s, p) == NULL)
 		return OK;
 	len = MIN(size - off, PAGE_SIZE);
@@ -225,8 +248,9 @@ page_flush(struct stripe *s, struct mpage *p, off_t size, int force)
 	return r < 0 ? service_error((int)-r) : OK;
 }
 
+/* Get the size and the generation of the file that has the number 'ino'. */
 static int
-file_size(ino_t ino, off_t *size)
+file_size(ino_t ino, off_t *size, unsigned int *gen)
 {
 	struct fbsdvfs_attr attr;
 	int error;
@@ -234,6 +258,7 @@ file_size(ino_t ino, off_t *size)
 	if ((error = fbsdvfs_getattr(ino, &attr)) != 0)
 		return service_error(error);
 	*size = attr.size;
+	*gen = attr.gen;
 	return OK;
 }
 
@@ -243,13 +268,14 @@ flush_range(struct stripe *s, ino_t ino, off_t off, size_t len)
 {
 	struct mpage *p;
 	off_t pos, size;
+	unsigned int gen;
 
-	if (s->poked == 0 || file_size(ino, &size) != OK)
+	if (s->poked == 0 || file_size(ino, &size, &gen) != OK)
 		return;
 	for (pos = off - off % PAGE_SIZE; pos < MIN(off + (off_t)len, size);
 	    pos += PAGE_SIZE)
 		if ((p = page_find(s, ino, pos)) != NULL && p->poked)
-			(void)page_flush(s, p, size, FALSE);
+			(void)page_flush(s, p, size, gen, FALSE);
 }
 
 /*
@@ -258,7 +284,7 @@ flush_range(struct stripe *s, ino_t ino, off_t off, size_t len)
  * request brought it.
  */
 static int
-fill(struct stripe *s, ino_t ino, off_t start, off_t end)
+fill(struct stripe *s, ino_t ino, unsigned int gen, off_t start, off_t end)
 {
 	struct mpage *p;
 	off_t pos, place;
@@ -299,6 +325,7 @@ fill(struct stripe *s, ino_t ino, off_t start, off_t end)
 			if ((p = calloc(1, sizeof(*p))) == NULL)
 				panic("fbsdvfs: no memory for a page");
 			p->ino = ino;
+			p->gen = gen;
 			p->off = pos + i;
 			p->place = place + i;
 			LIST_INSERT_HEAD(bucket(s, ino, p->off), p, hash);
@@ -345,15 +372,16 @@ mapcache_peek(ino_t ino, size_t bytes, off_t pos)
 {
 	struct stripe *s = stripe_of(ino);
 	off_t size, start, end;
+	unsigned int gen;
 	int r;
 
 	pthread_mutex_lock(&s->lock);
-	if ((r = file_size(ino, &size)) == OK && pos < size) {
+	if ((r = file_size(ino, &size, &gen)) == OK && pos < size) {
 		/* Read ahead: VM asks for one page at a time. */
 		start = pos - pos % CLUSTER;
 		end = roundup(MIN(pos + (off_t)bytes, size), CLUSTER);
 		end = MIN(end, roundup(size, PAGE_SIZE));
-		r = fill(s, ino, start, end);
+		r = fill(s, ino, gen, start, end);
 	} else if (r == OK)
 		bytes = 0;		/* after the end of the file */
 	pthread_mutex_unlock(&s->lock);
@@ -366,22 +394,23 @@ mapcache_poke(ino_t ino, size_t bytes, off_t pos)
 	struct stripe *s = stripe_of(ino);
 	struct mpage *p;
 	off_t off, end, size;
+	unsigned int gen;
 	int r;
 
 	pthread_mutex_lock(&s->lock);
-	if ((r = file_size(ino, &size)) == OK && pos < size) {
+	if ((r = file_size(ino, &size, &gen)) == OK && pos < size) {
 		off = pos - pos % PAGE_SIZE;
 		end = roundup(MIN(pos + (off_t)bytes, size), PAGE_SIZE);
-		r = fill(s, ino, off, end);
+		r = fill(s, ino, gen, off, end);
 		for (; r == OK && off < end; off += PAGE_SIZE) {
 			if ((p = page_find(s, ino, off)) == NULL)
 				continue;
 			if (!p->poked) {
 				p->poked = 1;
 				s->poked++;
-				r = page_flush(s, p, size, TRUE);
+				r = page_flush(s, p, size, gen, TRUE);
 			} else
-				r = page_flush(s, p, size, FALSE);
+				r = page_flush(s, p, size, gen, FALSE);
 		}
 	} else if (r == OK)
 		bytes = 0;
@@ -449,9 +478,7 @@ mapcache_trunc(ino_t ino, off_t start, off_t end)
 			    (end != 0 && p->off >= end))
 				continue;
 			if (end == 0 && p->off >= start) {
-				(void)vm_forget_cacheblock(map_dev, p->place,
-				    PAGE_SIZE);
-				page_free(s, p);
+				page_forget(s, p);
 				continue;
 			}
 			from = MAX(start - p->off, 0);
@@ -477,18 +504,15 @@ mapcache_forget(ino_t ino)
 	pthread_mutex_lock(&s->lock);
 	for (i = 0; i < HASH_SIZE / STRIPES; i++)
 		LIST_FOREACH_SAFE(p, &s->hash[i], hash, next)
-			if (p->ino == ino) {
-				(void)vm_forget_cacheblock(map_dev, p->place,
-				    PAGE_SIZE);
-				page_free(s, p);
-			}
+			if (p->ino == ino)
+				page_forget(s, p);
 	pthread_mutex_unlock(&s->lock);
 }
 
 /*
  * Before a sync: write all the poked pages that changed. A page can be of a
- * file that is gone: VM can have its pages until a new file has its number.
- * file_size() then gives an error, or a size of 0.
+ * file that is gone: VM can have its pages until a new regular file has its
+ * number. file_size() then gives an error, or a different generation.
  */
 void
 mapcache_sync(void)
@@ -496,6 +520,7 @@ mapcache_sync(void)
 	struct stripe *s;
 	struct mpage *p, *next;
 	off_t size;
+	unsigned int gen;
 	int i;
 
 	for (s = stripes; s < &stripes[STRIPES]; s++) {
@@ -505,8 +530,9 @@ mapcache_sync(void)
 		for (i = 0; i < HASH_SIZE / STRIPES; i++)
 			LIST_FOREACH_SAFE(p, &s->hash[i], hash, next)
 				if (p->poked &&
-				    file_size(p->ino, &size) == OK)
-					(void)page_flush(s, p, size, FALSE);
+				    file_size(p->ino, &size, &gen) == OK)
+					(void)page_flush(s, p, size, gen,
+					    FALSE);
 		pthread_mutex_unlock(&s->lock);
 	}
 }
