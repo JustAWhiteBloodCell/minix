@@ -1178,6 +1178,9 @@ REGRESS_CHECKS = [
     ("a process that sends a signal to itself runs the handler before the call "
      "returns, and keeps its registers, its mask and its floating point state",
      "cc -O2 -o sig_self sig_self.c -lpthread", "./sig_self"),
+    ("sigsuspend(2) lets two signals through, and each handler calls PM at "
+     "once", "cc -O2 -o sig_suspend_two sig_suspend_two.c",
+     "./sig_suspend_two"),
     ("a program can have 500 threads at the same time (the process tables had "
      "256 slots)",
      "cc -o thread_many thread_many.c -lpthread", "./thread_many"),

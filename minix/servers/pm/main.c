@@ -490,6 +490,14 @@ reply(
   rmp = &mproc[proc_nr];
   rmp->mp_reply.m_type = result;
 
+  /* With the reply, the caller runs again and can make a new call, which a
+   * different thread receives. From now on, this thread does not do the call
+   * of the caller: for example, a stop of the caller must wait for that new
+   * call (see unpause()).
+   */
+  if (rmp == call_slot)
+	call_slot = NULL;
+
   if ((r = ipc_sendnb(rmp->mp_endpoint, &rmp->mp_reply)) != OK)
 	printf("PM can't reply to %d (%s): %d\n", rmp->mp_endpoint,
 		rmp->mp_name, r);
