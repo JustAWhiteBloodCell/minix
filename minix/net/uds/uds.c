@@ -262,34 +262,6 @@ uds_socket(int domain, int type, int protocol, endpoint_t user_endpt __unused,
 }
 
 /*
- * Connect a pair of sockets.
- */
-static int
-uds_pair(struct sock * sock1, struct sock * sock2, endpoint_t user_endpt)
-{
-	struct udssock *uds1 = (struct udssock *)sock1;
-	struct udssock *uds2 = (struct udssock *)sock2;
-
-	dprintf(("UDS: pair(%d,%d)\n", uds_get_id(uds1), uds_get_id(uds2)));
-
-	/* Only connection-oriented types are acceptable. */
-	if (uds_get_type(uds1) == SOCK_DGRAM)
-		return EOPNOTSUPP;
-
-	/* Connect the sockets. */
-	uds1->uds_conn = uds2;
-	uds2->uds_conn = uds1;
-	uds1->uds_flags |= UDSF_CONNECTED;
-	uds2->uds_flags |= UDSF_CONNECTED;
-
-	/* Obtain the (same) credentials for both sides of the connection. */
-	uds_get_cred(uds1, user_endpt);
-	memcpy(&uds2->uds_cred, &uds1->uds_cred, sizeof(uds2->uds_cred));
-
-	return OK;
-}
-
-/*
  * Disconnect a UDS socket, notifying or freeing up the other end of the
  * connection depending on whether the socket was linked, that is, on the
  * accept queue of a listening socket.
@@ -370,6 +342,41 @@ uds_del_queue(struct udssock * uds, struct udssock * link)
 	uds->uds_queued--;
 
 	link->uds_link = NULL;
+}
+
+/*
+ * Connect a pair of sockets.
+ */
+static int
+uds_pair(struct sock * sock1, struct sock * sock2, endpoint_t user_endpt)
+{
+	struct udssock *uds1 = (struct udssock *)sock1;
+	struct udssock *uds2 = (struct udssock *)sock2;
+
+	dprintf(("UDS: pair(%d,%d)\n", uds_get_id(uds1), uds_get_id(uds2)));
+
+	/*
+	 * A datagram socket of the pair is linked to the other socket, as
+	 * after connect(2): each socket is on the queue of the other socket.
+	 */
+	if (uds_get_type(uds1) == SOCK_DGRAM) {
+		uds_add_queue(uds2, uds1);
+		uds_add_queue(uds1, uds2);
+
+		return OK;
+	}
+
+	/* Connect the sockets. */
+	uds1->uds_conn = uds2;
+	uds2->uds_conn = uds1;
+	uds1->uds_flags |= UDSF_CONNECTED;
+	uds2->uds_flags |= UDSF_CONNECTED;
+
+	/* Obtain the (same) credentials for both sides of the connection. */
+	uds_get_cred(uds1, user_endpt);
+	memcpy(&uds2->uds_cred, &uds1->uds_cred, sizeof(uds2->uds_cred));
+
+	return OK;
 }
 
 /*
