@@ -5,7 +5,7 @@
  * inodes.  A slot is free if filp_count == 0.
  */
 
-EXTERN struct filp {
+struct filp {
   mode_t filp_mode;		/* RW bits, telling how file is opened */
   int filp_flags;		/* flags from open and fcntl */
   int filp_count;		/* how many file descriptors share this slot?*/
@@ -35,7 +35,16 @@ EXTERN struct filp {
   struct inotify *filp_inotify;	/* if not NULL, an inotify descriptor */
   struct in_parent *filp_in_parent; /* the entry of the open file in a
 				 * watched directory (inotify.c) */
-} filp[NR_FILPS];
+};
+
+/* The filp table. VFS allocates it at the start (init_filps()). get_fd()
+ * gives the free filp with the lowest index, and no filp at or above
+ * 'filp_top' was ever in use. Thus a search of the filps that are in use
+ * stops at 'filp_top', and its cost does not depend on the size of the table.
+ */
+EXTERN struct filp *filp;
+EXTERN int nr_filps;		/* the number of entries of 'filp' */
+EXTERN volatile int filp_top;	/* the highest index in use, plus 1 */
 
 #define FILP_CLOSED	0	/* filp_mode: associated device closed/gone */
 

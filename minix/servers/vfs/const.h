@@ -2,7 +2,6 @@
 #define __VFS_CONST_H__
 
 /* Tables sizes */
-#define NR_FILPS        4096	/* # slots in filp table */
 #define NR_KQUEUES	64	/* # kqueues */
 #define NR_KNOTES	1024	/* # events in all kqueues */
 #define NR_INOTIFY	64	/* # inotify descriptors */
@@ -19,6 +18,10 @@
 /* The sizes of the tables that VFS allocates at the start (table_size()). A
  * boot parameter can change each size, between its minimum and its maximum.
  */
+#define FILPS_PARAM	"vfs_files"	/* filps: open files of all processes */
+#define FILPS_DEFAULT	32768
+#define FILPS_MIN	1024
+#define FILPS_MAX	(1 << 20)
 #define VNODES_PARAM	"vfs_vnodes"	/* vnodes: files in use and cached */
 #define VNODES_DEFAULT	32768
 #define VNODES_MIN	1024

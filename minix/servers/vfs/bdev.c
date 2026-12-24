@@ -240,7 +240,7 @@ bdev_up(devmajor_t maj)
 	 * For each block-special file that was previously opened on the
 	 * affected device, we need to reopen it on the new driver.
 	 */
-	for (rfilp = filp; rfilp < &filp[NR_FILPS]; rfilp++) {
+	for (rfilp = filp; rfilp < &filp[filp_top]; rfilp++) {
 		if (rfilp->filp_count < 1) continue;
 		if ((vp = rfilp->filp_vno) == NULL) continue;
 		if (major(vp->v_sdev) != maj) continue;

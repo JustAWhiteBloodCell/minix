@@ -29,7 +29,7 @@ void check_filp_locks_by_me(void)
   struct filp *f;
   int r;
 
-  for (f = &filp[0]; f < &filp[NR_FILPS]; f++) {
+  for (f = &filp[0]; f < &filp[filp_top]; f++) {
 	r = mutex_trylock(&f->filp_lock);
 	if (r == -EDEADLK)
 		panic("Thread %d still holds filp lock on filp %p call_nr=%d\n",
@@ -50,7 +50,7 @@ void check_filp_locks(void)
   struct filp *f;
   int r, count = 0;
 
-  for (f = &filp[0]; f < &filp[NR_FILPS]; f++) {
+  for (f = &filp[0]; f < &filp[filp_top]; f++) {
 	r = mutex_trylock(&f->filp_lock);
 	if (r == -EBUSY) {
 		/* Mutex is still locked */
@@ -75,7 +75,12 @@ void init_filps(void)
 /* Initialize filps */
   struct filp *f;
 
-  for (f = &filp[0]; f < &filp[NR_FILPS]; f++) {
+  nr_filps = table_size(FILPS_PARAM, FILPS_DEFAULT, FILPS_MIN, FILPS_MAX);
+  if ((filp = calloc(nr_filps, sizeof(filp[0]))) == NULL)
+	panic("no memory for %d filps", nr_filps);
+  filp_top = 0;
+
+  for (f = &filp[0]; f < &filp[nr_filps]; f++) {
 	if (mutex_init(&f->filp_lock, NULL) != 0)
 		panic("Failed to initialize filp mutex");
   }
@@ -169,8 +174,9 @@ int get_free_filp(mode_t bits, struct filp **fpt)
  * it: the caller sets filp_count.
  */
   struct filp *f;
+  int top, old_top;
 
-  for (f = &filp[0]; f < &filp[NR_FILPS]; f++) {
+  for (f = &filp[0]; f < &filp[nr_filps]; f++) {
 	assert(f->filp_count >= 0);
 	if (f->filp_count == 0 && mutex_trylock(&f->filp_lock) == 0) {
 		/* Another open can have used the filp before the lock. */
@@ -191,6 +197,10 @@ int get_free_filp(mode_t bits, struct filp **fpt)
 		f->filp_select_flags = 0;
 		f->filp_softlock = NULL;
 		f->filp_ioctl_fp = NULL;
+		top = (int) (f - filp) + 1;
+		while ((old_top = filp_top) < top &&
+		    !__sync_bool_compare_and_swap(&filp_top, old_top, top))
+			;
 		*fpt = f;
 		return(OK);
 	}
@@ -258,7 +268,7 @@ struct filp *find_filp(struct vnode *vp, mode_t bits)
 
   struct filp *f;
 
-  for (f = &filp[0]; f < &filp[NR_FILPS]; f++) {
+  for (f = &filp[0]; f < &filp[filp_top]; f++) {
 	if (f->filp_count != 0 && f->filp_vno == vp && (f->filp_mode & bits)) {
 		return(f);
 	}
@@ -278,7 +288,7 @@ struct filp *find_filp_by_sock_dev(dev_t dev)
  */
   struct filp *f;
 
-  for (f = &filp[0]; f < &filp[NR_FILPS]; f++) {
+  for (f = &filp[0]; f < &filp[filp_top]; f++) {
 	if (f->filp_count != 0 && f->filp_vno != NULL &&
 	    S_ISSOCK(f->filp_vno->v_mode) && f->filp_vno->v_sdev == dev &&
 	    f->filp_mode != FILP_CLOSED) {
@@ -306,7 +316,7 @@ void invalidate_filp_by_char_major(devmajor_t major)
 {
   struct filp *f;
 
-  for (f = &filp[0]; f < &filp[NR_FILPS]; f++) {
+  for (f = &filp[0]; f < &filp[filp_top]; f++) {
 	if (f->filp_count != 0 && f->filp_vno != NULL) {
 		if (major(f->filp_vno->v_sdev) == major &&
 		    S_ISCHR(f->filp_vno->v_mode)) {
@@ -327,7 +337,7 @@ void invalidate_filp_by_sock_drv(unsigned int num)
   struct filp *f;
   struct smap *sp;
 
-  for (f = &filp[0]; f < &filp[NR_FILPS]; f++) {
+  for (f = &filp[0]; f < &filp[filp_top]; f++) {
 	if (f->filp_count != 0 && f->filp_vno != NULL) {
 		if (S_ISSOCK(f->filp_vno->v_mode) &&
 		    (sp = get_smap_by_dev(f->filp_vno->v_sdev, NULL)) != NULL
@@ -344,7 +354,7 @@ void invalidate_filp_by_endpt(endpoint_t proc_e)
 {
   struct filp *f;
 
-  for (f = &filp[0]; f < &filp[NR_FILPS]; f++) {
+  for (f = &filp[0]; f < &filp[filp_top]; f++) {
 	if (f->filp_count != 0 && f->filp_vno != NULL) {
 		if (f->filp_vno->v_fs_e == proc_e)
 			invalidate_filp(f);
@@ -463,7 +473,7 @@ other_filp(struct vnode * vp, struct filp * f, mode_t bits)
  */
   struct filp *g;
 
-  for (g = &filp[0]; g < &filp[NR_FILPS]; g++) {
+  for (g = &filp[0]; g < &filp[filp_top]; g++) {
 	if (g != f && g->filp_count != 0 && g->filp_vno == vp &&
 	    (g->filp_mode & bits))
 		return(TRUE);

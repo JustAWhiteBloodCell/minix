@@ -435,7 +435,7 @@ void inotify_unmount(struct vmnt *vmp)
   if (nr_watches == 0) return;
   (void) thread_exclusive();
 
-  for (f = &filp[0]; f < &filp[NR_FILPS]; f++) {
+  for (f = &filp[0]; f < &filp[filp_top]; f++) {
 	if (f->filp_count == 0 || (p = f->filp_in_parent) == NULL ||
 	    p->p_dirp->v_vmnt != vmp)
 		continue;

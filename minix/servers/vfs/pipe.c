@@ -381,7 +381,7 @@ void release(struct vnode * vp, int op, int count)
 	else
 		selop = SEL_WR;
 
-	for (f = &filp[0]; f < &filp[NR_FILPS]; f++) {
+	for (f = &filp[0]; f < &filp[filp_top]; f++) {
 		if (f->filp_count < 1 || !(f->filp_pipe_select_ops & selop) ||
 		    f->filp_vno != vp)
 			continue;
