@@ -67,6 +67,38 @@ to a different type (for example ZFS) must change.
   the mtree specification (`device=0x...`): MINIX numbers.
 * **The installer copies the running system.** It does not need a host tool:
   it uses `newfs` and `pax` on MINIX.
+* **Clear the old signatures.** `newfs` does not write the first 64 KB of
+  the partition. A superblock of MFS or of UFS1 that stays there makes
+  `rootprobe` find the old file system type. The installer writes zeros to
+  the start of each partition before `newfs` (`clear_start` in
+  `minix-install.sh`). The `install` suite installs over an MFS root and
+  checks that `rootprobe` gives `ufs`.
+* **Block drivers stay until their last close.** At shutdown, all processes
+  get SIGTERM before the root file system is unmounted. A disk driver that
+  stops at SIGTERM loses the last writes of the root server. `usb_storage`
+  and `xhci` stop only when no disk is open. The `qcow2-boot` suite checks
+  that the shutdown has no disk write error.
+* **VFS owns the mounts.** When a disk goes away, FreeBSD UFS unmounts the
+  file system itself (`ffs_fsfail_cleanup()`). In MINIX, only VFS can
+  unmount. The UFS service sends the unmount to VFS
+  (`fbsdvfs_fsfail_unmount()`), keeps the mount, and gives errors until
+  VFS unmounts it. The `usb` suite pulls a stick with a mounted UFS file
+  system.
+* **Port I/O into pages that are not present.** The IDE driver reads the
+  disk with port I/O into the pages of the file server. The kernel must
+  bring in these pages first (`do_sdevio.c`). The large buffers of a new
+  file server can find such kernel paths.
+* **Ported tools need POSIX signals.** FreeBSD `dump` signals its workers
+  while they read their command sockets, and expects `SA_RESTART`. The
+  regress check `sa_restart.c` checks it. The `zfs` and `zpool` tools of
+  FreeBSD can need more such capabilities.
+* **A changed `-D` option does not rebuild the object.** The build does not
+  rebuild an object when only its `CPPFLAGS` change. Delete the object
+  after such a change (for example the redirects of the FreeBSD code in
+  `minix/fs/ufs/Makefile`).
+* **The UFS tools.** `newfs`, `fsck_ffs`, `tunefs`, `growfs`, `dumpfs`,
+  `dump` and `restore` of FreeBSD work on the UFS root. The `ufs`
+  suite checks them.
 
 ## A change to ZFS
 
@@ -90,6 +122,21 @@ The same parts change. These items are different for ZFS:
   server (`RES_MULTIMOUNT`, see `docs/zfs.md`). `/usr` and `/home` become
   datasets, not partitions, and `/etc/fstab` changes.
 * **GRUB.** GRUB reads only some pool features. Keep `/boot` on ext2.
+* **Pool on removable disks.** A pool must stay imported when a disk goes
+  away. ZFS suspends the pool (`failmode=wait`) and does not unmount. Thus
+  the VFS unmount path of UFS does not apply. Check that the ZFS service
+  does not block VFS while the pool is suspended.
+* **Clear the labels.** ZFS has four labels: two at the start and two at the
+  end of the partition. The installer must clear both areas
+  (`zpool labelclear`), and also clear old UFS and MFS superblocks, so that
+  `rootprobe` finds only one type.
+* **Memory.** The ARC of ZFS uses much memory. Set a limit for the ARC
+  (`vfs.zfs.arc_max`), because the NUC netboot RAM disk and the X server
+  also need memory.
+* **Migration.** To move an installed UFS system to ZFS, install to a new
+  disk or partition, and copy the files with `pax`, or with `dump` and
+  `restore` into a dataset. `zfs send` and `zfs receive` then replace
+  `dump` and `restore`.
 * **Shutdown.** ZFS must export or sync the pool at shutdown. `unmount_all()`
   unmounts the datasets; the pool needs a sync of its last transaction
   group.
