@@ -9,6 +9,7 @@
 
 #include "kernel/system.h"
 #include <signal.h>
+#include <stddef.h>
 #include <string.h>
 
 #if USE_SIGSEND
@@ -61,6 +62,25 @@ int do_sigsend(struct proc * caller, message * m_ptr)
 	 */
 	if ((rp->p_misc_flags & MF_SIG_DELAY) && !RTS_ISSET(rp, RTS_SENDING))
 		sig_delay_done(rp);
+  }
+
+  /* A call that the process made when a different CPU stopped it did not
+   * start (do_ipc()). The handler runs first: a SENDREC gets the reply
+   * ESIGRESTART, and libc sends the request again after the handler
+   * (_syscall()). A PARK ends with EINTR, as a park that a stop ends.
+   */
+  if (rp->p_misc_flags & MF_STOP_DEFER) {
+	if (rp->p_defer.r1 == SENDREC) {
+		int restart = ESIGRESTART;
+
+		if ((r = data_copy_vmcheck(caller, KERNEL, (vir_bytes) &restart,
+		    rp->p_endpoint, rp->p_defer.r3 + offsetof(message, m_type),
+		    sizeof(restart))) != OK)
+			return r;
+		rp->p_reg.retreg = OK;
+	} else
+		rp->p_reg.retreg = EINTR;
+	rp->p_misc_flags &= ~(MF_SC_DEFER | MF_STOP_DEFER);
   }
 
   /* WARNING: the following code may be run more than once even for a single

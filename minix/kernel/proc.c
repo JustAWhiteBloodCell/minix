@@ -1771,6 +1771,26 @@ int do_ipc(reg_t r1, reg_t r2, reg_t r3)
   }
 #endif
 
+  /* A different CPU can stop the caller just before the caller enters the
+   * kernel for this call (smp_sched_handler()). The CPU that stops the caller
+   * then finds that the caller does not send, and the signal manager takes
+   * the process as stopped before a call: it can make a signal frame and ask
+   * VFS to end the calls of the process. A SENDREC that starts now gets to a
+   * server that takes the process as stopped (PM stopped on an assert), and a
+   * PARK stops the handler until an unpark. Thus keep such a call until the
+   * process runs again (switch_to_user()), or until a signal frame
+   * (do_sigsend()). Other calls do not wait, and run now.
+   */
+  if (RTS_ISSET(caller_ptr, RTS_PROC_STOP) &&
+      (call_nr == SENDREC || call_nr == PARK) &&
+      !(caller_ptr->p_misc_flags & (MF_SC_TRACE | MF_SC_DEFER))) {
+	caller_ptr->p_misc_flags |= MF_SC_DEFER | MF_STOP_DEFER;
+	caller_ptr->p_defer.r1 = r1;
+	caller_ptr->p_defer.r2 = r2;
+	caller_ptr->p_defer.r3 = r3;
+	return caller_ptr->p_reg.retreg;
+  }
+
   /* If this process is subject to system call tracing, handle that first. */
   if (caller_ptr->p_misc_flags & (MF_SC_TRACE | MF_SC_DEFER)) {
 	/* Are we tracing this process, and is it the first sys_call entry? */
@@ -1795,7 +1815,7 @@ int do_ipc(reg_t r1, reg_t r2, reg_t r3)
 	}
 
 	/* If the MF_SC_DEFER flag is set, the syscall is now being resumed. */
-	caller_ptr->p_misc_flags &= ~MF_SC_DEFER;
+	caller_ptr->p_misc_flags &= ~(MF_SC_DEFER | MF_STOP_DEFER);
 
 	assert (!(caller_ptr->p_misc_flags & MF_SC_ACTIVE));
 

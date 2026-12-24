@@ -2417,6 +2417,7 @@ def _apic(cfg: Config, node: Node, log) -> int:
     failures += _watchdog_nmis(node, log)
     failures += _ipc_fast_path(cfg, node, log)
     failures += _ipc_fast_two_services(cfg, node, log)
+    failures += _sig_calls_cpus(cfg, node, log)
     failures += _fork_ipi(cfg, node, log)
     failures += _idle_poll(cfg, node, log)
     failures += _vfs_notify_order(cfg, node, log)
@@ -2763,6 +2764,52 @@ def _ipc_fast_two_services(cfg: Config, node: Node, log) -> int:
         log(output)
     return not ok
 
+
+# The check of signals during calls on more CPUs: the CPUs of the node, and the
+# runs of sig_calls (10 s each). Without the deferred call of do_ipc(), 4 CPUs
+# stop PM in 1 to 8 runs.
+SIG_CALLS_CPUS = 4
+SIG_CALLS_RUNS = 8
+
+
+def _sig_calls_cpus(cfg: Config, node: Node, log) -> int:
+    """Check signals during calls to PM on 4 CPUs (regress/sig_calls.c).
+
+    PM stops a process with sys_runctl() to give it a signal. When the
+    process runs on a different CPU, the kernel asks that CPU to stop it
+    (smp_schedule_stop_proc()). That CPU can do the request when the process
+    enters the kernel for a call to PM. The kernel did the call all the same:
+    PM had a stopped process (PROC_STOPPED, and VFS_CALL for the unpause)
+    with a call, and stopped on the assert in do_sigprocmask(). The kernel
+    keeps such a call until the process runs again or gets a signal frame
+    (do_ipc(), do_sigsend()).
+
+    Start the node again with 4 CPUs for this check, and then with its own
+    settings. Return 1 if the check fails.
+    """
+    cpus = node.cpus()
+    node.machine.stop()
+    node.set_cpus(SIG_CALLS_CPUS)
+    try:
+        node.start()
+        node.push([cfg.guest_dir / "regress" / "sig_calls.c"], "/tmp")
+        try:
+            result = node.run(
+                f"cd /tmp && cc -Wall -o sig_calls sig_calls.c && i=0 && "
+                f"while [ $i -lt {SIG_CALLS_RUNS} ]; do ./sig_calls || exit 1; "
+                f"i=$((i+1)); done", timeout=SIG_CALLS_RUNS * 40 + 60)
+            ok, output = result.ok, result.output
+        except (HarnessError, TimeoutError) as e:
+            ok, output = False, f"the node does not answer: {e}\n"
+    finally:
+        node.machine.stop()
+        node.set_cpus(cpus)
+        node.start()
+    log(f"{'PASS' if ok else 'FAIL'}  signals during calls to PM on {SIG_CALLS_CPUS} CPUs "
+        f"({SIG_CALLS_RUNS} runs of sig_calls)\n")
+    if not ok:
+        log(output[-2000:])
+    return not ok
 
 # The check of the IPIs of a fork: the forks of fork_fpu, the seconds after its
 # start at which the capture reads the event trace, and the most requests to

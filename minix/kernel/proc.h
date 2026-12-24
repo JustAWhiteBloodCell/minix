@@ -323,6 +323,7 @@ struct proc {
 #define MF_POOL_LISTED	0x400000 /* is in pool_waiting of its CPU */
 #define MF_RWAIT_LISTED	0x800000 /* is in p_reply_waiting of its leader */
 #define MF_POOL_LEADER	0x1000000 /* its threads receive with POOLRECV */
+#define MF_STOP_DEFER	0x2000000 /* MF_SC_DEFER for a stop at the entry of the call */
 
 /* Magic process table addresses. */
 #define BEG_PROC_ADDR (&proc[0])
