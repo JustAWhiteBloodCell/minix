@@ -28,6 +28,7 @@
 #include <termios.h>
 #include <sys/kbdio.h>
 #include <sys/ttycom.h>
+#include <sys/filio.h>
 #include <sys/ttydefaults.h>
 #include <sys/fcntl.h>
 #include <signal.h>
@@ -62,6 +63,7 @@ struct kmessages kmess;
 static void tty_timed_out(int arg);
 static void settimer(tty_t *tty_ptr, int enable);
 static void in_transfer(tty_t *tp);
+static int tty_readable(tty_t *tp);
 static int tty_echo(tty_t *tp, int ch);
 static void rawecho(tty_t *tp, int ch);
 static int back_over(tty_t *tp);
@@ -751,6 +753,33 @@ static ssize_t do_write(devminor_t minor, u64_t UNUSED(position),
 }
 
 /*===========================================================================*
+ *				tty_readable				     *
+ *===========================================================================*/
+static int tty_readable(tty_t *tp)
+{
+/* The number of bytes that a read can return now, for FIONREAD. In
+ * canonical mode, only complete lines; an EOF character is not counted.
+ */
+  u16_t *p;
+  int i, n, avail;
+
+  if (!(tp->tty_termios.c_lflag & ICANON))
+	return tp->tty_incount;
+
+  n = avail = 0;
+  p = tp->tty_intail;
+  for (i = 0; i < tp->tty_incount; i++) {
+	if (!(*p & IN_EOF))
+		n++;
+	if (*p & IN_EOT)
+		avail = n;
+	if (++p == bufend(tp->tty_inbuf))
+		p = tp->tty_inbuf;
+  }
+  return avail;
+}
+
+/*===========================================================================*
  *				do_ioctl				     *
  *===========================================================================*/
 static int do_ioctl(devminor_t minor, unsigned long request, endpoint_t endpt,
@@ -833,6 +862,12 @@ static int do_ioctl(devminor_t minor, unsigned long request, endpoint_t endpt,
 	break;
     case TIOCCBRK:	/* tcsendbreak - turn break off */
 	if (tp->tty_break_off != NULL) (*tp->tty_break_off)(tp,0);
+	break;
+
+    case FIONREAD:
+	/* The number of bytes that a read can return now. */
+	i = tty_readable(tp);
+	r = sys_safecopyto(endpt, grant, 0, (vir_bytes) &i, sizeof(i));
 	break;
 
     case TIOCGWINSZ:

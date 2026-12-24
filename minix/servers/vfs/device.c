@@ -21,7 +21,7 @@ do_ioctl(void)
 	struct filp *f;
 	register struct vnode *vp;
 	vir_bytes arg;
-	int r, fd;
+	int r, fd, n;
 
 	fd = job_m_in.m_lc_vfs_ioctl.fd;
 	request = job_m_in.m_lc_vfs_ioctl.req;
@@ -52,6 +52,24 @@ do_ioctl(void)
 
 	case S_IFSOCK:
 		r = sdev_ioctl(vp->v_sdev, request, arg, f->filp_flags);
+		break;
+
+	case S_IFIFO:
+	case S_IFREG:
+		/* FIONREAD: the bytes in the pipe, or the bytes of the file
+		 * after the position.
+		 */
+		if (request != FIONREAD) {
+			r = ENOTTY;
+			break;
+		}
+		if (S_ISFIFO(vp->v_mode))
+			n = (int) vp->v_size;
+		else
+			n = (f->filp_pos < vp->v_size) ?
+			    (int) MIN(vp->v_size - f->filp_pos, INT_MAX) : 0;
+		r = sys_datacopy_wrapper(SELF, (vir_bytes) &n, who_e, arg,
+		    sizeof(n));
 		break;
 
 	default:

@@ -1044,6 +1044,9 @@ HIMEM_CHECKS = [
 # The checks of harness/guest/regress. Each check shows the root cause of an
 # issue that was found and fixed. The commands run as root.
 REGRESS_CHECKS = [
+    ("FIONREAD has the NetBSD value and works on a pseudo terminal, a pipe, "
+     "a file and a UNIX socket",
+     "cc -o fionread fionread.c -lutil", "./fionread"),
     ("a UNIX socket goes to a different process in SCM_RIGHTS over a UNIX "
      "socket, and a socket in flight closes when its receiver closes",
      "cc -o uds_pass_socket uds_pass_socket.c", "./uds_pass_socket"),
