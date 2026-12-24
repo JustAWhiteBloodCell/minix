@@ -263,13 +263,13 @@
  * settings in this file depend on the TCP_SND_BUF value, so increasing this
  * value will also make the LWIP service use more memory.  The data that the
  * peer did not acknowledge stays in this queue, so the queue limits the send
- * rate to TCP_SND_BUF per round trip.  The current definition is as close as
- * possible to 256KB while still a multiple of the MSS: the round trip to a
- * MINIX computer on a gigabit LAN is approximately 1.4 ms, and 256KB per
- * round trip is more than the line rate.  The memory pools for the send
- * queues do not grow with this value (see TCP_SND_POOL_SEGS).
+ * rate to TCP_SND_BUF per round trip.  The definition is the largest
+ * multiple of the MSS that is not more than the window (TCP_WND), so that
+ * lwIP can fill the window of a peer that uses the same window, as with
+ * the receive window.  The memory pools for the send queues do not grow with this
+ * value (see TCP_SND_POOL_SEGS).
  */
-#define TCP_SND_BUF                     (176 * TCP_MSS)
+#define TCP_SND_BUF                     ((TCP_WND / TCP_MSS) * TCP_MSS)
 
 /*
  * The memory pools for the send queues of all TCP PCBs together have room
@@ -293,17 +293,17 @@
  * it such that an application that uses large writes will never hit the limit,
  * while an application that uses small writes will not take up more than its
  * fair share of resources.  The formula is as follows: there can be at most
- * (TCP_SND_BUF / TCP_MSS) maximum-sized segments (176) enqueued, each of which
+ * (TCP_SND_BUF / TCP_MSS) maximum-sized segments (1436) enqueued, each of which
  * consists of one header pbuf and (ROUND-UP(TCP_MSS / MEMPOOL_BUFSIZE) + 1)
- * references to data (4), yielding a total of 880 pbufs for a full queue.
+ * references to data (4), yielding a total of 7180 pbufs for a full queue.
  * Given that in the very worst case, one single enqueued byte may take two
  * pbufs (one header, one data pbuf), inefficient applications might find
  * themselves unable to enqueue more than half of that number in bytes, i.e.,
- * 440 bytes.  This is exactly as intended: such inefficient senders can not
+ * 3590 bytes.  This is exactly as intended: such inefficient senders can not
  * negatively affect other TCP connections, while more of their data will be
  * queued up by the LWIP service, as the default LWIP service send queue
- * (TCP_SNDBUF_DEF, ~512KB) is twice the TCP PCB's send queue size
- * (TCP_SND_BUF, ~256KB).  They will simply experience slow communication as
+ * (TCP_SNDBUF_DEF, ~4MB) is twice the TCP PCB's send queue size
+ * (TCP_SND_BUF, ~2MB).  They will simply experience slow communication as
  * a result.
  */
 #define TCP_SND_QUEUELEN                ((TCP_SND_BUF / TCP_MSS) * \

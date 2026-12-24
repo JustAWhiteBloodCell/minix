@@ -389,7 +389,8 @@ udp_input(struct pbuf *p, struct netif *inp)
               if (mpcb->recv != NULL) {
                 struct pbuf *q;
 #if defined(__minix)
-                q = pchain_alloc(PBUF_RAW, p->tot_len);
+                /* Header room for the packet information of pktsock. */
+                q = pchain_alloc(PBUF_TRANSPORT, p->tot_len);
                 if (q != NULL && pbuf_copy(q, p) != ERR_OK) {
                   pbuf_free(q);
                   q = NULL;

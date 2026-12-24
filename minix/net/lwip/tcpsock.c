@@ -81,14 +81,16 @@ static const unsigned int NETBSD_TF_NODELAY = TF_NODELAY;
  * size, we may have to refuse data that lwIP hands us, at which point more
  * incoming data will cause lwIP to abort the TCP connection--even aside from
  * performance issues.  Therefore, we must make sure the receive buffer is
- * larger than the TCP window at all times.
+ * larger than the TCP window at all times.  The maximum sizes are multiples of
+ * the window: MINIX test 91 sets a receive buffer of two windows, and a send
+ * buffer of eight windows.  net.inet.tcp.recvspace gives the window size.
  */
 #define TCP_SNDBUF_MIN	1		/* minimum TCP send buffer size */
 #define TCP_SNDBUF_DEF	(2 * TCP_SND_BUF) /* default TCP send buffer size */
-#define TCP_SNDBUF_MAX	(2048 * 1024)	/* maximum TCP send buffer size */
+#define TCP_SNDBUF_MAX	(8 * TCP_WND)	/* maximum TCP send buffer size */
 #define TCP_RCVBUF_MIN	TCP_WND		/* minimum TCP receive buffer size */
 #define TCP_RCVBUF_DEF	MAX(TCP_WND, 32768) /* default TCP recv buffer size */
-#define TCP_RCVBUF_MAX	MAX(TCP_WND, 1024 * 1024) /* max. TCP recv buffer size */
+#define TCP_RCVBUF_MAX	(4 * TCP_WND)	/* maximum TCP receive buffer size */
 
 /*
  * The total number of buffers that may in use for TCP socket send queues.  The
@@ -1031,6 +1033,37 @@ tcpsock_try_merge(struct pbuf **pnext, struct pbuf * ptail, struct pbuf * pbuf)
 }
 
 /*
+ * Remove the empty buffers from a chain of received data, and return the new
+ * head of the chain.  lwIP can give a chain with empty buffers: when it cuts
+ * off the start of a segment that holds data that came before, the buffers of
+ * that part stay on the chain with a length of zero.  The receive queue must
+ * not have empty buffers, because each buffer in it must give data to a copy.
+ * The chain must hold data.
+ */
+static struct pbuf *
+tcpsock_strip_empty(struct pbuf * pbuf)
+{
+	struct pbuf *head, **pnext, *q;
+
+	assert(pbuf->tot_len > 0);
+
+	head = pbuf;
+	pnext = &head;
+
+	while ((q = *pnext) != NULL) {
+		if (q->len == 0) {
+			*pnext = q->next;
+			q->next = NULL;
+			q->tot_len = 0;
+			pbuf_free(q);
+		} else
+			pnext = &q->next;
+	}
+
+	return head;
+}
+
+/*
  * Callback from lwIP.  New data or flags have been received on a TCP socket.
  */
 static err_t
@@ -1114,6 +1147,8 @@ tcpsock_event_recv(void * arg, struct tcp_pcb * pcb __unused,
 	 * obvious benefit for us to support delaying data delivery like that.
 	 * In addition, testing its implementation reliably would be difficult.
 	 */
+
+	pbuf = tcpsock_strip_empty(pbuf);
 
 	len = (size_t)pbuf->tot_len;
 

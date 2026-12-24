@@ -229,13 +229,13 @@ static struct mempool_small_slab mempool_small_pool[MEMPOOL_SMALL_SLABS];
 /*
  * The following setting (mempool_max_slabs) can be changed through sysctl(7).
  * As such it may be set by userland to a completely arbitrary value and must
- * be sanity-checked before any actual use.  The default is picked such that
- * all TCP sockets can fill up their send and receive queues: (TCP_SNDBUF_DEF +
- * TCP_RCVBUF_DEF) * NR_TCPSOCK / (MEMPOOL_BUFSIZE * MEMPOOL_LARGE_COUNT) =
- * (32768 + 32768) * 256 / (512 * 512) = 64.  We put in the resulting number
- * rather than the formula because not all those definitions are public.
+ * be sanity-checked before any actual use.  The pool gets a slab only when
+ * an allocation needs it, thus the maximum costs no memory until the
+ * sockets use it.  The default (64 MB of data) is sufficient for 24 TCP
+ * connections that fill their receive windows (TCP_WND, 2 MB), with 16 MB
+ * for the send queues.
  */
-#define MEMPOOL_DEFAULT_MAX_SLABS	64	/* about 17 MB of memory */
+#define MEMPOOL_DEFAULT_MAX_SLABS	256	/* about 68 MB of memory */
 
 static int mempool_max_slabs;	/* maximum number of large slabs */
 static int mempool_nr_slabs;	/* current number of large slabs */

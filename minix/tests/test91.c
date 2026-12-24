@@ -14,6 +14,7 @@
 #include <sys/wait.h>
 #include <sys/queue.h>
 #include <sys/socket.h>
+#include <sys/sysctl.h>
 #include <net/route.h>
 #include <netinet/in.h>
 #include <netinet/ip.h>
@@ -36,13 +37,12 @@
 #include "socklib.h"
 
 /*
- * The following constant should be set to the window size used within lwIP.
- * There is currently no way to obtain this constant from the LWIP service, nor
- * would that be information that should ever be used by general applications,
- * but we need it to fill socket receive queues in a reliable way.  TODO: find
- * a better solution for this general problem.
+ * The window size of TCP in the LWIP service.  It is also the minimum and
+ * the default receive buffer size, thus net.inet.tcp.recvspace gives it.  The
+ * test needs it to fill socket receive queues in a reliable way.
  */
-#define WINDOW_SIZE	(256 * 1024) /* TCP_WND in lwipopts.h, keep in sync! */
+static int window_size;
+#define WINDOW_SIZE	window_size
 
 #define ITERATIONS	1
 
@@ -3020,7 +3020,9 @@ fill_tcp_bufs(int sfd, int rfd, int fill_send, int delta)
 {
 	unsigned char buf[CHUNK], c;
 	socklen_t len;
-	int sndbuf, rcvbuf, mss, chunk, left, res;
+	struct timeval tv;
+	fd_set fds;
+	int sndbuf, rcvbuf, mss, chunk, left, res, want, count, slowat;
 
 	assert(!fill_send || delta == 0);
 
@@ -3032,6 +3034,7 @@ fill_tcp_bufs(int sfd, int rfd, int fill_send, int delta)
 	left = rcvbuf;
 	if (delta < 0)
 		left += delta;
+	want = left;
 
 	memset(buf, 0, sizeof(buf));
 
@@ -3084,6 +3087,42 @@ fill_tcp_bufs(int sfd, int rfd, int fill_send, int delta)
 
 		if (res <= 0) e(0);
 		if (res > chunk) e(0);
+	}
+
+	/*
+	 * A send returns when the data is in the send buffer.  lwIP sends at
+	 * most TCP_SND_BUF bytes at a time, which can be less than the
+	 * window: wait until the receive queue holds all of its data.
+	 */
+	for (count = 0; count < 1000; count++) {
+		if (ioctl(rfd, FIONREAD, &res) != 0) e(0);
+		if (res >= want)
+			break;
+		usleep(10000);
+	}
+	if (res < want) e(0);
+
+	/*
+	 * The send buffer of the sender is free only when the receiver has
+	 * acknowledged the data, which can come later (delayed acknowledgment).
+	 * Unless the send buffer is to be full, wait until all of it is free:
+	 * with the low send watermark at the size of the send buffer, the
+	 * socket is writable only then.  The wait is only an aid to the
+	 * caller: a socket that the peer has reset ends it at once.
+	 */
+	if (!fill_send) {
+		len = sizeof(slowat);
+		if (getsockopt(sfd, SOL_SOCKET, SO_SNDLOWAT, &slowat, &len) != 0)
+			e(0);
+		if (setsockopt(sfd, SOL_SOCKET, SO_SNDLOWAT, &sndbuf,
+		    sizeof(sndbuf)) != 0) e(0);
+		FD_ZERO(&fds);
+		FD_SET(sfd, &fds);
+		tv.tv_sec = 5;
+		tv.tv_usec = 0;
+		(void)select(sfd + 1, NULL, &fds, NULL, &tv);
+		(void)setsockopt(sfd, SOL_SOCKET, SO_SNDLOWAT, &slowat,
+		    sizeof(slowat));
 	}
 }
 
@@ -4930,12 +4969,11 @@ test91z(void)
 	 * for receiving purposes.  Since our TCP buffer merging guarantees at
 	 * most a 50% overhead on the receiving side, the minimum ratio of 5:1
 	 * translates to a worst-case ratio is 10:3 which is just above 75%.
-	 * Thus, we should be able to use 5:1.  Instead, we use 8:1,
-	 * because otherwise we will run out of sockets before we run out of
-	 * buffers.  After all, we are not generating any traffic on the socket
-	 * pairs in the other direction--something for which we do provision.
+	 * Thus, we should be able to use 5:1.  A larger ratio needs more
+	 * memory than the pool of the LWIP service has for at least three
+	 * socket pairs: the send buffer of each pair must hold five windows.
 	 */
-	sndlen = WINDOW_SIZE * 8;
+	sndlen = WINDOW_SIZE * 5;
 	rcvlen = WINDOW_SIZE;
 
 	/*
@@ -5364,9 +5402,14 @@ int
 main(int argc, char ** argv)
 {
 	unsigned int m;
+	size_t len;
 	int i;
 
 	start(91);
+
+	len = sizeof(window_size);
+	if (sysctlbyname("net.inet.tcp.recvspace", &window_size, &len, NULL,
+	    0) != 0 || len != sizeof(window_size) || window_size <= 0) e(0);
 
 	if (argc == 2)
 		m = atoi(argv[1]);

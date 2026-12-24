@@ -1,7 +1,7 @@
 From 614408895d331467612a0f4ea60753b1fe5e4ce8 Mon Sep 17 00:00:00 2001
 From: David van Moolenbroek <david@minix3.org>
 Date: Thu, 2 Feb 2017 18:45:05 +0000
-Subject: [PATCH 3/4] MINIX 3 only: ignore IPv6 Router Advertisements
+Subject: [PATCH 3/5] MINIX 3 only: ignore IPv6 Router Advertisements
 
 For MINIX 3, there are two reasons why Router Advertisement messages
 should be ignored altogether, depending on the role of the system:

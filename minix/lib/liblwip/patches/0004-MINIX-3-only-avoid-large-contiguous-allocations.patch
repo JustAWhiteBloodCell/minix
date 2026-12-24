@@ -1,7 +1,7 @@
 From 3ec7c31a2e5fba79936ca97de3e527f851e34c6b Mon Sep 17 00:00:00 2001
 From: David van Moolenbroek <david@minix3.org>
 Date: Thu, 2 Feb 2017 18:58:11 +0000
-Subject: [PATCH 4/4] MINIX 3 only: avoid large contiguous allocations
+Subject: [PATCH 4/5] MINIX 3 only: avoid large contiguous allocations
 
 On MINIX 3, we implement our own pool-based memory management.  The
 maximum buffer size of any one of those pool elements is small: 512
@@ -19,12 +19,13 @@ respond to ping requests that exceed 512 bytes, which is just fine.
 
 --- a/src/core/udp.c
 +++ b/src/core/udp.c
-@@ -388,7 +388,15 @@
+@@ -388,7 +388,16 @@
                /* pass a copy of the packet to all local matches */
                if (mpcb->recv != NULL) {
                  struct pbuf *q;
 +#if defined(__minix)
-+                q = pchain_alloc(PBUF_RAW, p->tot_len);
++                /* Header room for the packet information of pktsock. */
++                q = pchain_alloc(PBUF_TRANSPORT, p->tot_len);
 +                if (q != NULL && pbuf_copy(q, p) != ERR_OK) {
 +                  pbuf_free(q);
 +                  q = NULL;

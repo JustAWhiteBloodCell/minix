@@ -1,0 +1,29 @@
+From: MINIX-CS
+Subject: [PATCH 5/5] MINIX 3 only: round the scaled receive window up
+
+With window scaling, lwIP shifts the receive window to the right, which
+rounds it down to the scale unit (64 bytes for a scale of 6).  When the
+window is announced again with a new acknowledgment, the right edge of
+the window then moves back by up to one scale unit, and the peer does
+not send the last bytes of the window until the receiver reads data.
+Linux and FreeBSD round the announced window up.  lwIP trims data
+beyond the receive window, thus the peer gets no more space than the
+window.
+---
+
+--- a/src/include/lwip/tcp.h
++++ b/src/include/lwip/tcp.h
+@@ -134,7 +134,13 @@
+ typedef err_t (*tcp_connected_fn)(void *arg, struct tcp_pcb *tpcb, err_t err);
+ 
+ #if LWIP_WND_SCALE
++#if defined(__minix)
++/* Round up: a window that is rounded down moves the right edge back. */
++#define RCV_WND_SCALE(pcb, wnd) \
++  (((wnd) + (1U << (pcb)->rcv_scale) - 1) >> (pcb)->rcv_scale)
++#else /* !defined(__minix) */
+ #define RCV_WND_SCALE(pcb, wnd) (((wnd) >> (pcb)->rcv_scale))
++#endif /* !defined(__minix) */
+ #define SND_WND_SCALE(pcb, wnd) (((wnd) << (pcb)->snd_scale))
+ #define TCPWND16(x)             ((u16_t)LWIP_MIN((x), 0xFFFF))
+ #define TCP_WND_MAX(pcb)        ((tcpwnd_size_t)(((pcb)->flags & TF_WND_SCALE) ? TCP_WND : TCPWND16(TCP_WND)))

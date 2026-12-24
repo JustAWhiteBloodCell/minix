@@ -134,7 +134,13 @@ typedef void  (*tcp_err_fn)(void *arg, err_t err);
 typedef err_t (*tcp_connected_fn)(void *arg, struct tcp_pcb *tpcb, err_t err);
 
 #if LWIP_WND_SCALE
+#if defined(__minix)
+/* Round up: a window that is rounded down moves the right edge back. */
+#define RCV_WND_SCALE(pcb, wnd) \
+  (((wnd) + (1U << (pcb)->rcv_scale) - 1) >> (pcb)->rcv_scale)
+#else /* !defined(__minix) */
 #define RCV_WND_SCALE(pcb, wnd) (((wnd) >> (pcb)->rcv_scale))
+#endif /* !defined(__minix) */
 #define SND_WND_SCALE(pcb, wnd) (((wnd) << (pcb)->snd_scale))
 #define TCPWND16(x)             ((u16_t)LWIP_MIN((x), 0xFFFF))
 #define TCP_WND_MAX(pcb)        ((tcpwnd_size_t)(((pcb)->flags & TF_WND_SCALE) ? TCP_WND : TCPWND16(TCP_WND)))
