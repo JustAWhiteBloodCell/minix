@@ -26,6 +26,7 @@
 #define MANY	200		/* mounts at the same time */
 #define LEFT	100		/* mounts at the end of the server */
 #define PROCS	4		/* processes that mount at the same time */
+#define SYNC_TRIES 5		/* counts of the fsync check */
 
 static int failures;
 static char *type;
@@ -240,6 +241,31 @@ syncs(const char *dir)
 	return statvfs(dir, &sv) == 0 ? sv.f_ffree : 0;
 }
 
+/*
+ * Return 1 if an fsync of fd, a file of mount b, syncs b and not a. The
+ * update(8) daemon calls sync(2) each 30 seconds, and a sync between two
+ * counts also changes them. Thus the check counts again if a changed, a
+ * small number of times.
+ */
+static int
+fsync_one_mount(int fd)
+{
+	unsigned long a, b;
+	int tries;
+
+	for (tries = 0; tries < SYNC_TRIES; tries++) {
+		a = syncs("a");
+		b = syncs("b");
+		if (fsync(fd) != 0) {
+			FAIL("fsync: %s", strerror(errno));
+			return 0;
+		}
+		if (syncs("b") == b + 1 && syncs("a") == a)
+			return 1;
+	}
+	return 0;
+}
+
 static void
 states(void)
 {
@@ -255,12 +281,8 @@ states(void)
 	b = syncs("b");
 	sync();
 	CHECK(syncs("a") > a && syncs("b") > b, "sync skips a mount");
-	a = syncs("a");
-	b = syncs("b");
 	fd = make("b/s", "s");
-	CHECK(fsync(fd) == 0, "fsync: %s", strerror(errno));
-	CHECK(syncs("a") == a && syncs("b") == b + 1,
-	    "fsync syncs a different mount");
+	CHECK(fsync_one_mount(fd), "fsync syncs a different mount");
 
 	/* The other mounts stay when one goes. */
 	ERROR(minix_umount("b", 0), EBUSY);
