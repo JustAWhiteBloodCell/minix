@@ -101,6 +101,7 @@
 #define I386_CR4_PGE		0x00000080	/* Global page flag enable */
 #define I386_CR4_OSFXSR		0x00000200	/* FXSAVE and FXRSTOR */
 #define I386_CR4_OSXMMEXCPT	0x00000400	/* SIMD exceptions */
+#define I386_CR4_FSGSBASE	0x00010000	/* RDFSBASE, WRFSBASE, RDGSBASE, WRGSBASE */
 
 /* Pagefault error code bits */
 #define I386_VM_PFE_P	0x01	/* Pagefault caused by non-present page.

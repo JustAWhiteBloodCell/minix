@@ -86,6 +86,20 @@
 	mov	tmp, SSREG(pptr)
 
 /*
+ * Save the bases of %fs and %gs of the user process, if the process can
+ * change them itself (CR4.FSGSBASE, see fsgsbase_init()). load_tls()
+ * loads them again before the process runs.
+ */
+#define SAVE_FSGS_BASE(pptr, tmp) \
+	cmpl	$0, _C_LABEL(fsgsbase_on)(%rip)		;\
+	je	8f					;\
+	rdfsbase tmp					;\
+	mov	tmp, P_TLS_BASE(pptr)			;\
+	rdgsbase tmp					;\
+	mov	tmp, P_GS_BASE(pptr)			;\
+8:
+
+/*
  * Save the context of the interrupted user process to its process
  * structure. The macro uses %rbp as the process pointer: it pushes %rbp to
  * get a free register, and saves the value of the user later.
@@ -103,7 +117,8 @@
 	movl	$trapcode, P_KERN_TRAP_STYLE(%rbp)	;\
 	pop	%rsi		/* the %rbp of the user */	;\
 	mov	%rsi, BPREG(%rbp)			;\
-	SAVE_TRAP_CTX(displ, %rbp, %rsi)		;
+	SAVE_TRAP_CTX(displ, %rbp, %rsi)		;\
+	SAVE_FSGS_BASE(%rbp, %rsi)
 
 /*
  * Push and pop all general registers, for traps that come from the kernel.

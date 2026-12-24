@@ -59,9 +59,18 @@ void load_tls(const struct proc *p)
 /* Set the base of %fs to the TLS base of process 'p', and the base of %gs
  * to its base of %gs. Only the SYSCALL entry uses %gs in the kernel, between
  * two swapgs instructions, so the base of %gs stays the base of the process.
+ * With CR4.FSGSBASE a process can change the bases itself, thus a copy of
+ * the last values does not tell the values in the CPU: write them each time,
+ * with the fast instructions.
  */
   static reg_t tls_base[CONFIG_MAX_CPUS], gs_base[CONFIG_MAX_CPUS];
   unsigned cpu = cpuid;
+
+  if (fsgsbase_on) {
+	__asm__ volatile("wrfsbase %0" : : "r" (p->p_seg.p_tls_base));
+	__asm__ volatile("wrgsbase %0" : : "r" (p->p_seg.p_gs_base));
+	return;
+  }
 
   if (tls_base[cpu] != p->p_seg.p_tls_base) {
 	ia32_msr_write(AMD_MSR_FS_BASE, p->p_seg.p_tls_base >> 32,

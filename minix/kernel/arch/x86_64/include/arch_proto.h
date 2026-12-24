@@ -243,6 +243,7 @@ void mfence(void);
  */
 int tss_init(unsigned cpu, void * kernel_stack);
 void load_tls(const struct proc *p);
+extern int fsgsbase_on;
 
 void int_gate_idt(unsigned vec_nr, vir_bytes offset, unsigned dpl_type);
 

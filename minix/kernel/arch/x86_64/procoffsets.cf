@@ -25,6 +25,8 @@ member SSREG p_reg.ss
 member P_CR3 p_seg.p_cr3
 member P_KERN_TRAP_STYLE p_seg.p_kern_trap_style
 member P_SHIM p_seg.p_shim
+member P_TLS_BASE p_seg.p_tls_base
+member P_GS_BASE p_seg.p_gs_base
 member P_MAGIC p_magic
 
 struct x86_64_percpu

@@ -1503,6 +1503,10 @@ REGRESS_CHECKS = [
      "lock, and an unlock removes only the locks of the caller (the table had "
      "8 slots, and an unlock removed the locks of all processes)",
      "cc -o record_locks record_locks.c", "./record_locks"),
+    ("RDFSBASE and WRFSBASE work when CPUID shows FSGSBASE, and the bases "
+     "stay after switches and fork (CR4.FSGSBASE was off: FreeBSD programs "
+     "got SIGILL on real computers; skips on a CPU without FSGSBASE)",
+     "cc -o fsgsbase fsgsbase.c", "./fsgsbase"),
     ("a signal directly after EV_ADD of EVFILT_SIGNAL counts (the kill "
      "overtook the message of VFS to PM)",
      "cc -o kqueue_sigorder kqueue_sigorder.c", "./kqueue_sigorder"),

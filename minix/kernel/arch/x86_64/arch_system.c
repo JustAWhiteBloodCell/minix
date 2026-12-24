@@ -54,6 +54,38 @@ static void global_pages_init(void)
 	write_cr4(read_cr4() | I386_CR4_PGE);
 }
 
+/*
+ * Enable RDFSBASE, WRFSBASE, RDGSBASE and WRGSBASE in user mode if the CPU
+ * has them (CPUID leaf 7, EBX bit 0). Programs of other systems use them
+ * when CPUID shows them: the run-time linker of FreeBSD sets its TLS base
+ * with WRFSBASE. A process can then change its bases of %fs and %gs without
+ * the kernel. Each entry from user mode saves the two bases in the process
+ * (SAVE_FSGS_BASE in sconst.h), and load_tls() loads them again. The kernel
+ * uses %gs only between the two swapgs instructions of the SYSCALL entry, so
+ * a base that a process sets does not change the kernel.
+ */
+#define CPUID7_EBX_FSGSBASE	0x00000001
+
+int fsgsbase_on;
+
+static void fsgsbase_init(void)
+{
+	u32_t eax, ebx, ecx, edx;
+
+	eax = 0;
+	ebx = ecx = edx = 0;
+	_cpuid(&eax, &ebx, &ecx, &edx);
+	if (eax < 7)
+		return;
+	eax = 7;
+	ebx = ecx = edx = 0;
+	_cpuid(&eax, &ebx, &ecx, &edx);
+	if (!(ebx & CPUID7_EBX_FSGSBASE))
+		return;
+	write_cr4(read_cr4() | I386_CR4_FSGSBASE);
+	fsgsbase_on = 1;
+}
+
 void fpu_init(void)
 {
 	/* All x86_64 processors have an FPU with FXSAVE and SSE. Set CR0_NE
@@ -67,6 +99,7 @@ void fpu_init(void)
 
 	/* Each CPU calls fpu_init() once, after paging is on. */
 	global_pages_init();
+	fsgsbase_init();
 }
 
 void save_local_fpu(struct proc *pr, int retain)

@@ -167,6 +167,7 @@ ENTRY(ipc_entry_syscall)
 
 syscall_minix:
 	movq	%rsi, %rcx			/* the call, as for the int entry */
+	SAVE_FSGS_BASE(%rbp, %rsi)
 	cmpl	$IPCVEC_UM, %edi
 	je	ipc_entry_common
 	cmpl	$KERVEC_UM, %edi
