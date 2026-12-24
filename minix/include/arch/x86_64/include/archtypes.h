@@ -36,6 +36,7 @@ typedef struct segframe {
 	char	*fpu_state;
 	int	p_kern_trap_style;
 	reg_t	p_tls_base;	/* value of MSR_FS_BASE (TLS) */
+	reg_t	p_shim;		/* entry of the FreeBSD shim, or 0 */
 } segframe_t;
 
 struct cpu_info {

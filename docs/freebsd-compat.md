@@ -90,9 +90,12 @@ keep their behavior.
 1. VFS finds the brand. For a dynamic program, VFS looks for the
    interpreter first in `/compat/freebsd` (`/compat/freebsd/libexec/ld-elf.so.1`).
 2. VFS loads the program and the interpreter as it does today.
-3. VFS also maps the shim, `/usr/libexec/fbsdshim`, near the top of the user
-   address space. The shim is a static MINIX-CS image, position independent,
-   with read-only text.
+3. VFS also maps the shim, `/usr/libexec/fbsdshim`, at `FBSD_SHIM_BASE`
+   (`<minix/com.h>`), below the place of the dynamic linker. The shim is a
+   static MINIX-CS image that is linked at this address. All of it must be
+   in the aligned region of `FBSD_SHIM_SIZE` (2 MiB) that holds its entry.
+   VFS opens the shim before the old image of the process goes away, so
+   that a missing shim is an error of `exec`.
 4. VFS maps one page below the stack: the FreeBSD "shared page". It holds
    the signal trampoline (`sigcode`) and the time data (see "Time"). FreeBSD
    uses the same layout.
@@ -103,10 +106,10 @@ keep their behavior.
    and `AT_HWCAP2`. `AT_HWCAP2` must not show `FSGSBASE` (see "TLS").
 6. At the start, `%rdi` points to `argc` on the stack. This is the FreeBSD
    amd64 entry convention.
-7. PM tells the kernel the ABI of the process, the entry of the shim and
-   the address range of its text, with a new kernel call
-   `SYS_PERSONALITY`. `fork` copies these values. `exec` of a native
-   program clears them.
+7. VFS gives the entry of the shim to PM (`struct exec_info`), and PM
+   gives it to the kernel in `sys_exec` (`p_seg.p_shim`). A process with a
+   shim is a FreeBSD process. `fork` copies the value, a new thread gets the
+   value of its process, and `exec` of a native program clears it.
 
 Each `exec` selects the ABI again. Thus a FreeBSD program can start a
 native program, and the opposite. FreeBSD `system()` starts `/bin/sh`: VFS
@@ -138,12 +141,13 @@ Today the `syscall` entry (`ipc_entry_syscall` in
 1. If the process is native, the entry continues as today. The cost is one
    test of a field of the process, in a cache line that the entry already
    reads.
-2. If the process is FreeBSD and `%rcx` (the return address) is in the text
-   of the shim, the call is a MINIX IPC or kernel call of the shim. The
-   entry continues as today.
-3. Else the entry returns to user mode at the shim entry. `%rcx` and `%r11`
-   keep the values that `syscall` gave (the return address and the flags),
-   and all other registers keep the values of the program.
+2. If the process is FreeBSD and `%rcx` (the return address) is in the
+   aligned region of the shim, the call is a MINIX IPC or kernel call of
+   the shim. The entry continues as today. The test is one `xor` and one
+   shift.
+3. Else the entry returns to user mode at the shim entry with `iretq`.
+   `%rcx` and `%r11` keep the values that `syscall` gave (the return address
+   and the flags), and all other registers keep the values of the program.
 
 Step 3 changes no other process and takes no lock: not the big kernel lock,
 and no lock of a CPU. It is an entry and an exit, approximately 100 to 200
@@ -305,7 +309,7 @@ FreeBSD view:
    signal number, and jumps to the handler of the program. The return
    address is the `sigcode` in the shared page.
 4. The `sigcode` calls `sigreturn` (call 417). The kernel sends this call
-   to the shim, because the shared page is not in the text of the shim.
+   to the shim, because the shared page is not in the region of the shim.
    The shim reads the FreeBSD context and returns to the program with
    those registers.
 
@@ -480,8 +484,8 @@ It does not include the prerequisites.
 
 | Step | Work | Result | Estimate |
 |---|---|---|---|
-| 0 | Brand in VFS, `SYS_PERSONALITY`, the kernel redirect, the shim with `write` and `exit`, the shared page, the FreeBSD stack and vector | A static FreeBSD "hello" runs | 2 weeks |
-| 1 | `/compat/freebsd` in VFS, group 1, the tables for `stat`, `dirent`, flags and `errno`, `sysctl` names, signals with the frame and `sigcode` | FreeBSD `ld-elf.so.1`, `sh`, `ls`, `tar`, `find` run; the libc ATF tests run | 4 weeks |
+| 0 | Brand in VFS, the shim entry in `sys_exec`, the kernel redirect, the shim with `read`, `write`, `getpid`, `exit` and the indirect call, the FreeBSD stack and vector | A static FreeBSD program runs (`fbsd_start` in the `regress` suite) | 2 weeks |
+| 1 | `/compat/freebsd` in VFS, the shared page, group 1, the tables for `stat`, `dirent`, flags and `errno`, `sysctl` names, signals with the frame and `sigcode` | FreeBSD `ld-elf.so.1`, `sh`, `ls`, `tar`, `find` run; the libc ATF tests run | 4 weeks |
 | 2 | Group 2: threads and `_umtx_op`, `kqueue`, sockets, `poll`, terminal `ioctl` calls | `pkg`, `python3`, `curl`, `bash` from FreeBSD packages; the libthr ATF tests | 5 weeks |
 | 3 | Group 3: DRM `ioctl` calls, `evdev`, sound, `shm_open2`, `kinfo_proc`, the time page | Qt and LXQt from FreeBSD packages with X.Org | 5 to 8 weeks |
 | 4 | `ptrace`, more real-time signals, priority inheritance, `aio` | Debuggers, more programs | Later |

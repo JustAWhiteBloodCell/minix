@@ -876,6 +876,12 @@ HIMEM_CHECKS = [
 # The checks of harness/guest/regress. Each check shows the root cause of an
 # issue that was found and fixed. The commands run as root.
 REGRESS_CHECKS = [
+    ("FreeBSD binary compatibility, step 0: a static FreeBSD program runs "
+     "with the shim; the FreeBSD start state and aux vector; results, "
+     "errors with the carry flag, ENOSYS, the indirect call, and all "
+     "registers kept through the kernel redirect",
+     "cc -nostdlib -static -o fbsd_start fbsd_start.S",
+     "./fbsd_start"),
     ("SA_SIGINFO: the handler gets si_signo, si_code, si_pid and si_uid "
      "of kill(), and si_addr of SIGSEGV, SIGBUS and SIGFPE",
      "cc -o siginfo siginfo.c", "./siginfo"),

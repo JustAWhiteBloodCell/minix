@@ -1202,6 +1202,7 @@ typedef struct {
 	vir_bytes name;
 	vir_bytes ps_str;
 	vir_bytes tls;		/* the TLS base; 0 for a new program */
+	vir_bytes shim;		/* the entry of the FreeBSD shim, or 0 */
 } mess_lsys_krn_sys_exec;
 _ASSERT_MSG_SIZE(mess_lsys_krn_sys_exec);
 

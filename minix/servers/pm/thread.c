@@ -193,7 +193,8 @@ thread_exec(struct mproc *rmp)
 	int r;
 
 	if ((r = sys_exec(rmp->mp_endpoint, ts->stack,
-	    (vir_bytes) rmp->mp_name, ts->entry, ts->arg, ts->tls)) != OK)
+	    (vir_bytes) rmp->mp_name, ts->entry, ts->arg, ts->tls,
+	    group_leader(rmp)->mp_shim)) != OK)
 		panic("thread_exec: sys_exec failed: %d", r);
 }
 

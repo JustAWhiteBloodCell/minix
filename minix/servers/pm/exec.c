@@ -187,6 +187,9 @@ int do_newexec(void)
 	rmp->mp_frame_addr = (vir_bytes) args.stack_high - args.frame_len;
 	rmp->mp_frame_len = args.frame_len;
 
+	/* A FreeBSD program has a shim (docs/freebsd-compat.md). */
+	rmp->mp_shim = args.shim;
+
 	/* Kill process if something goes wrong after this point. */
 	rmp->mp_flags |= PARTIAL_EXEC;
 
@@ -297,8 +300,14 @@ void exec_restart(struct mproc *rmp, int result, vir_bytes pc, vir_bytes sp,
 		check_sig(rmp->mp_pid, sn, FALSE /* ksig */);
 	}
 
-	/* Call kernel to exec with SP and PC set by VFS. */
-	r = sys_exec(rmp->mp_endpoint, sp, (vir_bytes)rmp->mp_name, pc, ps_str, 0);
+	/* Call kernel to exec with SP and PC set by VFS. The start function of
+	 * a FreeBSD program gets the stack pointer in its argument register,
+	 * not the address of ps_strings (the kernel puts ps_str there).
+	 */
+	if (rmp->mp_shim != 0)
+		ps_str = sp;
+	r = sys_exec(rmp->mp_endpoint, sp, (vir_bytes)rmp->mp_name, pc, ps_str,
+	    0, rmp->mp_shim);
 	if (r != OK) panic("sys_exec failed: %d", r);
 }
 

@@ -149,13 +149,16 @@ int elf_phdr(char *exec_hdr, size_t hdr_len, vir_bytes *phdr_addr)
   return ENOEXEC;
 }
 
-int libexec_load_elf(struct exec_info *execi)
+/* Load the PT_LOAD segments of the ELF image in 'execi'. With 'with_stack',
+ * also make the stack below stack_high.
+ */
+static int load_elf(struct exec_info *execi, int with_stack)
 {
 	Elf_Ehdr *hdr = NULL;
 	Elf_Phdr *phdr = NULL;
 	int e, i = 0;
 	int first = 1;
-	vir_bytes startv = 0, stacklow;
+	vir_bytes startv = 0, endv = 0, stacklow = 0;
 
 	assert(execi != NULL);
 	assert(execi->hdr != NULL);
@@ -172,9 +175,11 @@ int libexec_load_elf(struct exec_info *execi)
 	      return ENOEXEC;
 	}
 
-	execi->stack_size = roundup(execi->stack_size, PAGE_SIZE);
-	execi->stack_high = rounddown(execi->stack_high, PAGE_SIZE);
-	stacklow = execi->stack_high - execi->stack_size;
+	if (with_stack) {
+		execi->stack_size = roundup(execi->stack_size, PAGE_SIZE);
+		execi->stack_high = rounddown(execi->stack_high, PAGE_SIZE);
+		stacklow = execi->stack_high - execi->stack_size;
+	}
 
 	assert(execi->copymem);
 	assert(execi->clearmem);
@@ -258,6 +263,7 @@ int libexec_load_elf(struct exec_info *execi)
 		fbytes = roundup(fbytes, PAGE_SIZE);
 
 		if(first || startv > vaddr) startv = vaddr;
+		if(endv < vaddr + seg_membytes) endv = vaddr + seg_membytes;
 		first = 0;
 
 		if ((ph->p_flags & PF_X) != 0 && execi->text_size < seg_membytes)
@@ -325,7 +331,8 @@ int libexec_load_elf(struct exec_info *execi)
 	}
 
 	/* Make it a stack */
-	if(execi->allocmem_ondemand(execi, stacklow, execi->stack_size) != OK) {
+	if(with_stack && execi->allocmem_ondemand(execi, stacklow,
+	    execi->stack_size) != OK) {
 		if(execi->clearproc) execi->clearproc(execi);
 		return ENOMEM;
 	}
@@ -337,7 +344,80 @@ int libexec_load_elf(struct exec_info *execi)
 	/* record entry point and lowest load vaddr for caller */
 	execi->pc = hdr->e_entry + execi->load_offset;
 	execi->load_base = startv;
+	execi->load_end = endv;
 
 	return OK;
 }
 
+
+int libexec_load_elf(struct exec_info *execi)
+{
+	return load_elf(execi, TRUE /*with_stack*/);
+}
+
+/* Load an ELF image into a process that already has a program and a stack,
+ * for example the FreeBSD shim (docs/freebsd-compat.md). The caller sets
+ * clearproc to NULL.
+ */
+int libexec_load_elf_segments(struct exec_info *execi)
+{
+	assert(execi->clearproc == NULL);
+	return load_elf(execi, FALSE /*with_stack*/);
+}
+
+/* Return TRUE if the ELF image in 'exec_hdr' is a FreeBSD program: it has
+ * the ABI note "FreeBSD" (NT_FREEBSD_ABI_TAG), or no note of a different
+ * system and ELFOSABI_FREEBSD in the header. A program with the note
+ * "Minix" is a MINIX program. Only the notes in the first hdr_len bytes
+ * count.
+ */
+#define NOTE_ABI_TAG		1	/* NT_FREEBSD_ABI_TAG, NetBSD and MINIX */
+#define NOTE_NAME_FREEBSD	"FreeBSD"
+#define NOTE_NAME_MINIX		"Minix"
+
+static int note_is(Elf_Nhdr *nh, const char *name, const char *want,
+	size_t wantsz)
+{
+	return nh->n_type == NOTE_ABI_TAG && nh->n_namesz == wantsz &&
+	    memcmp(name, want, wantsz) == 0;
+}
+
+int elf_is_freebsd(char *exec_hdr, size_t hdr_len)
+{
+	Elf_Ehdr *hdr = NULL;
+	Elf_Phdr *phdr = NULL;
+	Elf_Nhdr *nh;
+	size_t off, end, namesz, descsz;
+	const char *name;
+	int i;
+
+	if (elf_unpack(exec_hdr, hdr_len, &hdr, &phdr) != OK)
+		return FALSE;
+
+	for (i = 0; i < hdr->e_phnum; i++) {
+		if (phdr[i].p_type != PT_NOTE)
+			continue;
+		off = phdr[i].p_offset;
+		if (off >= hdr_len || phdr[i].p_filesz > hdr_len - off)
+			continue;
+		end = off + phdr[i].p_filesz;
+		while (end - off >= sizeof(*nh)) {
+			nh = (Elf_Nhdr *) (exec_hdr + off);
+			namesz = roundup(nh->n_namesz, 4);
+			descsz = roundup(nh->n_descsz, 4);
+			off += sizeof(*nh);
+			if (namesz > end - off || descsz > end - off - namesz)
+				break;
+			name = exec_hdr + off;
+			if (note_is(nh, name, NOTE_NAME_FREEBSD,
+			    sizeof(NOTE_NAME_FREEBSD)))
+				return TRUE;
+			if (note_is(nh, name, NOTE_NAME_MINIX,
+			    sizeof(NOTE_NAME_MINIX)))
+				return FALSE;
+			off += namesz + descsz;
+		}
+	}
+
+	return hdr->e_ident[EI_OSABI] == ELFOSABI_FREEBSD;
+}

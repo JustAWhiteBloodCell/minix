@@ -139,6 +139,12 @@ ENTRY(hwint15)
  *   %esi	IPC: the call (SEND, RECEIVE, ...)
  * The kernel restores %rsp, %rip, RFLAGS, %rax (the result) and %rbx (the
  * status); the user stub saves the other registers that it needs.
+ *
+ * A process with a FreeBSD shim (p_shim, docs/freebsd-compat.md) makes
+ * MINIX calls only from the shim. A SYSCALL from a different address is a
+ * FreeBSD system call: the entry continues the process at the shim entry,
+ * with all registers as the SYSCALL left them (%rcx the return address,
+ * %r11 the flags). This path changes no other process and takes no lock.
  */
 ENTRY(ipc_entry_syscall)
 	swapgs
@@ -155,6 +161,11 @@ ENTRY(ipc_entry_syscall)
 	movq	%r11, PSWREG(%rbp)
 	cld
 
+	movq	P_SHIM(%rbp), %r11
+	testq	%r11, %r11
+	jnz	syscall_shim_check
+
+syscall_minix:
 	movq	%rsi, %rcx			/* the call, as for the int entry */
 	cmpl	$IPCVEC_UM, %edi
 	je	ipc_entry_common
@@ -165,6 +176,25 @@ ENTRY(ipc_entry_syscall)
 	movq	$-1, AXREG(%rbp)
 	movq	%rbp, %rdi
 	call	_C_LABEL(restore_user_context)
+
+	/* %r11 is the shim entry. The SYSCALL came from the shim if the
+	 * return address is in the same aligned region of FBSD_SHIM_SIZE
+	 * bytes.
+	 */
+syscall_shim_check:
+	xorq	%rcx, %r11
+	shrq	$FBSD_SHIM_SHIFT, %r11
+	jz	syscall_minix
+
+	/* A FreeBSD system call: return to user mode at the shim entry. */
+	pushq	$USER_DS_SELECTOR		/* ss */
+	pushq	SPREG(%rbp)
+	pushq	PSWREG(%rbp)
+	pushq	$USER_CS_SELECTOR		/* cs */
+	pushq	P_SHIM(%rbp)
+	movq	PSWREG(%rbp), %r11
+	movq	BPREG(%rbp), %rbp
+	iretq
 
 /*===========================================================================*/
 /*			IPC and kernel call by int			     */

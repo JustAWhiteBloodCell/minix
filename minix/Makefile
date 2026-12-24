@@ -3,6 +3,7 @@
 SUBDIR+=	include .WAIT
 SUBDIR+=	bin
 SUBDIR+=	commands
+SUBDIR+=	compat
 SUBDIR+=	fs
 SUBDIR+=	kernel
 SUBDIR+=	lib

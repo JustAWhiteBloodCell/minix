@@ -362,6 +362,16 @@
 #define PMEF_AUXVECTORS	20
 #define PMEF_EXECNAMELEN1 PATH_MAX
 
+/* FreeBSD binary compatibility (docs/freebsd-compat.md). VFS maps the shim
+ * of a FreeBSD process at FBSD_SHIM_BASE. All of the shim is in the aligned
+ * region of FBSD_SHIM_SIZE bytes that holds its entry: a SYSCALL from that
+ * region is a MINIX call, a SYSCALL from elsewhere goes to the shim.
+ */
+#define FBSD_SHIM_PATH	"/usr/libexec/fbsdshim"
+#define FBSD_SHIM_BASE	0x7EFFFE000000
+#define FBSD_SHIM_SHIFT	21
+#define FBSD_SHIM_SIZE	(1 << FBSD_SHIM_SHIFT)
+
 /* Flags for PR_FORK_FLAGS. */
 #define PFF_VMINHIBIT	0x01	/* Don't schedule until release by VM. */
 #define PFF_THREAD	0x02	/* The child is a thread of the parent. */

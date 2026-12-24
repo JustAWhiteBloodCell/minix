@@ -122,6 +122,7 @@
 ./usr/libdata/ldscripts/elf_x86_64_minix.xn             minix-base
 ./usr/libdata/ldscripts/elf_x86_64_minix.xr             minix-base
 ./usr/libdata/ldscripts/elf_x86_64_minix.xu             minix-base
+./usr/libexec/fbsdshim                                  minix-base
 ./usr/man/man8/vbfs.8                                   minix-base
 ./usr/man/man8/virtiofs.8                               minix-base
 ./usr/mdec                                              minix-base

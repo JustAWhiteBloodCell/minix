@@ -51,6 +51,7 @@ struct vfs_exec_info {
     char execname[PATH_MAX];		/* Full executable invocation */
     int vmfd;
     int vmfd_used;
+    int fbsd;				/* A FreeBSD program */
 };
 
 static int patch_stack(struct vnode *vp, char stack[ARG_MAX],
@@ -61,6 +62,10 @@ static int insert_arg(char stack[ARG_MAX], size_t *stk_bytes, char *arg,
 static void clo_exec(struct fproc *rfp);
 static int stack_prepare_elf(struct vfs_exec_info *execi,
 	char *curstack, size_t *frame_len, vir_bytes *vsp);
+static int stack_prepare_fbsd(struct vfs_exec_info *execi,
+	char *curstack, size_t *frame_len, vir_bytes *vsp);
+static int shim_open(struct vfs_exec_info *si);
+static int shim_map(struct vfs_exec_info *execi, struct vfs_exec_info *si);
 static int map_header(struct vfs_exec_info *execi);
 static int read_seg(struct exec_info *execi, off_t off, vir_bytes seg_addr, size_t seg_bytes);
 
@@ -201,6 +206,7 @@ int pm_exec(vir_bytes path, size_t path_len, vir_bytes frame, size_t frame_len,
   vir_bytes vsp;
   static char mbuf[ARG_MAX];	/* buffer for stack and zeroes */
   struct vfs_exec_info execi;
+  static struct vfs_exec_info shim;	/* the FreeBSD shim; lock_exec() */
   int i;
   static char fullpath[PATH_MAX],
   	elf_interpreter[PATH_MAX],
@@ -216,6 +222,7 @@ int pm_exec(vir_bytes path, size_t path_len, vir_bytes frame, size_t frame_len,
   /* unset execi values are 0. */
   memset(&execi, 0, sizeof(execi));
   execi.vmfd = -1;
+  memset(&shim, 0, sizeof(shim));
 
   /* passed from exec() libc code */
   execi.userflags = 0;
@@ -280,6 +287,13 @@ int pm_exec(vir_bytes path, size_t path_len, vir_bytes frame, size_t frame_len,
    * it is given.
    */
   strlcpy(execi.execname, finalexec, PATH_MAX);
+
+  /* A FreeBSD program runs with the FreeBSD shim (docs/freebsd-compat.md).
+   * The brand is in the program, not in its dynamic linker.
+   */
+  execi.fbsd = elf_is_freebsd(execi.args.hdr, execi.args.hdr_len);
+  if (execi.fbsd)
+	FAILCHECK(shim_open(&shim));
 
   /* If this is a dynamically linked executable, retrieve
    * the name of that interpreter in elf_interpreter and open that
@@ -368,6 +382,11 @@ int pm_exec(vir_bytes path, size_t path_len, vir_bytes frame, size_t frame_len,
 
   FAILCHECK(r);
 
+  if (execi.fbsd) {
+	FAILCHECK(shim_map(&execi, &shim));
+	makestack = stack_prepare_fbsd;
+  }
+
   /* Inform PM */
   FAILCHECK(libexec_pm_newexec(fp->fp_endpoint, &execi.args));
 
@@ -397,6 +416,10 @@ int pm_exec(vir_bytes path, size_t path_len, vir_bytes frame, size_t frame_len,
   strlcpy(fp->fp_name, execi.args.progname, PROC_NAME_LEN);
 
 pm_execfinal:
+  if (shim.vp != NULL) {
+	unlock_vnode(shim.vp);
+	put_vnode(shim.vp);
+  }
   if(newfilp) unlock_filp(newfilp);
   else if (execi.vp != NULL) {
 	unlock_vnode(execi.vp);
@@ -423,45 +446,46 @@ pm_execfinal:
        sizeof(struct ps_strings) \
 )
 
-static int stack_prepare_elf(struct vfs_exec_info *execi, char *frame, size_t *frame_size,
-	vir_bytes *vsp)
+/* The aux vector of an ELF program. libc of the caller leaves room for
+ * PMEF_AUXVECTORS entries and the name of the program after the envp
+ * pointers; stack_aux_init() finds this room.
+ */
+struct aux_room {
+	AuxInfo *next;		/* the next free entry */
+	AuxInfo *end;		/* the end of the room for entries */
+	const char *execname;	/* for the messages */
+};
+
+static void aux_put(struct aux_room *ar, int type, vir_bytes value)
 {
-	AuxInfo *aux_vec, *aux_vec_end;
+	if (ar->next < ar->end) {
+		ar->next->a_type = type;
+		ar->next->a_v = value;
+		ar->next++;
+	} else {
+		printf("VFS: No more room for ELF AuxVec type %d, skipping it "
+		    "for %s\n", type, ar->execname);
+		(ar->end - 1)->a_type = AT_NULL;
+		(ar->end - 1)->a_v = 0;
+	}
+}
+
+static int stack_aux_init(struct vfs_exec_info *execi, char *frame,
+	size_t frame_size, vir_bytes vsp, struct aux_room *ar,
+	struct ps_strings **pspp)
+{
 	vir_bytes vap; /* Address in proc space of the first AuxVec. */
 	Elf_Ehdr const * const elf_header = (Elf_Ehdr *) execi->args.hdr;
-	struct ps_strings const * const psp = (struct ps_strings *)
-		(frame + (*frame_size - sizeof(struct ps_strings)));
-
-	size_t const execname_len = strlen(execi->execname);
-	vir_bytes phdr_addr;
+	struct ps_strings *psp;
 
 	if (execi->args.hdr_len < sizeof(*elf_header)) {
 		printf("VFS: malformed ELF headers for exec\n");
 		return ENOEXEC;
 	}
 
-	if (*frame_size < STACK_MIN_SZ) {
+	if (frame_size < STACK_MIN_SZ) {
 		printf("VFS: malformed stack for exec(), smaller than minimum"
 			" possible size.\n");
-		return ENOEXEC;
-	}
-
-	/* Find first Aux vector in the stack frame. */
-	vap = (vir_bytes)(psp->ps_envstr + (psp->ps_nenvstr + 1));
-	aux_vec = (AuxInfo *) (frame + (vap - *vsp));
-	aux_vec_end = aux_vec + PMEF_AUXVECTORS;
-
-	if (((char *)aux_vec < frame) ||
-		((char *)aux_vec > (frame + *frame_size))) {
-		printf("VFS: malformed stack for exec(), first AuxVector is"
-		       " not on the stack.\n");
-		return ENOEXEC;
-	}
-
-	if (((char *)aux_vec_end < frame) ||
-		((char *)aux_vec_end > (frame + *frame_size))) {
-		printf("VFS: malformed stack for exec(), last AuxVector is"
-		       " not on the stack.\n");
 		return ENOEXEC;
 	}
 
@@ -474,44 +498,38 @@ static int stack_prepare_elf(struct vfs_exec_info *execi, char *frame, size_t *f
 	 * before the strings, and correct all the pointers, so the exec code
 	 * in libc makes space for us.
 	 */
+	psp = (struct ps_strings *) (frame +
+	    (frame_size - sizeof(struct ps_strings)));
+	vap = (vir_bytes)(psp->ps_envstr + (psp->ps_nenvstr + 1));
+	ar->next = (AuxInfo *) (frame + (vap - vsp));
+	ar->end = ar->next + PMEF_AUXVECTORS;
+	ar->execname = execi->execname;
 
-#define AUXINFO(a, type, value) \
-	do { \
-		if (a < aux_vec_end) { \
-			a->a_type = type; \
-			a->a_v = value; \
-			a++; \
-		} else { \
-			printf("VFS: No more room for ELF AuxVec type %d, skipping it for %s\n", type, execi->execname); \
-			(aux_vec_end - 1)->a_type = AT_NULL; \
-			(aux_vec_end - 1)->a_v = 0; \
-		} \
-	} while(0)
-
-	if (execi->is_dyn) {
-		/* The dynamic linker finds the program headers of the main
-		 * program through AT_EXECFD.
-		 */
-		AUXINFO(aux_vec, AT_BASE, execi->args.load_base);
-		AUXINFO(aux_vec, AT_ENTRY, execi->args.pc);
-		AUXINFO(aux_vec, AT_EXECFD, execi->elf_main_fd);
-	} else if (elf_phdr(execi->args.hdr, execi->args.hdr_len,
-	    &phdr_addr) == OK) {
-		/* libc of a static program uses the program headers to find
-		 * its TLS segment (dl_iterate_phdr(3)).
-		 */
-		AUXINFO(aux_vec, AT_PHDR, phdr_addr);
-		AUXINFO(aux_vec, AT_PHENT, elf_header->e_phentsize);
-		AUXINFO(aux_vec, AT_PHNUM, elf_header->e_phnum);
-		AUXINFO(aux_vec, AT_ENTRY, execi->args.pc);
+	if (((char *)ar->next < frame) ||
+		((char *)ar->next > (frame + frame_size))) {
+		printf("VFS: malformed stack for exec(), first AuxVector is"
+		       " not on the stack.\n");
+		return ENOEXEC;
 	}
-	AUXINFO(aux_vec, AT_EUID, execi->args.new_uid);
-	AUXINFO(aux_vec, AT_EGID, execi->args.new_gid);
-	AUXINFO(aux_vec, AT_PAGESZ, PAGE_SIZE);
-	/* libpthread finds the stack of the main thread with this address and
-	 * RLIMIT_STACK.
-	 */
-	AUXINFO(aux_vec, AT_STACKBASE, execi->args.stack_high);
+
+	if (((char *)ar->end < frame) ||
+		((char *)ar->end > (frame + frame_size))) {
+		printf("VFS: malformed stack for exec(), last AuxVector is"
+		       " not on the stack.\n");
+		return ENOEXEC;
+	}
+
+	*pspp = psp;
+	return OK;
+}
+
+/* Put the name of the program after the aux vector, and an entry of type
+ * 'type' with its address. Then end the vector with AT_NULL.
+ */
+static void aux_finish(struct aux_room *ar, int type, char *frame,
+	vir_bytes vsp)
+{
+	size_t const execname_len = strlen(ar->execname);
 
 	if(execname_len < PMEF_EXECNAMELEN1) {
 		char *spacestart;
@@ -519,22 +537,191 @@ static int stack_prepare_elf(struct vfs_exec_info *execi, char *frame, size_t *f
 
 		/* Empty space starts after aux_vec table; we can put the name
 		 * here. */
-		spacestart = (char *) aux_vec + 2 * sizeof(AuxInfo);
-		strlcpy(spacestart, execi->execname, PMEF_EXECNAMELEN1);
+		spacestart = (char *) ar->next + 2 * sizeof(AuxInfo);
+		strlcpy(spacestart, ar->execname, PMEF_EXECNAMELEN1);
 		memset(spacestart + execname_len, '\0',
 			PMEF_EXECNAMELEN1 - execname_len);
 
 		/* What will the address of the string for the user be */
-		userp = *vsp + (spacestart - frame);
+		userp = vsp + (spacestart - frame);
 
-		/* Move back to where the AT_NULL is */
-		AUXINFO(aux_vec, AT_SUN_EXECNAME, userp);
+		aux_put(ar, type, userp);
 	}
 
 	/* Always terminate with AT_NULL */
-	AUXINFO(aux_vec, AT_NULL, 0);
+	aux_put(ar, AT_NULL, 0);
+}
+
+static int stack_prepare_elf(struct vfs_exec_info *execi, char *frame, size_t *frame_size,
+	vir_bytes *vsp)
+{
+	Elf_Ehdr const * const elf_header = (Elf_Ehdr *) execi->args.hdr;
+	struct aux_room ar;
+	struct ps_strings *psp;
+	vir_bytes phdr_addr;
+	int r;
+
+	if ((r = stack_aux_init(execi, frame, *frame_size, *vsp, &ar,
+	    &psp)) != OK)
+		return r;
+
+	if (execi->is_dyn) {
+		/* The dynamic linker finds the program headers of the main
+		 * program through AT_EXECFD.
+		 */
+		aux_put(&ar, AT_BASE, execi->args.load_base);
+		aux_put(&ar, AT_ENTRY, execi->args.pc);
+		aux_put(&ar, AT_EXECFD, execi->elf_main_fd);
+	} else if (elf_phdr(execi->args.hdr, execi->args.hdr_len,
+	    &phdr_addr) == OK) {
+		/* libc of a static program uses the program headers to find
+		 * its TLS segment (dl_iterate_phdr(3)).
+		 */
+		aux_put(&ar, AT_PHDR, phdr_addr);
+		aux_put(&ar, AT_PHENT, elf_header->e_phentsize);
+		aux_put(&ar, AT_PHNUM, elf_header->e_phnum);
+		aux_put(&ar, AT_ENTRY, execi->args.pc);
+	}
+	aux_put(&ar, AT_EUID, execi->args.new_uid);
+	aux_put(&ar, AT_EGID, execi->args.new_gid);
+	aux_put(&ar, AT_PAGESZ, PAGE_SIZE);
+	/* libpthread finds the stack of the main thread with this address and
+	 * RLIMIT_STACK.
+	 */
+	aux_put(&ar, AT_STACKBASE, execi->args.stack_high);
+
+	aux_finish(&ar, AT_SUN_EXECNAME, frame, *vsp);
 
 	return OK;
+}
+
+/* The aux vector of FreeBSD (sys/sys/elf_common.h of FreeBSD). The numbers
+ * below 10 are the same as in the System V ABI.
+ */
+#define FBSD_AT_EXECPATH	15	/* the path of the program */
+#define FBSD_AT_OSRELDATE	18	/* the version of the kernel */
+#define FBSD_AT_STACKPROT	23	/* the protection of the stack */
+#define FBSD_AT_PS_STRINGS	32	/* the address of ps_strings */
+
+/* The FreeBSD version that FreeBSD programs see: FreeBSD 15.0. */
+#define FBSD_OSRELDATE		1500000
+
+#define FBSD_VM_PROT_RW		0x03	/* VM_PROT_READ | VM_PROT_WRITE */
+
+static int stack_prepare_fbsd(struct vfs_exec_info *execi, char *frame,
+	size_t *frame_size, vir_bytes *vsp)
+{
+/* Make the aux vector of a FreeBSD program. The rest of the frame (argc,
+ * argv, envp, the strings and ps_strings) has the same layout on FreeBSD.
+ */
+	Elf_Ehdr const * const elf_header = (Elf_Ehdr *) execi->args.hdr;
+	struct aux_room ar;
+	struct ps_strings *psp;
+	vir_bytes phdr_addr;
+	int r;
+
+	if ((r = stack_aux_init(execi, frame, *frame_size, *vsp, &ar,
+	    &psp)) != OK)
+		return r;
+
+	if (execi->is_dyn) {
+		/* ld-elf.so.1 maps the main program from AT_EXECFD. */
+		aux_put(&ar, AT_BASE, execi->args.load_base);
+		aux_put(&ar, AT_ENTRY, execi->args.pc);
+		aux_put(&ar, AT_EXECFD, execi->elf_main_fd);
+	} else if (elf_phdr(execi->args.hdr, execi->args.hdr_len,
+	    &phdr_addr) == OK) {
+		aux_put(&ar, AT_PHDR, phdr_addr);
+		aux_put(&ar, AT_PHENT, elf_header->e_phentsize);
+		aux_put(&ar, AT_PHNUM, elf_header->e_phnum);
+		aux_put(&ar, AT_ENTRY, execi->args.pc);
+	}
+	aux_put(&ar, AT_PAGESZ, PAGE_SIZE);
+	aux_put(&ar, FBSD_AT_OSRELDATE, FBSD_OSRELDATE);
+	aux_put(&ar, FBSD_AT_STACKPROT, FBSD_VM_PROT_RW);
+	aux_put(&ar, FBSD_AT_PS_STRINGS, *vsp + ((char *) psp - frame));
+
+	aux_finish(&ar, FBSD_AT_EXECPATH, frame, *vsp);
+
+	return OK;
+}
+
+/*===========================================================================*
+ *				shim_open				     *
+ *===========================================================================*/
+static int shim_open(struct vfs_exec_info *si)
+{
+/* Open the FreeBSD shim and read its header into 'si'. Do this before the
+ * old image of the process goes away, so that a missing shim is an error of
+ * exec and not the end of the process.
+ */
+  static char shimhdr[PAGE_SIZE] __aligned(8);
+  static char path[PATH_MAX];
+  struct lookup resolve;
+  off_t new_pos;
+  size_t cum_io;
+
+  strlcpy(path, FBSD_SHIM_PATH, sizeof(path));
+  lookup_init(&resolve, path, PATH_NOFLAGS, &si->vmp, &si->vp);
+  resolve.l_vmnt_lock = VMNT_READ;
+  resolve.l_vnode_lock = VNODE_READ;
+
+  /* Look up the shim from the root directory of VM, which is the root of
+   * the file system: a process in a chroot(2) directory finds it too.
+   */
+  if ((si->vp = eat_path(&resolve, fproc_addr(VM_PROC_NR))) == NULL) {
+	printf("VFS: exec: no FreeBSD shim %s (%d)\n", FBSD_SHIM_PATH,
+	    err_code);
+	return err_code;
+  }
+  unlock_vmnt(si->vmp);
+
+  if (!S_ISREG(si->vp->v_mode))
+	return ENOEXEC;
+
+  si->args.hdr = shimhdr;
+  si->args.hdr_len = MIN(si->vp->v_size, sizeof(shimhdr));
+  return req_readwrite(si->vp->v_fs_e, si->vp->v_inode_nr, 0, READING,
+      VFS_PROC_NR, (vir_bytes) shimhdr, si->args.hdr_len, &new_pos,
+      &cum_io);
+}
+
+/*===========================================================================*
+ *				shim_map				     *
+ *===========================================================================*/
+static int shim_map(struct vfs_exec_info *execi, struct vfs_exec_info *si)
+{
+/* Map the FreeBSD shim 'si' into the new image of the process. The shim is
+ * a MINIX program that is linked at FBSD_SHIM_BASE. All of it must be in
+ * the aligned region of FBSD_SHIM_SIZE bytes that holds its entry: the
+ * kernel takes a SYSCALL from that region as a MINIX call, and sends any
+ * other SYSCALL of the process to the entry (docs/freebsd-compat.md).
+ */
+  vir_bytes region;
+  int r;
+
+  si->args.copymem = read_seg;
+  si->args.clearmem = libexec_clear_sys_memset;
+  si->args.allocmem_prealloc_cleared = libexec_alloc_mmap_prealloc_cleared;
+  si->args.allocmem_prealloc_junk = libexec_alloc_mmap_prealloc_junk;
+  si->args.allocmem_ondemand = libexec_alloc_mmap_ondemand;
+  si->args.opaque = si;
+  si->args.proc_e = execi->args.proc_e;
+  si->args.filesize = si->vp->v_size;
+
+  if ((r = libexec_load_elf_segments(&si->args)) != OK)
+	return r;
+
+  region = si->args.pc >> FBSD_SHIM_SHIFT;
+  if ((si->args.load_base >> FBSD_SHIM_SHIFT) != region ||
+      ((si->args.load_end - 1) >> FBSD_SHIM_SHIFT) != region) {
+	printf("VFS: exec: the FreeBSD shim is not in one region of %d "
+	    "bytes\n", FBSD_SHIM_SIZE);
+	return ENOEXEC;
+  }
+
+  execi->args.shim = si->args.pc;
+  return OK;
 }
 
 /*===========================================================================*

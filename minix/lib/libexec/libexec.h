@@ -48,8 +48,12 @@ struct exec_info {
 
     /* Filled in by libexec load function */
     vir_bytes load_base;		/* Where executable is loaded */
+    vir_bytes load_end;			/* End of the highest segment */
     vir_bytes pc;                       /* Entry point of exec file */
     vir_bytes stack_high;		/* High stack addr */
+
+    /* Filled in by the caller after the load */
+    vir_bytes shim;			/* Entry of the FreeBSD shim, or 0 */
 };
 
 int elf_has_interpreter(char *exec_hdr, size_t hdr_len, char *interp,
@@ -60,6 +64,8 @@ int libexec_pm_newexec(endpoint_t proc_e, struct exec_info *execi);
 
 typedef int (*libexec_exec_loadfunc_t)(struct exec_info *execi);
 int libexec_load_elf(struct exec_info *execi);
+int libexec_load_elf_segments(struct exec_info *execi);
+int elf_is_freebsd(char *exec_hdr, size_t hdr_len);
 
 /* Default callbacks for kernel. */
 int libexec_copy_memcpy(struct exec_info *execi, off_t offset, vir_bytes vaddr, size_t len);

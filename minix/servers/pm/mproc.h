@@ -98,6 +98,7 @@ EXTERN struct mproc {
   /* Process execution frame. Both fields are used by procfs. */
   vir_bytes mp_frame_addr;	/* ptr to proc's initial stack arguments */
   size_t mp_frame_len;		/* size of proc's initial stack arguments */
+  vir_bytes mp_shim;		/* entry of the FreeBSD shim, or 0 */
 
   /* Scheduling priority. */
   signed int mp_nice;		/* nice is PRIO_MIN..PRIO_MAX, standard 0. */
