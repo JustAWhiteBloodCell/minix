@@ -567,6 +567,53 @@ def _xorg_server(cfg: Config, node: Node, log, env: str) -> int:
     log(f"{'PASS' if passed else 'FAIL'}  the root window of the X server has the color "
         f"of xsetroot on the screen ({width}x{height}, first pixel {pixels[:3].hex()}, "
         f"last pixel {pixels[last:last + 3].hex()})\n{result.output}\n")
+    failures += _xorg_input(cfg, node, log)
+    return failures
+
+
+def _xorg_input(cfg: Config, node: Node, log) -> int:
+    """Send a key, a click and a mouse movement through QMP, and read them as
+    X events (harness/guest/xorg/xinputread.c). The X server reads the evdev
+    devices of the PS/2 keyboard and mouse with xf86-input-evdev
+    (harness/guest/xorg/modesetting.conf)."""
+    node.push([cfg.repo / "harness" / "guest" / "xorg" / "xinputread.c"], "/tmp")
+    start = node.run("cd /tmp && cc -I/usr/X11R7/include -o xinputread xinputread.c "
+                     "-L/usr/X11R7/lib -Wl,-rpath,/usr/X11R7/lib -Wl,-rpath-link,/usr/X11R7/lib "
+                     "-lX11 && "
+                     "(DISPLAY=:1 ./xinputread 6 > /tmp/xinput.out 2>&1 &) && "
+                     "n=0; while ! grep -q ready /tmp/xinput.out && [ $n -lt 10 ]; do "
+                     "sleep 1; n=$((n+1)); done; cat /tmp/xinput.out")
+    for down in (True, False):
+        node.send_input([{"type": "key", "data": {
+            "down": down, "key": {"type": "qcode", "data": "a"}}}])
+        time.sleep(0.1)
+    for down in (True, False):
+        node.send_input([{"type": "btn", "data": {"down": down, "button": "left"}}])
+        time.sleep(0.1)
+    node.send_input([{"type": "rel", "data": {"axis": "x", "value": 40}},
+                     {"type": "rel", "data": {"axis": "y", "value": 30}}])
+    result = node.run("sleep 6; cat /tmp/xinput.out; grep -i evdev /tmp/Xorg.1.log | "
+                      "grep -i 'EE\\|initialized\\|keyboard\\|pointer' | head -8",
+                      timeout=60)
+    lines = result.output.splitlines()
+    motion = [tuple(map(int, line.split()[1:3])) for line in lines
+              if re.fullmatch(r"motion -?\d+ -?\d+", line)]
+    # X key code = evdev key code + 8: KEY_A (30) is 38.
+    checks = [
+        ("a key press and release come as X key events (KEY_A, key code 38)",
+         "key 38 down" in lines and "key 38 up" in lines),
+        ("a click of the left button comes as X button 1",
+         "button 1 down" in lines and "button 1 up" in lines),
+        # The pointer starts in the center of the 1024x768 screen.
+        ("a mouse movement right and down moves the X pointer right and down",
+         bool(motion) and motion[-1][0] > 512 and motion[-1][1] > 384),
+    ]
+    failures = 0
+    for title, passed in checks:
+        failures += not passed
+        log(f"{'PASS' if passed else 'FAIL'}  X input: {title}\n")
+    if failures:
+        log(start.output + "\n" + result.output + "\n")
     return failures
 
 

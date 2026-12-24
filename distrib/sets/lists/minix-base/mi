@@ -412,6 +412,7 @@
 ./sbin/tunefs                                           minix-base
 ./service                                               minix-base
 ./service/asr                                           minix-base
+./service/devfs                                         minix-base
 ./service/devman                                        minix-base
 ./service/ds                                            minix-base
 ./service/dtrace                                        minix-base
@@ -432,7 +433,6 @@
 ./service/pm                                            minix-base
 ./service/procfs                                        minix-base
 ./service/pty                                           minix-base
-./service/devfs                                         minix-base
 ./service/ptyfs                                         minix-base
 ./service/readclock.drv                                 minix-base
 ./service/rs                                            minix-base
@@ -1170,6 +1170,9 @@
 ./usr/lib/librefuse.so                                  minix-base
 ./usr/lib/librefuse.so.2                                minix-base
 ./usr/lib/librefuse.so.2.0                              minix-base
+./usr/lib/librt.so                                      minix-base
+./usr/lib/librt.so.1                                    minix-base
+./usr/lib/librt.so.1.0                                  minix-base
 ./usr/lib/librtld_db.so                                 minix-base
 ./usr/lib/librtld_db.so.0                               minix-base
 ./usr/lib/librtld_db.so.0.0                             minix-base

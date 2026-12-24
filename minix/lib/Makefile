@@ -33,6 +33,7 @@ SUBDIR+=	libvtreefs
 
 .if (${HAVE_LIBGCC} == "no")
 SUBDIR+=	libgcc_s_empty
+SUBDIR+=	librt_empty
 .endif
 
 .if (${MACHINE_ARCH} == "i386" || ${MACHINE_ARCH} == "x86_64")

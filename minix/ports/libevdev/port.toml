@@ -1,0 +1,10 @@
+# libevdev: the evdev library of freedesktop.org. xf86-input-evdev and
+# libinput use it to read the evdev devices (/dev/input/eventN).
+version = "1.13.7"
+url = "https://www.freedesktop.org/software/libevdev/libevdev-{version}.tar.xz"
+sha256 = "0caf824971108f15bb2ad356433bae198d7d3bf1e82d43f63626e069e060bfa6"
+build = "meson"
+options = [
+    "-Dtests=disabled",
+    "-Ddocumentation=disabled",
+]

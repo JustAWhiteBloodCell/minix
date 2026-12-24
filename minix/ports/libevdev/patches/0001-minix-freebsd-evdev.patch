@@ -1,0 +1,33 @@
+--- a/include/linux/input.h	2026-12-23 19:21:55.999641789 -0800
++++ b/include/linux/input.h	2026-12-23 19:21:56.016000885 -0800
+@@ -1,5 +1,5 @@
+ #ifdef __linux__
+ #include "linux/input.h"
+-#elif __FreeBSD__
++#elif defined(__FreeBSD__) || defined(__minix)
+ #include "freebsd/input.h"
+ #endif
+--- a/include/linux/uinput.h	2026-12-23 19:21:55.999671124 -0800
++++ b/include/linux/uinput.h	2026-12-23 19:21:56.016082609 -0800
+@@ -1,5 +1,5 @@
+ #ifdef __linux__
+ #include "linux/uinput.h"
+-#elif __FreeBSD__
++#elif defined(__FreeBSD__) || defined(__minix)
+ #include "freebsd/uinput.h"
+ #endif
+--- a/meson.build	2026-12-23 19:21:55.987368524 -0800
++++ b/meson.build	2026-12-23 19:21:56.078099225 -0800
+@@ -40,8 +40,10 @@
+ dep_lm = cc.find_library('m')
+ dep_rt = cc.find_library('rt')
+ 
+-input_h = dir_root / 'include' / 'linux' / host_machine.system() / 'input.h'
+-input_event_codes_h = dir_root / 'include' / 'linux' / host_machine.system() / 'input-event-codes.h'
++# MINIX-CS has the evdev interface of FreeBSD.
++input_h_system = host_machine.system() == 'minix' ? 'freebsd' : host_machine.system()
++input_h = dir_root / 'include' / 'linux' / input_h_system / 'input.h'
++input_event_codes_h = dir_root / 'include' / 'linux' / input_h_system / 'input-event-codes.h'
+ 
+ # event-names.h
+ make_event_names = find_program('libevdev/make-event-names.py')

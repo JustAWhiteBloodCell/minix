@@ -51,6 +51,7 @@ SUBDIR+=	../minix/lib/libasyn \
 
 .if (${HAVE_LIBGCC} == "no")
 SUBDIR+=	../minix/lib/libgcc_s_empty
+SUBDIR+=	../minix/lib/librt_empty
 .endif
 
 .if (${MACHINE_ARCH} == "i386" || ${MACHINE_ARCH} == "x86_64")

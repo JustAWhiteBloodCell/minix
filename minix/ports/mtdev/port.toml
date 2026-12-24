@@ -1,0 +1,6 @@
+# mtdev: converts the multitouch events of evdev devices to the slot
+# protocol. xf86-input-evdev needs it.
+version = "1.1.7"
+url = "https://bitmath.org/code/mtdev/mtdev-{version}.tar.bz2"
+sha256 = "a107adad2101fecac54ac7f9f0e0a0dd155d954193da55c2340c97f2ff1d814e"
+build = "autotools"

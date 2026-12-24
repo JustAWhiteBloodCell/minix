@@ -38,7 +38,7 @@ to the old tree.
 | Mesa | latest 26.x | `iris` (Intel gen8 and later; the T480 is gen9), `softpipe`, EGL, GBM, GLX |
 | pixman | latest | software drawing |
 | New dependencies | latest | `xorgproto`, `xtrans`, `libXfont2`, `libxcvt`, `libepoxy`, `libxshmfence`, `libpciaccess`, `libXau`, `libxcb`, `libX11` and the other client libraries as Mesa and the server need them |
-| Input drivers | `xf86-input-keyboard`, `xf86-input-mouse` (latest) | MINIX-CS has no evdev; the MINIX changes of the old drivers move to the new releases |
+| Input | `xf86-input-evdev` 2.11.0, libevdev 1.13.7, mtdev 1.1.7 | the input server gives evdev devices (`/dev/input/eventN`), as FreeBSD does |
 
 The `iris` driver replaces the `i965` driver: Mesa 22 and later do not
 have `i965`. `iris` supports Broadwell (gen8) and later.
@@ -112,9 +112,52 @@ These items need work in MINIX-CS or in the packages:
    `I915_GEM_MMAP_OFFSET`, contexts with VM, sync objects and
    `I915_QUERY`. The shim runs the drm-kmod code for them, but no
    program used them on MINIX-CS. Each gap gets a regression test.
-6. **Input.** The keyboard and mouse drivers (`xf86-input-keyboard`
-   2.1.1, `xf86-input-mouse` 2.0.1) need the functions of the MINIX
-   changes of the old drivers (`harness/build/xsrc-patches`).
+6. **Input: evdev.** The upstream releases of `xf86-input-keyboard` and
+   `xf86-input-mouse` have no MINIX code: the MINIX code of the old
+   drivers is a local change (`harness/build/xsrc-patches`). Thus the
+   system gives the interface that the current input stack expects: evdev
+   devices, as FreeBSD does (`sys/dev/evdev`). `xf86-input-evdev`,
+   libinput (Wayland, later) and the tools of libevdev use them.
+   * The input server serves `/dev/input/event0` to `event11`
+     (`minix/servers/input/evdev.c`): one evdev device for each keyboard
+     (`event0` to `event3`), mouse (`event4` to `event7`) and tablet
+     (`event8` to `event11`) slot. A read gives
+     `struct input_event` of `<dev/evdev/input.h>`. The ioctls are
+     `EVIOCGVERSION`, `EVIOCGID`, `EVIOCGNAME`, `EVIOCGPHYS`,
+     `EVIOCGUNIQ`, `EVIOCGPROP`, `EVIOCGBIT`, `EVIOCGKEY`, `EVIOCGLED`,
+     `EVIOCGSW`, `EVIOCGABS`, `EVIOCGRAB`, `EVIOCGREP`, `EVIOCSCLOCKID`
+     and the `EV_LED` writes.
+   * The input server converts the HID usages of the drivers to evdev
+     codes, with the table of FreeBSD `evdev_utils.c`.
+   * A keyboard has `EV_KEY`, `EV_LED` and `EV_REP`. A mouse has `EV_REL`
+     (X, Y, wheels) and the buttons. A tablet has `EV_ABS` X and Y
+     (0 to `INPUT_ABS_MAX`), the wheels and the buttons. A driver gives the
+     events of a tablet with its own device kind, because
+     `xf86-input-evdev` ignores the absolute axes of a device that also
+     has relative axes.
+   * A driver marks the events of one report with `INPUT_FLAG_MORE`,
+     except the last one. The input server sends `SYN_REPORT` after the
+     last one. A driver without the flag gives one report per event.
+   * While a process holds `EVIOCGRAB`, the events of the device do not
+     go to TTY and the multiplexers.
+   * `<linux/input.h>` includes `<dev/evdev/input.h>`, as the
+     `evdev-proto` port of FreeBSD does, so that mtdev and
+     `xf86-input-evdev` build without change.
+   * `EVIOCGRAB` is an `_IOWINT` ioctl: its argument is an int value, not
+     a pointer. libc gives the driver such an ioctl as `_IOW` with the
+     value in memory (`<sys/ioccom.h>`).
+   * POSIX puts the realtime functions in `-lrt`. MINIX-CS has them in
+     libc; an empty `librt` lets programs link with `-lrt` (libevdev).
+   * A PS/2 mouse counts Y up. pckbd gives Y down, as HID and evdev do
+     (the old `xf86-input-mouse` changes the sign back).
+   * `xf86-input-evdev` needs libudev at configure time, but its code
+     works without it. The X server has no hot plug on MINIX-CS: the
+     configuration names the devices (`harness/guest/xorg/modesetting.conf`).
+   * Regression checks: `harness/guest/regress/evdev.c` (the ioctls);
+     the `smoke` suite reads the PS/2 keyboard and mouse
+     (`harness/guest/input/evdevread.c`); the `usb` suite reads the USB
+     tablet; the `xorg` suite reads key, button and motion events in X
+     (`harness/guest/xorg/xinputread.c`). Done.
 7. **A DRM device in QEMU.** `modesetting` needs a KMS device. The
    i915 service needs an Intel GPU. The service `bochs`
    (`minix/drivers/video/bochs`, driver `minix/lib/libbochskpi`) is a KMS
@@ -151,6 +194,9 @@ Each patch that a port needs, with the reason. The goal is an empty list.
 | xorgproto | `0001-minix-csrg-based.patch` | `<X11/Xosdefs.h>` defines `CSRG_BASED` (a BSD system) for MINIX-CS, as for NetBSD. The X server then includes `<termios.h>` and uses the BSD functions. 1 line. |
 | xorg-server | `0001-fb-slot-without-pciaccess.patch` | A server without libpciaccess stops with "Cannot run in framebuffer mode" when a driver claims a frame buffer slot, also when no PCI slot is claimed. The patch makes the check false without libpciaccess, as no PCI slot can be claimed. 1 line; a candidate for upstream. |
 
+| libevdev | `0001-minix-freebsd-evdev.patch` | libevdev selects its copy of the Linux evdev header by system. The patch gives MINIX-CS the FreeBSD header, as the interface is the one of FreeBSD. 3 lines; a candidate for upstream. |
+| xf86-input-evdev | `0001-libudev-optional.patch` | `configure.ac` stops without libudev, but the code works without it (`HAVE_LIBUDEV`). 1 line; a candidate for upstream. |
+
 The ports container (`harness/build/ports`) has one patch of a build tool:
 `libtool-minix.patch` makes `libtool.m4` treat MINIX-CS as NetBSD with ELF,
 so that the autotools ports build shared libraries. `mxh build ports` runs
@@ -163,7 +209,7 @@ stack must not need them:
 | Patch | Use in the old tree |
 |---|---|
 | `0001-pthread` | libpthread for the X server. |
-| `0002-minix-mouse-absolute` | Absolute mouse positions (the tablet of QEMU) in `xf86-input-mouse`. |
+| `0002-minix-mouse-absolute` | Absolute mouse positions (the tablet of QEMU) in `xf86-input-mouse`, and Y down as in HID. |
 | `0003-intel-sna-clear-ioctl-arguments` | A fix of SNA in `xf86-video-intel`: clear the ioctl arguments. The new stack does not use that driver. |
 | `0004-devfs-input-names` | The names of the input devices of devfs. |
 
@@ -173,7 +219,7 @@ stack must not need them:
 |---|---|---|---|
 | 0 | Build container with meson, the meson cross file, `mxh build ports` with the first package (libdrm) | `drmdevice` of libdrm on a node (`xorg` suite) | Done |
 | 1 | Bochs KMS driver for QEMU | `modetest` sets a mode and draws; `screendump` shows it (`xorg` suite) | Done |
-| 2 | pixman, the protocol headers, the client libraries, the X server 26.1 with `modesetting` (no glamor), the input drivers | Xorg starts on the Bochs device and on i915, and answers `xdpyinfo`; `screendump`; the input smoke check | 4 to 6 days; the X server on the Bochs device is done (`xorg` suite) |
+| 2 | pixman, the protocol headers, the client libraries, the X server 26.1 with `modesetting` (no glamor), the input drivers | Xorg starts on the Bochs device and on i915, and answers `xdpyinfo`; `screendump`; the input smoke check | 4 to 6 days; the X server on the Bochs device and the input (evdev) are done (`xorg` suite); next: i915 |
 | 3 | Mesa with `softpipe`, GLX, EGL and GBM | `glxinfo` and `glxgears` on a node | 2 to 3 days |
 | 4 | Mesa `iris`, glamor and DRI3 on the T480 | `glxinfo` shows `iris`; `glxgears`; Xorg with glamor | 3 to 7 days; most of the risk is in the i915 shim |
 | 5 | The new stack becomes the default; LXQt work continues on it | all suites with `--x11` | 1 to 2 days |

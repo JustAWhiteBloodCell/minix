@@ -44,6 +44,7 @@
 ./usr/lib/libbind9_g.a                                  minix-debug     debuglib
 ./usr/lib/libblacklist_g.a                              minix-debug     debuglib
 ./usr/lib/libblockdriver_g.a                            minix-debug     debuglib
+./usr/lib/libbochskpi_g.a                               minix-debug     debuglib
 ./usr/lib/libbz2_g.a                                    minix-debug     debuglib
 ./usr/lib/libc++_g.a                                    minix-debug     libcxx,debuglib
 ./usr/lib/libc_g.a                                      minix-debug     debuglib
@@ -74,7 +75,6 @@
 ./usr/lib/libgcc_eh_g.a                                 minix-debug     gcc=5,debuglib
 ./usr/lib/libgcc_g.a                                    minix-debug     gcc=5,debuglib
 ./usr/lib/libgcc_s_g.a                                  minix-debug     debuglib
-./usr/lib/libbochskpi_g.a                               minix-debug     debuglib
 ./usr/lib/libi915kpi_g.a                                minix-debug     debuglib
 ./usr/lib/libiberty_g.a                                 minix-debug     debuglib
 ./usr/lib/libinputdriver_g.a                            minix-debug     debuglib
@@ -112,6 +112,7 @@
 ./usr/lib/libpuffs_g.a                                  minix-debug     debuglib
 ./usr/lib/librefuse_g.a                                 minix-debug     debuglib
 ./usr/lib/librmt_g.a                                    minix-debug     debuglib
+./usr/lib/librt_g.a                                     minix-debug     debuglib
 ./usr/lib/libsaslc_g.a                                  minix-debug     debuglib
 ./usr/lib/libsffs_g.a                                   minix-debug     debuglib
 ./usr/lib/libsockdriver_g.a                             minix-debug     debuglib
@@ -227,6 +228,7 @@
 ./usr/libdata/debug/sbin/sysctl.debug                   minix-debug     debug
 ./usr/libdata/debug/sbin/tunefs.debug                   minix-debug     debug
 ./usr/libdata/debug/service                             minix-debug
+./usr/libdata/debug/service/devfs.debug                 minix-debug     debug
 ./usr/libdata/debug/service/devman.debug                minix-debug     debug
 ./usr/libdata/debug/service/ds.debug                    minix-debug     debug
 ./usr/libdata/debug/service/dtrace.debug                minix-debug     debug
@@ -247,7 +249,6 @@
 ./usr/libdata/debug/service/pm.debug                    minix-debug     debug
 ./usr/libdata/debug/service/procfs.debug                minix-debug     debug
 ./usr/libdata/debug/service/pty.debug                   minix-debug     debug
-./usr/libdata/debug/service/devfs.debug                 minix-debug     debug
 ./usr/libdata/debug/service/ptyfs.debug                 minix-debug     debug
 ./usr/libdata/debug/service/random.debug                minix-debug     debug
 ./usr/libdata/debug/service/readclock.drv.debug         minix-debug     debug
@@ -651,6 +652,7 @@
 ./usr/libdata/debug/usr/lib/libprop.so.1.1.debug        minix-debug     debug
 ./usr/libdata/debug/usr/lib/libpuffs.so.2.0.debug       minix-debug     debug
 ./usr/libdata/debug/usr/lib/librefuse.so.2.0.debug      minix-debug     debug
+./usr/libdata/debug/usr/lib/librt.so.1.0.debug          minix-debug     debug
 ./usr/libdata/debug/usr/lib/libsaslc.so.0.0.debug       minix-debug     debug
 ./usr/libdata/debug/usr/lib/libsqlite3.so.1.2.debug     minix-debug     debug
 ./usr/libdata/debug/usr/lib/libssl.so.10.5.debug        minix-debug     obsolete

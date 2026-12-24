@@ -1,0 +1,8 @@
+# xf86-input-evdev: the X input driver for evdev devices (keyboards, mice,
+# tablets). The X server has no hot plug on MINIX-CS: xorg.conf names the
+# devices (Option "Device" "/dev/input/eventN").
+version = "2.11.0"
+url = "https://www.x.org/releases/individual/driver/xf86-input-evdev-{version}.tar.xz"
+sha256 = "730022de934cc366bb12439daf202a7bfff52a028cf4573e457642e25a071315"
+build = "autotools"
+depends = ["xorg-server", "libevdev", "mtdev"]
