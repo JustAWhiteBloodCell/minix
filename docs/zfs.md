@@ -16,8 +16,8 @@ Pools, mirrors, RAID-Z, scrub, snapshots, rollback, export, import and mounts of
 many datasets work. The limits are:
 
 * The size of the ARC is fixed. It does not give memory back.
-* A power failure has a test by hand only ("Proof"), not a suite (step 6). Do
-  not keep the only copy of your data on ZFS.
+* The `zfs` suite cuts the power three times while programs write to a mirror
+  (step 6). The installer does not offer ZFS yet (step 8).
 
 `harness/bin/mxh test NODE --suite zfs` tests ZFS.
 
@@ -254,7 +254,7 @@ Each step ends with a test in the harness, and is of use without the next one.
 | 3 | More than one mount for a server (done) | A test server with 3 mounts and with 200: equal inode numbers, `stat`, rename between mounts, unmount, end of the server |
 | 4 | The `zfs` service without mounts: `/dev/zfs`, `vdev_minix.c`, `zpool` | `zpool create`, `status`, `scrub`, `export`, `import` on virtual disks. A damaged disk of a mirror and of a RAID-Z |
 | 5 | Files and directories | The checks of the `ufs` suite on ZFS, snapshots, clones, `send` and `receive` |
-| 6 | Power failure | QEMU stops while programs write. After each start, the pool has no error, and files with `fsync` are complete |
+| 6 | Power failure (done) | QEMU stops while programs write. After each start, the pool has no error, and files with `fsync` are complete |
 | 7 | Memory and speed | The ARC gives memory back. Compare with UFS and MFS |
 | 8 | Installer and start from ZFS | The `install` suite with ZFS |
 

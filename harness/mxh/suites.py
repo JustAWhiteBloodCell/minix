@@ -5930,6 +5930,23 @@ ZFS_LINUX_BLOCKS = 403
 # The disks of the boot check, and an ID of the computer with the upper bit set.
 ZFS_BOOT_DISKS = ("nda0", "nda1")
 ZFS_BOOT_HOSTID = "0xfedcba98"
+# The power cuts of the power-cut check.
+ZFS_POWER_CUTS = 3
+
+
+def _zfs_disks(node: Node) -> tuple[list[Path], list[str]]:
+    """Make the empty images of the disks ZFS_BOOT_DISKS of a node.
+
+    Return the images and the QEMU arguments that attach them as NVMe disks.
+    """
+    images = [node.machine.run_dir / f"zfs-{disk}.img" for disk in ZFS_BOOT_DISKS]
+    extra = []
+    for disk, image in zip(ZFS_BOOT_DISKS, images):
+        with open(image, "wb") as f:
+            f.truncate(256 << 20)
+        extra += ["-drive", f"file={image},if=none,id={disk},format=raw",
+                  "-device", f"nvme,drive={disk},serial={disk}"]
+    return images, extra
 
 
 def _zfs_boot(node: Node) -> agent.Result:
@@ -5940,13 +5957,7 @@ def _zfs_boot(node: Node) -> agent.Result:
     different computer: the ID of the computer in the pool must be the ID that
     zpool(8) gets, also if the upper bit is set.
     """
-    images = [node.machine.run_dir / f"zfs-{disk}.img" for disk in ZFS_BOOT_DISKS]
-    extra = []
-    for disk, image in zip(ZFS_BOOT_DISKS, images):
-        with open(image, "wb") as f:
-            f.truncate(256 << 20)
-        extra += ["-drive", f"file={image},if=none,id={disk},format=raw",
-                  "-device", f"nvme,drive={disk},serial={disk}"]
+    images, extra = _zfs_disks(node)
     node.machine.stop()
     try:
         node.start(extra=extra)
@@ -6044,6 +6055,54 @@ def _zfs(cfg: Config, node: Node, log) -> int:
     run = _zfs_boot(node)
     result("a boot after a power failure imports a pool and mounts its datasets",
            run.ok, run.output)
+    failures += _zfs_power_cut(cfg, node, log)
+    return failures
+
+
+def _zfs_power_cut(cfg: Config, node: Node, log) -> int:
+    """Cut the power of a node while programs write to a ZFS mirror.
+
+    harness/guest/zfs/zfs_powercut.c writes files with fsync(2) and keeps a
+    log of them, while a second process writes, renames and removes files
+    without fsync(2). QEMU stops after a random time. After each start, the
+    pool must come back from /etc/zfs/zpool.cache, a scrub must find no
+    error, and each file of the log must be complete. Return the number of
+    failures.
+    """
+    images, extra = _zfs_disks(node)
+    node.machine.stop()
+    failures = 0
+    try:
+        node.start(extra=extra)
+        # /tmp is empty after each start.
+        node.run_checked("rm -rf /usr/tmp/zfscut && mkdir /usr/tmp/zfscut")
+        node.push([cfg.guest_dir / "zfs/zfs_powercut.c"], "/usr/tmp/zfscut")
+        node.run_checked("cd /usr/tmp/zfscut && cc -o zfs_powercut zfs_powercut.c && "
+                         f"zpool create -f cutpool mirror {' '.join(ZFS_BOOT_DISKS)} && sync",
+                         timeout=120)
+        for cycle in range(1, ZFS_POWER_CUTS + 1):
+            directory = f"/cutpool/c{cycle}"
+            node.run_checked(f"mkdir {directory} && (/usr/tmp/zfscut/zfs_powercut write "
+                             f"{directory} 60 >/dev/null 2>&1 &)")
+            time.sleep(2 + secrets.randbelow(5000) / 1000)
+            node.machine.stop(force=True)
+            node.start(extra=extra)
+            run = node.run(f"zpool status -x cutpool; /usr/tmp/zfscut/zfs_powercut check {directory} "
+                           "&& zpool scrub -w cutpool && zpool status cutpool >/tmp/cut.st && "
+                           "grep -q 'with 0 errors' /tmp/cut.st && "
+                           "grep -q 'No known data errors' /tmp/cut.st || "
+                           "{ cat /tmp/cut.st; exit 1; }", timeout=300)
+            ok = run.ok and "FAIL" not in run.output
+            failures += not ok
+            log(f"{'PASS' if ok else 'FAIL'}  power cut {cycle} of {ZFS_POWER_CUTS} while "
+                "programs write to a ZFS mirror: the pool comes back without errors, and "
+                f"the files after fsync are complete\n{run.output}\n")
+        node.run("zpool destroy cutpool; rm -rf /usr/tmp/zfscut", timeout=120)
+    finally:
+        node.machine.stop()
+        node.start()
+        for image in images:
+            image.unlink(missing_ok=True)
     return failures
 
 
