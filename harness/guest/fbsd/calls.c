@@ -31,7 +31,10 @@
  * System V shared memory (shmget, shmat, shmctl, shmdt) with fork; revoke;
  * setlogin and getlogin; no mapping of the program in the region of the
  * shim, and a system call from a mapping near the shim; poll(2) on a
- * process descriptor of pdfork(2) waits for the exit of the child.
+ * process descriptor of pdfork(2) waits for the exit of the child; no
+ * library of MINIX in the library directories; new files, directories and
+ * renames in a directory that /compat/freebsd has; the sysctl kern.proc
+ * (kinfo_proc) and kern.pid_max; LOCAL_PEERCRED of a local socket.
  *
  * Root cause that it shows if it fails: the call in the shim
  * (minix/compat/fbsdshim).
@@ -41,6 +44,9 @@
  */
 #include <sys/types.h>
 #include <sys/uio.h>
+#include <sys/ucred.h>
+#include <sys/un.h>
+#include <sys/user.h>
 #include <sys/procctl.h>
 #include <sys/procdesc.h>
 #include <sys/eventfd.h>
@@ -991,6 +997,97 @@ procdesc(void)
 	close(fd);
 }
 
+/*
+ * The library directories (/lib, /usr/lib, /libexec, /usr/local/lib) come
+ * only from /compat/freebsd: the dynamic linker loaded libffi.so.8 of
+ * MINIX when the FreeBSD file was missing. New files go to a directory of
+ * /compat/freebsd if it has the directory: dbus-uuidgen could not make
+ * /var/lib/dbus/machine-id.
+ */
+#define CREATE_DIR	"/var/db"
+#define CREATE_FILE	CREATE_DIR "/fbsd_calls_new"
+#define CREATE_FILE2	CREATE_DIR "/fbsd_calls_new2"
+#define CREATE_SUBDIR	CREATE_DIR "/fbsd_calls_dir"
+#define IN_COMPAT(p)	"/compat/freebsd" p
+
+static void
+compat_paths(void)
+{
+	struct stat st;
+	int fd;
+
+	CHECK(access("/usr/lib/libarchive.so.4", F_OK) == -1 &&
+	    errno == ENOENT, "a MINIX library in /usr/lib is visible");
+
+	(void) unlink(CREATE_FILE);
+	(void) unlink(CREATE_FILE2);
+	(void) rmdir(CREATE_SUBDIR);
+	fd = open(CREATE_FILE, O_WRONLY | O_CREAT | O_EXCL, 0644);
+	CHECK(fd >= 0, "create " CREATE_FILE);
+	if (fd >= 0)
+		close(fd);
+	CHECK(stat(IN_COMPAT(CREATE_FILE), &st) == 0,
+	    "a new file goes to " IN_COMPAT(CREATE_DIR));
+	CHECK(rename(CREATE_FILE, CREATE_FILE2) == 0 &&
+	    stat(IN_COMPAT(CREATE_FILE2), &st) == 0,
+	    "rename in " IN_COMPAT(CREATE_DIR));
+	CHECK(unlink(CREATE_FILE2) == 0 &&
+	    stat(IN_COMPAT(CREATE_FILE2), &st) == -1,
+	    "unlink in " IN_COMPAT(CREATE_DIR));
+	CHECK(mkdir(CREATE_SUBDIR, 0755) == 0 &&
+	    stat(IN_COMPAT(CREATE_SUBDIR), &st) == 0 && S_ISDIR(st.st_mode),
+	    "mkdir in " IN_COMPAT(CREATE_DIR));
+	CHECK(rmdir(CREATE_SUBDIR) == 0, "rmdir in " IN_COMPAT(CREATE_DIR));
+}
+
+/*
+ * kvm_getprocs(3) (ps, Qt) reads the sysctl kern.proc, which gives FreeBSD
+ * struct kinfo_proc; the sysctl kern.pid_max gives the largest process ID.
+ * LOCAL_PEERCRED gives struct xucred of the peer of a local socket: D-Bus
+ * refused EXTERNAL authentication without it.
+ */
+static void
+proc_info(void)
+{
+	struct kinfo_proc kp;
+	struct xucred xu;
+	int mib[4] = { CTL_KERN, KERN_PROC, KERN_PROC_PID, 0 };
+	int sv[2], pid_max;
+	socklen_t len;
+	size_t size;
+
+	mib[3] = getpid();
+	size = sizeof(kp);
+	memset(&kp, 0, sizeof(kp));
+	CHECK(sysctl(mib, 4, &kp, &size, NULL, 0) == 0 &&
+	    size == sizeof(kp), "kern.proc.pid: size %zu", size);
+	CHECK(kp.ki_structsize == sizeof(kp) && kp.ki_pid == getpid() &&
+	    kp.ki_ppid == getppid() && kp.ki_uid == geteuid() &&
+	    strncmp(kp.ki_comm, "calls", 5) == 0,
+	    "kern.proc.pid: pid %d ppid %d comm %s",
+	    kp.ki_pid, kp.ki_ppid, kp.ki_comm);
+	mib[3] = 0x7fffffff;
+	size = sizeof(kp);
+	CHECK(sysctl(mib, 4, &kp, &size, NULL, 0) == -1 && errno == ESRCH,
+	    "kern.proc.pid of a process that does not exist");
+
+	size = sizeof(pid_max);
+	CHECK(sysctlbyname("kern.pid_max", &pid_max, &size, NULL, 0) == 0 &&
+	    pid_max > getpid(), "kern.pid_max");
+
+	CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0, "socketpair");
+	len = sizeof(xu);
+	memset(&xu, 0xff, sizeof(xu));
+	CHECK(getsockopt(sv[0], SOL_LOCAL, LOCAL_PEERCRED, &xu, &len) == 0 &&
+	    len == sizeof(xu) && xu.cr_version == XUCRED_VERSION &&
+	    xu.cr_uid == geteuid() && xu.cr_ngroups >= 1 &&
+	    xu.cr_groups[0] == getegid() && xu.cr_pid == getpid(),
+	    "LOCAL_PEERCRED: uid %d ngroups %d pid %d", (int) xu.cr_uid,
+	    (int) xu.cr_ngroups, (int) xu.cr_pid);
+	close(sv[0]);
+	close(sv[1]);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -1016,6 +1113,8 @@ main(int argc, char **argv)
 	reaper();
 	shim_region();
 	procdesc();
+	compat_paths();
+	proc_info();
 	printf("%s: %s\n", argv[0], fail ? "FAIL" : "PASS");
 	return fail;
 }

@@ -11,6 +11,7 @@
 
 #include <sys/socket.h>
 #include <sys/mman.h>
+#include <sys/un.h>
 #include <minix/callnr.h>
 #include <minix/com.h>
 
@@ -276,6 +277,68 @@ sys_setsockopt(struct shim_frame *f)
 	return sock_call(VFS_SETSOCKOPT, &m, &f->result);
 }
 
+#define FBSD_LOCAL_PEERCRED	1	/* level 0 of AF_UNIX */
+#define FBSD_XUCRED_SIZE	88
+
+/* The family of the socket 'fd', or -1. */
+static int
+sock_family(int fd)
+{
+	struct sockaddr_storage ss;
+	message m;
+	uint64_t res;
+
+	memset(&m, 0, sizeof(m));
+	memset(&ss, 0, sizeof(ss));
+	m.m_lc_vfs_sockaddr.fd = fd;
+	m.m_lc_vfs_sockaddr.addr = (vir_bytes) &ss;
+	m.m_lc_vfs_sockaddr.addr_len = sizeof(ss);
+	if (sock_call(VFS_GETSOCKNAME, &m, &res) != 0)
+		return -1;
+	return ss.ss_family;
+}
+
+/* LOCAL_PEERCRED: the struct xucred of the peer of a local socket, from
+ * LOCAL_PEEREID of MINIX. D-Bus checks the user of a client with it.
+ */
+static int
+peercred(struct shim_frame *f, void *buf, socklen_t *lenp)
+{
+	struct unpcbid id;
+	uint8_t xu[FBSD_XUCRED_SIZE];
+	uint32_t v;
+	int16_t ngroups = 1;
+	int64_t pid;
+	message m;
+	int r;
+
+	memset(&m, 0, sizeof(m));
+	m.m_lc_vfs_sockopt.fd = (int) f->rdi;
+	m.m_lc_vfs_sockopt.level = 0;
+	m.m_lc_vfs_sockopt.name = LOCAL_PEEREID;
+	m.m_lc_vfs_sockopt.buf = (vir_bytes) &id;
+	m.m_lc_vfs_sockopt.len = sizeof(id);
+	if ((r = sock_call(VFS_GETSOCKOPT, &m, &f->result)) != 0)
+		return r;
+	/* cr_version (XUCRED_VERSION 0), cr_uid, cr_ngroups, cr_groups[16],
+	 * cr_pid
+	 */
+	memset(xu, 0, sizeof(xu));
+	v = id.unp_euid;
+	memcpy(xu + 4, &v, 4);
+	memcpy(xu + 8, &ngroups, 2);
+	v = id.unp_egid;
+	memcpy(xu + 12, &v, 4);
+	pid = id.unp_pid;
+	memcpy(xu + 80, &pid, 8);
+	if (*lenp < sizeof(xu))
+		return FBSD_EINVAL;
+	memcpy(buf, xu, sizeof(xu));
+	*lenp = sizeof(xu);
+	f->result = 0;
+	return 0;
+}
+
 /* getsockopt(int s, int level, int optname, void *optval,
  * socklen_t *optlen)
  */
@@ -286,6 +349,9 @@ sys_getsockopt(struct shim_frame *f)
 	message m;
 	int r;
 
+	if (f->rsi == 0 && f->rdx == FBSD_LOCAL_PEERCRED &&
+	    sock_family((int) f->rdi) == AF_UNIX)
+		return peercred(f, (void *) f->r10, lenp);
 	memset(&m, 0, sizeof(m));
 	m.m_lc_vfs_sockopt.fd = (int) f->rdi;
 	m.m_lc_vfs_sockopt.level = (int) f->rsi;

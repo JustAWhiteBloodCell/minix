@@ -37,8 +37,6 @@ static int pagesizes(void *oldp, size_t *oldlenp);
 static int usrstack(void *oldp, size_t *oldlenp);
 static int vm_guest(void *oldp, size_t *oldlenp);
 static int availpages(void *oldp, size_t *oldlenp);
-static int mib_sysctl(const int *name, unsigned int namelen, void *oldp,
-    size_t *oldlenp, const void *newp, size_t newlen);
 
 static const struct node nodes[] = {
 	{ "kern.ostype", { 1, 1 }, 2, K_STR, "FreeBSD", 0, { 0 }, NULL },
@@ -57,6 +55,9 @@ static const struct node nodes[] = {
 	    NULL },
 	{ "kern.usrstack", { 1, 33 }, 2, K_FUNC, NULL, 0, { 0 }, usrstack },
 	{ "kern.iov_max", { 1, 35 }, 2, K_INT, NULL, 1024, { 0 }, NULL },
+	/* PM gives process IDs below 30000 (NR_PIDS). */
+	{ "kern.pid_max", { 1, FBSD_OID_AUTO + 3 }, 2, K_INT, NULL, 30000,
+	    { 0 }, NULL },
 	{ "hw.machine", { 6, 1 }, 2, K_STR, "amd64", 0, { 0 }, NULL },
 	{ "hw.ncpu", { 6, 3 }, 2, K_MIB, NULL, 0, { 6, 3 }, NULL },
 	{ "hw.pagesize", { 6, 7 }, 2, K_INT, NULL, 4096, { 0 }, NULL },
@@ -173,15 +174,15 @@ availpages(void *oldp, size_t *oldlenp)
 	long pages;
 	int r;
 
-	if ((r = mib_sysctl(name, 2, &mem, &len, NULL, 0)) != 0)
+	if ((r = shim_mib_sysctl(name, 2, &mem, &len, NULL, 0)) != 0)
 		return r;
 	pages = (long) (mem / 4096);
 	return copy_out(&pages, sizeof(pages), oldp, oldlenp);
 }
 
-static int
-mib_sysctl(const int *name, unsigned int namelen, void *oldp, size_t *oldlenp,
-	const void *newp, size_t newlen)
+int
+shim_mib_sysctl(const int *name, unsigned int namelen, void *oldp,
+	size_t *oldlenp, const void *newp, size_t newlen)
 {
 	message m;
 	uint64_t res;
@@ -212,7 +213,7 @@ node_get(const struct node *n, void *oldp, size_t *oldlenp, const void *newp,
 	int iv;
 
 	if (n->kind == K_MIB)
-		return mib_sysctl(n->mmib, 2, oldp, oldlenp, newp, newlen);
+		return shim_mib_sysctl(n->mmib, 2, oldp, oldlenp, newp, newlen);
 	if (newp != NULL)
 		return FBSD_EPERM;
 	switch (n->kind) {
@@ -283,6 +284,9 @@ sys_sysctl(struct shim_frame *f)
 	if (namelen == 6 && name[0] == 4 && name[1] == 17 && name[2] == 0 &&
 	    (name[4] == 3 || name[4] == 5))	/* net.route.0.<af>.iflist */
 		return shim_route_iflist(name, (void *) f->rdx, oldlenp);
+	if (namelen >= 3 && name[0] == 1 && name[1] == 14)	/* kern.proc */
+		return shim_kern_proc(name, namelen, (void *) f->rdx,
+		    oldlenp);
 	if (name[0] == 0 && name[1] == 3)
 		return name2oid((const char *) f->r8, f->r9, (void *) f->rdx,
 		    oldlenp);

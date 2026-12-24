@@ -96,6 +96,7 @@ int shim_call(endpoint_t who, int type, message *m, uint64_t *result);
 void shim_abort(const char *why) __dead;
 void shim_log_nosys(uint64_t nr);
 void shim_log_call(const struct shim_frame *f);
+void shim_log_path(const char *path);	/* SHIM_TRACE only */
 extern int shim_tls_set;	/* SHIM_TRACE only */
 extern pid_t shim_trace_pid_cache;
 pid_t shim_trace_pid(void);
@@ -232,6 +233,10 @@ int sys_mlock(struct shim_frame *f);
 struct stat;
 int shim_stat(const char *path, struct stat *st);
 int compat_resolve(char *buf, size_t size, int follow_last);
+int shim_mib_sysctl(const int *name, unsigned int namelen, void *oldp,
+    size_t *oldlenp, const void *newp, size_t newlen);
+int shim_kern_proc(const int *name, unsigned int namelen, void *oldp,
+    size_t *oldlenp);
 void *shim_buf_get(size_t len);
 void shim_buf_put(void *p, size_t len);
 int shim_route_iflist(const int *name, void *oldp, size_t *oldlenp);

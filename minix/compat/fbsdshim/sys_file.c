@@ -106,10 +106,11 @@ vfs_at(int call, message *m, int dirfd, int flags, uint64_t *result)
 	return vfs_at2(call, m, dirfd, FBSD_AT_FDCWD, flags, result);
 }
 
-/* A path call. 'fill' puts the path 'path' into the message. The lookup
- * of an absolute path tries FBSD_ROOT/path first, if 'compat' is set. A
- * relative path from a descriptor of the root directory is an absolute
- * path: programs such as pkg open "/" and look up the files from it.
+/* A path call. 'fill' puts the path 'path' into the message. 'compat'
+ * tells how to look up an absolute path (PATH_NATIVE, PATH_COMPAT or
+ * PATH_CREATE, below). A relative path from a descriptor of the root
+ * directory is an absolute path: programs such as pkg open "/" and look up
+ * the files from it.
  */
 typedef void (*fill_t)(message *m, const char *path, void *arg);
 
@@ -197,6 +198,71 @@ compat_resolve(char *buf, size_t size, int follow_last)
 	return changed;
 }
 
+/* The directories of shared libraries. A path in them that is not in
+ * FBSD_ROOT does not fall back to MINIX: the dynamic linker looks for a
+ * library in /lib and /usr/lib before /usr/local/lib, and must not load a
+ * MINIX library of the same name (libffi.so.8).
+ */
+static int
+compat_only(const char *path)
+{
+	static const char *const dirs[] = { "/lib/", "/usr/lib/", "/libexec/",
+	    "/usr/local/lib/" };
+	size_t i, len;
+
+	for (i = 0; i < sizeof(dirs) / sizeof(dirs[0]); i++) {
+		len = strlen(dirs[i]);
+		if (strncmp(path, dirs[i], len) == 0)
+			return 1;
+	}
+	return 0;
+}
+
+/* The kinds of lookup of path_call(). */
+#define PATH_NATIVE	0	/* only the path */
+#define PATH_COMPAT	1	/* FBSD_ROOT/path first, then the path */
+#define PATH_CREATE	2	/* FBSD_ROOT/path if its directory exists */
+
+/* Put FBSD_ROOT and the absolute path 'path' in 'buf'. Return 0 if they
+ * do not fit, else 1.
+ */
+static int
+compat_join(char *buf, size_t size, const char *path)
+{
+	size_t rlen = sizeof(FBSD_ROOT) - 1, plen = strlen(path);
+
+	if (path[0] != '/' || path[1] == '\0' || rlen + plen + 1 > size)
+		return 0;
+	memcpy(buf, FBSD_ROOT, rlen);
+	memcpy(buf + rlen, path, plen + 1);
+	return 1;
+}
+
+/* The path that a new file 'path' gets: FBSD_ROOT/path if the directory of
+ * the new file exists in FBSD_ROOT, as for FreeBSD's Linux emulation, else
+ * 'path'. A program that makes /var/lib/dbus/machine-id makes it in the
+ * FreeBSD tree; a program that makes /tmp/x makes it in /tmp of MINIX.
+ */
+static const char *
+create_path(const char *path, char *buf, size_t size)
+{
+	struct stat st;
+	char *slash, *p;
+	int r;
+
+	if (!compat_join(buf, size, path))
+		return path;
+	for (slash = NULL, p = buf + sizeof(FBSD_ROOT) - 1; *p != '\0'; p++)
+		if (*p == '/' && p[1] != '\0')
+			slash = p;
+	if (slash == buf + sizeof(FBSD_ROOT) - 1)
+		return path;	/* a new entry in the FreeBSD root itself */
+	*slash = '\0';
+	r = shim_stat(buf, &st);
+	*slash = '/';
+	return r == 0 && S_ISDIR(st.st_mode) ? buf : path;
+}
+
 static int
 path_call(int call, const char *path, int dirfd, int flags, int compat,
 	fill_t fill, void *arg, message *m, uint64_t *result)
@@ -206,8 +272,16 @@ path_call(int call, const char *path, int dirfd, int flags, int compat,
 	message save;
 	int r, root_rel;
 
+#ifdef SHIM_TRACE
+	shim_log_path(path);
+#endif
 	if (dirfd != FBSD_AT_FDCWD && path[0] == '/')
 		dirfd = FBSD_AT_FDCWD;
+	if (compat == PATH_CREATE) {
+		fill(m, path[0] == '/' ? create_path(path, buf, sizeof(buf)) :
+		    path, arg);
+		return vfs_at(call, m, dirfd, flags, result);
+	}
 	root_rel = compat && dirfd != FBSD_AT_FDCWD && path[0] != '\0' &&
 	    is_root_fd(dirfd);
 	if (compat && ((path[0] == '/' && path[1] != '\0') || root_rel)) {
@@ -233,6 +307,8 @@ path_call(int call, const char *path, int dirfd, int flags, int compat,
 					return r;
 				*m = save;
 			}
+			if (!root_rel && compat_only(path))
+				return r;
 		}
 	}
 	fill(m, path, arg);
@@ -288,12 +364,12 @@ do_open(struct shim_frame *f, int dirfd, const char *path, uint64_t fflags,
 	if (flags & O_CREAT) {
 		m.m_lc_vfs_creat.flags = flags;
 		m.m_lc_vfs_creat.mode = mode;
-		return path_call(VFS_CREAT, path, dirfd, 0, 0, fill_creat,
-		    NULL, &m, &f->result);
+		return path_call(VFS_CREAT, path, dirfd, 0, PATH_CREATE,
+		    fill_creat, NULL, &m, &f->result);
 	}
 	m.m_lc_vfs_path.flags = flags;
-	return path_call(VFS_OPEN, path, dirfd, 0, 1, fill_path, NULL, &m,
-	    &f->result);
+	return path_call(VFS_OPEN, path, dirfd, 0, PATH_COMPAT, fill_path,
+	    NULL, &m, &f->result);
 }
 
 /* open(const char *path, int flags, mode_t mode) */
@@ -506,8 +582,20 @@ shim_stat(const char *path, struct stat *st)
 	uint64_t res;
 
 	memset(&m, 0, sizeof(m));
-	return path_call(VFS_STAT, path, FBSD_AT_FDCWD, 0, 0, fill_stat, st,
-	    &m, &res);
+	return path_call(VFS_STAT, path, FBSD_AT_FDCWD, 0, PATH_NATIVE,
+	    fill_stat, st, &m, &res);
+}
+
+/* lstat(2) of the MINIX path 'path' */
+static int
+shim_lstat(const char *path, struct stat *st)
+{
+	message m;
+	uint64_t res;
+
+	memset(&m, 0, sizeof(m));
+	return path_call(VFS_LSTAT, path, FBSD_AT_FDCWD, 0, PATH_NATIVE,
+	    fill_stat, st, &m, &res);
 }
 
 /* The MINIX stat of the open file 'fd'. */
@@ -538,8 +626,8 @@ sys_fstatat(struct shim_frame *f)
 		return FBSD_EINVAL;
 	memset(&m, 0, sizeof(m));
 	if ((r = path_call((f->r10 & FBSD_AT_SYMLINK_NOFOLLOW) ? VFS_LSTAT :
-	    VFS_STAT, (const char *) f->rsi, (int) f->rdi, 0, 1, fill_stat,
-	    &st, &m, &f->result)) != 0)
+	    VFS_STAT, (const char *) f->rsi, (int) f->rdi, 0, PATH_COMPAT,
+	    fill_stat, &st, &m, &f->result)) != 0)
 		return r;
 	stat_out(&st, (struct fbsd_stat *) f->rdx);
 	f->result = 0;
@@ -556,8 +644,8 @@ do_access(struct shim_frame *f, int dirfd, const char *path, int mode,
 		return FBSD_EINVAL;
 	memset(&m, 0, sizeof(m));
 	m.m_lc_vfs_path.mode = mode;
-	return path_call(VFS_ACCESS, path, dirfd, flags, 1, fill_path, NULL,
-	    &m, &f->result);
+	return path_call(VFS_ACCESS, path, dirfd, flags, PATH_COMPAT,
+	    fill_path, NULL, &m, &f->result);
 }
 
 /* access(const char *path, int amode) */
@@ -593,8 +681,8 @@ do_readlink(struct shim_frame *f, int dirfd, const char *path, char *buf,
 	memset(&m, 0, sizeof(m));
 	m.m_lc_vfs_readlink.buf = (vir_bytes) buf;
 	m.m_lc_vfs_readlink.bufsize = size;
-	return path_call(VFS_READLINK, path, dirfd, 0, 1, fill_readlink, NULL,
-	    &m, &f->result);
+	return path_call(VFS_READLINK, path, dirfd, 0, PATH_COMPAT,
+	    fill_readlink, NULL, &m, &f->result);
 }
 
 /* readlink(const char *path, char *buf, size_t count) */
@@ -966,9 +1054,15 @@ path_only(struct shim_frame *f, int call, const char *path, int dirfd,
 {
 	message m;
 
+	int compat = PATH_NATIVE;
+
+	if (call == VFS_MKDIR)
+		compat = PATH_CREATE;
+	else if (call == VFS_UNLINK || call == VFS_RMDIR || call == VFS_CHMOD)
+		compat = PATH_COMPAT;
 	memset(&m, 0, sizeof(m));
 	m.m_lc_vfs_path.mode = mode;
-	return path_call(call, path, dirfd, flags, 0, fill_path, NULL, &m,
+	return path_call(call, path, dirfd, flags, compat, fill_path, NULL, &m,
 	    &f->result);
 }
 
@@ -982,7 +1076,7 @@ sys_chdir(struct shim_frame *f)
 
 	memset(&m, 0, sizeof(m));
 	return path_call(VFS_CHDIR, (const char *) f->rdi, FBSD_AT_FDCWD, 0,
-	    1, fill_path, NULL, &m, &f->result);
+	    PATH_COMPAT, fill_path, NULL, &m, &f->result);
 }
 
 /* fchdir(int fd) */
@@ -1058,8 +1152,18 @@ static int
 two_paths(struct shim_frame *f, int call, const char *p1, int fd1,
 	const char *p2, int fd2, int flags)
 {
+	char buf1[PATH_MAX], buf2[PATH_MAX];
+	struct stat st;
 	message m;
 
+	/* The existing file of link and rename is in FBSD_ROOT if it is
+	 * there; the new name is a new file (create_path()).
+	 */
+	if (call != VFS_SYMLINK && compat_join(buf1, sizeof(buf1), p1) &&
+	    shim_lstat(buf1, &st) == 0)
+		p1 = buf1;
+	if (p2[0] == '/')
+		p2 = create_path(p2, buf2, sizeof(buf2));
 	memset(&m, 0, sizeof(m));
 	m.m_lc_vfs_link.len1 = strlen(p1) + 1;
 	m.m_lc_vfs_link.len2 = strlen(p2) + 1;
@@ -1784,8 +1888,8 @@ sys_mknodat(struct shim_frame *f)
 	memset(&m, 0, sizeof(m));
 	m.m_lc_vfs_mknod.mode = (mode_t) f->rdx;
 	m.m_lc_vfs_mknod.device = (dev_t) f->r10;
-	return path_call(VFS_MKNOD, (const char *) f->rsi, (int) f->rdi, 0, 0,
-	    fill_mknod, NULL, &m, &f->result);
+	return path_call(VFS_MKNOD, (const char *) f->rsi, (int) f->rdi, 0,
+	    PATH_CREATE, fill_mknod, NULL, &m, &f->result);
 }
 
 /* mkfifoat(int fd, const char *path, mode_t mode) */
@@ -1797,8 +1901,8 @@ sys_mkfifoat(struct shim_frame *f)
 	memset(&m, 0, sizeof(m));
 	m.m_lc_vfs_mknod.mode = (mode_t) ((f->rdx & ~(uint64_t) S_IFMT) |
 	    S_IFIFO);
-	return path_call(VFS_MKNOD, (const char *) f->rsi, (int) f->rdi, 0, 0,
-	    fill_mknod, NULL, &m, &f->result);
+	return path_call(VFS_MKNOD, (const char *) f->rsi, (int) f->rdi, 0,
+	    PATH_CREATE, fill_mknod, NULL, &m, &f->result);
 }
 
 /* mkfifo(const char *path, mode_t mode) */

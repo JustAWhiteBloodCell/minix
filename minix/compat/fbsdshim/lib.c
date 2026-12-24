@@ -201,6 +201,22 @@ shim_trace_pid(void)
 	return shim_trace_pid_cache;
 }
 
+/* Write the path of a path call (SHIM_TRACE). */
+void
+shim_log_path(const char *path)
+{
+	char buf[1032];
+	size_t len = strlen(path);
+
+	if (len > sizeof(buf) - 8)
+		len = sizeof(buf) - 8;
+	memcpy(buf, "[path ", 6);
+	memcpy(buf + 6, path, len);
+	buf[6 + len] = ']';
+	buf[7 + len] = '\n';
+	shim_write2(buf, len + 8);
+}
+
 void
 shim_log_result(const struct shim_frame *f, int r)
 {
