@@ -31,7 +31,8 @@ DEFAULT_MIRROR = "https://download.freebsd.org/releases/amd64"
 # those for the compiler.
 _EXTRACT = ("./bin/", "./lib/", "./libexec/", "./sbin/", "./usr/bin/",
             "./usr/include/", "./usr/lib/", "./usr/libexec/", "./usr/sbin/",
-            "./etc/")
+            "./etc/", "./usr/share/locale/C.UTF-8/",
+            "./usr/share/locale/en_US.UTF-8/")
 _SKIP = ("./usr/lib/debug/", "./usr/lib32/")
 
 # The files that a node gets in /compat/freebsd (paths in base.txz): the
@@ -54,7 +55,16 @@ RUNTIME = ("libexec/ld-elf.so.1",
            "lib/libcasper.so.1", "lib/libnv.so.1", "lib/libcap_fileargs.so.1",
            "usr/bin/wc", "usr/bin/head", "usr/bin/tail", "usr/bin/cut",
            "usr/bin/tr", "usr/bin/uniq", "usr/bin/diff", "usr/bin/cmp",
-           "usr/lib/libdl.so.1", "sbin/ldconfig")
+           "usr/lib/libdl.so.1", "sbin/ldconfig",
+           # The UTF-8 locales: setlocale(3) of a FreeBSD program finds
+           # them for LANG=C.UTF-8 or en_US.UTF-8.
+           "usr/share/locale/C.UTF-8/LC_CTYPE",
+           "usr/share/locale/en_US.UTF-8/LC_COLLATE",
+           "usr/share/locale/en_US.UTF-8/LC_CTYPE",
+           "usr/share/locale/en_US.UTF-8/LC_MESSAGES",
+           "usr/share/locale/en_US.UTF-8/LC_MONETARY",
+           "usr/share/locale/en_US.UTF-8/LC_NUMERIC",
+           "usr/share/locale/en_US.UTF-8/LC_TIME")
 
 
 def release_dir(cfg: Config) -> Path:
@@ -84,10 +94,12 @@ def base_txz(cfg: Config) -> Path:
 
 
 def sysroot(cfg: Config) -> Path:
-    """The extracted files of base.txz (see _EXTRACT)."""
+    """The extracted files of base.txz (see _EXTRACT). The stamp file holds
+    the list of the extracted parts: a change of _EXTRACT extracts again."""
     root = release_dir(cfg) / "root"
     stamp = release_dir(cfg) / "root.done"
-    if stamp.exists():
+    parts = "\n".join(_EXTRACT) + "\n"
+    if stamp.exists() and stamp.read_text() == parts:
         return root
     archive = base_txz(cfg)
     print(f"mxh: extracting {archive} to {root}")
@@ -95,7 +107,7 @@ def sysroot(cfg: Config) -> Path:
     subprocess.run(["tar", "-xJf", str(archive), "-C", str(root),
                     *[f"--exclude={x.rstrip('/')}" for x in _SKIP],
                     *[x.rstrip("/") for x in _EXTRACT]], check=True)
-    stamp.touch()
+    stamp.write_text(parts)
     return root
 
 

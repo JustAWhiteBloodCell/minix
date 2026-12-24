@@ -20,7 +20,8 @@
  * EFAULT for a bad address that the shim reads or writes itself, a
  * SIGSEGV handler of the program, and the default action of SIGSEGV;
  * getfsstat(2) and getmntinfo(3); getdomainname and setdomainname
- * (kern.domainname); sendfile(2) with headers and trailers, and ENOTCONN.
+ * (kern.domainname); sendfile(2) with headers and trailers, and ENOTCONN;
+ * the UTF-8 locales in /compat/freebsd (setlocale and mbtowc).
  *
  * Root cause that it shows if it fails: the call in the shim
  * (minix/compat/fbsdshim).
@@ -50,6 +51,7 @@
 #include <setjmp.h>
 #include <fcntl.h>
 #include <ifaddrs.h>
+#include <locale.h>
 #include <poll.h>
 #include <spawn.h>
 #include <semaphore.h>
@@ -59,6 +61,7 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+#include <wchar.h>
 
 static int fail;
 
@@ -611,6 +614,19 @@ send_file(void)
 }
 
 static void
+locales(void)
+{
+	wchar_t wc = 0;
+
+	CHECK(setlocale(LC_ALL, "en_US.UTF-8") != NULL &&
+	    mbtowc(&wc, "\xc3\xa9", 2) == 2 && wc == 0xe9 &&
+	    MB_CUR_MAX == 4, "the locale en_US.UTF-8: wc %#x",
+	    (unsigned int) wc);
+	CHECK(setlocale(LC_CTYPE, "C.UTF-8") != NULL, "the locale C.UTF-8");
+	setlocale(LC_ALL, "C");
+}
+
+static void
 reaper(void)
 {
 	struct procctl_reaper_status rs;
@@ -708,6 +724,7 @@ main(int argc, char **argv)
 	faults();
 	mounts();
 	send_file();
+	locales();
 	reaper();
 	printf("%s: %s\n", argv[0], fail ? "FAIL" : "PASS");
 	return fail;
