@@ -44,6 +44,23 @@ COPY libtool-minix.patch /tmp/libtool-minix.patch
 RUN patch -d /usr/share/aclocal -p1 < /tmp/libtool-minix.patch \
  && rm /tmp/libtool-minix.patch
 
+# The native tools of Mesa (mesa_clc, vtn_bindgen2) compile the OpenCL C
+# shaders of the Intel drivers to SPIR-V and then to C on the build host.
+# They need LLVM, Clang, the SPIR-V LLVM translator and SPIRV-Tools 2024.1
+# or later.
+RUN apt-get update \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+      clang-18 \
+      g++ \
+      libclang-18-dev \
+      libelf-dev \
+      libexpat1-dev \
+      libllvmspirvlib-18-dev \
+      libzstd-dev \
+      llvm-18-dev \
+      spirv-tools \
+ && rm -rf /var/lib/apt/lists/*
+
 # Mesa needs a newer meson than Ubuntu 24.04 has.
 ARG MESON_VERSION=1.7.2
 RUN pip3 install --break-system-packages --no-cache-dir meson==${MESON_VERSION}

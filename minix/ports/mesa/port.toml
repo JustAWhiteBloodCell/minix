@@ -1,5 +1,8 @@
-# Mesa: OpenGL, EGL and GBM. The softpipe driver renders on the CPU, and
-# needs no LLVM. GLX uses DRI with the DRM platform of Mesa.
+# Mesa: OpenGL, EGL and GBM. The softpipe driver renders on the CPU. The
+# iris driver renders on Intel GPUs of generation 8 and later (the UHD 620
+# of the T480). GLX uses DRI with the DRM platform of Mesa. No driver needs
+# LLVM on MINIX-CS: the shaders of the Intel drivers are compiled on the
+# build host by mesa_clc and vtn_bindgen2 (the native build below).
 version = "26.3.3"
 url = "https://archive.mesa3d.org/mesa-{version}.tar.xz"
 sha256 = "36d5dd6f96244ceb3ab27e93cd20da63c8c57800151d032955d4d7adc81df025"
@@ -8,7 +11,9 @@ depends = ["libdrm", "libX11", "libXext", "libXfixes", "libXxf86vm",
            "libxcb", "libxshmfence", "xorgproto"]
 options = [
     "-Dplatforms=x11",
-    "-Dgallium-drivers=softpipe",
+    "-Dgallium-drivers=softpipe,iris",
+    "-Dmesa-clc=system",
+    "-Dprecomp-compiler=system",
     "-Dvulkan-drivers=",
     "-Dllvm=disabled",
     "-Dglx=dri",
@@ -29,5 +34,26 @@ options = [
     "-Dgallium-va=disabled",
     "-Dgallium-rusticl=false",
     "-Dxmlconfig=disabled",
+    # The batch decoder of the Intel drivers (a debug aid) needs expat and
+    # zlib 1.2.5.2 or later. Without expat, Mesa uses its stub.
+    "-Dexpat=disabled",
     "-Dshader-cache=disabled",
+]
+
+[native]
+targets = ["src/compiler/clc/mesa_clc", "src/compiler/spirv/vtn_bindgen2"]
+options = [
+    "-Dmesa-clc=enabled",
+    "-Dinstall-mesa-clc=true",
+    "-Dgallium-drivers=",
+    "-Dvulkan-drivers=",
+    "-Dplatforms=",
+    "-Dglx=disabled",
+    "-Degl=disabled",
+    "-Dgbm=disabled",
+    "-Dopengl=false",
+    "-Dgles1=disabled",
+    "-Dgles2=disabled",
+    "-Dllvm=enabled",
+    "-Dshared-llvm=enabled",
 ]

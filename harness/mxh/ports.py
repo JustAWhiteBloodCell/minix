@@ -46,6 +46,11 @@ class Port:
     build: str
     depends: list[str] = field(default_factory=list)
     options: list[str] = field(default_factory=list)
+    # Meson ports: programs of the port that the build runs on the build
+    # host. The build makes them first with a native build of the port
+    # (native_options), and puts their directories in PATH.
+    native_targets: list[str] = field(default_factory=list)
+    native_options: list[str] = field(default_factory=list)
     directory: Path = Path()
 
     @property
@@ -90,6 +95,8 @@ def load(cfg: Config, name: str) -> Port:
                 sha256=data["sha256"], build=data["build"],
                 depends=list(data.get("depends", [])),
                 options=[o.format(prefix=PREFIX) for o in data.get("options", [])],
+                native_targets=list(data.get("native", {}).get("targets", [])),
+                native_options=list(data.get("native", {}).get("options", [])),
                 directory=directory)
 
 
@@ -289,7 +296,17 @@ def _script(cfg: Config, port: Port, src: Path, out: Path, dest: Path, cross: Pa
     jobs = cfg.jobs
     if port.build == "meson":
         options = " ".join(f"'{o}'" for o in port.options)
-        return (f"set -e; rm -rf {out}; "
+        native = ""
+        if port.native_targets:
+            nout = f"{out}-native"
+            nopts = " ".join(f"'{o}'" for o in port.native_options)
+            targets = " ".join(port.native_targets)
+            dirs = ":".join(f"{nout}/{t.rsplit('/', 1)[0]}" for t in port.native_targets)
+            native = (f"rm -rf {nout}; "
+                      f"meson setup {nout} {src} --buildtype release {nopts}; "
+                      f"ninja -C {nout} -j {jobs} {targets}; "
+                      f"export PATH={dirs}:$PATH; ")
+        return (f"set -e; {native}rm -rf {out}; "
                 f"meson setup {out} {src} --cross-file {cross} --prefix {PREFIX} "
                 f"--buildtype release -Ddefault_library=shared {options}; "
                 f"ninja -C {out} -j {jobs}; "
