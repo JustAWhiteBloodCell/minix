@@ -20,7 +20,7 @@
  * EFAULT for a bad address that the shim reads or writes itself, a
  * SIGSEGV handler of the program, and the default action of SIGSEGV;
  * getfsstat(2) and getmntinfo(3); getdomainname and setdomainname
- * (kern.domainname).
+ * (kern.domainname); sendfile(2) with headers and trailers, and ENOTCONN.
  *
  * Root cause that it shows if it fails: the call in the shim
  * (minix/compat/fbsdshim).
@@ -29,6 +29,7 @@
  * check fails.
  */
 #include <sys/types.h>
+#include <sys/uio.h>
 #include <sys/procctl.h>
 #include <sys/eventfd.h>
 #include <sys/sysctl.h>
@@ -509,6 +510,26 @@ faults(void)
 	CHECK(gettimeofday((void *) 16, NULL) == -1 && errno == EFAULT,
 	    "gettimeofday to a bad address");
 
+	/* A deep call of the C library (dprintf) leaves the stack of its
+	 * write(2) below the stack of a later call with large buffers
+	 * (sendfile): the fault in the later call must find its own frame.
+	 */
+	{
+		struct sf_hdtr h = { (void *) bad, 1, NULL, 0 };
+		int nul = open("/dev/null", O_WRONLY), sv[2], f;
+
+		dprintf(nul, "%s %d %f\n", "deep", 1, 2.0);
+		socketpair(AF_UNIX, SOCK_STREAM, 0, sv);
+		f = open("/etc/passwd", O_RDONLY);
+		errno = 0;
+		CHECK(sendfile(f, sv[0], 0, 0, &h, NULL, 0) == -1 &&
+		    errno == EFAULT, "sendfile with bad headers");
+		close(f);
+		close(sv[0]);
+		close(sv[1]);
+		close(nul);
+	}
+
 	signal(SIGSEGV, on_segv);
 	if (sigsetjmp(segv_jump, 1) == 0) {
 		*(volatile int *) 16 = 1;
@@ -556,6 +577,37 @@ mounts(void)
 	    getdomainname(name, sizeof(name)) == 0 &&
 	    strcmp(name, "fbsd.test") == 0, "setdomainname");
 	setdomainname(old, strlen(old));
+}
+
+static void
+send_file(void)
+{
+	struct iovec hd = { "head:", 5 }, tl = { ":tail", 5 };
+	struct sf_hdtr h = { &hd, 1, &tl, 1 };
+	char buf[64];
+	off_t sent = -1;
+	int fd, sv[2], s;
+	ssize_t n;
+
+	fd = open("/tmp/fbsd_sendfile", O_RDWR | O_CREAT | O_TRUNC, 0600);
+	write(fd, "0123456789", 10);
+	socketpair(AF_UNIX, SOCK_STREAM, 0, sv);
+	CHECK(sendfile(fd, sv[0], 2, 5, &h, &sent, 0) == 0 && sent == 15,
+	    "sendfile: sbytes %jd", (intmax_t) sent);
+	n = read(sv[1], buf, sizeof(buf) - 1);
+	buf[n > 0 ? n : 0] = '\0';
+	CHECK(n == 15 && strcmp(buf, "head:23456:tail") == 0,
+	    "sendfile data: \"%s\"", buf);
+	CHECK(lseek(fd, 0, SEEK_CUR) == 10, "sendfile moved the file offset");
+	s = socket(AF_INET, SOCK_STREAM, 0);
+	errno = 0;
+	CHECK(sendfile(fd, s, 0, 0, NULL, NULL, 0) == -1 && errno == ENOTCONN,
+	    "sendfile to a socket that is not connected");
+	close(s);
+	close(sv[0]);
+	close(sv[1]);
+	close(fd);
+	unlink("/tmp/fbsd_sendfile");
 }
 
 static void
@@ -655,6 +707,7 @@ main(int argc, char **argv)
 	timers();
 	faults();
 	mounts();
+	send_file();
 	reaper();
 	printf("%s: %s\n", argv[0], fail ? "FAIL" : "PASS");
 	return fail;

@@ -246,6 +246,7 @@ int sys_shutdown(struct shim_frame *f);
 int sys_statfs(struct shim_frame *f);
 int sys_fstatfs(struct shim_frame *f);
 int sys_getfsstat(struct shim_frame *f);
+int sys_sendfile(struct shim_frame *f);
 int sys_copy_file_range(struct shim_frame *f);
 int sys_link(struct shim_frame *f);
 int sys_linkat(struct shim_frame *f);

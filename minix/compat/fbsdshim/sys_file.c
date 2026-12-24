@@ -1519,6 +1519,107 @@ sys_copy_file_range(struct shim_frame *f)
 	return 0;
 }
 
+/* struct sf_hdtr of FreeBSD. */
+struct fbsd_sf_hdtr {
+	uint64_t headers;	/* struct iovec * */
+	int32_t hdr_cnt;
+	uint64_t trailers;	/* struct iovec * */
+	int32_t trl_cnt;
+};
+
+/* Write the 'cnt' entries of the iovec array 'iov' to socket 's'. Add the
+ * number of bytes to '*sent'.
+ */
+static int
+send_iov(int s, uint64_t iov, int cnt, uint64_t *sent)
+{
+	struct shim_frame wf;
+	int r;
+
+	if (iov == 0 || cnt <= 0)
+		return 0;
+	memset(&wf, 0, sizeof(wf));
+	wf.rdi = (uint64_t) s;
+	wf.rsi = iov;
+	wf.rdx = (uint64_t) cnt;
+	if ((r = sys_writev(&wf)) != 0)
+		return r;
+	*sent += wf.result;
+	return 0;
+}
+
+/* sendfile(int fd, int s, off_t offset, size_t nbytes,
+ * struct sf_hdtr *hdtr, off_t *sbytes, int flags): the headers, then
+ * 'nbytes' bytes of file 'fd' from 'offset' (to the end of the file if
+ * 'nbytes' is 0), then the trailers, to the stream socket 's'. The shim
+ * reads and writes through a buffer; the offset of 'fd' does not change.
+ * The flags (SF_NODISKIO and others) have no effect. If the socket does
+ * not block and is full, the call gives EAGAIN, with the number of bytes
+ * sent in '*sbytes'.
+ */
+int
+sys_sendfile(struct shim_frame *f)
+{
+	int fd = (int) f->rdi, s = (int) f->rsi;
+	int64_t offset = (int64_t) f->rdx;
+	uint64_t nbytes = f->r10, sent = 0, want;
+	const struct fbsd_sf_hdtr *hdtr = (const struct fbsd_sf_hdtr *) f->r8;
+	int64_t *sbytes = (int64_t *) f->r9;
+	struct shim_frame rf, wf;
+	char buf[RWV_BUF];
+	int type = 0, r;
+	uint32_t len = sizeof(type);
+
+	memset(&rf, 0, sizeof(rf));
+	rf.rdi = (uint64_t) s;
+	rf.rsi = 0xffff;			/* SOL_SOCKET */
+	rf.rdx = 0x1008;			/* SO_TYPE */
+	rf.r10 = (uint64_t) &type;
+	rf.r8 = (uint64_t) &len;
+	if ((r = sys_getsockopt(&rf)) != 0)
+		return r;
+	if (type != 1 || offset < 0)		/* SOCK_STREAM */
+		return FBSD_EINVAL;
+	memset(&rf, 0, sizeof(rf));		/* ENOTCONN if not connected */
+	len = sizeof(buf);
+	rf.rdi = (uint64_t) s;
+	rf.rsi = (uint64_t) buf;
+	rf.rdx = (uint64_t) &len;
+	if ((r = sys_getpeername(&rf)) != 0)
+		return r;
+	if (hdtr != NULL)
+		r = send_iov(s, hdtr->headers, hdtr->hdr_cnt, &sent);
+	while (r == 0 && (nbytes == 0 || (uint64_t) offset <
+	    (uint64_t) f->rdx + nbytes)) {
+		want = sizeof(buf);
+		if (nbytes != 0 && (uint64_t) f->rdx + nbytes - offset < want)
+			want = (uint64_t) f->rdx + nbytes - offset;
+		memset(&rf, 0, sizeof(rf));
+		rf.rdi = (uint64_t) fd;
+		rf.rsi = (uint64_t) buf;
+		rf.rdx = want;
+		rf.r10 = (uint64_t) offset;
+		if ((r = rw(&rf, VFS_READ, 1)) != 0 || rf.result == 0)
+			break;
+		memset(&wf, 0, sizeof(wf));
+		wf.rdi = (uint64_t) s;
+		wf.rsi = (uint64_t) buf;
+		wf.rdx = rf.result;
+		if ((r = rw(&wf, VFS_WRITE, 0)) != 0)
+			break;
+		offset += (int64_t) wf.result;
+		sent += wf.result;
+		if (wf.result < rf.result)
+			r = FBSD_EAGAIN;
+	}
+	if (r == 0 && hdtr != NULL)
+		r = send_iov(s, hdtr->trailers, hdtr->trl_cnt, &sent);
+	if (sbytes != NULL)
+		*sbytes = (int64_t) sent;
+	f->result = 0;
+	return r;
+}
+
 static void
 fill_mknod(message *m, const char *path, void *arg)
 {

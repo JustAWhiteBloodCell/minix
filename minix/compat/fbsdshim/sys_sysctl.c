@@ -78,6 +78,11 @@ static const struct node nodes[] = {
 	    256, { 0 }, NULL },
 	{ "kern.vm_guest", { 1, FBSD_OID_AUTO + 1 }, 2, K_FUNC, NULL, 0,
 	    { 0 }, vm_guest },
+	/* The ports that lwIP gives to sockets without a bound port. */
+	{ "net.inet.ip.portrange.first", { 4, 2, 0, FBSD_OID_AUTO + 0 }, 4,
+	    K_INT, NULL, 49152, { 0 }, NULL },
+	{ "net.inet.ip.portrange.last", { 4, 2, 0, FBSD_OID_AUTO + 1 }, 4,
+	    K_INT, NULL, 65535, { 0 }, NULL },
 	/* The size of cpuset_t (CPU_SETSIZE 1024) */
 	{ "kern.sched.cpusetsize", { 1, FBSD_OID_AUTO + 2, 1 }, 3, K_INT,
 	    NULL, 128, { 0 }, NULL },
