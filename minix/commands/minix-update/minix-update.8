@@ -7,6 +7,8 @@
 .Sh SYNOPSIS
 .Nm
 .Op Fl ny
+.Nm
+.Fl b
 .Sh DESCRIPTION
 The
 .Nm
@@ -26,20 +28,31 @@ computer.
 The earlier kernel stays in the same directory with the suffix
 .Pa .old .
 .Pp
-If the repository has a new interface number,
+If the repository has a new interface number, a new C library does not work
+with the servers that run.
+Then
 .Nm
-stops and changes nothing: a new C library does not work with the servers
-that run.
+downloads the packages and installs them at the next start of the computer,
+before the daemons start.
+It copies the kernel, and starts the computer again.
 .Pp
 The options are:
 .Bl -tag -width Ds
+.It Fl b
+Install a downloaded update to a new interface.
+.Pa /etc/rc
+runs
+.Nm
+with this option.
 .It Fl n
 Show the packages that an update changes, and change nothing.
 .It Fl y
 Do not ask before the update.
 .El
 .Sh FILES
-.Bl -tag -width "/boot/minix_default" -compact
+.Bl -tag -width "/var/db/minix-update.pending" -compact
+.It Pa /var/db/minix-update.pending
+The interface number of a downloaded update.
 .It Pa /boot/minix/.temp
 The files of the kernel package.
 .It Pa /boot/minix_default

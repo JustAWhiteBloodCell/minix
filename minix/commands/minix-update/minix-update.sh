@@ -4,13 +4,18 @@
 #
 # The packages of the system have an interface number (the annotation
 # minix_interface, docs/packaging.md). The C library and the servers send
-# messages to each other: if the repository has a new interface, a new C
-# library does not work with the servers that run.
+# messages to each other: a new C library does not work with servers of a
+# different interface.
 #
 # - The same interface: "pkg upgrade" on the running system. If the kernel
 #   package is new, copy the kernel and the boot modules to the directory
 #   that GRUB starts them from, and tell the user to restart.
-# - A new interface: minix-update stops. It does not change the system.
+# - A new interface: download the packages, and write PENDING. At the next
+#   start, /etc/rc runs "minix-update -b" before the daemons. It installs the
+#   packages from the cache with no network, copies the kernel, and starts the
+#   computer again. After "pkg upgrade", the programs on the disk are of the
+#   new interface and do not work with the servers that run: the script uses
+#   copies of the earlier programs (all are static) until the restart.
 #
 # The kernel package installs its files in /boot/minix/.temp of the root file
 # system. GRUB starts the kernel from one of these:
@@ -23,13 +28,17 @@
 
 prog=minix-update
 TEMP=/boot/minix/.temp
-LOG=/var/log/minix-update.log
+PENDING=/var/db/minix-update.pending
+# The programs that the script uses after "pkg upgrade".
+TOOLS="cp mkdir mktemp mount umount rm grep sync reboot"
 dryrun=
 yes=
+boot=
 
 usage()
 {
 	echo "usage: $prog [-ny]" >&2
+	echo "       $prog -b" >&2
 	exit 2
 }
 
@@ -83,9 +92,36 @@ copy_kernel()	# FROM TO
 	echo "The new kernel is in $2 (the earlier kernel: $2.old)."
 }
 
-while getopts ny opt
+# The update to a new interface, at the start of the computer.
+boot_update()
+{
+	[ -f $PENDING ] || return 0
+	echo "Installing the update to interface $(cat $PENDING) ..."
+	# Remove PENDING first: an update that fails does not start again at
+	# each boot.
+	rm -f $PENDING
+	tools=$(mktemp -d /tmp/$prog.XXXXXX) || die "no temporary directory"
+	for tool in $TOOLS
+	do
+		cp -p "$(command -v $tool)" $tools/ || die "cannot copy $tool"
+	done
+	PATH=$tools:$PATH
+	# The cache has the packages: no catalogue, no network.
+	pkg upgrade -y -U || {
+		echo "$prog: pkg upgrade failed; the system can be incomplete" >&2
+		sync
+		exit 1
+	}
+	install_kernel
+	echo "The update is complete. The computer starts again."
+	sync
+	reboot
+}
+
+while getopts bny opt
 do
 	case $opt in
+	b)	boot=yes ;;
 	n)	dryrun=yes ;;
 	y)	yes=yes ;;
 	*)	usage ;;
@@ -94,21 +130,34 @@ done
 shift $((OPTIND - 1))
 [ $# -eq 0 ] || usage
 [ "$(id -u)" -eq 0 ] || die "only root can update the system"
+if [ -n "$boot" ]
+then
+	boot_update
+	exit 0
+fi
 
 pkg update -q || die "pkg cannot get the catalogue of the repository"
 local=$(interface query)
 remote=$(interface rquery)
 [ -n "$local" ] || die "pkg does not know the package minix-kernel"
 [ -n "$remote" ] || die "the repository has no package minix-kernel"
-if [ "$remote" != "$local" ]
-then
-	echo "The repository has interface $remote; the system has interface $local."
-	die "an update to a new interface is not possible yet: nothing was changed"
-fi
 
 if [ -n "$dryrun" ]
 then
+	[ "$remote" = "$local" ] ||
+	    echo "The repository has interface $remote; the system has interface $local."
 	pkg upgrade -n
+	exit 0
+fi
+
+if [ "$remote" != "$local" ]
+then
+	echo "The repository has interface $remote; the system has interface $local."
+	echo "The packages are installed at the next start of the computer."
+	pkg upgrade -F ${yes:+-y} || die "pkg cannot download the packages"
+	echo "$remote" >$PENDING || die "cannot write $PENDING"
+	sync
+	echo "Restart the computer to install the update: shutdown -r now"
 	exit 0
 fi
 

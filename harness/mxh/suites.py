@@ -4785,7 +4785,7 @@ SUITES = {
     "packages": "Make the packages of the last amd64 SMP build, and install them in an empty "
                 "directory (no node).",
     "update": "Make the disk image from the packages, and update it with minix-update to "
-              "a release with new versions; refuse a release with a new interface (no node).",
+              "a release with new versions, then to a release with a new interface (no node).",
     "makefs": "Make UFS1 and UFS2 images larger than 2 GB with the makefs of the last amd64 "
               "SMP build (no node).",
 }
@@ -5576,10 +5576,12 @@ def _update(cfg: Config, log) -> int:
     Make the disk image from the packages of the last build (release 1).
     Make release 2: the same files with new versions of all packages. Make
     release 3: release 2 with the next interface number. A Python HTTP server
-    on the host gives the releases. Boot the image: minix-update must refuse
-    release 3 and change nothing. Then it must update the system to release 2,
-    put the new kernel in /boot/minix_default, and the system must start
-    again with the packages of release 2."""
+    on the host gives the releases. Boot the image: minix-update must update
+    the system to release 2, put the new kernel in /boot/minix_default, and
+    the system must start again with the packages of release 2. Then with
+    release 3, minix-update must only download the packages. At the next
+    start, /etc/rc installs them and starts the computer again, and the
+    system then has release 3."""
     arch, smp = "amd64", True
     repo = packages.repository(cfg, arch, smp)
     image = build.qcow2_image(cfg, arch=arch, smp=smp, image_only=True, from_packages=True)
@@ -5593,8 +5595,14 @@ def _update(cfg: Config, log) -> int:
         shutil.copytree(www / "r2", www / "r3")
         packages.make(cfg, arch, smp, repo=www / "r3", renew=True, number=number + 1)
         index = json.loads((www / "r2" / packages.INDEX).read_text())
+        index3 = json.loads((www / "r3" / packages.INDEX).read_text())
         kernel2 = index["minix-kernel"]["version"]
-        old = json.loads((repo / packages.INDEX).read_text())["minix-kernel"]["version"]
+
+        def versions(out: str) -> dict[str, str]:
+            return dict(re.findall(r"^(minix-[a-z0-9-]+)=(\S+)\r?$", out, re.M))
+
+        def versions_of(release: dict) -> dict[str, str]:
+            return {name: package["version"] for name, package in release.items()}
 
         handler = functools.partial(_QuietHTTPHandler, directory=str(www))
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
@@ -5637,18 +5645,12 @@ def _update(cfg: Config, log) -> int:
             try:
                 _command(vm, "route -n get default >/dev/null 2>&1 || "
                          "dhcpcd -w em0 >/dev/null 2>&1; true", 120)
-                status, out = _status(vm, repository("r3") + " && minix-update -y", 600)
-                results["minix-update refuses a release with a new interface"] = \
-                    status == 1 and f"interface {number + 1}" in out
-                ok, out = _command(vm, "pkg query %v minix-kernel", 60)
-                results["minix-update then changed nothing"] = ok and old in out
                 status, out = _status(vm, repository("r2") + " && minix-update -y", 1800)
                 results["minix-update updates the system with the same interface"] = \
                     status == 0 and "Restart the computer" in out
                 ok, out = _command(vm, "pkg query '%n=%v' | sort", 60)
-                have = dict(re.findall(r"^(minix-[a-z0-9-]+)=(\S+)\r?$", out, re.M))
-                results["pkg then has the packages of the new release"] = ok and have == {
-                    name: package["version"] for name, package in index.items()}
+                results["pkg then has the packages of the new release"] = \
+                    ok and versions(out) == versions_of(index)
                 ok, _ = _command(vm, "cmp /boot/minix/.temp/kernel /boot/minix_default/kernel "
                                  "&& test -d /boot/minix_default.old", 60)
                 results["the new kernel is in /boot/minix_default, the old one in .old"] = ok
@@ -5659,11 +5661,52 @@ def _update(cfg: Config, log) -> int:
             finally:
                 vm.stop()
             vm = boot("second boot")
+            if vm is None:
+                return _report(results, log)
+            try:
+                ok, out = _command(vm, "pkg query %v minix-kernel", 60)
+                results["second boot: pkg has the kernel of the new release"] = \
+                    ok and kernel2 in out
+                _command(vm, "route -n get default >/dev/null 2>&1 || "
+                         "dhcpcd -w em0 >/dev/null 2>&1; true", 120)
+                status, out = _status(vm, repository("r3") + " && minix-update -y", 1800)
+                results["minix-update downloads a release with a new interface"] = \
+                    status == 0 and "at the next start" in out
+                ok, out = _command(vm, "pkg query '%n=%v' | sort; "
+                                   "cat /var/db/minix-update.pending", 60)
+                results["minix-update then installs nothing before the restart"] = \
+                    ok and versions(out) == versions_of(index) and f"\n{number + 1}" in out
+                vm.type("shutdown -r now")
+                vm.wait_for("MINIX will now be", 120)
+            finally:
+                vm.stop()
+            # The third start installs the update and starts again by itself.
+            log(f"# {' '.join(cmd)}\n")
+            vm = _SerialQemu(cmd, qmp, log)
+            try:
+                ok = vm.wait_for("MINIX-CS amd64", 30)
+                if ok:
+                    _select_grub_entry(vm, build.QCOW2_SERIAL_ENTRY)
+                ok = ok and vm.wait_for("The update is complete", 1800)
+                # -no-reboot: QEMU ends when the system restarts.
+                try:
+                    ok = ok and vm.proc.wait(180) is not None
+                except subprocess.TimeoutExpired:
+                    ok = False
+                results["third boot: /etc/rc installs the update and restarts"] = ok
+            finally:
+                vm.stop()
+            vm = boot("fourth boot")
             if vm is not None:
                 try:
-                    ok, out = _command(vm, "pkg query %v minix-kernel", 60)
-                    results["second boot: pkg has the kernel of the new release"] = \
-                        ok and kernel2 in out
+                    ok, out = _command(vm, "pkg query '%n=%v' | sort; "
+                                       "pkg query '%At=%Av' minix-kernel; "
+                                       "test -f /var/db/minix-update.pending || echo no-pending", 60)
+                    results["fourth boot: the system has the release with the new interface"] = \
+                        ok and versions(out) == versions_of(index3) and \
+                        f"minix_interface={number + 1}" in out and "no-pending" in out
+                    ok, _ = _command(vm, "pkg check -q -s -a", 900)
+                    results["fourth boot: pkg check finds no changed file"] = ok
                 finally:
                     vm.stop()
         finally:

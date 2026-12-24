@@ -120,17 +120,17 @@ FreeBSD order (kernel, restart, then the programs) is thus not safe.
 | Update | What `minix-update` does |
 |---|---|
 | Same interface | `pkg upgrade` on the running system. It tells the user to restart if the kernel or a boot module is new |
-| New interface | Downloads all packages. At the next start, before the daemons, it installs them and starts the computer again |
+| New interface | Downloads all packages and writes `/var/db/minix-update.pending`. At the next start, `/etc/rc` runs `minix-update -b` before the daemons: it installs the packages from the cache, copies the kernel and starts the computer again |
 
-`minix-update` is a static program and calls `reboot(2)` itself: after the
-installation, no new program can run until the restart. For the same reason,
-the packages of the first group have no shell scripts. `pkg` can run Lua
-scripts in its own process.
+After the installation, no new program can run until the restart. All
+programs of the base are static: `minix-update -b` copies the programs that it
+needs after `pkg upgrade` (`cp`, `mount`, `reboot` and others) to `/tmp`
+first, and uses these copies. For the same reason, the packages of the first
+group have no shell scripts. `pkg` can run Lua scripts in its own process.
 
-The first part of `minix-update` is a shell script (`minix/commands/minix-update`).
-It does the update with the same interface, and stops with no change if the
-repository has a new interface. The `update` suite of the harness tests the
-two cases on a disk image from packages.
+`minix-update` is a shell script (`minix/commands/minix-update`). The
+`update` suite of the harness tests the two cases on a disk image from
+packages.
 
 ### The kernel
 
@@ -469,7 +469,7 @@ from packages (step 4).
 | 2 | libarchive 3.x, zstd, CA certificates, then `pkg` on Linux and on MINIX-CS | `pkg` installs, updates and removes a test package on a node. The tests of `unzip` and `pkg_add`. The `pkg-install` suite: `pkg` of a node installs all packages on an empty disk |
 | 3 | Package rules, `mxh build packages` | Each file is in one package. A system from packages is equal to a system from sets |
 | 4 | Images and `minix-install` with packages (done for the qcow2 and the USB image) | The `qcow2-boot` and `install-packages` suites. `pkg check` finds no changed file |
-| 5 | `minix-update`, the interface number (done), the kernel in `/boot` (same interface: done) | Updates between two builds with the same and with a new interface. A power failure during an update |
+| 5 | `minix-update`, the interface number (done), the kernel in `/boot` (done) | Updates between two builds with the same and with a new interface. A power failure during an update |
 | 6 | The stages of the packages in Jenkins, then the web server, the signatures and the releases (`mxh publish`, its test, and the files of the publishing in `harness/ci/publish` are done; the setup on the CI computer waits) | A node updates from the published release. It refuses a changed package and a wrong key (the `pkg-publish` suite). The account of the builds cannot read the key. A build of a different branch does not change the release |
 | 7 | `mxh build --prebuilt` | The image is equal to the image of a full build |
 | 8 | The `pkg` format for pkgsrc, then the first packages, then Qt and LXQt | A node installs `git` and clones a repository |

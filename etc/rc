@@ -17,6 +17,12 @@ trap '' INT QUIT
 
 sh /etc/rc.minix start
 
+# Install an update to a new interface before the daemons start. The script
+# starts the computer again when the update is complete.
+if [ -f /var/db/minix-update.pending ] && [ -x /usr/sbin/minix-update ]; then
+	/usr/sbin/minix-update -b
+fi
+
 # OpenRC keeps the state of the services in /libexec/rc/init.d, on the
 # root file system. Remove the state of the last boot.
 RC_SVCDIR=/libexec/rc/init.d
