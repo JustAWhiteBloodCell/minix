@@ -23,6 +23,7 @@ meson and Mesa need a newer Python than the main build container has.
 
 import hashlib
 import shutil
+import struct
 import subprocess
 import tarfile
 import tomllib
@@ -252,6 +253,67 @@ def check_dest(port: Port, dest: Path) -> None:
                            + ", ".join(sorted(outside)[:5]))
 
 
+def elf_dynamic(path: Path) -> tuple[str | None, list[str]]:
+    """The DT_SONAME and the DT_NEEDED names of an ELF64 file, or (None, [])."""
+    data = path.read_bytes()
+    if data[:4] != b"\x7fELF" or data[4] != 2:
+        return None, []
+    phoff, = struct.unpack_from("<Q", data, 0x20)
+    phentsize, phnum = struct.unpack_from("<HH", data, 0x36)
+    loads, dynamic = [], None
+    for i in range(phnum):
+        ptype, _, off, vaddr, _, filesz, _, _ = struct.unpack_from(
+            "<IIQQQQQQ", data, phoff + i * phentsize)
+        if ptype == 1:
+            loads.append((vaddr, off, filesz))
+        elif ptype == 2:
+            dynamic = (off, filesz)
+    if dynamic is None:
+        return None, []
+
+    def offset(vaddr: int) -> int:
+        for start, off, size in loads:
+            if start <= vaddr < start + size:
+                return off + vaddr - start
+        raise HarnessError(f"{path}: bad address {vaddr:#x} in the dynamic section")
+
+    entries = [struct.unpack_from("<qQ", data, dynamic[0] + i)
+               for i in range(0, dynamic[1], 16)]
+    strtab = offset(next(v for t, v in entries if t == 5))
+
+    def name(index: int) -> str:
+        return data[strtab + index:data.index(b"\0", strtab + index)].decode()
+
+    soname = next((name(v) for t, v in entries if t == 14), None)
+    return soname, [name(v) for t, v in entries if t == 1]
+
+
+def check_needed(port: Port, dest: Path, root: Path) -> None:
+    """Make sure that the programs and libraries of port use the libraries of
+    the ports, not the libraries of the base system that the ports replace.
+
+    A library of the base system and its port can have different major
+    numbers (libxcb.so.2 and libxcb.so.1). If the link of a port finds the
+    library of the base system, a process loads both libraries."""
+    libdir = root / Path(PREFIX).relative_to("/") / "lib"
+    wrong = []
+    for path in sorted(dest.rglob("*")):
+        if path.is_symlink() or not path.is_file():
+            continue
+        for needed in elf_dynamic(path)[1]:
+            stem = needed.split(".so.")[0] + ".so"
+            link = libdir / stem
+            if not link.exists() or "/" in stem:
+                continue
+            current = elf_dynamic(link.resolve())[0]
+            if current and current != needed:
+                wrong.append(f"{path.relative_to(dest)} needs {needed}, "
+                             f"the ports give {current}")
+    if wrong:
+        raise HarnessError(f"port {port.name} links libraries of the base system: "
+                           + "; ".join(wrong[:5]))
+
+
 def cross_file(cfg: Config, obj: Path, root: Path) -> Path:
     """Write the meson cross file for the tools of obj and the sysroot root."""
     tools = build.tool_dir(obj) / "bin"
@@ -326,7 +388,12 @@ def _script(cfg: Config, port: Port, src: Path, out: Path, dest: Path, cross: Pa
             f"CC='ccache {prefix}clang --sysroot={root}' "
             f"CXX='ccache {prefix}clang++ --sysroot={root}' "
             f"AR={prefix}ar RANLIB={prefix}ranlib NM={prefix}nm STRIP={prefix}strip "
-            f"LDFLAGS='-L{root}{PREFIX}/lib -Wl,-rpath-link,{root}{PREFIX}/lib -Wl,-rpath,{PREFIX}/lib' "
+            # The -L of the sysroot is in LIBS, not in LDFLAGS: libtool puts
+            # LDFLAGS before the -L of the build tree, thus a library of
+            # the port would link with the old library of the sysroot. The
+            # linker searches the -L directories in their order.
+            f"LIBS='-L{root}{PREFIX}/lib' "
+            f"LDFLAGS='-Wl,-rpath-link,{root}{PREFIX}/lib -Wl,-rpath,{PREFIX}/lib' "
             f"{src}/configure --host=x86_64-elf64-minix --build=x86_64-pc-linux-gnu "
             f"--prefix={PREFIX} --disable-static {options}; "
             f"make -j {jobs}; make install DESTDIR={dest}; "
@@ -377,6 +444,7 @@ def build_ports(cfg: Config, names: list[str], smp: bool = True) -> Path:
             target.mkdir(parents=True, exist_ok=True)
             build._check(subprocess.run(["rsync", "-a", "--exclude", ".mxh-port",
                                          f"{dest}/", f"{target}/"]))
+        check_needed(port, dest, root)
     return stage
 
 
