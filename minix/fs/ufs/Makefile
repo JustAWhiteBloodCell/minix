@@ -26,6 +26,9 @@ COPTS.${f}+=	-Wno-error
 # the file system mounted, and VFS unmounts it.
 CPPFLAGS.ffs_vfsops.c+=	-Ddounmount=fbsdvfs_fsfail_unmount
 
+# make does not see a change of the CPPFLAGS above: the objects also
+# depend on this Makefile.
+
 # The SYSINITs of the libraries are in linker sets, which no symbol refers
 # to: the program links all of libfbsdvfs.
 DPADD+=	${LIBFBSDVFS} ${LIBFBSDKPI} ${LIBCHARDRIVER} ${LIBFSDRIVER} \
@@ -34,3 +37,5 @@ LDADD+=	-Wl,--whole-archive -lfbsdvfs -Wl,--no-whole-archive -lfbsdkpi \
 	-lchardriver -lfsdriver -lbdev -lsys -lpthread -lc
 
 .include <minix.service.mk>
+
+${OBJS}: ${.CURDIR}/Makefile
