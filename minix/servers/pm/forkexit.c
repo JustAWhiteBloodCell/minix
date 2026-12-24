@@ -516,9 +516,28 @@ void exit_restart(struct mproc *rmp)
 /* VFS replied to our exit or coredump request. Perform the second half of the
  * exit code.
  */
-  int r, unlock;
+  endpoint_t scheduler;
+  int r, unlock, priv_proc;
 
-  if((r = sched_stop(rmp->mp_scheduler, rmp->mp_endpoint)) != OK) {
+  /* sched_stop is either called when the process is exiting or it is
+   * being moved between schedulers. If it is being moved between
+   * schedulers, we need to set the mp_scheduler to NONE so that PM
+   * doesn't forward messages to the process' scheduler while being moved
+   * (such as sched_nice).
+   */
+  scheduler = rmp->mp_scheduler;
+  rmp->mp_scheduler = NONE;
+
+  /* Stop the scheduling, and release the memory of the process. This takes long
+   * for a large process: let the other threads of PM work. They do not release
+   * the slot.
+   */
+  priv_proc = (rmp->mp_flags & PRIV_PROC);
+  unlock = !event_is_nested();
+  if (unlock)
+	vm_call_begin(rmp);
+
+  if((r = sched_stop(scheduler, rmp->mp_endpoint)) != OK) {
  	/* If the scheduler refuses to give up scheduling, there is
 	 * little we can do, except report it. This may cause problems
 	 * later on, if this scheduler is asked to schedule another proc
@@ -529,26 +548,13 @@ void exit_restart(struct mproc *rmp)
 		"scheduling %s, ret=%d.\n", rmp->mp_name, r);
   }
 
-  /* sched_stop is either called when the process is exiting or it is
-   * being moved between schedulers. If it is being moved between
-   * schedulers, we need to set the mp_scheduler to NONE so that PM
-   * doesn't forward messages to the process' scheduler while being moved
-   * (such as sched_nice). */
-  rmp->mp_scheduler = NONE;
-
-  if (!(rmp->mp_flags & PRIV_PROC))
+  if (!priv_proc)
   {
 	/* destroy the (user) process */
 	if((r=sys_clear(rmp->mp_endpoint)) != OK)
 		panic("exit_restart: sys_clear failed: %d", r);
   }
 
-  /* Release the memory of the process. This takes long for a large process: let
-   * the other threads of PM work. They do not release the slot.
-   */
-  unlock = !event_is_nested();
-  if (unlock)
-	vm_call_begin(rmp);
   if((r=vm_exit(rmp->mp_endpoint)) != OK) {
   	panic("exit_restart: vm_exit failed: %d", r);
   }

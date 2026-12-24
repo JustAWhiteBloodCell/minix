@@ -531,7 +531,7 @@ handle_vfs_reply(void)
 {
   struct mproc *rmp, *creator;
   endpoint_t proc_e;
-  int r, proc_n, new_parent;
+  int r, proc_n, new_parent, unlock;
 
   /* VFS_PM_REBOOT is the only request not associated with a process.
    * Handle its reply first.
@@ -613,10 +613,20 @@ handle_vfs_reply(void)
   case VFS_PM_FORK_REPLY:
 	creator = &mproc[rmp->mp_creator];
 
-	/* Schedule the newly created process ... */
+	/* Schedule the newly created process. SCHED and the kernel take long
+	 * for this: let the other threads of PM work. The child and its
+	 * creator are busy, thus no thread ends them.
+	 */
 	r = OK;
 	if (rmp->mp_scheduler != KERNEL && rmp->mp_scheduler != NONE) {
+		unlock = !event_is_nested();
+		if (unlock)
+			vm_call_begin(rmp);
 		r = sched_start_user(rmp->mp_scheduler, rmp);
+		if (unlock) {
+			vm_call_end(rmp);
+			rmp->mp_busy = FALSE;
+		}
 	}
 
 	/* If scheduling the process failed, we want to tear down the process
