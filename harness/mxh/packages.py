@@ -510,8 +510,10 @@ def publish(cfg: Config, source: Path, root: Path, arch: str, key: Path,
             linked += 1
         else:
             shutil.copy2(path, work / path.name)
-    # Only the container of pkg, which has no network, reads the key.
+    # Only the container of pkg, which has no network, reads the key. The
+    # state directory is not there in a new checkout.
     keys = Path(cfg.state) / f".publish-key-{os.getpid()}"
+    keys.parent.mkdir(parents=True, exist_ok=True)
     keys.mkdir(mode=0o700)
     try:
         shutil.copy2(key, keys / "repo.key")
@@ -575,6 +577,7 @@ def publish_from_jenkins(cfg: Config, url: str, job: str, root: Path, arch: str,
             (latest / BUILD_FILE).read_text().strip() == str(number):
         print(f"mxh: the release {latest.resolve().name} has the packages of build {number}")
         return None
+    cfg.state.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=cfg.state) as tmp:
         source = Path(tmp)
         for name in files:
