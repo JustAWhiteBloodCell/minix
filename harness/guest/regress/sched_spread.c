@@ -14,26 +14,44 @@
  * each CPU. The busy processes all go to that CPU.
  *
  * The scheduler must move busy processes to idle CPUs (balance_queues()).
- * After WARMUP seconds, each CPU must run one busy process: then each
- * process gets at least MIN_SHARE of a CPU in the next MEASURE seconds.
- * If two busy processes share one CPU, each gets half of it.
+ * After WARMUP seconds, each CPU must run one busy process. Then, in the next
+ * MEASURE seconds, no CPU is idle for more than MAX_IDLE of its clock ticks
+ * (kern.cp_time). If two busy processes share one CPU, a different CPU is
+ * idle.
+ *
+ * The check uses the idle part of the ticks of each CPU, not the CPU time of
+ * the processes: on a busy host, the host stops the CPUs of the node, and the
+ * processes get less CPU time also when each one has its own CPU.
  *
  * The user time of a process is field 8 of /proc/PID/psinfo, in ticks.
  *
  * Usage: sched_spread
  */
+#include <sys/param.h>
+#include <sys/sched.h>
 #include <sys/sysctl.h>
 #include <sys/wait.h>
 #include <fcntl.h>
 #include <signal.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
 
 #define WARMUP		3	/* seconds for the scheduler to move processes */
 #define MEASURE		3	/* seconds */
-#define MIN_SHARE	0.8
+#define MAX_IDLE	0.25
 #define SLEEPERS	8	/* sleeping processes for each CPU */
+
+/* Get the clock ticks of each CPU. Return 0 on success. */
+static int
+cpu_ticks(uint64_t ticks[][CPUSTATES], int ncpu)
+{
+	int mib[2] = { CTL_KERN, KERN_CP_TIME };
+	size_t len = ncpu * sizeof(ticks[0]);
+
+	return sysctl(mib, 2, ticks, &len, NULL, 0);
+}
 
 static long
 user_ticks(pid_t pid)
@@ -60,19 +78,24 @@ int
 main(void)
 {
 	int mib[2] = { CTL_HW, HW_NCPU };
-	int i, ncpu, nsleep, fail = 0;
+	static uint64_t c0[MAXCPUS][CPUSTATES], c1[MAXCPUS][CPUSTATES];
+	int i, j, ncpu, nsleep, fail = 0;
 	size_t len = sizeof(ncpu);
-	long hz = sysconf(_SC_CLK_TCK), *t0;
-	double share;
+	long *t0, *t1;
+	uint64_t all;
+	double idle;
 	pid_t *pid, *sleeper;
 
 	if (sysctl(mib, 2, &ncpu, &len, NULL, 0) != 0 || ncpu < 1)
 		ncpu = 1;
+	if (ncpu > MAXCPUS)
+		ncpu = MAXCPUS;
 	nsleep = SLEEPERS * ncpu;
 	pid = calloc(ncpu, sizeof(*pid));
 	t0 = calloc(ncpu, sizeof(*t0));
+	t1 = calloc(ncpu, sizeof(*t1));
 	sleeper = calloc(nsleep, sizeof(*sleeper));
-	if (pid == NULL || t0 == NULL || sleeper == NULL)
+	if (pid == NULL || t0 == NULL || t1 == NULL || sleeper == NULL)
 		return 2;
 
 	for (i = 0; i < nsleep; i++) {
@@ -93,11 +116,24 @@ main(void)
 	sleep(WARMUP);
 	for (i = 0; i < ncpu; i++)
 		t0[i] = user_ticks(pid[i]);
+	if (cpu_ticks(c0, ncpu) != 0) {
+		perror("kern.cp_time");
+		fail = 1;
+	}
 	sleep(MEASURE);
+	if (cpu_ticks(c1, ncpu) != 0)
+		fail = 1;
 	for (i = 0; i < ncpu; i++) {
-		share = (double)(user_ticks(pid[i]) - t0[i]) / (hz * MEASURE);
-		printf("process %d: %.2f of a CPU\n", i, share);
-		if (t0[i] < 0 || share < MIN_SHARE)
+		t1[i] = user_ticks(pid[i]);
+		printf("process %d: %ld ticks\n", i, t1[i] - t0[i]);
+	}
+	for (i = 0; i < ncpu; i++) {
+		for (all = 0, j = 0; j < CPUSTATES; j++)
+			all += c1[i][j] - c0[i][j];
+		idle = all ? (double)(c1[i][CP_IDLE] - c0[i][CP_IDLE]) / all : 1;
+		printf("CPU %d: idle %.2f of %llu ticks\n", i, idle,
+		    (unsigned long long)all);
+		if (idle > MAX_IDLE)
 			fail = 1;
 	}
 	for (i = 0; i < ncpu; i++) {
@@ -110,7 +146,7 @@ main(void)
 			waitpid(sleeper[i], NULL, 0);
 		}
 	}
-	printf("%d CPUs; each busy process must get at least %.2f of a "
-	    "CPU\n", ncpu, MIN_SHARE);
+	printf("%s: %d CPUs; each CPU is idle for at most %.2f of its ticks\n",
+	    fail ? "FAIL" : "ok", ncpu, MAX_IDLE);
 	return fail;
 }
