@@ -201,14 +201,40 @@ A pool has many datasets, and each one is a mount of the same service. VFS and
 
 The ARC uses free memory, and gives it back when programs need it.
 
-* First step: a fixed maximum (`zfs_arc_max`), 1/8 of the memory as for the
-  buffer cache of UFS.
-* Next step: VM sends a message to the service when the free memory is low, and
-  the service calls the shrinker of the ARC (`arc_os.c`, the event
-  `vm_lowmem`). VM has no such message. The block cache of VM needs the same
-  rule: the two caches must share the memory.
-* `malloc(9)` of the shim gives wired memory, and pages of small blocks stay in
-  their size class. The ARC needs a zone that gives whole slabs back to VM.
+* Done: the zfs service sets `zfs_arc_max` to 1/8 of the memory (at least
+  64 MB), as for the buffer cache of UFS. `malloc(9)` of the shim gives a page
+  back to VM when all blocks of the page are free. libfbsdvfs sets the free
+  targets of the page daemon of FreeBSD (`v_free_target`), and the ARC shrinks
+  when VM has fewer free pages (`arc_available_memory()`).
+* Open: the ARC finds out about low memory only when it polls (each second).
+  A program that takes memory fast gets SIGSEGV before the ARC shrinks,
+  because VM does not wait for memory in a page fault. The design of the next
+  step is below.
+
+#### Low memory: a message from VM
+
+1. A service asks VM for the message with a new call (`VM_LOWMEM_NOTIFY`).
+   VM keeps a short list of these services.
+2. When `free_page_count` goes below a low mark (above `reserve_pages`), VM
+   sends a notification to each service of the list (asynchronous, as
+   `notify()`: VM must not wait for a service). VM sends it again only after
+   the free pages went above a high mark.
+3. The zfs service gets the notification in its SEF loop and calls the
+   `vm_lowmem` event handlers (`EVENTHANDLER_INVOKE(vm_lowmem, 0)`). The ARC
+   shrinks (`arc_lowmem()`), and `malloc(9)` gives the empty pages to VM. The
+   UFS service can use the same message for its buffer cache.
+4. A page fault of a user process that finds no free page waits in VM, as a
+   fault that waits for a file page, instead of failing at once: VM puts the
+   fault on a wait list and sends the notification. Each free of pages, and a
+   timer of 1 s, retries the faults of the list. After a time limit (5 s)
+   without progress, the fault fails as it does now.
+5. Test: on a node with 512 MB, read a file of half of the free memory from a
+   pool, then a program writes 3/4 of the memory that was free before the
+   pool. It must not get SIGSEGV.
+
+The block cache of VM (`cache_freepages()`) already gives memory back in
+`alloc_mem_below()`; the list of step 1 adds the caches of the services to
+it.
 
 ### 4. Disks
 
