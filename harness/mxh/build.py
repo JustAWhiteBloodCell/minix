@@ -149,14 +149,29 @@ def fetch_xsrc(cfg: Config) -> None:
         print(f"mxh: cloning the X11 sources to {cfg.xsrc}")
         _check(subprocess.run(["git", "clone", "--depth", "1", "-b", XSRC_BRANCH,
                                XSRC_URL, str(cfg.xsrc)]))
-    for patch in sorted(XSRC_PATCHES.glob("*.patch")):
-        git = ["git", "-C", str(cfg.xsrc), "apply"]
-        # A patch that applies in reverse is already in the tree.
-        if subprocess.run(git + ["--reverse", "--check", str(patch)],
-                          capture_output=True).returncode == 0:
+    patches = sorted(XSRC_PATCHES.glob("*.patch"))
+    git = ["git", "-C", str(cfg.xsrc)]
+
+    def applies(patch: Path, *flags: str) -> bool:
+        return subprocess.run(git + ["apply", "--check", *flags, str(patch)],
+                              capture_output=True).returncode == 0
+
+    # A patch that applies in reverse is already in the tree. A patch that
+    # applies in neither direction changed after an earlier build: then
+    # restore the files of all patches and apply all of them again.
+    if any(not applies(p, "--reverse") and not applies(p) for p in patches):
+        files = set()
+        for patch in patches:
+            out = subprocess.run(git + ["apply", "--numstat", str(patch)],
+                                 capture_output=True, text=True, check=True).stdout
+            files.update(line.split("\t")[2] for line in out.splitlines())
+        print("mxh: a patch changed; restoring the patched X11 sources")
+        _check(subprocess.run(git + ["checkout", "--", *sorted(files)]))
+    for patch in patches:
+        if applies(patch, "--reverse"):
             continue
         print(f"mxh: applying {patch.name} to the X11 sources")
-        _check(subprocess.run(git + [str(patch)]))
+        _check(subprocess.run(git + ["apply", str(patch)]))
 
 
 # The SMP build: the kernel and the servers with CONFIG_SMP, for this number
