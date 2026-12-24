@@ -68,8 +68,14 @@ static int shim_open(struct vfs_exec_info *si);
 static int shim_map(struct vfs_exec_info *execi, struct vfs_exec_info *si);
 static int map_header(struct vfs_exec_info *execi);
 static int read_seg(struct exec_info *execi, off_t off, vir_bytes seg_addr, size_t seg_bytes);
+static int align_stack(char *stack, size_t *stk_bytes, vir_bytes *vsp);
 
 #define PTRSIZE	sizeof(char *) /* Size of pointers in argv[] and envp[]. */
+/* A FreeBSD program starts with %rsp 8 bytes above a multiple of 16, as
+ * after a call instruction (exec_setregs() of FreeBSD).
+ */
+#define FBSD_STACK_ALIGN	16
+#define FBSD_STACK_SKEW		8
 
 /* Array of loaders for different object file formats */
 typedef int (*exechook_t)(struct vfs_exec_info *execpackage);
@@ -335,9 +341,28 @@ int pm_exec(vir_bytes path, size_t path_len, vir_bytes frame, size_t frame_len,
 	 * is in elf_interpreter, and has to be in fullpath to
 	 * be looked up
 	 */
-	strlcpy(fullpath, elf_interpreter, PATH_MAX);
 	strlcpy(firstexec, elf_interpreter, PATH_MAX);
-	Get_read_vp(execi, fullpath, 0, 0, &resolve, fp);
+	r = ENOENT;
+	if (execi.fbsd && elf_interpreter[0] == '/') {
+		/* The dynamic linker of a FreeBSD program is in FBSD_ROOT,
+		 * if it is there.
+		 */
+		snprintf(fullpath, PATH_MAX, "%s%s", FBSD_ROOT,
+		    elf_interpreter);
+		r = get_read_vp(&execi, fullpath, 0, 0, &resolve, fp);
+	}
+	if (r == ENOENT || r == ENOTDIR) {
+		strlcpy(fullpath, elf_interpreter, PATH_MAX);
+		Get_read_vp(execi, fullpath, 0, 0, &resolve, fp);
+	} else
+		FAILCHECK(r);
+  } else if (((Elf_Ehdr *) execi.args.hdr)->e_type == ET_DYN) {
+	/* A program linked at 0 without an interpreter, for example the
+	 * dynamic linker started as a program: put it where the loop below
+	 * puts an interpreter, so that address 0 stays unmapped.
+	 */
+	execi.args.load_offset =
+		 execi.args.stack_high - execi.args.stack_size - 0xa00000;
   }
 
   /* We also want an FD for VM to mmap() the process in if possible. */
@@ -392,6 +417,8 @@ int pm_exec(vir_bytes path, size_t path_len, vir_bytes frame, size_t frame_len,
 
   /* Save off PC */
   *pc = execi.args.pc;
+
+  if (execi.fbsd) FAILCHECK(align_stack(mbuf, &frame_len, &vsp));
 
   /* call a stack-setup function if this executable type wants it */
   if(makestack) FAILCHECK(makestack(&execi, mbuf, &frame_len, &vsp));
@@ -629,12 +656,20 @@ static int stack_prepare_fbsd(struct vfs_exec_info *execi, char *frame,
 		aux_put(&ar, AT_BASE, execi->args.load_base);
 		aux_put(&ar, AT_ENTRY, execi->args.pc);
 		aux_put(&ar, AT_EXECFD, execi->elf_main_fd);
-	} else if (elf_phdr(execi->args.hdr, execi->args.hdr_len,
-	    &phdr_addr) == OK) {
-		aux_put(&ar, AT_PHDR, phdr_addr);
-		aux_put(&ar, AT_PHENT, elf_header->e_phentsize);
-		aux_put(&ar, AT_PHNUM, elf_header->e_phnum);
-		aux_put(&ar, AT_ENTRY, execi->args.pc);
+	} else {
+		if (elf_phdr(execi->args.hdr, execi->args.hdr_len,
+		    &phdr_addr) == OK) {
+			aux_put(&ar, AT_PHDR,
+			    phdr_addr + execi->args.load_offset);
+			aux_put(&ar, AT_PHENT, elf_header->e_phentsize);
+			aux_put(&ar, AT_PHNUM, elf_header->e_phnum);
+			aux_put(&ar, AT_ENTRY, execi->args.pc);
+		}
+		/* ld-elf.so.1, started as a program, finds itself with
+		 * AT_BASE.
+		 */
+		if (elf_header->e_type == ET_DYN)
+			aux_put(&ar, AT_BASE, execi->args.load_base);
 	}
 	aux_put(&ar, AT_PAGESZ, PAGE_SIZE);
 	aux_put(&ar, FBSD_AT_OSRELDATE, FBSD_OSRELDATE);
@@ -891,6 +926,49 @@ static int insert_arg(char stack[ARG_MAX], size_t *stk_bytes, char *arg,
 	psp->ps_envstr = psp->ps_argvstr + psp->ps_nargvstr + 1;
 
 	return TRUE;
+}
+
+/*===========================================================================*
+ *				align_stack				     *
+ *===========================================================================*/
+static int align_stack(char *stack, size_t *stk_bytes, vir_bytes *vsp)
+{
+/* Give the stack pointer of a FreeBSD program the alignment that the
+ * FreeBSD kernel gives (FBSD_STACK_SKEW above a multiple of
+ * FBSD_STACK_ALIGN): the start code of FreeBSD programs does not align it,
+ * and its functions use aligned SSE instructions on the stack. The frame
+ * from libc is aligned only to the size of a pointer. Thus move all of the
+ * frame except ps_strings down, and put the padding before ps_strings,
+ * which stays at the top of the stack. All addresses in the frame then go
+ * down by the same number of bytes.
+ */
+  size_t pad, ps_off, n;
+  char **vp;
+  struct ps_strings *psp;
+
+  pad = (*vsp - FBSD_STACK_SKEW) % FBSD_STACK_ALIGN;
+  if (pad == 0) return(OK);
+  if (*stk_bytes + pad > ARG_MAX || *stk_bytes < sizeof(*psp) + PTRSIZE)
+	return(ENOMEM);
+
+  ps_off = *stk_bytes - sizeof(*psp);
+  memmove(stack + ps_off + pad, stack + ps_off, sizeof(*psp));
+  memset(stack + ps_off, 0, pad);
+  *stk_bytes += pad;
+  *vsp -= pad;
+
+  /* argv and envp: two lists of pointers that end with NULL, after argc. */
+  vp = (char **) (stack + PTRSIZE);
+  for (n = 0; n < 2; n++) {
+	for (; (char *) vp < stack + ps_off && *vp != NULL; vp++)
+		*vp -= pad;
+	vp++;
+  }
+
+  psp = (struct ps_strings *) (stack + *stk_bytes - sizeof(*psp));
+  psp->ps_argvstr = (char **) ((char *) psp->ps_argvstr - pad);
+  psp->ps_envstr = (char **) ((char *) psp->ps_envstr - pad);
+  return(OK);
 }
 
 /*===========================================================================*

@@ -5,6 +5,9 @@
  *  - the brand: VFS starts it with the FreeBSD shim because of its ABI
  *    note "FreeBSD", and it does not run as a MINIX program;
  *  - the start state of FreeBSD: %rdi points to argc, which is at %rsp;
+ *    %rsp is 8 above a multiple of 16, as after a call (the start code of
+ *    the FreeBSD libc does not align it, and its functions use aligned SSE
+ *    instructions on the stack); argv[0] points to the name of the program, "./fbsd_start";
  *    the aux vector has the FreeBSD entries AT_PAGESZ, AT_OSRELDATE and
  *    AT_PS_STRINGS;
  *  - the system call ABI of FreeBSD through the kernel redirect and the
@@ -14,7 +17,12 @@
  *    except %rax, %rcx and %r11 keep their values, also %rdx and the red
  *    zone below %rsp.
  *
- * Root cause that it shows if it fails: the kernel sends a SYSCALL of a
+ * The harness runs it with arguments of different lengths, so that the
+ * frame from libc has both alignments.
+ *
+ * Root causes that it shows if it fails: VFS moves the frame to align the
+ * stack pointer, and must correct the addresses in it (align_stack in
+ * minix/servers/vfs/exec.c); the kernel sends a SYSCALL of a
  * process with a shim to the shim only if the return address is outside
  * the region of the shim (ipc_entry_syscall in mpx.S); the shim keeps the
  * registers of the program (entry.S of minix/compat/fbsdshim).
@@ -74,6 +82,16 @@ _start:
 	movq	8(%rdi), %rax		/* argv[0] */
 	testq	%rax, %rax
 	jz	fail
+	STEP(18)
+	movq	%rsp, %r11
+	andq	$15, %r11
+	cmpq	$8, %r11
+	jne	fail
+	STEP(19)
+	cmpb	$'.', (%rax)
+	jne	fail
+	cmpb	$'/', 1(%rax)
+	jne	fail
 
 	/* Find the aux vector: after argv, its NULL, envp and its NULL. */
 	leaq	16(%rdi,%rcx,8), %rsi	/* envp */

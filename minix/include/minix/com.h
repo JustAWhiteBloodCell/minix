@@ -368,6 +368,7 @@
  * region is a MINIX call, a SYSCALL from elsewhere goes to the shim.
  */
 #define FBSD_SHIM_PATH	"/usr/libexec/fbsdshim"
+#define FBSD_ROOT	"/compat/freebsd"	/* the files of FreeBSD */
 #define FBSD_SHIM_BASE	0x7EFFFE000000
 #define FBSD_SHIM_SHIFT	21
 #define FBSD_SHIM_SIZE	(1 << FBSD_SHIM_SHIFT)
