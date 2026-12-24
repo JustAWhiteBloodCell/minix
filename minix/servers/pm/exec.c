@@ -110,7 +110,7 @@ exec_try(struct mproc *rmp)
 			wait_cancel(rmp);
 			rmp->mp_flags &= ~PM_SUSPENDED;
 			rmp->mp_exec_ready = TRUE;
-		} else if (unpause(rmp)) {
+		} else if (unpause(rmp, FALSE)) {
 			/* VFS has ended the call of the leader (EINTR), and
 			 * the leader is stopped. The exec is a new VFS call:
 			 * clear UNPAUSED, as a resume does. The leader stays

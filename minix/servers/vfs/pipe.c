@@ -526,10 +526,14 @@ void pipe_fd_close(struct fproc *rfp, int fd)
 /*===========================================================================*
  *				unpause					     *
  *===========================================================================*/
-void unpause(void)
+void unpause(int restart)
 {
 /* A signal has been sent to a user who is paused on the file system.
- * Abort the system call with the EINTR error message.
+ * Abort the system call with the EINTR error message. If 'restart' is set,
+ * the signal handler has SA_RESTART: a read, a write, an ioctl, an open of a
+ * FIFO or a lock wait that did no work gets ESIGRESTART, and libc sends the
+ * call again after the handler. select(2) and kevent(2) always get EINTR, as
+ * POSIX tells.
  */
   int blocked_on, status = EINTR;
   int wasreviving = 0;
@@ -580,7 +584,7 @@ void unpause(void)
 		break;
 
 	case FP_BLOCKED_ON_SDEV:	/* process blocked on socket I/O */
-		sdev_cancel();
+		sdev_cancel(restart);
 		return;			/* sdev_cancel() sends its own reply */
 
 	default :
@@ -591,6 +595,11 @@ void unpause(void)
 	!wasreviving) {
 	susp_count--;
   }
+
+  if (restart && status == EINTR && (blocked_on == FP_BLOCKED_ON_PIPE ||
+      blocked_on == FP_BLOCKED_ON_FLOCK || blocked_on == FP_BLOCKED_ON_POPEN ||
+      blocked_on == FP_BLOCKED_ON_CDEV))
+	status = ESIGRESTART;
 
   replycode(fp->fp_endpoint, status);	/* signal interrupted call */
 }

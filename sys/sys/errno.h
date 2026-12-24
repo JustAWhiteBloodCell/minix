@@ -211,6 +211,9 @@
 #define EDEADEPT     (_SIGN 215 )  /* specified endpoint is not alive */
 #define EBADEPT      (_SIGN 216 )  /* specified endpoint is bad */
 #define EBADCPU      (_SIGN 217 )  /* requested CPU does not work */
+#define ESIGRESTART  (_SIGN 218 )  /* pseudo-code: a signal handler with
+				    * SA_RESTART ran; libc sends the call
+				    * again */
 
 #endif /* defined(__minix) */
 

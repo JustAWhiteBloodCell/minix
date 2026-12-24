@@ -195,7 +195,7 @@ int do_socketpath(void);
 /* pipe.c */
 int do_pipe2(void);
 int map_vnode(struct vnode *vp, endpoint_t fs_e);
-void unpause(void);
+void unpause(int restart);
 int pipe_check(struct filp *filp, int rw_flag, int oflags, int bytes,
 	int notouch);
 void release(struct vnode *vp, int op, int count);
@@ -309,7 +309,7 @@ int sdev_shutdown(dev_t dev, int how);
 int sdev_close(dev_t dev, int may_suspend);
 int sdev_select(dev_t dev, int ops);
 void sdev_stop(struct fproc *rfp);
-void sdev_cancel(void);
+void sdev_cancel(int restart);
 void sdev_reply(void);
 
 /* smap.c */

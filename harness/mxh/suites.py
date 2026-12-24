@@ -1082,6 +1082,10 @@ REGRESS_CHECKS = [
      "overflow of the size",
      "cc -Werror=implicit-function-declaration -o reallocarray reallocarray.c",
      "./reallocarray"),
+    ("a call that a caught signal interrupts starts again after a handler "
+     "with SA_RESTART (read of a pipe or a socket, waitpid); EINTR without "
+     "it and for select (VFS and PM did not look at SA_RESTART)",
+     "cc -o sa_restart sa_restart.c", "./sa_restart"),
     ("a mount through a link to a block device keeps the name of the "
      "link in the mount table (the lookup of VFS wrote into the name)",
      "true", "sh mount_symlink.sh"),

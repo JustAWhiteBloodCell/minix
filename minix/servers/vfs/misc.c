@@ -924,7 +924,7 @@ static void free_proc(int flags)
 	panic("free_proc: already free");
 
   if (fp_is_blocked(fp))
-	unpause();
+	unpause(FALSE);
 
   /* Loop on file descriptors, closing any that are open. The file
    * descriptors of a thread belong to its process.
@@ -1228,7 +1228,7 @@ int pm_dumpcore(int csig, vir_bytes exe_name)
    * terminating it), as it changes the state of the process.
    */
   if (fp_is_blocked(fp))
-          unpause();
+	unpause(FALSE);
 
   /* open core file */
   snprintf(core_path, PATH_MAX, "%s.%d", CORE_NAME, fp->fp_pid);

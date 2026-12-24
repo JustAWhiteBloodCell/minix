@@ -976,7 +976,8 @@ sig_deliver(
 	 * applicable. This may involve a roundtrip to VFS, in which case we'll
 	 * have to check back later.
 	 */
-	if (!unpause(rmp)) {
+	if (!unpause(rmp,
+	    !!(rmp->mp_sigact[signo].sa_flags & SA_RESTART))) {
 		/* not yet unpaused; continue later */
 		sigaddset(&rmp->mp_sigpending, signo);
 		if(ksig)
@@ -1199,7 +1200,7 @@ check_pending(register struct mproc *rmp)
   /* A wake-up of thread_wakeup() that had to wait. */
   if ((rmp->mp_flags & (IN_USE | EXITING | WAKEUP)) == (IN_USE | WAKEUP) &&
       !(rmp->mp_flags & (VFS_CALL | EVENT_CALL | DELAY_CALL | PM_SUSPENDED))) {
-	if (unpause(rmp))
+	if (unpause(rmp, FALSE))
 		rmp->mp_flags &= ~WAKEUP;
   }
 }
@@ -1286,13 +1287,16 @@ restart_sigs(struct mproc *rmp)
  *===========================================================================*/
 int
 unpause(
-	struct mproc *rmp		/* which process */
+	struct mproc *rmp,		/* which process */
+	int restart			/* the handler has SA_RESTART */
 )
 {
 /* A signal is to be sent to a process.  If that process is hanging on a
  * system call, the system call must be terminated with EINTR.  First check if
  * the process is hanging on an PM call.  If not, tell VFS, so it can check for
  * interruptible calls such as READs and WRITEs from pipes, ttys and the like.
+ * With 'restart', VFS ends such a call with ESIGRESTART, and libc sends it
+ * again after the handler.
  */
   message m;
 
@@ -1335,6 +1339,7 @@ unpause(
   m.m_type = VFS_PM_UNPAUSE;
   m.VFS_PM_ENDPT = rmp->mp_endpoint;
   m.VFS_PM_SIGCOUNT = ++rmp->mp_sigcount;
+  m.VFS_PM_RESTART = restart;
 
   tell_vfs(rmp, &m);
 
@@ -1355,7 +1360,7 @@ sig_send(
  */
   struct sigmsg sigmsg;
   struct sigorigin *so;
-  int i, r, sigflags, slot;
+  int i, r, restart, sigflags, slot;
 
   assert(rmp->mp_flags & PROC_STOPPED);
 
@@ -1414,10 +1419,14 @@ sig_send(
 
   /* Was the process suspended in PM? Then interrupt the blocking call. */
   if (rmp->mp_flags & PM_SUSPENDED) {
+	/* A wait(2) starts again after a handler with SA_RESTART. Other calls
+	 * that wait in PM, such as sigsuspend(2), end with EINTR.
+	 */
+	restart = (sigflags & SA_RESTART) && (rmp->mp_flags & WAITING);
 	wait_cancel(rmp);
 	rmp->mp_flags &= ~PM_SUSPENDED;
 
-	reply(slot, EINTR);
+	reply(slot, restart ? ESIGRESTART : EINTR);
 
 	/* The process must just have been stopped by unpause(), which means
 	 * that the UNPAUSE flag is not set.

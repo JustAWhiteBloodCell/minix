@@ -970,16 +970,45 @@ sdev_stop(struct fproc * rfp)
 }
 
 /*
+ * Change the status EINTR of the socket driver reply 'm' to ESIGRESTART.
+ */
+static void
+sdev_restart_status(message * m)
+{
+	int *status;
+
+	switch (m->m_type) {
+	case SDEV_REPLY:
+		status = &m->m_lsockdriver_vfs_reply.status;
+		break;
+	case SDEV_RECV_REPLY:
+		status = &m->m_lsockdriver_vfs_recv_reply.status;
+		break;
+	case SDEV_ACCEPT_REPLY:
+		status = &m->m_lsockdriver_vfs_accept_reply.status;
+		break;
+	default:
+		status = &m->m_type;
+		break;
+	}
+	if (*status == EINTR)
+		*status = ESIGRESTART;
+}
+
+/*
  * Cancel the ongoing long-lasting socket call, because the calling process has
  * received a caught or terminating signal.  This function is always called
  * from a worker thread (as part of PM) work, with 'fp' set to the process that
  * issued the original system call.  The calling function has just unsuspended
  * the process out of _SDEV blocking state.  The job of this function is to
  * issue a cancel request and then block until a reply comes in; the reply may
- * indicate success, in which case it must be handled accordingly.
+ * indicate success, in which case it must be handled accordingly.  If
+ * 'restart' is set, the signal handler has SA_RESTART: a call that the cancel
+ * ended with EINTR gets ESIGRESTART, and libc sends it again after the
+ * handler.  connect(2) is not started again: the connection continues.
  */
 void
-sdev_cancel(void)
+sdev_cancel(int restart)
 {
 	struct smap *sp;
 	message m;
@@ -1008,6 +1037,9 @@ sdev_cancel(void)
 		sdev_sendrec(sp, &m);
 	} else
 		m.m_type = EIO;
+
+	if (restart && fp->fp_sdev.callnr != VFS_CONNECT)
+		sdev_restart_status(&m);
 
 	/*
 	 * Successful accept requests require special processing, but since we

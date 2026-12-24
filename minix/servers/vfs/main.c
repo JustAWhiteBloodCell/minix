@@ -956,7 +956,7 @@ void service_pm_postponed(void)
 
 	/* A caught signal interrupts a call. Record it for pselect(2). */
 	fp->fp_sigcount = job_m_in.VFS_PM_SIGCOUNT;
-	unpause();
+	unpause(job_m_in.VFS_PM_RESTART);
 
 	m_out.m_type = VFS_PM_UNPAUSE_REPLY;
 	m_out.VFS_PM_ENDPT = proc_e;

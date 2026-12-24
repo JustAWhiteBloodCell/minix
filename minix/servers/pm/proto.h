@@ -110,7 +110,7 @@ void check_pending(struct mproc *rmp);
 int orphaned_procgrp(struct mproc *rmp);
 int do_job_access(void);
 void job_discard(struct mproc *leader, int signo);
-int unpause(struct mproc *rmp);
+int unpause(struct mproc *rmp, int restart);
 void thread_wakeup(struct mproc *rmp);
 int mask_call_is_quiet(void);
 void delay_done(struct mproc *rmp);
