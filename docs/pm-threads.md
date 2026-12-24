@@ -5,6 +5,9 @@ one CPU at the same time, and how PM gets no fixed CPU. The general model is
 in `service-threads.md`. The threads of VFS (`minix/servers/vfs/threads.c`)
 are the example.
 
+Status: steps 1 to 7 are done. PM also releases its lock for the calls to
+SCHED in `fork(2)` and in an exit.
+
 ## Goal
 
 * A call to PM runs on the CPU of the caller, if that CPU has a free thread

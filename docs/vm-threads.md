@@ -7,7 +7,8 @@ example. `pm-threads.md` is the design for PM, which is the largest caller of
 VM.
 
 Status: steps 1 to 6 are done. VM has threads only with the boot option
-`vm_threads=N`.
+`vm_threads=N`. Each thread keeps a cache of free slab objects, thus the
+threads take the slab lock once for a batch of objects.
 
 ## Goal
 
