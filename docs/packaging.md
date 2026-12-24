@@ -385,10 +385,12 @@ except on the USB image and in the harness.
   know both. If the daily key is lost or stolen, the second one signs an
   update that removes it.
 * **The daily key is on the CI computer, in the account `mxhsign`.** This
-  account only signs and publishes. `pkg repo` can call a program to sign
-  (`signing_command`). It gives this program only a checksum, thus the
-  account of the builds never sees the key. The program signs only a build
-  that passed the tests.
+  account only signs and publishes, with `mxh publish` of its own checkout
+  of `master`. `pkg repo` calls a program to sign (`signing_command`): the
+  program gets only the checksum of the catalogue, and gives the signature
+  and the public key. The key goes only into the container of `pkg`, which
+  has no network, thus the account of the builds never sees the key.
+  `mxhsign` publishes only a build that passed the tests.
 * **Only `mxhsign` can write to `/mnt/ci/pkg`.** The web server and the
   account of the builds can only read it.
 * **The key is made on the CI computer** and never leaves it. A copy is not
@@ -453,7 +455,7 @@ from packages (step 4).
 | 3 | Package rules, `mxh build packages` | Each file is in one package. A system from packages is equal to a system from sets |
 | 4 | Images and `minix-install` with packages (done for the qcow2 and the USB image) | The `qcow2-boot` and `install-packages` suites. `pkg check` finds no changed file |
 | 5 | `minix-update`, the interface number, the kernel in `/boot` | Updates between two builds with the same and with a new interface. A power failure during an update |
-| 6 | The stages of the packages in Jenkins, then the web server, the signatures and the releases | A node updates from the published release. It refuses a changed package and a wrong key. The account of the builds cannot read the key. A build of a different branch does not change the release |
+| 6 | The stages of the packages in Jenkins, then the web server, the signatures and the releases (`mxh publish` and its test are done) | A node updates from the published release. It refuses a changed package and a wrong key (the `pkg-publish` suite). The account of the builds cannot read the key. A build of a different branch does not change the release |
 | 7 | `mxh build --prebuilt` | The image is equal to the image of a full build |
 | 8 | The `pkg` format for pkgsrc, then the first packages, then Qt and LXQt | A node installs `git` and clones a repository |
 

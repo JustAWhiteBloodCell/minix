@@ -69,6 +69,7 @@ Run `mxh COMMAND --help` for all options of a command.
 | `build --smp` | Build the kernel and the servers for SMP. See "SMP" in section 4. |
 | `build list` | Show the build snapshots. |
 | `build shell` | Open a shell in the build container. |
+| `publish --to DIR --key KEY` | Publish the packages as a signed release. See "Packages" in section 4. |
 | `up [NODE...] [-n N]` | Create and start nodes. |
 | `up NODE --share DIR` | Start a node with a host directory on `/mnt/host` (virtiofs). |
 | `up NODE --memory MB` | Start a node with MB of memory. The node keeps this size. |
@@ -462,6 +463,28 @@ harness/bin/mxh build packages --arch amd64 --smp
 * The base of MINIX-CS has the same version of `pkg` (`external/bsd/pkg`), with
   the same patch (`harness/pkg/minix-cs.patch`). `docs/packaging.md` is the
   design.
+
+`mxh publish` puts the packages in a directory that a web server gives to the
+network, as a signed release (`docs/packaging.md`, "Hosting"):
+
+```
+harness/bin/mxh publish --make-key /path/keys/daily.key
+harness/bin/mxh publish --to /mnt/ci/pkg --key /path/keys/daily.key
+```
+
+* `--make-key` makes an RSA key and its public key (`.pub`), and shows the
+  text of the file that makes `pkg` trust the key. Put that file in
+  `/usr/share/keys/pkg/trusted` of the systems.
+* Each release is a directory `DIR/amd64/RELEASE` with all packages. The name
+  of the release is the UTC time, or `--release NAME`. A package that is equal
+  to the one in the release before it is a hard link to that file.
+* `DIR/amd64/latest` points to the new release after all its files are
+  there. The newest 14 releases stay (`--keep N`).
+* The key signs the catalogue in the container of `pkg`, which has no
+  network. The systems trust the fingerprint of the key
+  (`signature_type: "fingerprints"`).
+* `--from DIR` publishes the packages of a different directory, for example
+  the packages that a CI job made.
 
 ### Images to keep
 
@@ -912,6 +935,7 @@ Speed on KVM (`mxh bench`, median of 3 runs, 64 MiB with `dd bs=64k`):
 | `install` | Installation on a disk (see "Installation on a disk"). It does not use a node. The suite makes the USB image from the last amd64 SMP build. For an IDE, a SATA (AHCI), an NVMe and a virtio disk, it starts the image in QEMU from a USB stick, runs `minix-install`, and starts the computer two times from the disk without the stick. The SATA test uses UEFI (OVMF); the NVMe disk starts with a BIOS and then with UEFI. It checks that `minix-install -n` and a wrong disk name change nothing, and that the root file system has no errors. It cuts the power immediately after the installation. It also checks the host name, the time zone, the mount points and `/boot`, and that the files of the first boot are there in the second boot. | 15 minutes |
 | `makefs` | Large UFS images. It does not use a node. The suite makes a UFS1 image and a UFS2 image of 2.4 GB with the `nbmakefs` of the last `mxh build --arch amd64 --smp`. A byte offset above 2 GB must not overflow. | 1 minute |
 | `packages` | The packages of the base system (see "Packages"). It does not use a node. The suite makes the packages of the last amd64 SMP build. It installs `minix-curl` in an empty directory and checks that the packages of its shared libraries come with it. It installs all packages in an empty directory, and compares each file, its mode and its contents with the sets. It also checks that no file contains the path of the checkout. | 5 minutes |
+| `pkg-publish` | Signed releases (`mxh publish`). Run `mxh build packages` first. The host makes two test keys and publishes releases into a temporary directory: the second release must have hard links to the packages of the first, and `latest` must point to it. A Python HTTP server on the host gives the releases. `pkg` of the node trusts one key: it must get the catalogue and a package, and refuse a package with a changed byte, a catalogue of the other key, and a revoked key. | 2 minutes |
 | `pkg-install` | Install all packages with `pkg` of MINIX-CS, as an installer does. Run `mxh build packages` first. The suite starts the node again with an empty second disk on an NVM Express controller and makes a UFS file system on it. It copies the repository to the disk and installs all packages into an empty root. `pkg check` must find no changed file and no missing dependency, and the programs and libraries must be equal to the system of the node. Then programs of the new root run in a chroot, and `pkg` removes all packages. | 10 minutes |
 | `usb` | USB input (`minix/drivers/usb/xhci`). The suite starts the node again with the xHCI controller of QEMU, a USB keyboard, a USB mouse and a USB tablet, and reads `/dev/kbdmux0` and `/dev/sysmouse` (`harness/guest/usb/inputread.c`). It checks the key events in order, key repeat (with the guest clock), relative motion and buttons, absolute positions of the tablet (also as `EV_ABS` of `/dev/input/event8`), the removal and the addition of the keyboard, and a stop and start of the driver (a key while the driver is stopped must not give an interrupt storm). Then it adds a USB stick with QMP and checks the disk node `/dev/daN` and its partition, a read and a write, the removal of the stick (the node and `usb_storage` go), and the addition of the stick again. | 2 minutes |
 

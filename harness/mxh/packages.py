@@ -355,6 +355,139 @@ def make(cfg: Config, arch: str, smp: bool = False) -> Path:
     return repo
 
 
+# --- Releases -------------------------------------------------------------------
+
+KEEP_RELEASES = 14
+LATEST = "latest"
+# pkg repo does not read a directory whose name starts with '.'.
+PART = ".part"
+
+
+# The signing command of 'pkg repo' (pkg-repo(8)). pkg gives it the checksum
+# of the catalogue. It signs the checksum, and gives the public key with the
+# signature: the systems trust the fingerprint of that key ("fingerprints").
+# "pkg key --sign" writes one byte (0) after the signature: head removes it.
+SIGN = """read -r sum
+echo SIGNATURE
+printf %s "$sum" | pkg key --sign -t rsa "$1" | head -c -1
+echo
+echo CERT
+pkg key --public -t rsa "$1"
+echo END
+"""
+
+
+def releases(directory: Path) -> list[Path]:
+    """The releases in directory, the oldest first. The names of releases sort
+    by time. A release that is not complete has the suffix PART."""
+    return sorted(p for p in directory.iterdir()
+                  if p.is_dir() and not p.is_symlink() and not p.name.endswith(PART))
+
+
+def same_file(a: Path, b: Path) -> bool:
+    if a.stat().st_size != b.stat().st_size:
+        return False
+    with open(a, "rb") as fa, open(b, "rb") as fb:
+        while True:
+            block = fa.read(1 << 20)
+            if block != fb.read(1 << 20):
+                return False
+            if not block:
+                return True
+
+
+def publish(cfg: Config, source: Path, root: Path, arch: str, key: Path,
+            release: str | None = None, keep: int = KEEP_RELEASES) -> Path:
+    """Publish the packages of the repository source as a new release in
+    root/arch (docs/packaging.md, "Hosting"). Return the release directory.
+
+    The release gets all packages. A package that is equal to the one in the
+    release that 'latest' points to is a hard link to that file. The RSA key
+    'key' signs the catalogue (SIGN); the key goes only into the container of
+    pkg, which has no network. Then 'latest' points to the new release, in
+    one step, and only the newest 'keep' releases stay.
+    """
+    if arch not in ABI:
+        raise HarnessError(f"no packages for {arch}")
+    if keep < 1:
+        raise HarnessError("at least one release must stay")
+    files = sorted(source.glob("minix-*.pkg"))
+    if not files:
+        raise HarnessError(f"no packages in {source}")
+    if not key.is_file():
+        raise HarnessError(f"no signing key {key}")
+    release = release or datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d-%H%M%S")
+    if release.startswith(".") or release.endswith(PART) or "/" in release or \
+            release == LATEST:
+        raise HarnessError(f"not a name for a release: {release}")
+    directory = root / arch
+    directory.mkdir(parents=True, exist_ok=True)
+    final = directory / release
+    if final.exists():
+        raise HarnessError(f"the release {final} exists")
+    latest = directory / LATEST
+    previous = latest.resolve() if latest.is_symlink() else None
+
+    work = directory / f"{release}{PART}"
+    shutil.rmtree(work, ignore_errors=True)
+    work.mkdir()
+    linked = 0
+    for path in files:
+        old = previous / path.name if previous is not None else None
+        if old is not None and old.is_file() and same_file(path, old):
+            os.link(old, work / path.name)
+            linked += 1
+        else:
+            shutil.copy2(path, work / path.name)
+    # Only the container of pkg, which has no network, reads the key.
+    keys = Path(cfg.state) / f".publish-key-{os.getpid()}"
+    keys.mkdir(mode=0o700)
+    try:
+        shutil.copy2(key, keys / "repo.key")
+        (keys / "sign.sh").write_text(SIGN)
+        run_pkg(cfg, f"pkg repo -q {work} signing_command: sh {keys}/sign.sh {keys}/repo.key",
+                [work, keys], ABI[arch])
+    finally:
+        shutil.rmtree(keys)
+    for path in work.iterdir():
+        path.chmod(0o644)
+    work.chmod(0o755)
+    work.rename(final)
+
+    pointer = directory / f".{LATEST}-{release}"
+    pointer.unlink(missing_ok=True)
+    pointer.symlink_to(release)
+    pointer.replace(latest)
+
+    for old_release in releases(directory)[:-keep]:
+        if old_release != final:
+            shutil.rmtree(old_release)
+    print(f"mxh: release {release} with {len(files)} packages ({len(files) - linked} new): "
+          f"{final}")
+    return final
+
+
+def make_key(cfg: Config, key: Path) -> Path:
+    """Make an RSA signing key 'key' (mode 0600) and its public key key.pub.
+    Return the public key."""
+    if key.exists():
+        raise HarnessError(f"{key} exists")
+    key = key.resolve()
+    key.parent.mkdir(parents=True, exist_ok=True)
+    public = run_pkg(cfg, f"umask 077; pkg key --create -t rsa {key} 2>/dev/null",
+                     [key.parent], ABI["amd64"])
+    key.chmod(0o600)
+    pub = key.with_name(key.name + ".pub")
+    pub.write_text(public)
+    return pub
+
+
+def fingerprint(public_key: Path) -> str:
+    """The file that makes pkg trust a key (in /usr/share/keys/pkg/trusted)."""
+    digest = hashlib.sha256(public_key.read_bytes()).hexdigest()
+    return f'function: "sha256"\nfingerprint: "{digest}"\n'
+
+
 # --- The check of the repository ----------------------------------------------
 
 # Install packages in an empty root, as an installer does.

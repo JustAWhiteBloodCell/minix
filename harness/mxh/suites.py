@@ -4098,6 +4098,105 @@ def _pkg_install(cfg: Config, node: Node, log) -> int:
     return failures
 
 
+def _pkg_publish(cfg: Config, node: Node, log) -> int:
+    """Publish the packages of the last amd64 SMP build as signed releases,
+    and use them with pkg of the node over HTTP.
+
+    The host makes two test keys and publishes two releases with 'mxh
+    publish': the second release must use hard links for the packages that
+    did not change, and 'latest' must point to it. A third release has a
+    package with a changed byte, and a fourth one is signed with the key that
+    the node does not trust. A Python HTTP server on the host gives the
+    releases. pkg of the node trusts the fingerprint of the first key only.
+    It must get the catalogue of 'latest' and a package, and refuse the
+    changed package, the catalogue of the other key, and the catalogue of a
+    key whose fingerprint is revoked. Return the number of failures.
+    """
+    repo = packages.repository(cfg, "amd64", True)
+    if not (repo / "packagesite.pkg").is_file():
+        raise HarnessError(f"no repository in {repo}: run 'mxh build packages' first")
+    failures = 0
+
+    def check(title: str, ok: bool, output: str = "") -> None:
+        nonlocal failures
+        failures += not ok
+        log(f"{'PASS' if ok else 'FAIL'}  {title}\n")
+        if not ok and output:
+            log("".join(f"      {line}\n" for line in output.splitlines()[-20:]))
+
+    with tempfile.TemporaryDirectory(dir=cfg.state) as tmp:
+        tmp = Path(tmp)
+        www = tmp / "www"
+        good = packages.make_key(cfg, tmp / "keys" / "good.key")
+        packages.make_key(cfg, tmp / "keys" / "other.key")
+        first = packages.publish(cfg, repo, www, "amd64", tmp / "keys" / "good.key", "r1")
+        second = packages.publish(cfg, repo, www, "amd64", tmp / "keys" / "good.key", "r2")
+        name = sorted(p.name for p in second.glob("minix-*.pkg"))[0]
+        check("the second release has hard links to the packages of the first",
+              (second / name).stat().st_ino == (first / name).stat().st_ino)
+        check("'latest' points to the second release",
+              (www / "amd64" / "latest").resolve() == second)
+        # A package with a changed byte, in a release of its own.
+        bad = www / "amd64" / "changed"
+        shutil.copytree(second, bad)
+        victim = next(bad.glob("minix-ufs-*.pkg"))
+        victim.unlink()
+        data = bytearray(next(second.glob("minix-ufs-*.pkg")).read_bytes())
+        data[len(data) // 2] ^= 0xff
+        victim.write_bytes(data)
+        packages.publish(cfg, repo, tmp / "other", "amd64", tmp / "keys" / "other.key", "o1")
+        shutil.copytree(tmp / "other" / "amd64" / "o1", www / "amd64" / "other")
+
+        handler = functools.partial(_QuietHTTPHandler, directory=str(www))
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            _guest_wan(node)
+            url = f"http://{HOST_FROM_GUEST}:{server.server_address[1]}/amd64"
+            node.run_checked("rm -rf /tmp/pub && mkdir -p /tmp/pub/keys/trusted "
+                             "/tmp/pub/keys/revoked /tmp/pub/root /tmp/pub/conf")
+            node.push([good], "/tmp/pub")
+            node.run_checked(f"printf '{packages.fingerprint(good)}' "
+                             ">/tmp/pub/keys/trusted/good")
+
+            def pkg(release: str, command: str) -> tuple[bool, str]:
+                conf = (f'minix: {{ url: "{url}/{release}", enabled: yes, '
+                        'signature_type: "fingerprints", fingerprints: "/tmp/pub/keys" }')
+                result = node.run(
+                    f"echo '{conf}' >/tmp/pub/conf/minix.conf && "
+                    "rm -rf /tmp/pub/root/var/db/pkg /tmp/pub/cache && "
+                    "ASSUME_ALWAYS_YES=yes pkg -r /tmp/pub/root -o REPOS_DIR=/tmp/pub/conf "
+                    f"-o PKG_CACHEDIR=/tmp/pub/cache {command}", timeout=600)
+                return result.ok, result.output
+
+            # pkg update ends with status 0 also if it refuses the catalogue:
+            # rquery tells if pkg has the catalogue.
+            usable = (" && pkg -r /tmp/pub/root -o REPOS_DIR=/tmp/pub/conf "
+                      "-o PKG_CACHEDIR=/tmp/pub/cache rquery %n minix-ufs | grep minix-ufs")
+            ok, out = pkg("latest", "update -f" + usable)
+            check("pkg gets the catalogue of 'latest' and accepts its signature", ok, out)
+            ok, out = pkg("latest", "update -f && pkg -r /tmp/pub/root -o REPOS_DIR=/tmp/pub/conf "
+                          "-o PKG_CACHEDIR=/tmp/pub/cache fetch -y -q minix-ufs && "
+                          "ls /tmp/pub/cache | grep minix-ufs-")
+            check("pkg gets a package of the release", ok, out)
+            ok, out = pkg("changed", "update -f && pkg -r /tmp/pub/root -o REPOS_DIR=/tmp/pub/conf "
+                          "-o PKG_CACHEDIR=/tmp/pub/cache fetch -y -q minix-ufs")
+            check("pkg refuses a package with a changed byte",
+                  not ok and "checksum" in out.lower(), out)
+            ok, out = pkg("other", "update -f" + usable)
+            check("pkg refuses a catalogue that a key without trust signed",
+                  not ok and "No trusted" in out, out)
+            # A revoked fingerprint counts also if it is in trusted.
+            node.run_checked("cp /tmp/pub/keys/trusted/good /tmp/pub/keys/revoked/good")
+            ok, out = pkg("latest", "update -f" + usable)
+            check("pkg refuses a catalogue of a revoked key",
+                  not ok and "revoked" in out.lower(), out)
+        finally:
+            server.shutdown()
+            node.run("rm -rf /tmp/pub")
+    return failures
+
+
 def _usb(cfg: Config, node: Node, log) -> int:
     """Check the xhci driver with the USB keyboard, mouse and tablet of QEMU.
 
@@ -4497,6 +4596,9 @@ SUITES = {
            "QEMU user networking.",
     "audio": "Start the node again with the HD Audio controller of QEMU and check the "
              "hdaudio driver.",
+    "pkg-publish": "Publish the packages of 'mxh build packages' as signed releases with test "
+                   "keys, and check that pkg of the node gets them over HTTP and refuses "
+                   "a changed package, a key without trust and a revoked key.",
     "pkg-install": "Start the node again with an empty second disk, and install all packages "
                    "of 'mxh build packages' into it with pkg of the node; then check, compare "
                    "with the system from the sets, and remove them.",
@@ -5485,6 +5587,8 @@ def run_tests(cfg: Config, node: Node, suite: str, only: str | None,
             status = _nvme(cfg, node, log)
         elif suite == "pkg-install":
             status = _pkg_install(cfg, node, log)
+        elif suite == "pkg-publish":
+            status = _pkg_publish(cfg, node, log)
         elif suite == "usb":
             status = _usb(cfg, node, log) + _usb_disk(cfg, node, log)
         elif suite == "posix":

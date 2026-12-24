@@ -49,6 +49,22 @@ def cmd_share(cfg: Config, args) -> int:
     return images.share(cfg, args.kinds or list(images.KINDS))
 
 
+def cmd_publish(cfg: Config, args) -> int:
+    if args.make_key:
+        pub = packages.make_key(cfg, Path(args.make_key))
+        print(f"mxh: public key {pub}; a file in /usr/share/keys/pkg/trusted with this "
+              f"text makes pkg trust it:")
+        print(packages.fingerprint(pub), end="")
+        return 0
+    if not args.to or not args.key:
+        raise HarnessError("give --to and --key (or --make-key)")
+    source = Path(args.source) if args.source else \
+        packages.repository(cfg, args.arch, True)
+    packages.publish(cfg, source.resolve(), Path(args.to).resolve(), args.arch,
+                     Path(args.key).resolve(), args.release, args.keep)
+    return 0
+
+
 def _build(cfg: Config, args) -> int:
     if args.action == "usb":
         build.usb_image(cfg, arch=args.arch, smp=args.smp, x11=args.x11,
@@ -532,6 +548,24 @@ def parser() -> argparse.ArgumentParser:
             "that boots, the link to the latest image moves to the new image.")
     p.add_argument("kinds", nargs="*", metavar="KIND",
                    help="qcow2 (disk image) or usb (USB image); default: both")
+
+    p = add("publish", cmd_publish,
+            "Publish packages as a signed release in a directory that a web server "
+            "gives to the network (docs/packaging.md, \"Hosting\"), or make a "
+            "signing key.")
+    p.add_argument("--to", metavar="DIR",
+                   help="the directory of the releases; the release goes to DIR/ARCH")
+    p.add_argument("--key", metavar="FILE", help="the RSA key that signs the catalogue")
+    p.add_argument("--from", dest="source", metavar="DIR",
+                   help="the packages (default: those of 'mxh build packages' of amd64 SMP)")
+    p.add_argument("--arch", default="amd64", choices=sorted(packages.ABI))
+    p.add_argument("--release", help="the name of the release (default: the UTC time)")
+    p.add_argument("--keep", type=int, default=packages.KEEP_RELEASES,
+                   help=f"the number of releases that stay (default "
+                        f"{packages.KEEP_RELEASES})")
+    p.add_argument("--make-key", metavar="FILE",
+                   help="make an RSA key FILE and its public key FILE.pub, and show the "
+                        "fingerprint file for the systems")
 
     p = add("up", cmd_up, "Create and start nodes. Wait until each node is ready.")
     p.add_argument("nodes", nargs="*", help=f"{node_names}; default: node1")
