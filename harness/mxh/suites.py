@@ -4501,6 +4501,9 @@ SUITES = {
     "qcow2-boot": "Boot the writable disk image of the last 'mxh build qcow2 --arch amd64 --smp' "
                   "from an IDE disk, write a file, and boot again from other disks, with "
                   "UEFI, and from a USB stick beside a SATA disk with ext4 (no node).",
+    "install-packages": "Make a USB image from the packages of 'mxh build packages', install it "
+                        "on a virtio disk with the packages of the compiler and X11, and check "
+                        "pkg on the installed system (no node).",
     "install": "Boot the USB image, install the system on an IDE, SATA, NVMe and virtio disk "
                "with minix-install, and boot from each disk (no node).",
     "packages": "Make the packages of the last amd64 SMP build, and install them in an empty "
@@ -4511,7 +4514,7 @@ SUITES = {
 
 # Suites that start their own QEMU and do not use a node.
 HOST_SUITES = {"amd64-boot", "amd64-init", "amd64-disk", "usb-boot", "qcow2-boot", "install",
-               "packages", "makefs"}
+               "install-packages", "packages", "makefs"}
 
 
 def _amd64_boot(cfg: Config, log) -> int:
@@ -5047,6 +5050,21 @@ def _qcow2_boot(cfg: Config, log) -> int:
                     vm.type("cat /root/persist")
                     results[f"{boot}: the file of the first boot is there"] = \
                         vm.wait_for(token, 30)
+                if boot == "virtio":
+                    # An image from packages (--from-packages) has the
+                    # database of pkg: it must know the packages, and the
+                    # files must be as the packages installed them. printf:
+                    # the echo of the command does not have the answers, and
+                    # "-end" comes after the complete answer.
+                    start = len(vm.text)
+                    vm.type("if [ ! -f /var/db/pkg/local.sqlite ]; then a=no-database; "
+                            "elif pkg check -q -s -a; then "
+                            "a=ok-`pkg query -a %n | wc -l | tr -d ' '`; "
+                            "else a=changed; fi; printf 'pkg-%s-%s\\n' $a end")
+                    vm.wait_for("-end", 600)
+                    answer = vm.text[start:]
+                    results[f"{boot}: pkg finds no changed file (image from packages)"] = \
+                        "pkg-ok-" in answer or "pkg-no-database" in answer
                 vm.type("lsblk -l -n -o NAME,TYPE,FSTYPE,MOUNTPOINT; echo lsblk-$?")
                 results[f"{boot}: lsblk shows the EFI system partition"] = \
                     vm.wait_for("vfat", 30) and vm.wait_for("lsblk-0", 10)
@@ -5105,6 +5123,26 @@ INSTALL_DISKS = {
 }
 # The words that must not be on the console.
 CONSOLE_ERRORS = ["panic", "VM: pagefault", "coredump signal"]
+
+
+def _install_packages(cfg: Config, log) -> int:
+    """Install a system from packages: as the install suite on the virtio disk,
+    with a USB image from packages (mxh build usb --from-packages).
+    minix-install adds the packages of the compiler and of X11 with pkg, and
+    pkg of the installed system must know all packages."""
+    image = build.usb_image(cfg, arch="amd64", smp=True, sets="minix-base",
+                            from_packages=True)
+    sets = {line.split()[0]: line.split()[2:] for line in
+            (build.obj_dir(cfg, "amd64", True) / "usb" / "packages" / "SETS")
+            .read_text().splitlines()}
+    x11 = "xserver" in sets
+    # The sets that minix-install adds with -y: the compiler and X11.
+    added = ["minix-comp"] + (["xbase", "xetc", "xfont", "xserver"] if x11 else [])
+    packages = sorted({name for set_name in added for name in sets[set_name]})
+    results: dict[str, bool] = {}
+    with tempfile.TemporaryDirectory(dir=cfg.state) as tmp:
+        _install_on("virtio", image, Path(tmp), results, x11, log, packages=packages)
+    return _report(results, log)
 
 
 def _install(cfg: Config, log) -> int:
@@ -5186,9 +5224,11 @@ def _makefs(cfg: Config, log) -> int:
 
 
 def _install_on(name: str, image: Path, tmp: Path, results: dict[str, bool], x11: bool,
-                log) -> None:
+                log, packages: list[str] | None = None) -> None:
     """Do the install test for one disk of INSTALL_DISKS. With x11, the image
-    has the sets of X11: start X on the installed system."""
+    has the sets of X11: start X on the installed system. packages are the
+    packages that minix-install adds from an image from packages (mxh build
+    usb --from-packages): pkg of the installed system must know them."""
     machine, device, disk, size, (install_firmware, *boot_firmware) = INSTALL_DISKS[name]
     has_home = size > 20
     device = [option.format(tmp=tmp) for option in device]
@@ -5310,6 +5350,15 @@ def _install_on(name: str, image: Path, tmp: Path, results: dict[str, bool], x11
                 ok, _ = _command(vm, "echo 'int main(void) { return 0; }' >/tmp/t.c && "
                                     "cc -o /tmp/t /tmp/t.c && /tmp/t", 120)
                 check("the compiler of the set minix-comp works", ok)
+                if packages:
+                    # The kernel package has the boot files of the image
+                    # (/boot/minix/.temp); the installed system has them on
+                    # the /boot partition.
+                    ok, _ = _command(vm, f"pkg info -e {' '.join(packages)}", 60)
+                    check("pkg knows the packages of the compiler and of X11", ok)
+                    ok, _ = _command(vm, "pkg check -q -s -a 2>&1 | grep -v '^minix-kernel-' | "
+                                         "tee /tmp/check; test ! -s /tmp/check", 600)
+                    check("pkg finds no changed file", ok)
             else:
                 ok, _ = _command(vm, f"grep {token} /root/persist && "
                                     f"grep {token} /home/persist")
@@ -5348,6 +5397,8 @@ def run_host_suite(cfg: Config, suite: str) -> int:
             status = _qcow2_boot(cfg, log)
         elif suite == "install":
             status = _install(cfg, log)
+        elif suite == "install-packages":
+            status = _install_packages(cfg, log)
         elif suite == "packages":
             status = _packages(cfg, log)
         elif suite == "makefs":

@@ -31,9 +31,13 @@ RULES = "distrib/packages/base.rules"
 ABI = {"amd64": "MINIX-CS:3:amd64"}
 INDEX = "index.json"
 WWW = "https://github.com/JustAWhiteBloodCell/minix"
-# A user can change these files: pkg merges the changes.
-CONFIG_DIRS = ("etc/", "root/", "usr/etc/")
+# A user or the system changes these files: pkg keeps the changes at an
+# update, and "pkg check -s" does not examine them. The system writes the logs
+# (usr/log).
+CONFIG_DIRS = ("etc/", "root/", "usr/etc/", "usr/log/")
 # pkg makes these files its own again at each update, also in CONFIG_DIRS.
+# pkg keeps a configuration file as text: the databases of pwd_mkdb(8) are
+# binary files.
 NOT_CONFIG = ("etc/release", "etc/openssl/cert", "etc/pwd.db", "etc/spwd.db")
 
 
@@ -197,7 +201,8 @@ def divide(rules: Rules, entries: dict[str, Entry]) -> dict[str, list[Entry]]:
 
 def digest(package: Package, entries: list[Entry]) -> str:
     """A hash of all that a user gets from the package."""
-    data = [dataclasses.asdict(package), [dataclasses.astuple(e) for e in entries]]
+    data = [dataclasses.asdict(package),
+            [(*dataclasses.astuple(e), is_config(e)) for e in entries]]
     return hashlib.sha256(json.dumps(data).encode()).hexdigest()
 
 
@@ -361,6 +366,60 @@ P="pkg -r /tmp/root -o REPOS_DIR=/tmp/conf -o RUN_SCRIPTS=no"
 mkdir /tmp/root
 $P update -q
 """
+
+
+def packages_of_sets(cfg: Config, arch: str, smp: bool, names: list[str]) -> list[str]:
+    """The packages that have the files of the sets names of the last build."""
+    rules = parse_rules((cfg.repo / RULES).read_text())
+    entries = read_sets([sets_dir(cfg, arch, smp) / f"{name}.tgz" for name in names])
+    return sorted(name for name, items in divide(rules, entries).items() if items)
+
+
+def mtree_name(path: str) -> str:
+    """A path as mtree(8) writes it: other characters as octal escapes."""
+    return "".join(c if c.isascii() and (c.isalnum() or c in "/._-+,:@=~%^") else
+                   "".join(f"\\{b:03o}" for b in c.encode()) for c in path)
+
+
+def install_root(cfg: Config, arch: str, smp: bool, dest: Path,
+                 names: list[str] | None = None) -> Path:
+    """Install packages of the repository of the last build into the empty
+    directory dest/system, as an installer does: all packages, or only names
+    and the packages that they need. The system has the database of pkg.
+    Write dest/spec, an mtree(8) specification of all files with the owners
+    and the modes that pkg gave them: the image uses it in place of the
+    specifications of the sets. Return dest.
+    """
+    repo = repository(cfg, arch, smp)
+    if not (repo / "packagesite.pkg").is_file():
+        raise HarnessError(f"no repository in {repo}: run 'mxh build packages' first")
+    shutil.rmtree(dest, ignore_errors=True)
+    dest.mkdir(parents=True)
+    wanted = " ".join(names) if names else \
+        "$(cd REPO && ls minix-*.pkg | sed 's/-[0-9.]*\\.pkg$//')".replace("REPO", str(repo))
+    # The copy gets the owner of the host user (--no-same-owner), thus the
+    # host can remove it. The list keeps the owners that pkg gave the files.
+    listing = run_pkg(cfg, INSTALL.format(repo=repo) + f"""
+$P install -q {wanted}
+$P check -q -s -a
+cd /tmp/root
+find . -mindepth 1 -printf '%y %U %G %m %P\\0%l\\0'
+mkdir {dest}/system
+tar -cf - . | tar -xf - --no-same-owner -C {dest}/system
+""", [repo, dest], ABI[arch], root=True)
+    types = {"f": "file", "d": "dir", "l": "link"}
+    fields = listing.split("\0")
+    lines = [". type=dir uid=0 gid=0 mode=0755\n"]
+    for head, link in zip(fields[0::2], fields[1::2]):
+        kind, uid, gid, mode, path = head.lstrip("\n").split(" ", 4)
+        if kind not in types:
+            raise HarnessError(f"pkg installed a file of type {kind}: {path}")
+        line = f"./{mtree_name(path)} type={types[kind]} uid={uid} gid={gid} mode={int(mode, 8):04o}"
+        if kind == "l":
+            line += f" link={mtree_name(link)}"
+        lines.append(line + "\n")
+    (dest / "spec").write_text("".join(lines))
+    return dest
 
 
 def missing_libraries(cfg: Config, arch: str, smp: bool, name: str) -> list[str]:

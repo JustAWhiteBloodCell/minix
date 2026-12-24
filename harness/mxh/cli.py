@@ -52,11 +52,12 @@ def cmd_share(cfg: Config, args) -> int:
 def _build(cfg: Config, args) -> int:
     if args.action == "usb":
         build.usb_image(cfg, arch=args.arch, smp=args.smp, x11=args.x11,
-                        sets=args.sets, overlay=args.overlay)
+                        sets=args.sets, overlay=args.overlay,
+                        from_packages=args.from_packages)
         return 0
     if args.action == "qcow2":
         build.qcow2_image(cfg, arch=args.arch, smp=args.smp, x11=args.x11, sets=args.sets,
-                          image_only=args.image_only)
+                          image_only=args.image_only, from_packages=args.from_packages)
         return 0
     if args.action == "packages":
         packages.make(cfg, args.arch, args.smp)
@@ -508,6 +509,10 @@ def parser() -> argparse.ArgumentParser:
                    help="usb, qcow2, netboot: the distribution sets of the root file system, separated "
                         "by spaces (default: minix-base minix-comp, and the X11 sets "
                         "with --x11)")
+    p.add_argument("--from-packages", action="store_true",
+                   help="usb, qcow2: take the files of the image from the packages of "
+                        "'mxh build packages' (with the database of pkg) in place of the "
+                        "sets; qcow2 needs --image-only")
     p.add_argument("--overlay", metavar="DIR", type=Path,
                    help="usb, netboot: copy the files of DIR into the root file system, with "
                         "their modes and the owner root (for example SSH keys that "

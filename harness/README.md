@@ -371,6 +371,27 @@ The `install` suite installs the system on virtual IDE, SATA, NVMe and
 virtio disks, and starts it from them. If the last build was made with
 `--x11`, the suite also starts X11 on the installed systems.
 
+### Images from packages
+
+With `--from-packages`, `mxh build usb` and `mxh build qcow2 --image-only`
+take the files of the image from the packages of the last build (run
+`mxh build packages` first), in place of the sets. `pkg -r` installs the
+packages into an empty directory, and the image gets the files, the database
+of `pkg` and the owners and modes that `pkg` gave the files. `pkg` on the
+system then knows all its packages, and can update them.
+
+* The qcow2 image has all packages.
+* The USB image has the packages that have the files of its sets, and the
+  directory `packages` in place of `sets`: a copy of the repository and the
+  file `SETS`, which gives the packages of each set. `minix-install` then
+  asks the same questions, and adds the packages of the selected sets with
+  `pkg`. The installed system has the database.
+* The `qcow2-boot` suite runs `pkg check` on an image from packages. The
+  `install-packages` suite installs a USB image from packages.
+* The package `minix-kernel` has the boot files in `/boot/minix/.temp`. An
+  installed system has them on the `/boot` partition, thus `pkg check` shows
+  them as missing.
+
 ### Writable disk images
 
 `mxh build qcow2 --arch amd64 --smp` builds MINIX (as `mxh build`) and
@@ -887,6 +908,7 @@ Speed on KVM (`mxh bench`, median of 3 runs, 64 MiB with `dd bs=64k`):
 | `amd64-disk` | Boot test of the amd64 system from a disk. It does not use a node. Build first with `mxh build --arch amd64`. The suite boots the latest amd64 snapshot with the disk image on an IDE disk (at_wini), through a copy-on-write overlay. It checks that the root file system is mounted, that at_wini uses DMA, and that the system comes to the login prompt with no panic. | 1 minute |
 | `usb-boot` | Boot test of the USB image (see "USB images"). It does not use a node. The suite makes the image from the last amd64 SMP build, and starts it in QEMU from a USB stick on an xHCI controller with SeaBIOS and with UEFI (OVMF), and from a CD with UEFI. It selects the serial console entry of the GRUB menu. It checks that the RAM disk is the root file system, that no disk driver starts although the machine has a disk, and that the system comes to the login prompt with no panic. With UEFI, it also checks the clock and the text on the screen, and makes the kernel panic to check that the screen shows the message. | 3 minutes |
 | `qcow2-boot` | Boot test of the writable disk image (see "Writable disk images"). It does not use a node. Make the image first with `mxh build qcow2 --arch amd64 --smp`. The suite starts the image in QEMU with SeaBIOS and GRUB, from an IDE disk, a virtio disk and a SATA disk, with UEFI (OVMF) from a virtio disk and an NVMe disk, and from a USB stick (xHCI) on a computer whose SATA disk has ext4, on a copy-on-write overlay. In the USB boot, the root file system, `/usr` and `/home` must be on the stick (`da0`), and the SATA disk must also be there (`ada0`). It selects the serial console entry of the GRUB menu and logs in as root. In the first boot it writes a file; in the other boots the file must be there. It also checks that `lsblk` shows the EFI system partition, that an empty CD drive is not a disk, that a disc in it has the correct size, and that there is no panic. | 3 minutes |
+| `install-packages` | Installation of a system from packages (see "Images from packages"). It does not use a node. Run `mxh build packages` first. The suite makes a USB image from the packages, and does the test of the `install` suite on a virtio disk. `minix-install` adds the packages of the compiler and of X11 with `pkg`. On the installed system, `pkg` must know these packages and find no changed file. | 5 minutes |
 | `install` | Installation on a disk (see "Installation on a disk"). It does not use a node. The suite makes the USB image from the last amd64 SMP build. For an IDE, a SATA (AHCI), an NVMe and a virtio disk, it starts the image in QEMU from a USB stick, runs `minix-install`, and starts the computer two times from the disk without the stick. The SATA test uses UEFI (OVMF); the NVMe disk starts with a BIOS and then with UEFI. It checks that `minix-install -n` and a wrong disk name change nothing, and that the root file system has no errors. It cuts the power immediately after the installation. It also checks the host name, the time zone, the mount points and `/boot`, and that the files of the first boot are there in the second boot. | 15 minutes |
 | `makefs` | Large UFS images. It does not use a node. The suite makes a UFS1 image and a UFS2 image of 2.4 GB with the `nbmakefs` of the last `mxh build --arch amd64 --smp`. A byte offset above 2 GB must not overflow. | 1 minute |
 | `packages` | The packages of the base system (see "Packages"). It does not use a node. The suite makes the packages of the last amd64 SMP build. It installs `minix-curl` in an empty directory and checks that the packages of its shared libraries come with it. It installs all packages in an empty directory, and compares each file, its mode and its contents with the sets. It also checks that no file contains the path of the checkout. | 5 minutes |

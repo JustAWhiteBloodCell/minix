@@ -43,6 +43,11 @@ add_link_spec()
 # spec files are put in WORK_DIR, the file system created in ROOT_DIR
 #
 # $1 : sets to extract
+#
+# If PKG_ROOT is set, the files come from packages in place of the sets:
+# PKG_ROOT/system is a system that pkg(8) installed, with its database, and
+# PKG_ROOT/spec gives the owners and the modes of its files, in place of the
+# specifications of the sets (etc/mtree/set.*).
 build_workdir()
 {
 	mkdir -p ${ROOT_DIR}
@@ -50,16 +55,21 @@ build_workdir()
 	# Don't do anything if we don't use sets
 	if [ -n "$1" ]
 	then
-		# Extract sets
-		for set in $1; do
-			if [ ! -e ${SETS_DIR}/${set}.tgz ]; then
-				echo "Missing ${SETS_DIR}/${set}.tgz, aborting"
-				echo "Are the release sets tarballs created?"
-				exit 1
-			fi
-			echo " * Extracting $set..."
-			(cd ${ROOT_DIR}; ${CROSS_TOOLS}/nbpax -rnz -f ${SETS_DIR}/${set}.tgz .)
-		done
+		if [ -n "${PKG_ROOT}" ]
+		then
+			echo " * Copying the system from the packages..."
+			(cd ${PKG_ROOT}/system && tar -cf - .) | (cd ${ROOT_DIR} && tar -xpf -)
+		else
+			for set in $1; do
+				if [ ! -e ${SETS_DIR}/${set}.tgz ]; then
+					echo "Missing ${SETS_DIR}/${set}.tgz, aborting"
+					echo "Are the release sets tarballs created?"
+					exit 1
+				fi
+				echo " * Extracting $set..."
+				(cd ${ROOT_DIR}; ${CROSS_TOOLS}/nbpax -rnz -f ${SETS_DIR}/${set}.tgz .)
+			done
+		fi
 
 		# add rc (if any); without a spec entry the file is not in the image
 		if [ -f ${RC} ]; then
@@ -67,11 +77,18 @@ build_workdir()
 			add_file_spec "usr/etc/rc.local" extra.rc
 		fi
 
-		# Build login/password files
-		${CROSS_TOOLS}/nbpwd_mkdb -V 0 -p -d ${ROOT_DIR} ${ROOT_DIR}/etc/master.passwd
+		# Build login/password files. The packages have them: pkg must
+		# find them as the package installed them.
+		[ -n "${PKG_ROOT}" ] ||
+		    ${CROSS_TOOLS}/nbpwd_mkdb -V 0 -p -d ${ROOT_DIR} ${ROOT_DIR}/etc/master.passwd
 
 		# Build specifications files
-		cp ${ROOT_DIR}/etc/mtree/set* ${WORK_DIR}
+		if [ -n "${PKG_ROOT}" ]
+		then
+			cp ${PKG_ROOT}/spec ${WORK_DIR}/set.packages
+		else
+			cp ${ROOT_DIR}/etc/mtree/set* ${WORK_DIR}
+		fi
 		${ROOT_DIR}/usr/bin/MAKEDEV -s -m all >> ${WORK_DIR}/extra.dev
 	fi
 
@@ -200,8 +217,6 @@ END_FSTAB
 # $1: Directory where to extract
 workdir_add_kernel()
 {
-	(cd ${ROOT_DIR}; ${CROSS_TOOLS}/nbpax -rnz -f ${SETS_DIR}/minix-kernel.tgz .)
-
 	# Move kernel files to the correct directory
 	if [ ! -d ${ROOT_DIR}/boot/$1 ]
 	then
@@ -209,8 +224,16 @@ workdir_add_kernel()
 		add_dir_spec "boot/$1" extra.kernel
 	fi
 
-	mv ${ROOT_DIR}/boot/minix/.temp/* ${ROOT_DIR}/boot/$1
-	rm -rf ${ROOT_DIR}/boot/minix/.temp
+	if [ -n "${PKG_ROOT}" ]
+	then
+		# The package minix-kernel installed boot/minix/.temp, and pkg
+		# knows these files: copy them.
+		cp ${ROOT_DIR}/boot/minix/.temp/* ${ROOT_DIR}/boot/$1
+	else
+		(cd ${ROOT_DIR}; ${CROSS_TOOLS}/nbpax -rnz -f ${SETS_DIR}/minix-kernel.tgz .)
+		mv ${ROOT_DIR}/boot/minix/.temp/* ${ROOT_DIR}/boot/$1
+		rm -rf ${ROOT_DIR}/boot/minix/.temp
+	fi
 	for i in $(cd ${ROOT_DIR}/boot/$1 && echo *)
 	do
 		add_file_spec "boot/$1/$i" extra.kernel

@@ -439,9 +439,29 @@ def copy_grub_modules(pc_dir: Path, dest: Path) -> None:
                                              if not n.endswith((".mod", ".lst"))])
 
 
+# The default sets of releasetools/x86_usbimage_grub.sh.
+USB_SETS = "minix-base minix-comp"
+
+
+def packages_of_sets(cfg: Config, arch: str, smp: bool, names: list[str]) -> list[str]:
+    from . import packages
+    return packages.packages_of_sets(cfg, arch, smp, names)
+
+
+def package_root(cfg: Config, arch: str, smp: bool, dest: Path,
+                 names: list[str] | None = None) -> Path:
+    """Install packages of the last build into dest for an image (PKG_ROOT
+    of releasetools/image.functions): all packages, or names and the
+    packages that they need. 'mxh build packages' makes the packages."""
+    from . import packages
+    print(f"mxh: installing {'the' if names else 'all'} packages into {dest}")
+    return packages.install_root(cfg, arch, smp, dest, names)
+
+
 def usb_files(cfg: Config, arch: str = "i386", smp: bool = False,
               x11: bool = False, sets: str | None = None,
-              overlay: Path | None = None) -> tuple[Path, Path]:
+              overlay: Path | None = None,
+              from_packages: bool = False) -> tuple[Path, Path]:
     """Make the boot files of the root file system in RAM from the last build.
 
     releasetools/x86_usbimage_grub.sh puts the root file system into the
@@ -461,6 +481,11 @@ def usb_files(cfg: Config, arch: str = "i386", smp: bool = False,
     disk (installer_grub()). It does not have the rc.local of the harness
     agent: a real computer must not have a root shell on a serial port, and
     minix-install copies the root file system to the disk.
+
+    With from_packages, the files come from the packages that have the
+    files of the sets, and the packages that they need (package_root()). The
+    system then has the database of pkg: minix-install copies it, thus pkg
+    can update the installed system.
     """
     obj = obj_dir(cfg, arch, smp)
     usb_dir = obj / "usb"
@@ -475,6 +500,9 @@ def usb_files(cfg: Config, arch: str = "i386", smp: bool = False,
         env["SETS"] = "minix-base minix-comp xbase xcomp xetc xfont xserver"
     if sets:
         env["SETS"] = sets
+    if from_packages:
+        names = packages_of_sets(cfg, arch, smp, (env.get("SETS") or USB_SETS).split())
+        env["PKG_ROOT"] = str(package_root(cfg, arch, smp, obj / "pkg-root-usb", names))
     if overlay:
         if not overlay.is_dir():
             raise HarnessError(f"no overlay directory {overlay}")
@@ -516,6 +544,28 @@ def install_sets(cfg: Config, arch: str, smp: bool, dest: Path) -> None:
     (dest / "INDEX").write_text("".join(index))
 
 
+def install_packages(cfg: Config, arch: str, smp: bool, dest: Path) -> None:
+    """Put the repository of the packages of the last build in dest, for
+    minix-install(8) on a system from packages, with the file SETS: for each
+    set that minix-install can add, a line with the name, the unpacked size
+    in KB and the packages that have its files."""
+    from . import packages
+    shutil.rmtree(dest, ignore_errors=True)
+    shutil.copytree(packages.repository(cfg, arch, smp), dest)
+    (dest / packages.INDEX).unlink(missing_ok=True)
+    source = obj_dir(cfg, arch, smp) / "releasedir" / arch / "binary" / "sets"
+    lines = []
+    for path in sorted(source.glob("*.tgz")):
+        name = path.name.removesuffix(".tgz")
+        if name in NOT_INSTALL_SETS:
+            continue
+        with tarfile.open(path) as tar:
+            size = sum(member.size for member in tar)
+        names = packages.packages_of_sets(cfg, arch, smp, [name])
+        lines.append(f"{name} {-(-size // 1024)} {' '.join(names)}\n")
+    (dest / "SETS").write_text("".join(lines))
+
+
 # The size of the EFI system partition of the USB image, in MiB, and the first
 # commands of its GRUB: find the ISO file system of the USB stick or the CD.
 USB_ESP_MB = 40
@@ -526,7 +576,7 @@ set prefix=($root)/boot/grub
 
 def usb_image(cfg: Config, arch: str = "i386", smp: bool = False,
               x11: bool = False, sets: str | None = None,
-              overlay: Path | None = None) -> Path:
+              overlay: Path | None = None, from_packages: bool = False) -> Path:
     """Make an image for a USB stick from the last build, and return its path.
 
     grub-mkrescue makes a hybrid image from the files of usb_files(): a
@@ -535,8 +585,11 @@ def usb_image(cfg: Config, arch: str = "i386", smp: bool = False,
     image of the CD for UEFI too.
     """
     pc_dir = grub_pc_dir(cfg)
-    usb_dir, log = usb_files(cfg, arch, smp, x11, sets, overlay)
-    install_sets(cfg, arch, smp, usb_dir / "sets")
+    usb_dir, log = usb_files(cfg, arch, smp, x11, sets, overlay, from_packages)
+    if from_packages:
+        install_packages(cfg, arch, smp, usb_dir / "packages")
+    else:
+        install_sets(cfg, arch, smp, usb_dir / "sets")
     out_dir = cfg.state / "usb"
     out_dir.mkdir(parents=True, exist_ok=True)
     image = out_dir / f"minix-cs{flavor(arch, smp)}.img"
@@ -624,7 +677,7 @@ QCOW2_SERIAL_ENTRY = 3
 
 def qcow2_image(cfg: Config, arch: str = "i386", smp: bool = False,
                 x11: bool = False, sets: str | None = None,
-                image_only: bool = False) -> Path:
+                image_only: bool = False, from_packages: bool = False) -> Path:
     """Build MINIX incrementally and make a writable disk image (qcow2) with
     GRUB for BIOS and (amd64) for UEFI, and return its path. With image_only,
     use the last build.
@@ -633,7 +686,13 @@ def qcow2_image(cfg: Config, arch: str = "i386", smp: bool = False,
     /home of QCOW2_SIZES_MB after a gap of QCOW2_GAP_SECTORS, and puts the
     files of GRUB in /boot. This function adds the EFI system partition and
     the GRUB core image, then converts the image to qcow2. The image has no files of the harness (rc.local of the agent).
+
+    With from_packages, the files come from all packages of 'mxh build
+    packages' (package_root()), and the system has the database of pkg.
     """
+    if from_packages and not image_only:
+        raise HarnessError("--from-packages needs --image-only: the packages come "
+                           "from the last build")
     pc_dir = grub_pc_dir(cfg)
     obj = obj_dir(cfg, arch, smp)
     if image_only and not (obj / "releasedir").is_dir():
@@ -659,6 +718,8 @@ def qcow2_image(cfg: Config, arch: str = "i386", smp: bool = False,
         env.update(CONFIG_SMP="yes", CONFIG_MAX_CPUS=str(SMP_MAX_CPUS))
     if sets:
         env["SETS"] = sets
+    if from_packages:
+        env["PKG_ROOT"] = str(package_root(cfg, arch, smp, obj / "pkg-root-qcow2"))
     log = cfg.state / f"qcow2{flavor(arch, smp)}.log"
     log.unlink(missing_ok=True)
     options = []

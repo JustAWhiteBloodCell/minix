@@ -142,14 +142,17 @@ version as a second entry.
 
 ## Images and the installer
 
-1. The harness makes the images with `pkg -r` in place of the sets. The
-   system in the image then has the database of its packages.
+1. The harness makes the images with `pkg -r` in place of the sets
+   (`--from-packages`). The system in the image then has the database of its
+   packages.
 2. `minix-install` copies the running system, thus also the database: the
    installed system can be updated.
-3. `minix-install` adds packages in place of sets, from the USB stick or from
-   the repository. The questions stay the same.
+3. `minix-install` adds packages in place of sets, from the USB stick (the
+   directory `packages`). The questions stay the same. Packages from the
+   repository on the network are not done.
 
-The sets stay until the images and the installer do not need them.
+The sets stay until the images and the installer do not need them. The
+images of the nodes and of the network boot come from the sets.
 
 ## Other software
 
@@ -440,14 +443,15 @@ The setup of the CI computer needs root one time.
 ## Steps
 
 Steps 1 to 5 need no decision except number 1, and no account. Steps 1 and 3
-are done, and the base has `pkg` (step 2).
+are done, the base has `pkg` (step 2), and the qcow2 and USB images can come
+from packages (step 4).
 
 | Step | Work | Test |
 |---|---|---|
 | 1 | Equal builds: one source path, the date of the commit | Two worktrees with the same commit give the same files |
 | 2 | libarchive 3.x, zstd, CA certificates, then `pkg` on Linux and on MINIX-CS | `pkg` installs, updates and removes a test package on a node. The tests of `unzip` and `pkg_add`. The `pkg-install` suite: `pkg` of a node installs all packages on an empty disk |
 | 3 | Package rules, `mxh build packages` | Each file is in one package. A system from packages is equal to a system from sets |
-| 4 | Images and `minix-install` with packages | The `install` suite. `pkg check` finds no changed file |
+| 4 | Images and `minix-install` with packages (done for the qcow2 and the USB image) | The `qcow2-boot` and `install-packages` suites. `pkg check` finds no changed file |
 | 5 | `minix-update`, the interface number, the kernel in `/boot` | Updates between two builds with the same and with a new interface. A power failure during an update |
 | 6 | The stages of the packages in Jenkins, then the web server, the signatures and the releases | A node updates from the published release. It refuses a changed package and a wrong key. The account of the builds cannot read the key. A build of a different branch does not change the release |
 | 7 | `mxh build --prebuilt` | The image is equal to the image of a full build |

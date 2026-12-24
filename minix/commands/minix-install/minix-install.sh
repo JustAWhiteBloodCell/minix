@@ -32,6 +32,8 @@ TARGET=/mnt			# where the new file systems are mounted
 LOG=/tmp/minix-install.log
 INDEX=/tmp/minix-install.sets	# the list of the sets
 MEDIA=/tmp/minix-install.media	# where the USB stick is mounted
+REPOS=/tmp/minix-install.repos	# the configuration of pkg for the packages
+PKG_DB=/var/db/pkg/local.sqlite	# the database of pkg of a system from packages
 X11_SETS="xbase xetc xfont xserver"	# the sets of the name "x11"
 
 GAP_SECTORS=2048
@@ -52,6 +54,7 @@ keymap=
 timezone=
 sets=				# the sets to add, or "none"
 sets_from=			# their directory or http:// address
+packages_from=			# the directory of the packages, on a system from packages
 mounted=			# the mount points, the last one first
 
 usage()
@@ -195,6 +198,11 @@ select_disk()
 # USB image and the web server of the network boot have the directory "sets"
 # with more parts of the system. Its file INDEX has a line for each set:
 #	NAME KILOBYTES SHA512
+#
+# A USB image from packages has the directory "packages" in its place: a
+# repository of pkg(8). Its file SETS has a line for each set:
+#	NAME KILOBYTES PACKAGE...
+# The questions stay the same; pkg then adds the packages of the sets.
 
 # Get the file $1 of the sets as the file $2.
 get_set_file()
@@ -221,6 +229,12 @@ find_sets()
 		do
 			mount -r -t isofs /dev/$device $MEDIA \
 			    >>$LOG 2>&1 || continue
+			if [ -f $MEDIA/packages/SETS ] && [ -f $PKG_DB ]
+			then
+				mounted="$MEDIA $mounted"
+				packages_from=$MEDIA/packages
+				break
+			fi
 			if [ -f $MEDIA/sets/INDEX ]
 			then
 				mounted="$MEDIA $mounted"
@@ -230,6 +244,12 @@ find_sets()
 			umount $MEDIA >>$LOG 2>&1
 		done
 	fi
+	if [ -n "$packages_from" ]
+	then
+		sets_from=$packages_from
+		cp $packages_from/SETS $INDEX
+		return 0
+	fi
 	[ -n "$sets_from" ] || return 0
 	sets_from=${sets_from%/}
 	get_set_file INDEX $INDEX 2>>$LOG || {
@@ -238,12 +258,22 @@ find_sets()
 	}
 }
 
-# The sets that this system does not have.
+# The sets that this system does not have. On a system from packages, a set
+# is missing if one of its packages is not installed.
 missing_sets()
 {
 	[ -n "$sets_from" ] || return 0
-	while read -r name kb sum
-	do	[ -e /etc/mtree/set.$name ] || echo $name
+	while read -r name kb rest
+	do
+		if [ -n "$packages_from" ]
+		then
+			for package in $rest
+			do
+				pkg info -e $package || { echo $name; break; }
+			done
+		else
+			[ -e /etc/mtree/set.$name ] || echo $name
+		fi
 	done <$INDEX
 }
 
@@ -311,8 +341,30 @@ sets_mb()
 	    END { print int(kb / 1024) + 1 }' $INDEX
 }
 
+# Add the packages of the selected sets to the new system with pkg: the
+# new system has a copy of the database of the running system.
+add_packages()
+{
+	list=
+	for name in $sets
+	do	list="$list $(awk -v n=$name '$1 == n { $1 = $2 = ""; print }' $INDEX)"
+	done
+	echo "Adding the packages of the sets: $sets ..."
+	run mkdir -p $REPOS
+	echo "minix: { url: \"file://$packages_from\", enabled: yes," \
+	    "signature_type: none }" >$REPOS/minix.conf
+	run pkg -r $TARGET -o REPOS_DIR=$REPOS -o PKG_CACHEDIR=$TARGET/tmp/pkg \
+	    -o ASSUME_ALWAYS_YES=yes install -q $list
+	run rm -rf $TARGET/tmp/pkg
+}
+
 add_sets()
 {
+	if [ -n "$packages_from" ]
+	then
+		[ -z "$sets" ] || add_packages
+		return
+	fi
 	for name in $sets
 	do
 		echo "Adding the set $name ..."
