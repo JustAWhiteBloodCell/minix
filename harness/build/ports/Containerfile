@@ -29,9 +29,20 @@ RUN apt-get update \
       python3-packaging \
       python3-pip \
       python3-yaml \
+      xutils-dev \
       xz-utils \
       zlib1g \
  && rm -rf /var/lib/apt/lists/*
+
+# libtool does not know MINIX-CS: it builds static libraries only. The
+# patch makes libtool treat MINIX-CS as NetBSD with ELF (shared libraries
+# libNAME.so.MAJOR, ld.elf_so), but with the dependency check of Linux
+# (pass_all): libtool keeps all the libraries that a library needs, also the
+# ones of meson (libNAME.so.MAJOR). ports.py runs autoreconf for each autotools
+# port, so that its configure script gets this libtool.m4.
+COPY libtool-minix.patch /tmp/libtool-minix.patch
+RUN patch -d /usr/share/aclocal -p1 < /tmp/libtool-minix.patch \
+ && rm /tmp/libtool-minix.patch
 
 # Mesa needs a newer meson than Ubuntu 24.04 has.
 ARG MESON_VERSION=1.7.2

@@ -81,17 +81,18 @@ The old `xsrc` build stays until the new stack replaces it on the T480.
 
 These items need work in MINIX-CS or in the packages:
 
-1. **OS layer of the X server.** The `bsd` code of
-   `hw/xfree86/os-support` has MINIX changes in 1.10 (`__minix`):
-   I/O access through `/dev/mem`, the console, and PCI. The new server
-   needs the same functions. The first choice is a MINIX-CS interface
-   that the BSD code already uses (for example the console ioctls of
-   FreeBSD), not a patch. The `modesetting` driver needs little of this layer, because
-   the DRM device sets the mode.
-2. **libpciaccess.** The old tree has a MINIX back end (`minix_pci.c`).
-   Upstream does not have it. The X server 26.1 needs libpciaccess 0.19.
-   The options are the back end as a patch, or the generic x86 back end
-   of upstream (`x86_pci.c`, configuration space through I/O ports).
+1. **OS layer of the X server.** The meson build of the X server 26.1
+   gives the system `minix` the `stub` OS layer: no console, no virtual
+   terminals, no I/O ports, no PCI. The `modesetting` driver needs none
+   of these, because the DRM device sets the mode. The X server opens
+   the device that `Option "kmsdev"` gives (for example
+   `/dev/dri/card0`). The console of MINIX-CS stays on the frame buffer
+   while X runs. Virtual terminal switches are a later item.
+2. **libpciaccess.** The X server builds with `-Dpciaccess=false`. Then
+   it does not need libpciaccess, and `modesetting` gets the device
+   from `kmsdev`. The X server finds no device by itself, because it
+   has no udev and no PCI bus scan. A later item: device discovery
+   through libdrm (`drmGetDevices2()`) for the platform bus.
 3. **libdrm device discovery.** Mesa and the X server find the PCI
    address and the PCI IDs of a DRM device with `drmGetDevice2()`. Linux
    uses sysfs, FreeBSD uses `sysctl`, and OpenBSD and DragonFly use the
@@ -101,8 +102,12 @@ These items need work in MINIX-CS or in the packages:
    `fbsdkpi_cdev_ioctl_hook()`). Then libdrm needs only to know
    MINIX-CS: the DRM major (140) and the OpenBSD method. Done.
 4. **DRI3.** The X server and Mesa share buffers as dma-buf descriptors
-   over `SCM_RIGHTS` (works), and share fences through `libxshmfence`
-   on `memfd_create` (works). The i915 shim supplies PRIME.
+   over `SCM_RIGHTS` (works). The i915 shim supplies PRIME. They share
+   fences through `libxshmfence`, which needs a mutex and a condition
+   variable in shared memory (`pthread_mutexattr_setpshared()` and
+   `pthread_condattr_setpshared()` with `PTHREAD_PROCESS_SHARED`), or a
+   futex. libpthread of MINIX-CS does not have them yet. This item is
+   necessary for stage 4.
 5. **i915 ioctls of iris.** `iris` uses `I915_GEM_CREATE_EXT`,
    `I915_GEM_MMAP_OFFSET`, contexts with VM, sync objects and
    `I915_QUERY`. The shim runs the drm-kmod code for them, but no
@@ -116,6 +121,25 @@ These items need work in MINIX-CS or in the packages:
    driver for the Bochs display of QEMU on `libdrmkpi`, with dumb
    buffers and damage clips. The harness checks the screen with
    `screendump`. Mesa `softpipe` gives GL on it. Done.
+8. **SA_SIGINFO.** The X server catches `SIGBUS` with `SA_SIGINFO` and
+   uses `si_addr` to find the shared memory of a client that became
+   invalid (`os/busfault.c`). MINIX-CS did not have `SA_SIGINFO`. The
+   kernel puts a `siginfo_t` in the signal frame. PM records the sender
+   of `kill()`. VM and the CPU exceptions of the kernel give the fault
+   address. A page of a file mapping that VM cannot get (for example
+   after the end of the file) gives `SIGBUS`, as POSIX specifies.
+   Regression check: `harness/guest/regress/siginfo.c`.
+9. **Seals of memfd files.** The X server seals its memfd files with
+   `F_SEAL_SHRINK` (`fcntl(2)`, `F_ADD_SEALS`). VFS keeps the seals of
+   a memfd file in its vnode, and checks `F_SEAL_SHRINK` and
+   `F_SEAL_GROW` at `ftruncate()` and at a write. The seals that limit
+   writes (`F_SEAL_WRITE`, `F_SEAL_FUTURE_WRITE`) need a check of the
+   writable shared mappings in VM: they give `EINVAL` (a later item).
+   Regression check: `harness/guest/regress/memfd_seals.c`.
+10. **reallocarray().** The X server uses `reallocarray()` of
+   POSIX.1-2024. `<stdlib.h>` declares it in the default name space,
+   and it gives `ENOMEM` on an overflow. Regression check:
+   `harness/guest/regress/reallocarray.c`. Done.
 
 ## Local patches
 
@@ -124,6 +148,14 @@ Each patch that a port needs, with the reason. The goal is an empty list.
 | Port | Patch | Reason |
 |---|---|---|
 | libdrm | `0001-minix-device-info.patch` | libdrm must know the DRM major of MINIX-CS (140) and use the OpenBSD method (`DRM_IOCTL_GET_PCIINFO`) for the PCI information. 4 `#if` lines and 3 lines for the major. |
+| xorgproto | `0001-minix-csrg-based.patch` | `<X11/Xosdefs.h>` defines `CSRG_BASED` (a BSD system) for MINIX-CS, as for NetBSD. The X server then includes `<termios.h>` and uses the BSD functions. 1 line. |
+| xorg-server | `0001-fb-slot-without-pciaccess.patch` | A server without libpciaccess stops with "Cannot run in framebuffer mode" when a driver claims a frame buffer slot, also when no PCI slot is claimed. The patch makes the check false without libpciaccess, as no PCI slot can be claimed. 1 line; a candidate for upstream. |
+
+The ports container (`harness/build/ports`) has one patch of a build tool:
+`libtool-minix.patch` makes `libtool.m4` treat MINIX-CS as NetBSD with ELF,
+so that the autotools ports build shared libraries. `mxh build ports` runs
+`autoreconf` for each autotools port. This patch is also a candidate for
+upstream libtool.
 
 The old tree has these patches (`harness/build/xsrc-patches`). The new
 stack must not need them:
@@ -141,7 +173,7 @@ stack must not need them:
 |---|---|---|---|
 | 0 | Build container with meson, the meson cross file, `mxh build ports` with the first package (libdrm) | `drmdevice` of libdrm on a node (`xorg` suite) | Done |
 | 1 | Bochs KMS driver for QEMU | `modetest` sets a mode and draws; `screendump` shows it (`xorg` suite) | Done |
-| 2 | pixman, the protocol headers, the client libraries, the X server 26.1 with `modesetting` (no glamor), the input drivers | Xorg starts on the Bochs device and on i915, and answers `xdpyinfo`; `screendump`; the input smoke check | 4 to 6 days |
+| 2 | pixman, the protocol headers, the client libraries, the X server 26.1 with `modesetting` (no glamor), the input drivers | Xorg starts on the Bochs device and on i915, and answers `xdpyinfo`; `screendump`; the input smoke check | 4 to 6 days; the X server on the Bochs device is done (`xorg` suite) |
 | 3 | Mesa with `softpipe`, GLX, EGL and GBM | `glxinfo` and `glxgears` on a node | 2 to 3 days |
 | 4 | Mesa `iris`, glamor and DRI3 on the T480 | `glxinfo` shows `iris`; `glxgears`; Xorg with glamor | 3 to 7 days; most of the risk is in the i915 shim |
 | 5 | The new stack becomes the default; LXQt work continues on it | all suites with `--x11` | 1 to 2 days |

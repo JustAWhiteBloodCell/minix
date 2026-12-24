@@ -33,12 +33,17 @@ LATEST = "latest"
 def container_tag(cfg: Config, directory: Path | None = None) -> str:
     """Return the tag of the container of the Containerfile in directory
     (default: the main build container). It changes when the Containerfile
-    changes."""
+    changes, and for a container other than the main one, also when a
+    different file of directory (the context of podman build) changes."""
     if directory is None:
         if "MXH_CONTAINER" in os.environ:
             return os.environ["MXH_CONTAINER"]
         directory = cfg.containerfile_dir
     digest = hashlib.sha256((directory / "Containerfile").read_bytes())
+    if directory != cfg.containerfile_dir:
+        for path in sorted(directory.iterdir()):
+            if path.is_file() and path.name != "Containerfile":
+                digest.update(path.name.encode() + b"\0" + path.read_bytes())
     name = "mxh-build" if directory == cfg.containerfile_dir else f"mxh-{directory.name}"
     return f"localhost/{name}:" + digest.hexdigest()[:12]
 

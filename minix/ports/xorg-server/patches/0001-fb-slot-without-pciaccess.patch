@@ -1,0 +1,11 @@
+--- a/hw/xfree86/common/xf86Bus.c
++++ b/hw/xfree86/common/xf86Bus.c
+@@ -566,7 +566,7 @@
+ #ifdef XSERVER_LIBPCIACCESS
+                              pciSlotClaimed
+ #else
+-                             TRUE
++                             FALSE
+ #endif
+         ))
+         FatalError("Cannot run in framebuffer mode. Please specify busIDs "

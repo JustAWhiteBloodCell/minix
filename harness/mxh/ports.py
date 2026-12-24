@@ -174,16 +174,33 @@ def prepare_sysroot(cfg: Config, obj: Path) -> Path:
     """Copy the destdir of the build to the sysroot of the ports.
 
     A copy, not hard links: an install of a port can write a file in place.
-    rsync copies only the files that changed since the last copy, and does
-    not delete the files of the ports.
+    rsync copies only the files that changed since the last copy. It
+    deletes the other files, also the files of the ports: build_ports()
+    copies the ports again, so that no file of an earlier build of a port
+    stays.
     """
     dest = obj / f"destdir.{ARCH}"
     if not dest.is_dir():
-        raise HarnessError(f"{dest} is missing: run 'mxh build --arch amd64 --smp' first")
+        raise HarnessError(f"{dest} is missing: run 'mxh build --arch amd64 --smp --x11' first")
+    # The ports use libraries of the X tree of the build (for example
+    # libX11 and FreeType).
+    if not (dest / PREFIX.lstrip("/") / "lib" / "libX11.so").exists():
+        raise HarnessError(f"{dest} has no X11: run 'mxh build --arch amd64 --smp --x11' first")
     root = sysroot(cfg)
     root.mkdir(parents=True, exist_ok=True)
-    build._check(subprocess.run(["rsync", "-a", f"{dest}/", f"{root}/"]))
+    build._check(subprocess.run(["rsync", "-a", "--delete", f"{dest}/", f"{root}/"]))
     return root
+
+
+def pkg_config_dirs(root: Path) -> list[str]:
+    """The pkg-config directories of the sysroot, in the order of the search.
+
+    share/pkgconfig of the prefix comes first: xorgproto installs the
+    files of the protocol headers there, and the old X tree of the build
+    has older files with the same names in lib/pkgconfig.
+    """
+    return [f"{root}{PREFIX}/share/pkgconfig", f"{root}{PREFIX}/lib/pkgconfig",
+            f"{root}/usr/share/pkgconfig", f"{root}/usr/lib/pkgconfig"]
 
 
 def cross_file(cfg: Config, obj: Path, root: Path) -> Path:
@@ -191,6 +208,7 @@ def cross_file(cfg: Config, obj: Path, root: Path) -> Path:
     tools = build.tool_dir(obj) / "bin"
     prefix = tools / build.TRIPLETS[ARCH]
     flags = f"'--sysroot={root}'"
+    pc_dirs = ", ".join(f"'{d}'" for d in pkg_config_dirs(root))
     text = f"""\
 [binaries]
 c = ['ccache', '{prefix}clang']
@@ -205,12 +223,12 @@ pkg-config = 'pkg-config'
 [built-in options]
 c_args = [{flags}]
 cpp_args = [{flags}]
-c_link_args = [{flags}, '-L{root}{PREFIX}/lib', '-Wl,-rpath-link,{root}{PREFIX}/lib']
-cpp_link_args = [{flags}, '-L{root}{PREFIX}/lib', '-Wl,-rpath-link,{root}{PREFIX}/lib']
+c_link_args = [{flags}, '-L{root}{PREFIX}/lib', '-Wl,-rpath-link,{root}{PREFIX}/lib', '-Wl,-rpath,{PREFIX}/lib']
+cpp_link_args = [{flags}, '-L{root}{PREFIX}/lib', '-Wl,-rpath-link,{root}{PREFIX}/lib', '-Wl,-rpath,{PREFIX}/lib']
 
 [properties]
 sys_root = '{root}'
-pkg_config_libdir = ['{root}{PREFIX}/lib/pkgconfig', '{root}{PREFIX}/share/pkgconfig', '{root}/usr/lib/pkgconfig', '{root}/usr/share/pkgconfig']
+pkg_config_libdir = [{pc_dirs}]
 
 [host_machine]
 system = 'minix'
@@ -237,17 +255,24 @@ def _script(cfg: Config, port: Port, src: Path, out: Path, dest: Path, cross: Pa
     tools = build.tool_dir(obj) / "bin"
     prefix = tools / build.TRIPLETS[ARCH]
     options = " ".join(f"'{o}'" for o in port.options)
-    pc = (f"{root}{PREFIX}/lib/pkgconfig:{root}{PREFIX}/share/pkgconfig:"
-          f"{root}/usr/lib/pkgconfig:{root}/usr/share/pkgconfig")
-    return (f"set -e; rm -rf {out}; mkdir -p {out}; cd {out}; "
+    pc = ":".join(pkg_config_dirs(root))
+    # autoreconf puts the libtool.m4 of the container, which knows MINIX-CS,
+    # in configure. The m4 files of the ports (for example xtrans.m4) are in
+    # the sysroot.
+    return (f"set -e; rm -rf {out}; mkdir -p {out}; "
+            f"export ACLOCAL_PATH={root}{PREFIX}/share/aclocal; "
+            f"(cd {src} && autoreconf -fi); cd {out}; "
             f"export PKG_CONFIG_LIBDIR={pc} PKG_CONFIG_SYSROOT_DIR={root}; "
             f"CC='ccache {prefix}clang --sysroot={root}' "
             f"CXX='ccache {prefix}clang++ --sysroot={root}' "
             f"AR={prefix}ar RANLIB={prefix}ranlib NM={prefix}nm STRIP={prefix}strip "
-            f"LDFLAGS='-L{root}{PREFIX}/lib -Wl,-rpath-link,{root}{PREFIX}/lib' "
+            f"LDFLAGS='-L{root}{PREFIX}/lib -Wl,-rpath-link,{root}{PREFIX}/lib -Wl,-rpath,{PREFIX}/lib' "
             f"{src}/configure --host=x86_64-elf64-minix --build=x86_64-pc-linux-gnu "
             f"--prefix={PREFIX} --disable-static {options}; "
-            f"make -j {jobs}; make install DESTDIR={dest}")
+            f"make -j {jobs}; make install DESTDIR={dest}; "
+            # The .la files of libtool hold the paths of the build; the
+            # libraries do not need them.
+            f"find {dest} -name '*.la' -delete")
 
 
 def build_ports(cfg: Config, names: list[str], smp: bool = True) -> Path:
@@ -264,7 +289,13 @@ def build_ports(cfg: Config, names: list[str], smp: bool = True) -> Path:
         out = work / "build" / port.name
         dest = work / "dest" / port.name
         stamp = dest / ".mxh-port"
-        key = f"{port.digest()} {port.version}"
+        # A change of the recipe, of the build commands, of the cross file or
+        # of the container builds the port again.
+        script = _script(cfg, port, src, out, dest, cross, obj, root)
+        tag = build.container_tag(cfg, containerfile_dir(cfg))
+        commands = script + cross.read_text()
+        key = (f"{port.digest()} {port.version} {tag} "
+               f"{hashlib.sha256(commands.encode()).hexdigest()[:16]}")
         if stamp.is_file() and stamp.read_text() == key:
             print(f"mxh: port {port.name} {port.version} is up to date")
         else:
@@ -275,7 +306,7 @@ def build_ports(cfg: Config, names: list[str], smp: bool = True) -> Path:
             log.parent.mkdir(exist_ok=True)
             log.write_text("")
             build.run_in_container(
-                cfg, ["sh", "-c", _script(cfg, port, src, out, dest, cross, obj, root)],
+                cfg, ["sh", "-c", script],
                 {"CCACHE_DIR": str(ccache), "CCACHE_BASEDIR": str(work)},
                 log=log, containerfile_dir=containerfile_dir(cfg))
             stamp.write_text(key)

@@ -8,6 +8,7 @@ cscope.*
 *.patch
 !harness/build/xsrc-patches/*.patch
 !minix/ports/*/patches/*.patch
+!harness/build/ports/*.patch
 !crypto/external/apache2/openssl/patches/*.diff
 *.rej
 *.[1-9].gz

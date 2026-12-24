@@ -394,8 +394,10 @@ def _xorg(cfg: Config, node: Node, log) -> int:
     The service bochs (the KMS driver of minix/lib/libbochskpi) takes the
     Bochs display from the fb driver. The checks: the DRM device comes,
     drmdevice of libdrm finds its PCI address and IDs
-    (DRM_IOCTL_GET_PCIINFO), and modetest sets a mode and draws its test
-    pattern, which the harness reads from the screen.
+    (DRM_IOCTL_GET_PCIINFO), modetest sets a mode and draws its test
+    pattern, which the harness reads from the screen, and the X server 26.1
+    starts with the modesetting driver, answers xdpyinfo, and shows the
+    color of the root window that xsetroot sets.
     """
     failures = 0
     env = "LD_LIBRARY_PATH=/usr/X11R7/lib PATH=/usr/X11R7/bin:$PATH"
@@ -440,9 +442,78 @@ def _xorg(cfg: Config, node: Node, log) -> int:
             f"and its test pattern is on the screen ({width}x{height}, first pixel "
             f"{pixels[:3].hex()}, last pixel of the line {pixels[right:right + 3].hex()})\n"
             f"{result.output}\n")
-    finally:
         node.run("ps ax | awk '/[m]odetest -M/ {print $1}' | xargs kill 2>/dev/null; "
-                 "sleep 1; minix-service down bochs")
+                 "sleep 1")
+
+        failures += _xorg_dirtyfb(cfg, node, log)
+        failures += _xorg_server(cfg, node, log, env)
+    finally:
+        node.run("ps ax | awk '/[m]odetest -M|[X]org :1/ {print $1}' | "
+                 "xargs kill 2>/dev/null; sleep 1; minix-service down bochs")
+    return failures
+
+
+def _xorg_dirtyfb(cfg: Config, node: Node, log) -> int:
+    """Check DRM_IOCTL_MODE_DIRTYFB of the bochs driver as the modesetting
+    driver of the X server uses it (harness/guest/xorg/dirtyfb.c): the
+    driver copies the damage of a dumb buffer to the screen."""
+    node.push([cfg.repo / "harness" / "guest" / "xorg" / "dirtyfb.c"], "/tmp")
+    result = node.run("cd /tmp && cc -I/usr/X11R7/include -I/usr/X11R7/include/libdrm "
+                      "-o dirtyfb dirtyfb.c -L/usr/X11R7/lib -Wl,-rpath,/usr/X11R7/lib "
+                      "-ldrm && (./dirtyfb 10 > /tmp/dirtyfb.out 2>&1 &) && "
+                      "n=0; while ! grep -q ready /tmp/dirtyfb.out && [ $n -lt 20 ]; do "
+                      "sleep 1; n=$((n+1)); done; cat /tmp/dirtyfb.out")
+    with tempfile.TemporaryDirectory() as tmp:
+        screen = Path(tmp, "screen.ppm")
+        node.screenshot(screen, fmt="ppm", device=FB_DISPLAY_ID)
+        width, height, pixels = _read_ppm(screen)
+    inside = (150 * width + 150) * 3
+    passed = ("ready" in result.output and (width, height) == (1024, 768)
+              and pixels[:3] == b"\xff\x00\x00"
+              and pixels[inside:inside + 3] == b"\x00\xff\x00")
+    log(f"{'PASS' if passed else 'FAIL'}  bochs: DRM_IOCTL_MODE_DIRTYFB copies the damage "
+        f"of a dumb buffer to the screen ({width}x{height}, pixel (0,0) "
+        f"{pixels[:3].hex()}, pixel (150,150) {pixels[inside:inside + 3].hex()})\n"
+        f"{result.output}\n")
+    node.run("ps ax | awk '/[.]\\/dirtyfb/ {print $1}' | xargs kill 2>/dev/null; sleep 1")
+    return not passed
+
+
+def _xorg_server(cfg: Config, node: Node, log, env: str) -> int:
+    """Start the X server of the ports on display :1 with the modesetting
+    driver on /dev/dri/card0, and check it with xdpyinfo and with the color
+    of the root window on the screen."""
+    failures = 0
+    node.push([cfg.repo / "harness" / "guest" / "xorg" / "modesetting.conf"], "/tmp")
+    result = node.run(
+        # -noreset: the server keeps the root window of xsetroot after the
+        # last client goes.
+        f"({env} Xorg :1 -config /tmp/modesetting.conf -nolisten tcp -noreset "
+        "-logfile /tmp/Xorg.1.log > /tmp/Xorg.1.out 2>&1 &); "
+        "n=0; while ! DISPLAY=:1 /usr/X11R7/bin/xdpyinfo > /tmp/xdpyinfo.out 2>&1 "
+        "&& [ $n -lt 30 ]; do sleep 1; n=$((n+1)); done; "
+        "head -5 /tmp/xdpyinfo.out; grep EE /tmp/Xorg.1.log")
+    passed = "X.Org version: 1.26" in result.output
+    failures += not passed
+    log(f"{'PASS' if passed else 'FAIL'}  the X server 26.1 starts with the modesetting "
+        f"driver on /dev/dri/card0 and answers xdpyinfo\n{result.output}\n")
+    if not passed:
+        log(node.run("tail -40 /tmp/Xorg.1.log; cat /tmp/Xorg.1.out").output + "\n")
+        return failures
+
+    result = node.run("DISPLAY=:1 /usr/X11R7/bin/xsetroot -solid '#3060a0' && sleep 2 && "
+                      "DISPLAY=:1 /usr/X11R7/bin/xrandr | head -3")
+    with tempfile.TemporaryDirectory() as tmp:
+        screen = Path(tmp, "screen.ppm")
+        node.screenshot(screen, fmt="ppm", device=FB_DISPLAY_ID)
+        width, height, pixels = _read_ppm(screen)
+    last = (width * height - 1) * 3
+    passed = ((width, height) == (1024, 768) and pixels[:3] == b"\x30\x60\xa0"
+              and pixels[last:last + 3] == b"\x30\x60\xa0")
+    failures += not passed
+    log(f"{'PASS' if passed else 'FAIL'}  the root window of the X server has the color "
+        f"of xsetroot on the screen ({width}x{height}, first pixel {pixels[:3].hex()}, "
+        f"last pixel {pixels[last:last + 3].hex()})\n{result.output}\n")
     return failures
 
 

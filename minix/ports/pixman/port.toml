@@ -1,0 +1,12 @@
+# pixman: the pixel manipulation library of the X server.
+version = "0.46.4"
+url = "https://cairographics.org/releases/pixman-{version}.tar.xz"
+sha256 = "a098c33924754ad43f981b740f6d576c70f9ed1006e12221b1845431ebce1239"
+build = "meson"
+options = [
+    "-Dtests=disabled",
+    "-Ddemos=disabled",
+    "-Dgtk=disabled",
+    "-Dlibpng=disabled",
+    "-Dopenmp=disabled",
+]

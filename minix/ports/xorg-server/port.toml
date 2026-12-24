@@ -1,0 +1,45 @@
+# The X.Org server (Xorg with the modesetting driver, and Xvfb).
+#
+# MINIX-CS uses the stub OS layer of the X server (hw/xfree86/os-support,
+# the branch for an unknown system): the DRM device sets the modes, thus
+# the server needs no console, I/O port or PCI access of its own
+# (-Dpciaccess=false). The VGA and video BIOS helpers need PCI access, and
+# the modesetting driver does not use them (-Dint10=false, -Dvgahw=false).
+# The modesetting driver opens the DRM device that the configuration gives
+# (Option "kmsdev").
+version = "26.1.0"
+url = "https://www.x.org/releases/individual/xserver/xorg-server-{version}.tar.xz"
+sha256 = "c6733ccc95bef576112c8df23ad76284352e339fefbdf60758376522db835f1c"
+build = "meson"
+depends = ["xorgproto", "xtrans", "libXau", "libxcvt",
+           "libXfont2", "libxkbfile", "pixman", "libdrm"]
+options = [
+    "-Dxorg=true",
+    "-Dxvfb=true",
+    "-Dxnest=false",
+    "-Dxephyr=false",
+    "-Dxwin=false",
+    "-Dxquartz=false",
+    "-Dpciaccess=false",
+    "-Dint10=false",
+    "-Dvgahw=false",
+    "-Dudev=false",
+    "-Dudev_kms=false",
+    "-Dhal=false",
+    "-Dsystemd_notify=false",
+    "-Dsystemd_logind=false",
+    "-Dglamor=false",
+    "-Dglx=false",
+    "-Ddri1=false",
+    "-Ddri2=false",
+    "-Ddri3=false",
+    "-Dxselinux=false",
+    "-Dsha1=libc",
+    "-Ddocs=false",
+    "-Ddevel-docs=false",
+    "-Dxkb_dir=/usr/X11R7/lib/X11/xkb",
+    "-Dxkb_bin_dir=/usr/X11R7/bin",
+    "-Dxkb_output_dir=/var/db/xkb",
+    "-Dlog_dir=/var/log",
+    "-Ddefault_font_path=/usr/X11R7/lib/X11/fonts/misc/",
+]

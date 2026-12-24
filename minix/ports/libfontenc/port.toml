@@ -1,0 +1,8 @@
+# libfontenc: font encodings for libXfont2.
+version = "1.1.10"
+url = "https://www.x.org/releases/individual/lib/libfontenc-{version}.tar.xz"
+sha256 = "daa186a49e3cc2b6fc585ca09971351e6f010f618abc6a164eda82e42e4aa4d6"
+build = "meson"
+depends = ["xorgproto"]
+# The fonts and the encodings of MINIX-CS are in /usr/X11R7/lib/X11/fonts.
+options = ["-Dwith-fontrootdir=/usr/X11R7/lib/X11/fonts"]
