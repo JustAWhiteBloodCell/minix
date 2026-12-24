@@ -24,7 +24,7 @@ SRCS+= 	accept.c access.c adjtime.c bind.c brk.c sbrk.c m_closefrom.c getsid.c g
 	utimes.c futimes.c lutimes.c futimens.c \
 	_exit.c _ucontext.c environ.c __getcwd.c vfork.c sizeup.c init.c \
 	getrusage.c setrlimit.c setpgid.c __sysctl.c _lwp_create.c _lwp_private.c \
-	_lwp_park.c _lwp_self.c _lwp_ctl.c scheduler.c \
+	_lwp_park.c _lwp_self.c _minix_waitaddr.c _lwp_ctl.c scheduler.c \
 	__sigtimedwait50.c fdatasync.c msync.c rasctl.c ksem.c msg.c mqueue.c aio.c kqueue.c shm.c \
 	eventfd.c sigqueueinfo.c \
 	mlock.c mmsg.c ppoll.c

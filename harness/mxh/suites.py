@@ -1119,8 +1119,9 @@ REGRESS_CHECKS = [
      "limit, a bad time EINVAL, and the other waiters still get the mutex",
      "cc -Werror=implicit-function-declaration -o mutex_timedlock "
      "mutex_timedlock.c -lpthread", "./mutex_timedlock"),
-    ("pthread_mutexattr_setpshared() and pthread_condattr_setpshared(): "
-     "PTHREAD_PROCESS_PRIVATE works, PTHREAD_PROCESS_SHARED gives ENOSYS",
+    ("process-shared mutexes and condition variables: two processes share "
+     "a mutex and a condition variable (WAITADDR of the kernel), with "
+     "timed waits, timed locks and trylock",
      "cc -Werror=implicit-function-declaration -o pthread_pshared "
      "pthread_pshared.c -lpthread", "./pthread_pshared"),
     ("the input server gives evdev devices (/dev/input/eventN): the ioctls of "

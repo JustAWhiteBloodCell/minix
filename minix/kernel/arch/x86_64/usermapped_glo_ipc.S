@@ -78,6 +78,12 @@ ENTRY(usermapped_ ## name ## _syscall)					;\
 #define KERNARGS							\
 	movq	%rdi, %rax
 
+/* waitaddr(mw) and addrkey(ak): the argument in %rbx, 0 in %rax. */
+#define PTRARGS(opcode)							\
+	xorl	%eax, %eax						;\
+	movq	%rdi, %rbx						;\
+	movl	$opcode, %esi
+
 #define GETSTATUS							\
 	movl	%ebx, (%rdx)
 
@@ -94,6 +100,9 @@ IPCFUNC(pool_receive,IPCARGS(POOLRECV),IPCVEC_UM,GETSTATUS)
 IPCFUNC(pool_sendnb,IPCARGS(POOLSENDNB),IPCVEC_UM,)
 IPCFUNC(pool_replyrec,IPCARGS(POOLREPLYREC),IPCVEC_UM,GETSTATUS)
 IPCFUNC(faultrec,IPCARGS(FAULTREC),IPCVEC_UM,GETSTATUS)
+IPCFUNC(waitaddr,PTRARGS(WAITADDR),IPCVEC_UM,)
+IPCFUNC(wakeaddr,IPCARGS(WAKEADDR),IPCVEC_UM,)
+IPCFUNC(addrkey,PTRARGS(ADDRKEY),IPCVEC_UM,)
 IPCFUNC(do_kernel_call,KERNARGS,KERVEC_UM,)
 
 	.data

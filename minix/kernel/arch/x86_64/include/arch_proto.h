@@ -131,6 +131,9 @@ int usermapped_pool_receive_softint(endpoint_t src, message *m_ptr, int *status_
 int usermapped_pool_sendnb_softint(endpoint_t dest, message *m_ptr);
 int usermapped_pool_replyrec_softint(endpoint_t dest, message *m_ptr, int *status_ptr);
 int usermapped_faultrec_softint(endpoint_t dest, message *m_ptr, int *status_ptr);
+int usermapped_waitaddr_softint(struct minix_waitaddr *mw);
+int usermapped_wakeaddr_softint(int count, vir_bytes addr);
+int usermapped_addrkey_softint(struct minix_addrkey *ak);
 
 int usermapped_send_syscall(endpoint_t dest, message *m_ptr);
 int usermapped_receive_syscall(endpoint_t src, message *m_ptr, int *status_ptr);
@@ -146,6 +149,9 @@ int usermapped_pool_receive_syscall(endpoint_t src, message *m_ptr, int *status_
 int usermapped_pool_sendnb_syscall(endpoint_t dest, message *m_ptr);
 int usermapped_pool_replyrec_syscall(endpoint_t dest, message *m_ptr, int *status_ptr);
 int usermapped_faultrec_syscall(endpoint_t dest, message *m_ptr, int *status_ptr);
+int usermapped_waitaddr_syscall(struct minix_waitaddr *mw);
+int usermapped_wakeaddr_syscall(int count, vir_bytes addr);
+int usermapped_addrkey_syscall(struct minix_addrkey *ak);
 
 void switch_k_stack(void * esp, void (* continuation)(void));
 

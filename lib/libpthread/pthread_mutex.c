@@ -67,10 +67,12 @@ __RCSID("$NetBSD: pthread_mutex.c,v 1.59 2014/02/03 15:51:01 rmind Exp $");
 #define	MUTEX_WAITERS_BIT		((uintptr_t)0x01)
 #define	MUTEX_RECURSIVE_BIT		((uintptr_t)0x02)
 #define	MUTEX_DEFERRED_BIT		((uintptr_t)0x04)
+#define	MUTEX_PSHARED_BIT		((uintptr_t)0x08)
 #define	MUTEX_THREAD			((uintptr_t)-16L)
 
 #define	MUTEX_HAS_WAITERS(x)		((uintptr_t)(x) & MUTEX_WAITERS_BIT)
 #define	MUTEX_RECURSIVE(x)		((uintptr_t)(x) & MUTEX_RECURSIVE_BIT)
+#define	MUTEX_PSHARED(x)		((uintptr_t)(x) & MUTEX_PSHARED_BIT)
 #define	MUTEX_OWNER(x)			((uintptr_t)(x) & MUTEX_THREAD)
 
 #if __GNUC_PREREQ__(3, 0)
@@ -113,6 +115,15 @@ pthread_mutex_init(pthread_mutex_t *ptm, const pthread_mutexattr_t *attr)
 		type = PTHREAD_MUTEX_NORMAL;
 	else
 		type = (intptr_t)attr->ptma_private;
+
+	if (type & MUTEXATTR_PSHARED) {
+		__cpu_simple_lock_clear(&ptm->ptm_errorcheck);
+		ptm->ptm_owner = (void *)MUTEX_PSHARED_BIT;
+		ptm->ptm_magic = _PT_MUTEX_MAGIC;
+		ptm->ptm_waiters = NULL;
+		ptm->ptm_recursed = PSHARED_FREE;
+		return 0;
+	}
 
 	switch (type) {
 	case PTHREAD_MUTEX_ERRORCHECK:
@@ -282,6 +293,69 @@ again:
 	}
 }
 
+/*
+ * The process-shared mutexes. The fast paths of pthread_mutex_lock() and
+ * pthread_mutex_unlock() fail for them, because ptm_owner has
+ * MUTEX_PSHARED_BIT and no thread. The lock is the 32-bit word
+ * ptm_recursed, with the values PSHARED_FREE, PSHARED_LOCKED, and
+ * PSHARED_WAITERS (locked, and threads can wait). The waits are WAITADDR
+ * calls of the kernel on the word (U. Drepper, "Futexes are tricky",
+ * mutex 2). A process-shared mutex is of the type PTHREAD_MUTEX_NORMAL.
+ */
+static int
+pthread__mutex_pshared_lock(pthread_mutex_t *ptm, const struct timespec *ts)
+{
+	volatile uint32_t *word = &ptm->ptm_recursed;
+	uint32_t c;
+	int error;
+
+	c = atomic_cas_32(word, PSHARED_FREE, PSHARED_LOCKED);
+	if (c == PSHARED_FREE)
+		goto locked;
+	if (c != PSHARED_WAITERS)
+		c = atomic_swap_32(word, PSHARED_WAITERS);
+	while (c != PSHARED_FREE) {
+		error = __minix_waitaddr(word, PSHARED_WAITERS, CLOCK_REALTIME,
+		    ts);
+		if (error == ETIMEDOUT || error == ENOSYS)
+			return error;
+		c = atomic_swap_32(word, PSHARED_WAITERS);
+	}
+locked:
+#ifndef PTHREAD__ATOMIC_IS_MEMBAR
+	membar_enter();
+#endif
+	return 0;
+}
+
+static int
+pthread__mutex_pshared_trylock(pthread_mutex_t *ptm)
+{
+	if (atomic_cas_32(&ptm->ptm_recursed, PSHARED_FREE, PSHARED_LOCKED) !=
+	    PSHARED_FREE)
+		return EBUSY;
+#ifndef PTHREAD__ATOMIC_IS_MEMBAR
+	membar_enter();
+#endif
+	return 0;
+}
+
+static int
+pthread__mutex_pshared_unlock(pthread_mutex_t *ptm)
+{
+	uint32_t c;
+
+#ifndef PTHREAD__ATOMIC_IS_MEMBAR
+	membar_exit();
+#endif
+	c = atomic_swap_32(&ptm->ptm_recursed, PSHARED_FREE);
+	if (c == PSHARED_FREE)
+		return EPERM;
+	if (c == PSHARED_WAITERS)
+		(void)__minix_wakeaddr(&ptm->ptm_recursed, 1);
+	return 0;
+}
+
 NOINLINE static int
 pthread__mutex_lock_slow(pthread_mutex_t *ptm, const struct timespec *ts)
 {
@@ -293,6 +367,8 @@ pthread__mutex_lock_slow(pthread_mutex_t *ptm, const struct timespec *ts)
 	    ptm->ptm_magic == _PT_MUTEX_MAGIC);
 
 	owner = ptm->ptm_owner;
+	if (MUTEX_PSHARED(owner))
+		return pthread__mutex_pshared_lock(ptm, ts);
 	self = pthread__self();
 
 	/* Recursive or errorcheck? */
@@ -410,6 +486,9 @@ pthread_mutex_trylock(pthread_mutex_t *ptm)
 		return 0;
 	}
 
+	if (MUTEX_PSHARED(val))
+		return pthread__mutex_pshared_trylock(ptm);
+
 	if (MUTEX_RECURSIVE(val)) {
 		if (MUTEX_OWNER(val) == 0) {
 			new = (void *)((uintptr_t)self | (uintptr_t)val);
@@ -468,6 +547,8 @@ pthread__mutex_unlock_slow(pthread_mutex_t *ptm)
 
 	self = pthread__self();
 	owner = ptm->ptm_owner;
+	if (MUTEX_PSHARED(owner))
+		return pthread__mutex_pshared_unlock(ptm);
 	weown = (MUTEX_OWNER(owner) == (uintptr_t)self);
 	deferred = (int)((uintptr_t)owner & MUTEX_DEFERRED_BIT);
 	error = 0;
@@ -632,9 +713,9 @@ pthread_mutexattr_destroy(pthread_mutexattr_t *attr)
 }
 
 /*
- * The mutexes are private to a process: the waiters park with the LWP
- * numbers of the process. PTHREAD_PROCESS_SHARED needs a wait of the
- * kernel on an address of shared memory.
+ * ptma_private holds the type of the mutex and MUTEXATTR_PSHARED. A
+ * process-shared mutex waits with the WAITADDR call of the kernel, thus
+ * PTHREAD_PROCESS_SHARED needs that call.
  */
 int
 pthread_mutexattr_getpshared(const pthread_mutexattr_t * __restrict attr,
@@ -643,23 +724,33 @@ pthread_mutexattr_getpshared(const pthread_mutexattr_t * __restrict attr,
 	pthread__error(EINVAL, "Invalid mutex attribute",
 	    attr->ptma_magic == _PT_MUTEXATTR_MAGIC);
 
-	*pshared = PTHREAD_PROCESS_PRIVATE;
+	*pshared = ((intptr_t)attr->ptma_private & MUTEXATTR_PSHARED) ?
+	    PTHREAD_PROCESS_SHARED : PTHREAD_PROCESS_PRIVATE;
 	return 0;
 }
 
 int
 pthread_mutexattr_setpshared(pthread_mutexattr_t *attr, int pshared)
 {
+	intptr_t value;
+
 	pthread__error(EINVAL, "Invalid mutex attribute",
 	    attr->ptma_magic == _PT_MUTEXATTR_MAGIC);
 
+	value = (intptr_t)attr->ptma_private & ~MUTEXATTR_PSHARED;
 	switch (pshared) {
 	case PTHREAD_PROCESS_PRIVATE:
-		return 0;
+		break;
 	case PTHREAD_PROCESS_SHARED:
-		return ENOSYS;
+		if (!__minix_waitaddr_present())
+			return ENOSYS;
+		value |= MUTEXATTR_PSHARED;
+		break;
+	default:
+		return EINVAL;
 	}
-	return EINVAL;
+	attr->ptma_private = (void *)value;
+	return 0;
 }
 
 int
@@ -668,7 +759,7 @@ pthread_mutexattr_gettype(const pthread_mutexattr_t *attr, int *typep)
 	pthread__error(EINVAL, "Invalid mutex attribute",
 	    attr->ptma_magic == _PT_MUTEXATTR_MAGIC);
 
-	*typep = (int)(intptr_t)attr->ptma_private;
+	*typep = (int)((intptr_t)attr->ptma_private & ~MUTEXATTR_PSHARED);
 	return 0;
 }
 
@@ -685,7 +776,8 @@ pthread_mutexattr_settype(pthread_mutexattr_t *attr, int type)
 	case PTHREAD_MUTEX_NORMAL:
 	case PTHREAD_MUTEX_ERRORCHECK:
 	case PTHREAD_MUTEX_RECURSIVE:
-		attr->ptma_private = (void *)(intptr_t)type;
+		attr->ptma_private = (void *)(intptr_t)(type |
+		    ((intptr_t)attr->ptma_private & MUTEXATTR_PSHARED));
 		return 0;
 	default:
 		return EINVAL;

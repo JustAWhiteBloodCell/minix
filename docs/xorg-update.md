@@ -106,8 +106,9 @@ These items need work in MINIX-CS or in the packages:
    fences through `libxshmfence`, which needs a mutex and a condition
    variable in shared memory (`pthread_mutexattr_setpshared()` and
    `pthread_condattr_setpshared()` with `PTHREAD_PROCESS_SHARED`), or a
-   futex. libpthread of MINIX-CS does not have them yet. This item is
-   necessary for stage 4.
+   futex. libpthread supplies process-shared mutexes and condition
+   variables: they wait with the `WAITADDR` and `WAKEADDR` calls of the
+   kernel on a 32-bit word in shared memory. Done.
 5. **i915 ioctls of iris.** `iris` uses `I915_GEM_CREATE_EXT`,
    `I915_GEM_MMAP_OFFSET`, contexts with VM, sync objects and
    `I915_QUERY`. The shim runs the drm-kmod code for them, but no
@@ -221,7 +222,7 @@ stack must not need them:
 | 0 | Build container with meson, the meson cross file, `mxh build ports` with the first package (libdrm) | `drmdevice` of libdrm on a node (`xorg` suite) | Done |
 | 1 | Bochs KMS driver for QEMU | `modetest` sets a mode and draws; `screendump` shows it (`xorg` suite) | Done |
 | 2 | pixman, the protocol headers, the client libraries, the X server 26.1 with `modesetting` (no glamor), the input drivers | Xorg starts on the Bochs device and on i915, and answers `xdpyinfo`; `screendump`; the input smoke check | 4 to 6 days; done: the X server on the Bochs device and the input (evdev) (`xorg` suite), and the X server on i915 of the T480 (eDP and HDMI at 1920x1080). Open: a current `xkbcomp` (the one of the base system does not know some key symbols of the server; not fatal) |
-| 3 | Mesa with `softpipe`, GLX, EGL and GBM | `glxinfo` and `glxgears` on a node | Done on QEMU: Mesa 26.3.3 with `softpipe` renders through GLX of the X server (`glxinfo`, `glxgears` at approximately 200 frames per second) and through EGL on GBM without X (`harness/guest/xorg/eglgbm.c`). Open: `eglinfo -p gbm` (the EGL default display) does not find a device, because MINIX-CS has no DRM render nodes. The gaps that Mesa found in MINIX-CS, each with a regression check: `pthread_mutex_timedlock()`, the `pshared` attributes (process-private only), the CPU time clocks (`CLOCK_THREAD_CPUTIME_ID`, `pthread_getcpuclockid()`), `<stdalign.h>`, `<stdnoreturn.h>`, `static_assert`, `sincos()` |
+| 3 | Mesa with `softpipe`, GLX, EGL and GBM | `glxinfo` and `glxgears` on a node | Done on QEMU: Mesa 26.3.3 with `softpipe` renders through GLX of the X server (`glxinfo`, `glxgears` at approximately 200 frames per second) and through EGL on GBM without X (`harness/guest/xorg/eglgbm.c`). Open: `eglinfo -p gbm` (the EGL default display) does not find a device, because MINIX-CS has no DRM render nodes. The gaps that Mesa found in MINIX-CS, each with a regression check: `pthread_mutex_timedlock()`, the `pshared` attributes, the CPU time clocks (`CLOCK_THREAD_CPUTIME_ID`, `pthread_getcpuclockid()`), `<stdalign.h>`, `<stdnoreturn.h>`, `static_assert`, `sincos()` |
 | 4 | Mesa `iris`, glamor and DRI3 on the T480 | `glxinfo` shows `iris`; `glxgears`; Xorg with glamor | 3 to 7 days; most of the risk is in the i915 shim |
 | 5 | The new stack becomes the default; LXQt work continues on it | all suites with `--x11` | 1 to 2 days |
 

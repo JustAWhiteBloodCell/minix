@@ -2931,6 +2931,12 @@ struct minix_ipcvecs {
 	int (*pool_replyrec)(endpoint_t dest, message *m_ptr, int *st);
 	/* The end of a page fault for VM. NULL if the kernel does not have it. */
 	int (*faultrec)(endpoint_t proc, message *m_ptr, int *st);
+	/* The waits on a shared address (WAITADDR, WAKEADDR, ADDRKEY). NULL if
+	 * the kernel does not have them.
+	 */
+	int (*waitaddr)(struct minix_waitaddr *mw);
+	int (*wakeaddr)(int count, vir_bytes addr);
+	int (*addrkey)(struct minix_addrkey *ak);
 };
 
 /* kernel-set IPC vectors retrieved by a constructor in

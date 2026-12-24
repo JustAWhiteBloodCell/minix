@@ -170,6 +170,23 @@ struct	__pthread_st {
 #define PT_FLAG_EXPLICIT_SCHED	0x0080
 #define PT_FLAG_SUSPENDED	0x0100	/* In the suspended queue */
 
+/*
+ * The process-shared mutexes and condition variables (pthread_mutex.c,
+ * pthread_cond.c). MUTEXATTR_PSHARED is a bit of ptma_private, beside the
+ * type of the mutex. The PSHARED_* values are the values of the lock word
+ * of a process-shared mutex.
+ */
+#define MUTEXATTR_PSHARED	0x100
+#define PSHARED_FREE		0
+#define PSHARED_LOCKED		1
+#define PSHARED_WAITERS		2
+
+/* The waits on a shared address of libc (_minix_waitaddr.c). */
+int	__minix_waitaddr(volatile uint32_t *, uint32_t, clockid_t,
+	    const struct timespec *);
+int	__minix_wakeaddr(volatile uint32_t *, int);
+int	__minix_waitaddr_present(void);
+
 #define PT_MAGIC	0x11110001
 #define PT_DEAD		0xDEAD0001
 

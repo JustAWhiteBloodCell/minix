@@ -48,6 +48,7 @@
 #include <sys/cdefs.h>
 __RCSID("$NetBSD: pthread_cond.c,v 1.63 2014/01/31 20:44:01 christos Exp $");
 
+#include <limits.h>
 #include <stdlib.h>
 #include <errno.h>
 #include <sys/time.h>
@@ -75,11 +76,61 @@ __strong_alias(__libc_cond_wait,pthread_cond_wait)
 __strong_alias(__libc_cond_timedwait,pthread_cond_timedwait)
 __strong_alias(__libc_cond_destroy,pthread_cond_destroy)
 
+/*
+ * ptca_private of an attribute object: NULL (CLOCK_REALTIME, private to
+ * the process), or this structure. ptc_private of a condition variable
+ * points to a copy of the clock.
+ */
+struct pthread_condattr_private {
+	clockid_t	ptcap_clock;	/* first: ptc_private copies it */
+	int		ptcap_pshared;
+};
+
+/*
+ * A process-shared condition variable has no queue of threads and no
+ * pointers: ptqh_first of ptc_waiters is PTC_PSHARED, thus the queue is
+ * not empty for the fast paths of pthread_cond_signal() and
+ * pthread_cond_broadcast(). The storage of ptqh_last holds two 32-bit
+ * words: the sequence number of the wake-ups, and the clock. A waiter
+ * waits with the WAITADDR call of the kernel while the sequence number
+ * does not change.
+ */
+#define PTC_PSHARED		((pthread_t)1)
+#define PTC_IS_PSHARED(c)	((c)->ptc_waiters.ptqh_first == PTC_PSHARED)
+#define PTC_SEQ(c)	(&((volatile uint32_t *)&(c)->ptc_waiters.ptqh_last)[0])
+#define PTC_CLOCK(c)	(&((volatile uint32_t *)&(c)->ptc_waiters.ptqh_last)[1])
+
 static clockid_t
 pthread_cond_getclock(const pthread_cond_t *cond)
 {
 	return cond->ptc_private ? 
 	    *(clockid_t *)cond->ptc_private : CLOCK_REALTIME;
+}
+
+static int
+pthread__cond_pshared_wait(pthread_cond_t *cond, pthread_mutex_t *mutex,
+    const struct timespec *abstime)
+{
+	uint32_t seq;
+	int error;
+
+	seq = *PTC_SEQ(cond);
+	membar_consumer();
+	pthread_mutex_unlock(mutex);
+	error = __minix_waitaddr(PTC_SEQ(cond), seq, (clockid_t)*PTC_CLOCK(cond),
+	    abstime);
+	pthread_mutex_lock(mutex);
+	/* A signal, an unpark or a changed number is a spurious wake-up. */
+	if (error == ETIMEDOUT || error == ENOSYS)
+		return error;
+	return 0;
+}
+
+static int
+pthread__cond_pshared_wake(pthread_cond_t *cond, int count)
+{
+	atomic_inc_32(PTC_SEQ(cond));
+	return __minix_wakeaddr(PTC_SEQ(cond), count);
 }
 
 int
@@ -95,7 +146,14 @@ pthread_cond_init(pthread_cond_t *cond, const pthread_condattr_t *attr)
 	pthread_lockinit(&cond->ptc_lock);
 	PTQ_INIT(&cond->ptc_waiters);
 	cond->ptc_mutex = NULL;
-	if (attr && attr->ptca_private) {
+	if (attr && attr->ptca_private &&
+	    ((struct pthread_condattr_private *)attr->ptca_private)->
+	    ptcap_pshared) {
+		cond->ptc_waiters.ptqh_first = PTC_PSHARED;
+		*PTC_SEQ(cond) = 0;
+		*PTC_CLOCK(cond) = (uint32_t)*(clockid_t *)attr->ptca_private;
+		cond->ptc_private = NULL;
+	} else if (attr && attr->ptca_private) {
 		cond->ptc_private = malloc(sizeof(clockid_t));
 		if (cond->ptc_private == NULL)
 			return errno;
@@ -135,6 +193,8 @@ pthread_cond_timedwait(pthread_cond_t *cond, pthread_mutex_t *mutex,
 
 	if (__predict_false(__uselibcstub))
 		return __libc_cond_timedwait_stub(cond, mutex, abstime);
+	if (PTC_IS_PSHARED(cond))
+		return pthread__cond_pshared_wait(cond, mutex, abstime);
 
 	pthread__error(EINVAL, "Invalid condition variable",
 	    cond->ptc_magic == _PT_COND_MAGIC);
@@ -226,6 +286,8 @@ pthread__cond_wake_one(pthread_cond_t *cond)
 
 	pthread__error(EINVAL, "Invalid condition variable",
 	    cond->ptc_magic == _PT_COND_MAGIC);
+	if (PTC_IS_PSHARED(cond))
+		return pthread__cond_pshared_wake(cond, 1);
 
 	/*
 	 * Pull the first thread off the queue.  If the current thread
@@ -295,6 +357,8 @@ pthread__cond_wake_all(pthread_cond_t *cond)
 
 	pthread__error(EINVAL, "Invalid condition variable",
 	    cond->ptc_magic == _PT_COND_MAGIC);
+	if (PTC_IS_PSHARED(cond))
+		return pthread__cond_pshared_wake(cond, INT_MAX);
 
 	/*
 	 * Try to defer waking threads (see pthread_cond_signal()).
@@ -339,6 +403,8 @@ int
 _pthread_cond_has_waiters_np(pthread_cond_t *cond)
 {
 
+	if (PTC_IS_PSHARED(cond))
+		return 1;
 	return !PTQ_EMPTY(&cond->ptc_waiters);
 }
 
@@ -352,15 +418,26 @@ pthread_condattr_init(pthread_condattr_t *attr)
 	return 0;
 }
 
+static struct pthread_condattr_private *
+pthread__condattr_private(void)
+{
+	struct pthread_condattr_private *p;
+
+	if ((p = malloc(sizeof(*p))) == NULL)
+		return NULL;
+	p->ptcap_clock = CLOCK_REALTIME;
+	p->ptcap_pshared = 0;
+	return p;
+}
+
 int
 pthread_condattr_setclock(pthread_condattr_t *attr, clockid_t clck)
 {
 	switch (clck) {
 	case CLOCK_MONOTONIC:
 	case CLOCK_REALTIME:
-		if (attr->ptca_private == NULL)
-			attr->ptca_private = malloc(sizeof(clockid_t));
-		if (attr->ptca_private == NULL)
+		if (attr->ptca_private == NULL &&
+		    (attr->ptca_private = pthread__condattr_private()) == NULL)
 			return errno;
 		*(clockid_t *)attr->ptca_private = clck;
 		return 0;
@@ -369,18 +446,23 @@ pthread_condattr_setclock(pthread_condattr_t *attr, clockid_t clck)
 	}
 }
 
-/* The condition variables are private to a process, as the mutexes are. */
 int
 pthread_condattr_getpshared(const pthread_condattr_t * __restrict attr,
     int * __restrict pshared)
 {
+	struct pthread_condattr_private *p = attr->ptca_private;
+
 	pthread__error(EINVAL, "Invalid condition variable attribute",
 	    attr->ptca_magic == _PT_CONDATTR_MAGIC);
 
-	*pshared = PTHREAD_PROCESS_PRIVATE;
+	*pshared = (p != NULL && p->ptcap_pshared) ? PTHREAD_PROCESS_SHARED :
+	    PTHREAD_PROCESS_PRIVATE;
 	return 0;
 }
 
+/* A process-shared condition variable needs the WAITADDR call of the
+ * kernel.
+ */
 int
 pthread_condattr_setpshared(pthread_condattr_t *attr, int pshared)
 {
@@ -389,11 +471,19 @@ pthread_condattr_setpshared(pthread_condattr_t *attr, int pshared)
 
 	switch (pshared) {
 	case PTHREAD_PROCESS_PRIVATE:
-		return 0;
 	case PTHREAD_PROCESS_SHARED:
-		return ENOSYS;
+		break;
+	default:
+		return EINVAL;
 	}
-	return EINVAL;
+	if (pshared == PTHREAD_PROCESS_SHARED && !__minix_waitaddr_present())
+		return ENOSYS;
+	if (attr->ptca_private == NULL &&
+	    (attr->ptca_private = pthread__condattr_private()) == NULL)
+		return errno;
+	((struct pthread_condattr_private *)attr->ptca_private)->ptcap_pshared =
+	    (pshared == PTHREAD_PROCESS_SHARED);
+	return 0;
 }
 
 int
