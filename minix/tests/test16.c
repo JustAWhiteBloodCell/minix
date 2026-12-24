@@ -269,7 +269,10 @@ void test16f()
   if (pa != ta || pc == tc || pm == tm) e(69);
   if (rename("T16.i", "T16.i1") != 0) e(70);
   get_times("T16.i1", &ta, &tc, &tm);
-  if (xa != ta || xc != tc || xm != tm) e(71);
+  /* POSIX lets rename() mark the ctime of the renamed file for update. UFS
+   * does; MFS does not.
+   */
+  if (xa != ta || tc < xc || xm != tm) e(71);
   get_times(".", &a, &c, &m);
   if (a != wa || c == wc || m == wm || wc != wm) e(72);
   if (chmod("T16.j", 0777) != 0) e(73);
