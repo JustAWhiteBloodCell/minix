@@ -547,8 +547,8 @@ shim does it), the `xsave` area in `ucontext_t`.
 `wc`, `head` and `tail` run. Two changes of MINIX-CS were necessary:
 VFS lets a UNIX socket go over a UNIX socket in `SCM_RIGHTS`, and
 `FIONREAD` has the NetBSD value and works on terminals, pipes and files.
-Not done: `SCM_CREDS`, `EVFILT_USER` and `EVFILT_PROCDESC`, `NOTE_ABSTIME`
-timers.
+`EVFILT_USER` is a filter of the kqueues of VFS (with the NetBSD number
+8). Not done: `SCM_CREDS`, `EVFILT_PROCDESC`, `NOTE_ABSTIME` timers.
 
 More calls of group 2 are done (the program `calls` in the `fbsd`
 suite): `pselect` and `ppoll` with a signal mask, `wait6`, `sigtimedwait`,

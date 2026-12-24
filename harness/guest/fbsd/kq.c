@@ -3,7 +3,8 @@
  * group 2). It checks EVFILT_READ and EVFILT_WRITE on a pipe with udata;
  * EV_EOF; EVFILT_TIMER in milliseconds and in microseconds; EVFILT_SIGNAL;
  * EVFILT_PROC with NOTE_EXIT; EVFILT_VNODE with NOTE_WRITE; EV_DELETE;
- * more than 32 changes in one call; and kqueuex(KQUEUE_CLOEXEC).
+ * more than 32 changes in one call; kqueuex(KQUEUE_CLOEXEC); and
+ * EVFILT_USER with NOTE_TRIGGER and NOTE_FFOR.
  *
  * Root cause that it shows if it fails: the kevent translation of the shim
  * (sys_kq.c of minix/compat/fbsdshim).
@@ -143,6 +144,16 @@ main(int argc, char **argv)
 
 	kq = kqueuex(KQUEUE_CLOEXEC);
 	CHECK(kq >= 0 && fcntl(kq, F_GETFD) == FD_CLOEXEC, "kqueuex");
+
+	EV_SET(&ch[0], 7, EVFILT_USER, EV_ADD | EV_CLEAR, NOTE_FFCOPY | 1, 0,
+	    &marker);
+	EV_SET(&ch[1], 7, EVFILT_USER, 0, NOTE_TRIGGER | NOTE_FFOR | 4, 9,
+	    NULL);
+	n = kevent(kq, ch, 2, ev, 8, &two_s);
+	CHECK(n == 1 && ev[0].filter == EVFILT_USER && ev[0].ident == 7 &&
+	    ev[0].fflags == 5 && ev[0].data == 9 && ev[0].udata == &marker,
+	    "EVFILT_USER: n %d filter %d fflags %#x", n,
+	    n > 0 ? ev[0].filter : 0, n > 0 ? ev[0].fflags : 0);
 	close(kq);
 
 	printf("%s: %s\n", argv[0], fail ? "FAIL" : "PASS");

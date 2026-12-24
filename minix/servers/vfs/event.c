@@ -62,7 +62,8 @@ struct knote {
   intptr_t kn_udata;
   int kn_disabled;		/* EV_DISABLE */
   int kn_rearm;			/* arm the descriptor after the report */
-  int64_t kn_hits;		/* EVFILT_TIMER, EVFILT_SIGNAL: the count */
+  int64_t kn_hits;		/* EVFILT_TIMER, EVFILT_SIGNAL: the count;
+				 * EVFILT_USER: 1 if triggered */
   uint32_t kn_fflags;		/* EVFILT_VNODE, EVFILT_PROC: the NOTE_* */
   int64_t kn_data;		/* EVFILT_PROC: the data of the report */
   int kn_dead;			/* EVFILT_PROC: the process exited */
@@ -90,6 +91,7 @@ static void kqueue_signals_update(struct fproc *owner);
 static void knote_drop(struct knote *kn);
 static void knote_timer(int index);
 static void kevent_timeout(int slot);
+static void knote_user_touch(struct knote *kn, const struct kevent *kev);
 
 /*===========================================================================*
  *				init_kqueue				     *
@@ -491,6 +493,8 @@ static int knote_attach(struct kqueue *kq, const struct kevent *kev)
   case EVFILT_TIMER:
 	if (kev->data <= 0) return(EINVAL);
 	break;
+  case EVFILT_USER:
+	break;
   default:
 	return(EINVAL);
   }
@@ -517,6 +521,10 @@ static int knote_attach(struct kqueue *kq, const struct kevent *kev)
   kn->kn_dead = FALSE;
   kn->kn_vnode = vp;
   LIST_INSERT_HEAD(&kq->kq_knotes, kn, kn_next);
+  if (kn->kn_filter == EVFILT_USER) {
+	kn->kn_sfflags = 0;
+	knote_user_touch(kn, kev);
+  }
   if (kn->kn_filter == EVFILT_VNODE)
 	nr_vnode_knotes++;
   if (kn->kn_filter == EVFILT_SIGNAL)
@@ -544,6 +552,30 @@ static int knote_attach(struct kqueue *kq, const struct kevent *kev)
 }
 
 /*===========================================================================*
+ *				knote_user_touch			     *
+ *===========================================================================*/
+static void knote_user_touch(struct knote *kn, const struct kevent *kev)
+{
+/* Apply the change 'kev' to the EVFILT_USER event 'kn': the operation of
+ * NOTE_FFCTRLMASK on the flags of the event, the data, and NOTE_TRIGGER.
+ * A trigger wakes the callers that wait for the kqueue.
+ */
+  uint32_t ffflags = kev->fflags & NOTE_FFLAGSMASK;
+
+  switch (kev->fflags & NOTE_FFCTRLMASK) {
+  case NOTE_FFAND:	kn->kn_sfflags &= ffflags; break;
+  case NOTE_FFOR:	kn->kn_sfflags |= ffflags; break;
+  case NOTE_FFCOPY:	kn->kn_sfflags = ffflags; break;
+  default:		break;
+  }
+  kn->kn_sdata = kev->data;
+  if (kev->fflags & NOTE_TRIGGER) {
+	kn->kn_hits = 1;
+	kqueue_ready(kn->kn_kq);
+  }
+}
+
+/*===========================================================================*
  *				kevent_change				     *
  *===========================================================================*/
 static int kevent_change(struct kqueue *kq, const struct kevent *kev)
@@ -567,7 +599,8 @@ static int kevent_change(struct kqueue *kq, const struct kevent *kev)
 
 	/* Change the event. */
 	kn->kn_flags = kev->flags & (EV_ONESHOT | EV_CLEAR);
-	kn->kn_sfflags = kev->fflags;
+	if (kn->kn_filter != EVFILT_USER)
+		kn->kn_sfflags = kev->fflags;
 	kn->kn_udata = kev->udata;
 	if (kn->kn_filter == EVFILT_TIMER && kev->data > 0 &&
 	    kev->data != kn->kn_sdata) {
@@ -585,6 +618,9 @@ static int kevent_change(struct kqueue *kq, const struct kevent *kev)
 	knote_drop(kn);
 	return(OK);
   }
+  /* A change of a user event that exists: also without EV_ADD. */
+  if (kn->kn_filter == EVFILT_USER)
+	knote_user_touch(kn, kev);
   if (kev->flags & EV_DISABLE)
 	kn->kn_disabled = TRUE;
   if ((kev->flags & EV_ENABLE) && kn->kn_disabled) {
@@ -659,6 +695,12 @@ static int knote_report(struct knote *kn, struct kevent *kev)
 		kev->flags |= EV_EOF;
 	kn->kn_fflags = 0;
 	kn->kn_data = 0;
+  } else if (kn->kn_filter == EVFILT_USER) {
+	/* The event stays triggered until a report with EV_CLEAR. */
+	kev->fflags = kn->kn_sfflags;
+	kev->data = kn->kn_sdata;
+	if (kn->kn_flags & EV_CLEAR)
+		kn->kn_hits = 0;
   } else {
 	/* EVFILT_TIMER and EVFILT_SIGNAL count, and clear the count. */
 	kev->data = kn->kn_hits;

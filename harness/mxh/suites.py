@@ -1359,6 +1359,8 @@ REGRESS_CHECKS = [
      "cc -o kqueue kqueue.c", "./kqueue"),
     ("kqueue file, process and signal events",
      "cc -o kqueue_notes kqueue_notes.c", "./kqueue_notes"),
+    ("kqueue user events (EVFILT_USER), also from a different thread",
+     "cc -o kqueue_user kqueue_user.c -lpthread", "./kqueue_user"),
     ("a signal directly after EV_ADD of EVFILT_SIGNAL counts (the kill "
      "overtook the message of VFS to PM)",
      "cc -o kqueue_sigorder kqueue_sigorder.c", "./kqueue_sigorder"),

@@ -43,7 +43,8 @@
 #define	EVFILT_PROC		4U	/* attached to struct proc */
 #define	EVFILT_SIGNAL		5U	/* attached to struct proc */
 #define	EVFILT_TIMER		6U	/* arbitrary timer (in ms) */
-#define	EVFILT_SYSCOUNT		7U	/* number of filters */
+#define	EVFILT_USER		8U	/* user events */
+#define	EVFILT_SYSCOUNT		9U	/* number of filters */
 
 #define	EV_SET(kevp, a, b, c, d, e, f)					\
 do {									\
@@ -92,6 +93,18 @@ struct kevent {
  * data/hint flags for EVFILT_{READ|WRITE}, shared with userspace
  */
 #define	NOTE_LOWAT	0x0001U			/* low water mark */
+
+/*
+ * data/hint flags for EVFILT_USER, shared with userspace
+ */
+#define	NOTE_FFNOP	0x00000000U		/* ignore input fflags */
+#define	NOTE_FFAND	0x40000000U		/* AND fflags */
+#define	NOTE_FFOR	0x80000000U		/* OR fflags */
+#define	NOTE_FFCOPY	0xc0000000U		/* copy fflags */
+#define	NOTE_FFCTRLMASK	0xc0000000U		/* mask for operations */
+#define	NOTE_FFLAGSMASK	0x00ffffffU
+#define	NOTE_TRIGGER	0x01000000U		/* cause the event to be
+						   triggered for output */
 
 /*
  * data/hint flags for EVFILT_VNODE, shared with userspace
