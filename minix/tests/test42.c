@@ -1435,6 +1435,7 @@ void test_reattach_child()
 
 void test_reattach()
 {
+  struct sigaction sa;
   pid_t pid;
   int r, status, count;
 
@@ -1450,7 +1451,10 @@ void test_reattach()
 
   WRITE(0);
 
-  signal(SIGALRM, dummy_handler);
+  /* The alarm must interrupt waitpid(): no SA_RESTART. */
+  memset(&sa, 0, sizeof(sa));
+  sa.sa_handler = dummy_handler;
+  sigaction(SIGALRM, &sa, NULL);
   alarm(1);
 
   /* Start tracing system calls. We don't know how many there will be until
