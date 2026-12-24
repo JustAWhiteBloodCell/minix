@@ -267,6 +267,12 @@
 #  define SYS_PADCONF (KERNEL_CALL + 57)	/* sys_padconf() */
 
 #  define SYS_SETTLS (KERNEL_CALL + 58)	/* sys_settls() */
+/* The bases of SYS_SETTLS and PM_SETTLS. %gs exists only on amd64: a
+ * FreeBSD program sets it with sysarch(AMD64_SET_GSBASE).
+ */
+#  define SETTLS_FS		0	/* set the TLS base (%fs on amd64) */
+#  define SETTLS_GS		1	/* set the base of %gs */
+#  define SETTLS_GET_GS		2	/* get the base of %gs */
 
 #  define SYS_DTRACE (KERNEL_CALL + 59)	/* sys_dtrace() */
 

@@ -546,6 +546,7 @@ _ASSERT_MSG_SIZE(mess_lc_pm_rlimit);
 
 typedef struct {
 	vir_bytes base;
+	int which;		/* SETTLS_FS, SETTLS_GS or SETTLS_GET_GS */
 } mess_lc_pm_settls;
 _ASSERT_MSG_SIZE(mess_lc_pm_settls);
 
@@ -1244,7 +1245,8 @@ _ASSERT_MSG_SIZE(mess_lsys_krn_sys_fork);
 
 typedef struct {
 	endpoint_t endpt;
-	vir_bytes base;
+	vir_bytes base;		/* request: the new base; reply: the base */
+	int which;		/* SETTLS_FS, SETTLS_GS or SETTLS_GET_GS */
 } mess_lsys_krn_sys_settls;
 _ASSERT_MSG_SIZE(mess_lsys_krn_sys_settls);
 

@@ -54,6 +54,7 @@ int sys_runctl(endpoint_t proc_ep, int action, int flags);
 int sys_update(endpoint_t src_ep, endpoint_t dst_ep, int flags);
 int sys_statectl(int request, void* address, int length);
 int sys_settls(endpoint_t proc_ep, vir_bytes base);
+int sys_setgsbase(endpoint_t proc_ep, int which, vir_bytes *base);
 int sys_dtrace_info(uint64_t *freq, int *ncpu, int *nprobes, int *hz);
 int sys_dtrace_enable(int probe, int flags);
 int sys_dtrace_read(int cpu, vir_bytes addr, int count, uint32_t *drops);

@@ -142,6 +142,7 @@ void arch_proc_reset(struct proc *pr)
 
 	pr->p_seg.fpu_state = v;
 	pr->p_seg.p_tls_base = 0;
+	pr->p_seg.p_gs_base = 0;
 
 	/* Initialize the fundamentals that are (initially) the same for all
 	 * processes - the segment selectors it gets to use.

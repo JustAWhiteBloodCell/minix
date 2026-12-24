@@ -49,6 +49,7 @@ int do_exec(struct proc * caller, message * m_ptr)
   rp->p_seg.p_tls_base = m_ptr->m_lsys_krn_sys_exec.tls;
 #if defined(__x86_64__)
   rp->p_seg.p_shim = m_ptr->m_lsys_krn_sys_exec.shim;
+  rp->p_seg.p_gs_base = 0;
 #endif
 
   /* No reply to EXEC call */

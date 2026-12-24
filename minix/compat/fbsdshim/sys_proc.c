@@ -348,12 +348,15 @@ sys_getrlimit(struct shim_frame *f)
 /* sysarch(int op, char *parms) */
 #define FBSD_AMD64_GET_FSBASE	128
 #define FBSD_AMD64_SET_FSBASE	129
+#define FBSD_AMD64_GET_GSBASE	130
+#define FBSD_AMD64_SET_GSBASE	131
 
 int
 sys_sysarch(struct shim_frame *f)
 {
 	message m;
 	uint64_t base;
+	int r;
 
 	switch (f->rdi) {
 	case FBSD_AMD64_SET_FSBASE:
@@ -367,6 +370,23 @@ sys_sysarch(struct shim_frame *f)
 		/* The TCB of FreeBSD starts with its own address. */
 		__asm__ volatile("movq %%fs:0, %0" : "=r" (base));
 		*(uint64_t *) f->rsi = base;
+		f->result = 0;
+		return 0;
+	case FBSD_AMD64_SET_GSBASE:
+	case FBSD_AMD64_GET_GSBASE:
+		/* The sandbox of Firefox (wasm2c) puts the base of the
+		 * memory of WebAssembly in %gs.
+		 */
+		memset(&m, 0, sizeof(m));
+		if (f->rdi == FBSD_AMD64_SET_GSBASE) {
+			m.m_lc_pm_settls.base = *(const vir_bytes *) f->rsi;
+			m.m_lc_pm_settls.which = SETTLS_GS;
+		} else
+			m.m_lc_pm_settls.which = SETTLS_GET_GS;
+		if ((r = shim_call(PM_PROC_NR, PM_SETTLS, &m, &f->result)) != 0)
+			return r;
+		if (f->rdi == FBSD_AMD64_GET_GSBASE)
+			*(uint64_t *) f->rsi = m.m_lc_pm_settls.base;
 		f->result = 0;
 		return 0;
 	default:

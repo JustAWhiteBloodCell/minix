@@ -491,7 +491,20 @@ do_getrusage(void)
 int
 do_settls(void)
 {
-/* Set the TLS base of the caller. The kernel loads it into %gs. */
+/* Set the TLS base of the caller, or set or get its base of %gs. */
+	vir_bytes base = m_in.m_lc_pm_settls.base;
+	int r;
 
-	return sys_settls(mp->mp_endpoint, m_in.m_lc_pm_settls.base);
+	switch (m_in.m_lc_pm_settls.which) {
+	case SETTLS_FS:
+		return sys_settls(mp->mp_endpoint, base);
+	case SETTLS_GS:
+	case SETTLS_GET_GS:
+		r = sys_setgsbase(mp->mp_endpoint, m_in.m_lc_pm_settls.which,
+		    &base);
+		mp->mp_reply.m_lc_pm_settls.base = base;
+		return r;
+	default:
+		return EINVAL;
+	}
 }

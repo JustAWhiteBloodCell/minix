@@ -56,14 +56,22 @@ void enable_iop(struct proc *pp)
  *===========================================================================*/
 void load_tls(const struct proc *p)
 {
-/* Set the base of %fs to the TLS base of process 'p'. */
-  static reg_t tls_base[CONFIG_MAX_CPUS];
+/* Set the base of %fs to the TLS base of process 'p', and the base of %gs
+ * to its base of %gs. Only the SYSCALL entry uses %gs in the kernel, between
+ * two swapgs instructions, so the base of %gs stays the base of the process.
+ */
+  static reg_t tls_base[CONFIG_MAX_CPUS], gs_base[CONFIG_MAX_CPUS];
   unsigned cpu = cpuid;
 
   if (tls_base[cpu] != p->p_seg.p_tls_base) {
 	ia32_msr_write(AMD_MSR_FS_BASE, p->p_seg.p_tls_base >> 32,
 		(u32_t) p->p_seg.p_tls_base);
 	tls_base[cpu] = p->p_seg.p_tls_base;
+  }
+  if (gs_base[cpu] != p->p_seg.p_gs_base) {
+	ia32_msr_write(AMD_MSR_GS_BASE, p->p_seg.p_gs_base >> 32,
+		(u32_t) p->p_seg.p_gs_base);
+	gs_base[cpu] = p->p_seg.p_gs_base;
   }
 }
 

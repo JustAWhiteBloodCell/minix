@@ -36,7 +36,7 @@
  * library of MINIX in the library directories; new files, directories and
  * renames in a directory that /compat/freebsd has; the sysctl kern.proc
  * (kinfo_proc), kern.proc.pathname and kern.pid_max; LOCAL_PEERCRED of a
- * local socket.
+ * local socket; the base of %gs (sysarch AMD64_SET_GSBASE).
  *
  * Root cause that it shows if it fails: the call in the shim
  * (minix/compat/fbsdshim).
@@ -64,6 +64,7 @@
 #include <sys/resource.h>
 #include <sys/select.h>
 #include <sys/stat.h>
+#include <machine/sysarch.h>
 #include <sys/time.h>
 #include <sys/wait.h>
 
@@ -1140,6 +1141,45 @@ compat_paths(void)
  * LOCAL_PEERCRED gives struct xucred of the peer of a local socket: D-Bus
  * refused EXTERNAL authentication without it.
  */
+/*
+ * sysarch(AMD64_SET_GSBASE) sets the base of %gs: the sandbox of Firefox
+ * (wasm2c) puts the memory of WebAssembly there, and stopped with
+ * "wasm_rt_syscall_set_segue_base error" when the call failed. The base
+ * stays after a system call and a context switch, a child of fork(2) has
+ * it, and execve(2) clears it.
+ */
+static void
+gs_base(void)
+{
+	static uint64_t slot[2] = { 0x1122334455667788ULL, 0x99 };
+	void *base = NULL;
+	uint64_t v = 0;
+	pid_t pid;
+	int status;
+
+	if (amd64_set_gsbase(slot) != 0) {
+		CHECK(0, "amd64_set_gsbase");
+		return;
+	}
+	CHECK(amd64_get_gsbase(&base) == 0 && base == slot,
+	    "amd64_get_gsbase: %p, not %p", base, (void *) slot);
+	(void) getpid();
+	usleep(20000);
+	__asm__ volatile("movq %%gs:8, %0" : "=r" (v));
+	CHECK(v == 0x99, "%%gs:8 after a sleep: %#lx", (unsigned long) v);
+	if ((pid = fork()) == 0) {
+		__asm__ volatile("movq %%gs:0, %0" : "=r" (v));
+		_exit(v == 0x1122334455667788ULL ? 0 : 1);
+	}
+	CHECK(pid > 0 && waitpid(pid, &status, 0) == pid &&
+	    WIFEXITED(status) && WEXITSTATUS(status) == 0,
+	    "the child of fork has the base of %%gs");
+	CHECK(amd64_set_gsbase((void *) 0x800000000000ULL) == -1 &&
+	    errno == EINVAL, "amd64_set_gsbase of an address of the kernel");
+	CHECK(amd64_set_gsbase(NULL) == 0 && amd64_get_gsbase(&base) == 0 &&
+	    base == NULL, "amd64_set_gsbase(NULL)");
+}
+
 static void
 proc_info(const struct stat *prog)
 {
@@ -1230,6 +1270,7 @@ main(int argc, char **argv)
 	procdesc();
 	compat_paths();
 	proc_info(&prog);
+	gs_base();
 	sched_calls();
 	printf("%s: %s\n", argv[0], fail ? "FAIL" : "PASS");
 	return fail;
