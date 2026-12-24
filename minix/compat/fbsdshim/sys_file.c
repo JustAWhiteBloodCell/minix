@@ -198,6 +198,42 @@ compat_resolve(char *buf, size_t size, int follow_last)
 	return changed;
 }
 
+/* 'buf' holds a path of MINIX. While its last component is a symbolic
+ * link, replace it with the target of the link: an absolute target is in
+ * FBSD_ROOT if 'buf' is, a relative target is in the directory of the
+ * link. Return 0, or a FreeBSD error.
+ */
+int
+compat_follow(char *buf, size_t size)
+{
+	char link[PATH_MAX], tmp[PATH_MAX];
+	size_t rlen = sizeof(FBSD_ROOT) - 1, llen, dlen;
+	int loops, n, in_root;
+
+	for (loops = 0; loops < _POSIX_SYMLOOP_MAX; loops++) {
+		n = read_link(buf, link, sizeof(link));
+		if (n < 0)
+			return n == -FBSD_EINVAL ? 0 : -n;
+		llen = (size_t) n;
+		in_root = strncmp(buf, FBSD_ROOT, rlen) == 0 &&
+		    buf[rlen] == '/';
+		if (link[0] == '/') {
+			dlen = in_root ? rlen : 0;
+			memcpy(tmp, FBSD_ROOT, dlen);
+		} else {
+			for (dlen = strlen(buf); dlen > 0 && buf[dlen - 1] !=
+			    '/'; dlen--)
+				;
+			memcpy(tmp, buf, dlen);
+		}
+		if (dlen + llen + 1 > sizeof(tmp) || dlen + llen + 1 > size)
+			return FBSD_ENAMETOOLONG;
+		memcpy(tmp + dlen, link, llen + 1);
+		memcpy(buf, tmp, dlen + llen + 1);
+	}
+	return FBSD_ELOOP;
+}
+
 /* The directories of shared libraries. A path in them that is not in
  * FBSD_ROOT does not fall back to MINIX: the dynamic linker looks for a
  * library in /lib and /usr/lib before /usr/local/lib, and must not load a

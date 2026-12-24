@@ -114,8 +114,11 @@ str_eq(const char *a, const char *b, size_t blen)
 	return a[blen] == '\0';
 }
 
-static int
-copy_out(const void *val, size_t size, void *oldp, size_t *oldlenp)
+/* Copy the value 'val' of 'size' bytes to 'oldp' as sysctl(3) does: only
+ * the size if 'oldp' is NULL, ENOMEM if the buffer is too small.
+ */
+int
+sysctl_copy_out(const void *val, size_t size, void *oldp, size_t *oldlenp)
 {
 	if (oldp == NULL) {
 		*oldlenp = size;
@@ -152,7 +155,7 @@ vm_guest(void *oldp, size_t *oldlenp)
 		name = str_eq(vendor, "KVMKVMKVM", 9) ? "kvm" :
 		    "generic";
 	}
-	return copy_out(name, strlen(name) + 1, oldp, oldlenp);
+	return sysctl_copy_out(name, strlen(name) + 1, oldp, oldlenp);
 }
 
 /* kern.usrstack: the top of the stack of the main thread. */
@@ -161,7 +164,7 @@ usrstack(void *oldp, size_t *oldlenp)
 {
 	unsigned long top = shim_kerninfo()->kuserinfo->kui_user_sp;
 
-	return copy_out(&top, sizeof(top), oldp, oldlenp);
+	return sysctl_copy_out(&top, sizeof(top), oldp, oldlenp);
 }
 
 /* hw.availpages (sysconf(_SC_PHYS_PAGES)): the pages of hw.physmem64. */
@@ -177,7 +180,7 @@ availpages(void *oldp, size_t *oldlenp)
 	if ((r = shim_mib_sysctl(name, 2, &mem, &len, NULL, 0)) != 0)
 		return r;
 	pages = (long) (mem / 4096);
-	return copy_out(&pages, sizeof(pages), oldp, oldlenp);
+	return sysctl_copy_out(&pages, sizeof(pages), oldp, oldlenp);
 }
 
 int
@@ -220,12 +223,12 @@ node_get(const struct node *n, void *oldp, size_t *oldlenp, const void *newp,
 	case K_STR:
 		for (len = 0; n->str[len] != '\0'; len++)
 			;
-		return copy_out(n->str, len + 1, oldp, oldlenp);
+		return sysctl_copy_out(n->str, len + 1, oldp, oldlenp);
 	case K_INT:
 		iv = (int) n->val;
-		return copy_out(&iv, sizeof(iv), oldp, oldlenp);
+		return sysctl_copy_out(&iv, sizeof(iv), oldp, oldlenp);
 	case K_LONG:
-		return copy_out(&n->val, sizeof(n->val), oldp, oldlenp);
+		return sysctl_copy_out(&n->val, sizeof(n->val), oldp, oldlenp);
 	case K_FUNC:
 		return n->func(oldp, oldlenp);
 	case K_MIB:
@@ -245,7 +248,7 @@ sigtramp(void *oldp, size_t *oldlenp)
 
 	memset(ks, 0, sizeof(ks));
 	shim_sigtramp(&ks[0], &ks[1]);
-	return copy_out(ks, sizeof(ks), oldp, oldlenp);
+	return sysctl_copy_out(ks, sizeof(ks), oldp, oldlenp);
 }
 
 /* sysctl.name2oid ({ 0, 3 }): the number of a name. */
@@ -258,7 +261,7 @@ name2oid(const char *name, size_t namelen, void *oldp, size_t *oldlenp)
 		namelen--;
 	for (i = 0; i < NNODES; i++)
 		if (str_eq(nodes[i].name, name, namelen))
-			return copy_out(nodes[i].mib, nodes[i].len * sizeof(int),
+			return sysctl_copy_out(nodes[i].mib, nodes[i].len * sizeof(int),
 			    oldp, oldlenp);
 	return FBSD_ENOENT;
 }

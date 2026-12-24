@@ -35,7 +35,8 @@
  * process descriptor of pdfork(2) waits for the exit of the child; no
  * library of MINIX in the library directories; new files, directories and
  * renames in a directory that /compat/freebsd has; the sysctl kern.proc
- * (kinfo_proc) and kern.pid_max; LOCAL_PEERCRED of a local socket.
+ * (kinfo_proc), kern.proc.pathname and kern.pid_max; LOCAL_PEERCRED of a
+ * local socket.
  *
  * Root cause that it shows if it fails: the call in the shim
  * (minix/compat/fbsdshim).
@@ -87,6 +88,9 @@
 #include <wchar.h>
 
 static int fail;
+
+/* The dynamic section: only a dynamic program has it. */
+extern int _DYNAMIC __attribute__((weak));
 
 #define CHECK(cond, ...) do {						\
 	if (!(cond)) {							\
@@ -698,8 +702,11 @@ locales(void)
 
 	/* iconv(3) loads its conversion modules from /usr/lib/i18n and its
 	 * tables from /usr/share/i18n: GLib could not convert ("can't load
-	 * iconv conversion") when the FreeBSD files had neither.
+	 * iconv conversion") when the FreeBSD files had neither. A static
+	 * program cannot load the modules, also on FreeBSD.
 	 */
+	if (&_DYNAMIC == NULL)
+		return;
 	cd = iconv_open("UTF-8", "ISO-8859-1");
 	CHECK(cd != (iconv_t) -1, "iconv_open from ISO-8859-1 to UTF-8");
 	if (cd != (iconv_t) -1) {
@@ -1128,14 +1135,18 @@ compat_paths(void)
 /*
  * kvm_getprocs(3) (ps, Qt) reads the sysctl kern.proc, which gives FreeBSD
  * struct kinfo_proc; the sysctl kern.pid_max gives the largest process ID.
+ * Firefox finds its directory with kern.proc.pathname: the path of the file
+ * of the program, with no symbolic link in its last component.
  * LOCAL_PEERCRED gives struct xucred of the peer of a local socket: D-Bus
  * refused EXTERNAL authentication without it.
  */
 static void
-proc_info(void)
+proc_info(const struct stat *prog)
 {
 	struct kinfo_proc kp;
 	struct xucred xu;
+	struct stat st;
+	char path[PATH_MAX];
 	int mib[4] = { CTL_KERN, KERN_PROC, KERN_PROC_PID, 0 };
 	int sv[2], pid_max;
 	socklen_t len;
@@ -1155,6 +1166,21 @@ proc_info(void)
 	size = sizeof(kp);
 	CHECK(sysctl(mib, 4, &kp, &size, NULL, 0) == -1 && errno == ESRCH,
 	    "kern.proc.pid of a process that does not exist");
+
+	mib[2] = KERN_PROC_PATHNAME;
+	mib[3] = -1;
+	size = sizeof(path);
+	memset(path, 0, sizeof(path));
+	CHECK(sysctl(mib, 4, path, &size, NULL, 0) == 0 &&
+	    size == strlen(path) + 1 && path[0] == '/' &&
+	    lstat(path, &st) == 0 && S_ISREG(st.st_mode) &&
+	    st.st_dev == prog->st_dev && st.st_ino == prog->st_ino,
+	    "kern.proc.pathname: \"%s\"", path);
+	mib[3] = getpid();
+	size = sizeof(path);
+	CHECK(sysctl(mib, 4, path, &size, NULL, 0) == 0 &&
+	    lstat(path, &st) == 0 && st.st_ino == prog->st_ino,
+	    "kern.proc.pathname of the process ID");
 
 	size = sizeof(pid_max);
 	CHECK(sysctlbyname("kern.pid_max", &pid_max, &size, NULL, 0) == 0 &&
@@ -1176,8 +1202,12 @@ proc_info(void)
 int
 main(int argc, char **argv)
 {
+	struct stat prog;
+
 	(void) argc;
 	alarm(60);
+	/* The checks below change the working directory. */
+	CHECK(stat(argv[0], &prog) == 0, "stat of the program");
 	waits();
 	limits();
 	files();
@@ -1199,7 +1229,7 @@ main(int argc, char **argv)
 	shim_region();
 	procdesc();
 	compat_paths();
-	proc_info();
+	proc_info(&prog);
 	sched_calls();
 	printf("%s: %s\n", argv[0], fail ? "FAIL" : "PASS");
 	return fail;

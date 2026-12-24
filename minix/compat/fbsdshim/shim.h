@@ -235,6 +235,12 @@ int sys_mlock(struct shim_frame *f);
 struct stat;
 int shim_stat(const char *path, struct stat *st);
 int compat_resolve(char *buf, size_t size, int follow_last);
+int compat_follow(char *buf, size_t size);
+void shim_exec_path_init(void);
+int sysctl_copy_out(const void *val, size_t size, void *oldp,
+	size_t *oldlenp);
+int sysctl_copy_out(const void *val, size_t size, void *oldp,
+	size_t *oldlenp);
 int shim_mib_sysctl(const int *name, unsigned int namelen, void *oldp,
     size_t *oldlenp, const void *newp, size_t newlen);
 int shim_kern_proc(const int *name, unsigned int namelen, void *oldp,

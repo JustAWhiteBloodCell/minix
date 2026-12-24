@@ -9,7 +9,11 @@
  */
 #include "shim.h"
 
+#include <sys/exec.h>
+#include <sys/exec_elf.h>
 #include <sys/sysctl.h>
+#include <minix/com.h>
+#include <limits.h>
 
 /* struct kinfo_proc of FreeBSD 15 on amd64: offsets of the fields */
 #define KP_SIZE		1088
@@ -85,6 +89,9 @@
 #define FBSD_KERN_PROC_PROC	8
 #define FBSD_KERN_PROC_RGID	10
 #define FBSD_KERN_PROC_GID	11
+#define FBSD_KERN_PROC_PATHNAME	12
+
+#define FBSD_AT_EXECPATH	15	/* the path of the program */
 #define FBSD_KERN_PROC_INC_THREAD 0x10
 
 #define PUT(e, off, type, val)	do { type v_ = (type) (val);		\
@@ -196,6 +203,107 @@ convert(char *e, const struct kinfo_proc2 *p)
 	PUT(e, KP_RUSAGE + 72, int64_t, p->p_uru_majflt);
 }
 
+/* The path of the file of the program for kern.proc.pathname: absolute,
+ * without FBSD_ROOT and without a link in its last component, as
+ * vn_fullpath() of FreeBSD gives it. Empty until exec_path_find() runs.
+ */
+static char exec_path[PATH_MAX];
+static int exec_path_done;
+
+/* VFS gives the path of the program in the aux vector (AT_EXECPATH) as a
+ * path of MINIX, relative if the program was started with a relative
+ * path. struct ps_strings at the top of the stack points to the
+ * environment, and the aux vector follows it.
+ */
+static const char *
+aux_exec_path(void)
+{
+	const struct ps_strings *psp;
+	const AuxInfo *aux;
+
+	psp = (const struct ps_strings *)
+	    (shim_kerninfo()->kuserinfo->kui_user_sp - sizeof(*psp));
+	aux = (const AuxInfo *) (psp->ps_envstr + psp->ps_nenvstr + 1);
+	for (; aux->a_type != AT_NULL; aux++)
+		if (aux->a_type == FBSD_AT_EXECPATH)
+			return (const char *) aux->a_v;
+	return NULL;
+}
+
+/* Fill exec_path from AT_EXECPATH. Return 0, or a FreeBSD error. */
+static int
+exec_path_find(void)
+{
+	struct shim_frame f;
+	char path[PATH_MAX];
+	const char *aux, *p;
+	size_t rlen = sizeof(FBSD_ROOT) - 1, len;
+	int r;
+
+	exec_path_done = 1;
+	if ((aux = aux_exec_path()) == NULL || strlen(aux) + 1 > sizeof(path))
+		return FBSD_ENOENT;
+	memcpy(path, aux, strlen(aux) + 1);
+	if ((r = compat_follow(path, sizeof(path))) != 0)
+		return r;
+	p = path;
+	if (strncmp(p, FBSD_ROOT, rlen) == 0 && p[rlen] == '/')
+		p += rlen;
+	len = 0;
+	if (p[0] != '/') {
+		memset(&f, 0, sizeof(f));
+		f.rdi = (uint64_t) exec_path;
+		f.rsi = sizeof(exec_path);
+		if ((r = sys___getcwd(&f)) != 0)
+			return r;
+		len = strlen(exec_path);
+		while (p[0] == '.' && p[1] == '/')
+			p += 2;
+		if (len > 1)
+			exec_path[len++] = '/';
+	}
+	if (len + strlen(p) + 1 > sizeof(exec_path)) {
+		exec_path[0] = '\0';
+		return FBSD_ENAMETOOLONG;
+	}
+	memcpy(exec_path + len, p, strlen(p) + 1);
+	return 0;
+}
+
+/* Called at the first system call of a program. A relative path depends on
+ * the working directory, which the program can change: find the path now.
+ */
+void
+shim_exec_path_init(void)
+{
+	const char *aux;
+
+	if (exec_path_done)
+		return;
+	if ((aux = aux_exec_path()) == NULL || aux[0] != '/')
+		(void) exec_path_find();
+	else
+		exec_path_done = -1;
+}
+
+/* kern.proc.pathname.<pid>, for the calling process only. */
+static int
+proc_pathname(int pid, void *oldp, size_t *oldlenp)
+{
+	struct shim_frame f;
+	int r;
+
+	memset(&f, 0, sizeof(f));
+	if (pid != -1 && (sys_getpid(&f) != 0 || (uint64_t) pid != f.result))
+		return FBSD_ESRCH;
+	if (exec_path_done <= 0 && (r = exec_path_find()) != 0)
+		return r;
+	if (exec_path[0] == '\0')
+		return FBSD_ENOENT;
+	return sysctl_copy_out(exec_path, strlen(exec_path) + 1, oldp,
+	    oldlenp);
+}
+
 /* kern.proc.<req>.<arg>: { 1, 14, req, arg }, or { 1, 14, req } for
  * KERN_PROC_ALL and KERN_PROC_PROC.
  */
@@ -208,6 +316,9 @@ shim_kern_proc(const int *name, unsigned int namelen, void *oldp,
 	size_t len, i, n;
 
 	req = name[2] & ~FBSD_KERN_PROC_INC_THREAD;
+	if (req == FBSD_KERN_PROC_PATHNAME)
+		return namelen == 4 ? proc_pathname(name[3], oldp, oldlenp) :
+		    FBSD_EINVAL;
 	if (req == FBSD_KERN_PROC_ARGS) {
 		if (namelen != 4)
 			return FBSD_EINVAL;
