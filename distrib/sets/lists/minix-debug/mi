@@ -195,6 +195,7 @@
 ./usr/libdata/debug/sbin/clri.debug                     minix-debug     debug
 ./usr/libdata/debug/sbin/dhclient.debug                 minix-debug     debug
 ./usr/libdata/debug/sbin/dhcpcd.debug                   minix-debug     debug
+./usr/libdata/debug/sbin/dump.debug                     minix-debug     debug
 ./usr/libdata/debug/sbin/dumpfs.debug                   minix-debug     debug
 ./usr/libdata/debug/sbin/ffsinfo.debug                  minix-debug     debug
 ./usr/libdata/debug/sbin/fsck.debug                     minix-debug     debug
@@ -222,6 +223,7 @@
 ./usr/libdata/debug/sbin/rc-update.debug                minix-debug     debug
 ./usr/libdata/debug/sbin/rcorder.debug                  minix-debug     debug
 ./usr/libdata/debug/sbin/reboot.debug                   minix-debug     debug
+./usr/libdata/debug/sbin/restore.debug                  minix-debug     debug
 ./usr/libdata/debug/sbin/route.debug                    minix-debug     debug
 ./usr/libdata/debug/sbin/shutdown.debug                 minix-debug     debug
 ./usr/libdata/debug/sbin/start-stop-daemon.debug        minix-debug     debug

@@ -1646,6 +1646,9 @@ UFS_CHECKS = [
     ("the pages of a shared mapping of a removed file do not go to a new "
      "file with the same number (a sync wrote them to a directory: \"ffs_write: "
      "dir write\")", "cc -o ufs_mapreuse ufs_mapreuse.c", "sh mapreuse.sh"),
+    ("dump and restore: a full and a level 1 dump, restored into a new file "
+     "system, give the same tree; dump reads the mounted UFS root",
+     "true", "sh dump.sh"),
     ("an unmount stops the UFS file server at once (the leader dropped the "
      "SIGTERM of RS, and RS killed the server after 3 s)",
      "true", "sh umount_stop.sh"),

@@ -18,7 +18,7 @@ NOGCCERROR=	yes
 # "ufs" in the object directory gives the UFS headers of FreeBSD, not those
 # of NetBSD in /usr/include/ufs.
 CPPFLAGS+=	-include ${UFSDIR}/include/fbsd_compat.h
-CPPFLAGS+=	-I${UFSDIR}/include -I. -I${DIST}/lib/libufs
+CPPFLAGS+=	-I${UFSDIR}/include -I${DIST}/include -I. -I${DIST}/lib/libufs
 CFLAGS+=	-std=gnu99
 
 DPSRCS+=	ufs

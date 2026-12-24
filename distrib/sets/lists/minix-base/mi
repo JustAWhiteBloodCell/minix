@@ -371,6 +371,7 @@
 ./sbin/dhclient-script                                  minix-base
 ./sbin/dhclient                                         minix-base
 ./sbin/dhcpcd                                           minix-base
+./sbin/dump                                             minix-base
 ./sbin/dumpfs                                           minix-base
 ./sbin/ffsinfo                                          minix-base
 ./sbin/fsck                                             minix-base
@@ -405,6 +406,7 @@
 ./sbin/rcorder                                          minix-base
 ./sbin/reboot                                           minix-base
 ./sbin/resolvconf                                       minix-base
+./sbin/restore                                          minix-base
 ./sbin/route                                            minix-base
 ./sbin/shutdown                                         minix-base
 ./sbin/start-stop-daemon                                minix-base
@@ -696,7 +698,7 @@
 ./usr/bin/remsync                                       minix-base
 ./usr/bin/renice                                        minix-base
 ./usr/bin/repartition                                   minix-base
-./usr/bin/restore                                       minix-base
+./usr/bin/restore                                       minix-base      obsolete
 ./usr/bin/rev                                           minix-base
 ./usr/bin/rget                                          minix-base      obsolete
 ./usr/bin/rlogin                                        minix-base      obsolete

@@ -4489,6 +4489,7 @@
 ./usr/man/man8/dnssec-settime.8                         minix-man
 ./usr/man/man8/dnssec-signzone.8                        minix-man
 ./usr/man/man8/dnssec-verify.8                          minix-man
+./usr/man/man8/dump.8                                   minix-man
 ./usr/man/man8/dumpfs.8                                 minix-man
 ./usr/man/man8/fbdctl.8                                 minix-man
 ./usr/man/man8/fdisk.8                                  minix-man
@@ -4615,6 +4616,7 @@
 ./usr/man/man8/renice.8                                 minix-man
 ./usr/man/man8/repartition.8                            minix-man
 ./usr/man/man8/resolvconf.8                             minix-man
+./usr/man/man8/restore.8                                minix-man
 ./usr/man/man8/rndc-confgen.8                           minix-man
 ./usr/man/man8/rndc.8                                   minix-man
 ./usr/man/man8/rootprobe.8                              minix-man

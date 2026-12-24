@@ -68,9 +68,9 @@ If the target directory is an old backup, only those files in the target
 directory that are older than similar names in the source directory are
 replaced.
 \fIBackup\fR uses times for this purpose, like \fImake\fR.
-Calling \fIBackup\fR as \fIRestore\fR is equivalent to using the -r option; 
-this replaces newer files in the target directory with older files from the
+The -r option replaces newer files in the target directory with older files from the
 source directory, uncompressing them if necessary.  The target directory
 contents are thus returned to some previous state.
 .SH "SEE ALSO"
-.BR tar (1).
+.BR tar (1),
+.BR restore (8).

@@ -82,6 +82,17 @@ struct oexport_args { int unused; };
 /* growfs(8) of a mounted file system: MINIX-CS does not have the device. */
 #define	_PATH_UFSSUSPEND	"/dev/ufssuspend"
 
+/* dump -L of a mounted file system: MINIX-CS does not have UFS snapshots. */
+#define	_PATH_MKSNAP_FFS	"/sbin/mksnap_ffs"
+
+/* The names of sys/extattr.h of FreeBSD that NetBSD does not have. */
+#define	EXTATTR_NAMESPACE_EMPTY	0x00000000
+#define	EXTATTR_NAMESPACE_NAMES	{ "empty", "user", "system" }
+#define	EXTATTR_MAXNAMELEN	NAME_MAX
+
+/* dump tells the operators with wall(1). */
+#define	_PATH_WALL		"/usr/bin/wall"
+
 #ifndef nitems
 #define	nitems(a)		__arraycount(a)
 #endif

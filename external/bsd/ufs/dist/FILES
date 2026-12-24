@@ -1,4 +1,5 @@
 # The UFS utilities of FreeBSD (see sys/external/freebsd/import.sh and VERSION).
+include/protocols/dumprestore.h
 lib/libufs/block.c
 lib/libufs/bread.3
 lib/libufs/cgread.3
@@ -14,6 +15,17 @@ lib/libufs/ufs_disk_close.3
 lib/libutil/expand_number.c
 sbin/clri/clri.8
 sbin/clri/clri.c
+sbin/dump/cache.c
+sbin/dump/dump.8
+sbin/dump/dump.h
+sbin/dump/dumprmt.c
+sbin/dump/itime.c
+sbin/dump/main.c
+sbin/dump/optr.c
+sbin/dump/pathnames.h
+sbin/dump/tape.c
+sbin/dump/traverse.c
+sbin/dump/unctime.c
 sbin/dumpfs/dumpfs.8
 sbin/dumpfs/dumpfs.c
 sbin/ffsinfo/ffsinfo.8
@@ -50,6 +62,16 @@ sbin/newfs/mkfs.c
 sbin/newfs/newfs.8
 sbin/newfs/newfs.c
 sbin/newfs/newfs.h
+sbin/restore/dirs.c
+sbin/restore/extern.h
+sbin/restore/interactive.c
+sbin/restore/main.c
+sbin/restore/restore.8
+sbin/restore/restore.c
+sbin/restore/restore.h
+sbin/restore/symtab.c
+sbin/restore/tape.c
+sbin/restore/utilities.c
 sbin/tunefs/tunefs.8
 sbin/tunefs/tunefs.c
 tools/diag/prtblknos/prtblknos.c
