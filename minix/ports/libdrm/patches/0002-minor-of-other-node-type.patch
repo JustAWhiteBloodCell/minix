@@ -1,0 +1,25 @@
+--- a/xf86drm.c	2026-12-24 13:01:07.402636481 -0800
++++ b/xf86drm.c	2026-12-24 13:01:07.434684090 -0800
+@@ -3505,7 +3505,7 @@
+     char buf[PATH_MAX + 1];
+     const char *dev_name = drmGetDeviceName(type);
+     unsigned int maj, min;
+-    int n;
++    int n, nodetype;
+ 
+     if (fstat(fd, &sbuf))
+         return NULL;
+@@ -3519,6 +3519,13 @@
+     if (!dev_name)
+         return NULL;
+ 
++    /* The minor of the node of the other type has the same offset from
++     * the base minor of that type. */
++    nodetype = drmGetMinorType(maj, min);
++    if (nodetype == -1)
++        return NULL;
++    min = min - drmGetMinorBase(nodetype) + drmGetMinorBase(type);
++
+     n = snprintf(buf, sizeof(buf), dev_name, DRM_DIR_NAME, min);
+     if (n == -1 || n >= sizeof(buf))
+         return NULL;

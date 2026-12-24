@@ -606,6 +606,13 @@ def _xorg_mesa(cfg: Config, node: Node, log, env: str) -> int:
     checks.append(("EGL: OpenGL ES 2 on a GBM device of /dev/dri/card0, without X, "
                    "clears a renderbuffer to green",
                    "eglgbm: all checks pass" in result.output, result))
+    node.push([cfg.repo / "harness" / "guest" / "xorg" / "drmnames.c"], "/tmp")
+    result = node.run("cd /tmp && cc -I/usr/X11R7/include -I/usr/X11R7/include/libdrm "
+                      "-o drmnames drmnames.c -L/usr/X11R7/lib "
+                      "-Wl,-rpath,/usr/X11R7/lib -ldrm && ./drmnames 2>&1")
+    checks.append(("libdrm: the render node of /dev/dri/card0 is /dev/dri/renderD128 "
+                   "(the name that DRI3Open of the X server opens)",
+                   "drmnames: all checks pass" in result.output, result))
     failures = 0
     for title, passed, res in checks:
         failures += not passed

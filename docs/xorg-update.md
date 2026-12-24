@@ -192,9 +192,9 @@ Each patch that a port needs, with the reason. The goal is an empty list.
 | Port | Patch | Reason |
 |---|---|---|
 | libdrm | `0001-minix-device-info.patch` | libdrm must know the DRM major of MINIX-CS (140) and use the OpenBSD method (`DRM_IOCTL_GET_PCIINFO`) for the PCI information. 4 `#if` lines and 3 lines for the major. |
+| libdrm | `0002-minor-of-other-node-type.patch` | On the systems other than Linux and FreeBSD, `drmGetRenderDeviceNameFromFd()` and the other name functions use the minor number of the open node for the name of the other node type: `card0` gives `renderD0`, not `renderD128`. The X server opens that name for each DRI3 client. The patch changes the minor to the base minor of the other type. 7 lines; a candidate for upstream (OpenBSD has the same problem). |
 | xorgproto | `0001-minix-csrg-based.patch` | `<X11/Xosdefs.h>` defines `CSRG_BASED` (a BSD system) for MINIX-CS, as for NetBSD. The X server then includes `<termios.h>` and uses the BSD functions. 1 line. |
 | xorg-server | `0001-fb-slot-without-pciaccess.patch` | A server without libpciaccess stops with "Cannot run in framebuffer mode" when a driver claims a frame buffer slot, also when no PCI slot is claimed. The patch makes the check false without libpciaccess, as no PCI slot can be claimed. 1 line; a candidate for upstream. |
-
 | libevdev | `0001-minix-freebsd-evdev.patch` | libevdev selects its copy of the Linux evdev header by system. The patch gives MINIX-CS the FreeBSD header, as the interface is the one of FreeBSD. 3 lines; a candidate for upstream. |
 | xf86-input-evdev | `0001-libudev-optional.patch` | `configure.ac` stops without libudev, but the code works without it (`HAVE_LIBUDEV`). 1 line; a candidate for upstream. |
 | Mesa | `0001-minix-os.patch` | Mesa knows each system by name: the patch adds MINIX-CS to the systems with KMS and DRM (`meson.build`), to the BSD systems of `util/detect_os.h`, and to the systems without the `pthread_setaffinity_np()` of Linux (MINIX-CS has the one of NetBSD, as NetBSD). 9 lines; a candidate for upstream. |
