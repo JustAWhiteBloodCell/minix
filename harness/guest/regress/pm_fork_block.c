@@ -6,11 +6,18 @@
  * new processes end at once. During this time, this program calls getpgid(2) and
  * measures each call. One fork makes the page tables of the child, and one exit
  * releases them: VM needs milliseconds for each. A call that waits for one of
- * them is slow. The program writes a FAIL line if the calls that needed more
- * than a quarter of the time of a fork are more than a quarter of the forks.
+ * them is slow. A call is slow if it needs more than a quarter of the time of
+ * a fork. On a busy host, the host stops the CPUs of the node, and this also
+ * makes slow calls: thus the program also counts the slow calls in the same
+ * time without forks. A round fails if the slow calls during the forks are
+ * more than this count plus a quarter of the forks. The program writes a FAIL
+ * line if ATTEMPTS rounds fail. Each defect below makes all rounds fail.
  *
- * Root cause of the failure: PM kept its lock while it waited for the reply of
- * VM to VM_FORK and VM_EXIT.
+ * Root causes of the failure: PM kept its lock while it waited for the reply of
+ * VM to VM_FORK and VM_EXIT (2 slow calls for each fork). When this program had
+ * CPU 0 as its home CPU, its call waited on CPU 0 while VM, which has one
+ * thread there, did the fork, and other CPUs were idle (1 slow call for each
+ * fork, without the idle push of the kernel).
  */
 #include <sys/mman.h>
 #include <sys/wait.h>
@@ -24,7 +31,8 @@
 
 #define MEGS		512
 #define FORKS		40
-#define TIME_LIMIT	100	/* seconds */
+#define ATTEMPTS	3
+#define TIME_LIMIT	55	/* seconds; the harness stops a check after 60 */
 
 struct shared {
 	volatile int	ready, done;
@@ -75,24 +83,22 @@ large(struct shared *sh)
 	_exit(0);
 }
 
-int
-main(void)
+/*
+ * Do one round. Return 0 if it passes, 1 if the calls were slow, and 2 if the
+ * round could not run.
+ */
+static int
+fork_round(struct shared *sh, int last)
 {
 	static double slowest[FORKS * 4];
 	const int n = FORKS * 4;
-	struct shared *sh;
-	double start, t;
+	double start, t, begin, end, limit;
 	long calls = 0;
-	int i, slow = 0, status;
+	int i, slow = 0, quiet = 0, excess, status;
 	pid_t pid;
 
-	sh = mmap(NULL, sizeof(*sh), PROT_READ | PROT_WRITE,
-	    MAP_ANON | MAP_SHARED, -1, 0);
-	if (sh == MAP_FAILED) {
-		perror("mmap");
-		return 1;
-	}
-	alarm(TIME_LIMIT);
+	memset(sh, 0, sizeof(*sh));
+	memset(slowest, 0, sizeof(slowest));
 	if ((pid = fork()) == 0) {
 		alarm(TIME_LIMIT);
 		large(sh);
@@ -100,11 +106,12 @@ main(void)
 	while (!sh->ready) {
 		if (waitpid(pid, &status, WNOHANG) == pid) {
 			printf("FAIL: the large process ended\n");
-			return 1;
+			return 2;
 		}
 		usleep(1000);
 	}
 	/* Keep the slowest calls, in order: the limit is known at the end. */
+	begin = now();
 	while (!sh->done) {
 		start = now();
 		(void)getpgid(0);
@@ -117,15 +124,56 @@ main(void)
 		if ((calls & 1023) == 0 &&
 		    waitpid(pid, &status, WNOHANG) == pid && !sh->done) {
 			printf("FAIL: the large process ended\n");
-			return 1;
+			return 2;
 		}
 	}
+	end = now();
+	(void)waitpid(pid, &status, 0);
+	limit = sh->fork_time / 4;
 	for (i = 0; i < n; i++)
-		if (slowest[i] > sh->fork_time / 4)
+		if (slowest[i] > limit)
 			slow++;
-	printf("%s: %d of %ld calls waited during %d forks (a fork needs "
-	    "%.2f ms, the slowest call %.2f ms)\n",
-	    slow > FORKS / 4 ? "FAIL" : "ok", slow, calls, FORKS,
-	    sh->fork_time * 1e3, slowest[n - 1] * 1e3);
-	return slow > FORKS / 4;
+	/*
+	 * Count the slow calls in the same time without forks. These come from
+	 * the host, which stops the CPUs of the node. Only the slow calls above
+	 * this count come from the forks.
+	 */
+	end = now() + (end - begin);
+	while ((start = now()) < end) {
+		(void)getpgid(0);
+		t = now() - start;
+		if (t > limit)
+			quiet++;
+	}
+	excess = slow - quiet;
+	printf("%s: %d of %ld calls waited during %d forks, %d calls in the same "
+	    "time without forks (a fork needs %.2f ms, the slowest call "
+	    "%.2f ms)\n",
+	    excess <= FORKS / 4 ? "ok" : last ? "FAIL" : "slow round",
+	    slow, calls, FORKS, quiet, sh->fork_time * 1e3,
+	    slowest[n - 1] * 1e3);
+	return excess > FORKS / 4;
+}
+
+int
+main(void)
+{
+	struct shared *sh;
+	int attempt, r;
+
+	sh = mmap(NULL, sizeof(*sh), PROT_READ | PROT_WRITE,
+	    MAP_ANON | MAP_SHARED, -1, 0);
+	if (sh == MAP_FAILED) {
+		perror("mmap");
+		return 1;
+	}
+	alarm(TIME_LIMIT);
+	for (attempt = 1; attempt <= ATTEMPTS; attempt++) {
+		r = fork_round(sh, attempt == ATTEMPTS);
+		if (r == 0)
+			return 0;
+		if (r == 2)
+			return 1;
+	}
+	return 1;
 }

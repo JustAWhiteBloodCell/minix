@@ -87,6 +87,9 @@ static void pool_follow(struct proc *t, unsigned cpu);
 static void push_ready(struct proc *p);
 static int idle_push_wanted(struct proc *next);
 static void idle_push(struct proc *next);
+static void set_cpu(struct proc *p, unsigned cpu);
+static void move_ready(struct proc *p, unsigned cpu);
+static int idle_steal(void);
 #endif
 
 /* all idles share the same idle_priv structure */
@@ -537,6 +540,10 @@ not_runnable_pick_new:
 	 */
 	while (!(p = pick_proc())) {
 		FAST_EXIT_UPGRADE(TRUE);
+#ifdef CONFIG_SMP
+		if (idle_steal())
+			continue;
+#endif
 		lwpctl_switch(NULL);
 		idle();
 	}
@@ -885,7 +892,8 @@ static void return_home(struct proc *p)
  * process it uses its CPU for milliseconds, and a thread of PM with a call of
  * a user process on that CPU waits for all of that time. When a different CPU
  * is idle, such a process goes to that CPU: when it becomes ready
- * (push_ready()), and when its CPU picks a different process (idle_push()).
+ * (push_ready()), when its CPU picks a different process (idle_push()), and
+ * when the other CPU becomes idle (idle_steal()).
  *
  * Only user processes and threads of a receive pool move: they can run on
  * each CPU. A user process goes back to its home CPU when it becomes ready
@@ -945,13 +953,7 @@ static void push_ready(struct proc *p)
 	if (cpu == ncpus)
 		return;
 	KTR(KTRC_SCHED, KTR_EV_PUSH, p->p_endpoint, cpu, p->p_priority, 1);
-	leave_cpu_fpu(p);
-	if (is_user_proc(p))
-		p->p_cpu = cpu;
-	else {
-		pool_move(p, cpu);
-		p->p_home_cpu = cpu;
-	}
+	set_cpu(p, cpu);
 }
 
 /*
@@ -999,17 +1001,86 @@ static void idle_push(struct proc *next)
 			if (cpu == ncpus)
 				return;
 			KTR(KTRC_SCHED, KTR_EV_PUSH, p->p_endpoint, cpu, q, 0);
-			RTS_SET(p, RTS_CPU_STOP);	/* dequeue() */
-			leave_cpu_fpu(p);
-			if (is_user_proc(p))
-				p->p_cpu = cpu;
-			else {
-				pool_move(p, cpu);
-				p->p_home_cpu = cpu;
-			}
-			RTS_UNSET(p, RTS_CPU_STOP);	/* enqueue() */
+			move_ready(p, cpu);
 		}
 	}
+}
+
+/* Give p, which is in no run queue, the CPU cpu. */
+static void set_cpu(struct proc *p, unsigned cpu)
+{
+	leave_cpu_fpu(p);
+	if (is_user_proc(p))
+		p->p_cpu = cpu;
+	else {
+		pool_move(p, cpu);
+		p->p_home_cpu = cpu;
+	}
+}
+
+/*
+ * Move p, which is in a run queue, to the run queue of cpu. The caller holds
+ * the big kernel lock in exclusive mode, and the CPU of p does not use the
+ * context of p.
+ */
+static void move_ready(struct proc *p, unsigned cpu)
+{
+	RTS_SET(p, RTS_CPU_STOP);	/* dequeue() */
+	set_cpu(p, cpu);
+	RTS_UNSET(p, RTS_CPU_STOP);	/* enqueue() */
+}
+
+/*
+ * This CPU has no ready process. Take the ready process with the highest
+ * priority that waits on a different CPU while that CPU runs a different
+ * process. A thread of a receive pool moves only while it does a call for a
+ * client (it has a donation): a thread without a call stays on its CPU, where
+ * it waits for the calls of that CPU. A process whose FPU state is only in the
+ * FPU of its CPU stays: a request to that CPU would release the big kernel
+ * lock while this CPU is between two states. Return TRUE if this CPU took a
+ * process. A CPU can become idle just
+ * after a different CPU did its checks for an idle push: this CPU then takes
+ * the work itself. The caller holds the big kernel lock in exclusive mode.
+ */
+static int idle_steal(void)
+{
+	struct proc *p, *cur, *best = NULL;
+	unsigned cpu;
+	int q, best_q = NR_SCHED_QUEUES;
+
+	assert(!bkl_is_shared());
+	if (config_no_idle_push)
+		return FALSE;
+	for (cpu = 0; cpu < ncpus; cpu++) {
+		if (cpu == cpuid || !cpu_is_ready(cpu) ||
+		    get_cpu_var(cpu, cpu_is_idle))
+			continue;
+		cur = get_cpu_var(cpu, proc_ptr);
+		if (cur == NULL)
+			continue;
+		for (q = 0; q < best_q; q++) {
+			for (p = get_cpu_var(cpu, run_q_head)[q]; p != NULL;
+			    p = p->p_nextready) {
+				if (p == cur || !can_push(p) ||
+				    (!is_user_proc(p) && p->p_donations == NULL) ||
+				    (get_cpu_var(cpu, fpu_owner) == p &&
+				    !get_cpu_var(cpu, fpu_saved)))
+					continue;
+				best = p;
+				best_q = q;
+				break;
+			}
+		}
+	}
+	if (best == NULL)
+		return FALSE;
+	KTR(KTRC_SCHED, KTR_EV_PUSH, best->p_endpoint, cpuid, best_q, 2);
+	/* As in idle(): the process that stopped on this CPU is not current,
+	 * and enqueue() must not preempt it.
+	 */
+	get_cpulocal_var(proc_ptr) = get_cpulocal_var_ptr(idle_proc);
+	move_ready(best, cpuid);
+	return TRUE;
 }
 #endif /* CONFIG_SMP */
 
