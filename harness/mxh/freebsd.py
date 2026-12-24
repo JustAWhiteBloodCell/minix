@@ -32,12 +32,12 @@ DEFAULT_MIRROR = "https://download.freebsd.org/releases/amd64"
 _EXTRACT = ("./bin/", "./lib/", "./libexec/", "./sbin/", "./usr/bin/",
             "./usr/include/", "./usr/lib/", "./usr/libexec/", "./usr/sbin/",
             "./etc/", "./usr/share/locale/C.UTF-8/",
-            "./usr/share/locale/en_US.UTF-8/")
+            "./usr/share/locale/en_US.UTF-8/", "./usr/share/keys/pkg/")
 _SKIP = ("./usr/lib/debug/", "./usr/lib32/")
 
-# The files that a node gets in /compat/freebsd (paths in base.txz): the
-# dynamic linker, the libraries of the programs below, and some programs of
-# /bin for the checks. /compat/freebsd is a link to /usr/compat/freebsd,
+# The files that a node gets in /compat/freebsd (paths in base.txz, or
+# patterns): the dynamic linker, the shared libraries of the base system,
+# some programs for the checks and for the scripts of packages. /compat/freebsd is a link to /usr/compat/freebsd,
 # because the root file system of a node is small.
 RUNTIME = ("libexec/ld-elf.so.1",
            "lib/libc.so.7", "lib/libsys.so.7", "lib/libthr.so.3", "lib/libm.so.5",
@@ -56,6 +56,9 @@ RUNTIME = ("libexec/ld-elf.so.1",
            "usr/bin/wc", "usr/bin/head", "usr/bin/tail", "usr/bin/cut",
            "usr/bin/tr", "usr/bin/uniq", "usr/bin/diff", "usr/bin/cmp",
            "usr/lib/libdl.so.1", "sbin/ldconfig",
+           # All shared libraries of the base system: programs from packages
+           # can need any of them (xterm needs libulog.so.0).
+           "lib/*.so.*", "usr/lib/*.so.*",
            # The UTF-8 locales: setlocale(3) of a FreeBSD program finds
            # them for LANG=C.UTF-8 or en_US.UTF-8.
            "usr/share/locale/C.UTF-8/LC_CTYPE",
@@ -64,7 +67,15 @@ RUNTIME = ("libexec/ld-elf.so.1",
            "usr/share/locale/en_US.UTF-8/LC_MESSAGES",
            "usr/share/locale/en_US.UTF-8/LC_MONETARY",
            "usr/share/locale/en_US.UTF-8/LC_NUMERIC",
-           "usr/share/locale/en_US.UTF-8/LC_TIME")
+           "usr/share/locale/en_US.UTF-8/LC_TIME",
+           # The keys of pkg.FreeBSD.org: pkg checks the signature of the
+           # catalogue and the packages with them.
+           "usr/share/keys/pkg",
+           "etc/pkg/FreeBSD.conf",
+           # Package scripts run "service ldconfig restart".
+           "usr/sbin/service", "bin/kenv", "sbin/sysctl", "usr/bin/basename",
+           "usr/bin/env", "usr/bin/id",
+           "etc/rc.subr", "etc/defaults/rc.conf", "etc/rc.d/ldconfig")
 
 
 def release_dir(cfg: Config) -> Path:
@@ -121,8 +132,11 @@ def runtime_tgz(cfg: Config) -> Path:
     root = sysroot(cfg)
     tmp = path.with_suffix(".part")
     # The tar of MINIX does not know the pax headers of the default format.
+    names = sorted({str(p.relative_to(root)) for pattern in RUNTIME
+                    for p in (root.glob(pattern) if "*" in pattern
+                              else [root / pattern])})
     with tarfile.open(tmp, "w:gz", format=tarfile.USTAR_FORMAT) as tar:
-        for name in RUNTIME:
+        for name in names:
             tar.add(root / name, arcname=name)
     tmp.rename(path)
     return path
