@@ -65,6 +65,23 @@ test94_signal(int sig)
 }
 
 /*
+ * Catch SIGUSR1 with test94_signal().  The tests need a blocked read call to
+ * end with EINTR.  signal(3) sets SA_RESTART, which starts the read again
+ * after the handler, so use sigaction(2) without SA_RESTART.
+ */
+static void
+test94_catch(void)
+{
+	struct sigaction act;
+
+	memset(&act, 0, sizeof(act));
+	act.sa_handler = test94_signal;
+	sigemptyset(&act.sa_mask);
+	act.sa_flags = 0;
+	if (sigaction(SIGUSR1, &act, NULL) != 0) e(0);
+}
+
+/*
  * Send UDP packets on the given socket 'fd' so as to fill up a BPF store
  * buffer of size 'size' exactly.  The provided buffer 'buf' may be used for
  * packet generation and is at least of 'size' bytes.  Return the number of
@@ -547,7 +564,7 @@ test94a(void)
 	case 0:
 		errct = 0;
 
-		signal(SIGUSR1, test94_signal);
+		test94_catch();
 
 		usleep(SLEEP_TIME);
 
@@ -610,7 +627,7 @@ test94a(void)
 	case 0:
 		errct = 0;
 
-		signal(SIGUSR1, test94_signal);
+		test94_catch();
 
 		if (read(fd, buf, size) != -1) e(0);
 		if (errno != EINTR) e(0);
@@ -642,7 +659,7 @@ test94a(void)
 	case 0:
 		errct = 0;
 
-		signal(SIGUSR1, test94_signal);
+		test94_catch();
 
 		if (read(fd, buf, size) != -1) e(0);
 		if (errno != EINTR) e(0);
