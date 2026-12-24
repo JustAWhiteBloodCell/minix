@@ -689,3 +689,37 @@ sys_setgroups(struct shim_frame *f)
 	m.m_lc_pm_groups.num = (int) f->rdi;
 	return shim_call(PM_PROC_NR, PM_SETGROUPS, &m, &f->result);
 }
+
+/* getpriority(int which, int who) and setpriority(int which, int who,
+ * int prio). The PRIO_* values are the same. PM gives the priority plus
+ * 20 (-PRIO_MIN), so that the result is not below 0. As on FreeBSD,
+ * setpriority sets a priority out of the range -20 to 20 to the nearest
+ * limit; PM gives EINVAL for it.
+ */
+int
+sys_getpriority(struct shim_frame *f)
+{
+	message m;
+	int r;
+
+	memset(&m, 0, sizeof(m));
+	m.m_lc_pm_priority.which = (int) f->rdi;
+	m.m_lc_pm_priority.who = (int) f->rsi;
+	if ((r = shim_call(PM_PROC_NR, PM_GETPRIORITY, &m, &f->result)) != 0)
+		return r;
+	f->result = (uint64_t) (int64_t) ((int) f->result - 20);
+	return 0;
+}
+
+int
+sys_setpriority(struct shim_frame *f)
+{
+	message m;
+
+	memset(&m, 0, sizeof(m));
+	m.m_lc_pm_priority.which = (int) f->rdi;
+	m.m_lc_pm_priority.who = (int) f->rsi;
+	m.m_lc_pm_priority.prio = (int) f->rdx < -20 ? -20 :
+	    (int) f->rdx > 20 ? 20 : (int) f->rdx;
+	return shim_call(PM_PROC_NR, PM_SETPRIORITY, &m, &f->result);
+}

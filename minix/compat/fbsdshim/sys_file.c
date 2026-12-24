@@ -618,6 +618,8 @@ sys_dup2(struct shim_frame *f)
 	uint64_t res;
 	int from = (int) f->rdi, to = (int) f->rsi, r;
 
+	if (to < 0 || (uint64_t) to != f->rsi)
+		return FBSD_EBADF;
 	if (from == to) {
 		if ((r = vfs_fcntl(from, F_GETFD, 0, 0, &res)) != 0)
 			return r;
@@ -629,7 +631,7 @@ sys_dup2(struct shim_frame *f)
 	m.m_lc_vfs_close.fd = to;
 	(void) shim_call(VFS_PROC_NR, VFS_CLOSE, &m, &res);
 	if ((r = vfs_fcntl(from, F_DUPFD, to, 0, &f->result)) != 0)
-		return r;
+		return r == FBSD_EINVAL ? FBSD_EBADF : r;
 	if ((int) f->result != to)
 		return FBSD_EBADF;
 	return 0;
@@ -643,6 +645,8 @@ sys_pipe2(struct shim_frame *f)
 	message m;
 	int flags, r;
 
+	if (f->rsi & ~(uint64_t) (FBSD_O_CLOEXEC | O_NONBLOCK))
+		return FBSD_EINVAL;
 	if ((r = open_flags(f->rsi, &flags)) != 0)
 		return r;
 	memset(&m, 0, sizeof(m));

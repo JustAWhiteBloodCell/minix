@@ -262,8 +262,6 @@ struct fbsd_umtx_time {
 };
 
 #define FBSD_UMTX_ABSTIME	0x01
-#define FBSD_CLOCK_REALTIME	0
-#define FBSD_CLOCK_MONOTONIC	4
 
 static int
 timeout_in(uint64_t size, uint64_t addr, struct minix_park *mp)

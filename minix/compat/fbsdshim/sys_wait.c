@@ -186,44 +186,104 @@ sys_poll(struct shim_frame *f)
 	    &f->result);
 }
 
-/* nanosleep(const struct timespec *rqtp, struct timespec *rmtp), with
- * select, as in the MINIX libc. The remaining time is 0.
+#define NSEC	1000000000LL
+
+/* Read clock 'id' (a FreeBSD clock) in nanoseconds into 'ns'. */
+static int
+clock_ns(uint64_t id, int64_t *ns)
+{
+	struct shim_frame cf;
+	int64_t ts[2];
+	int r;
+
+	memset(&cf, 0, sizeof(cf));
+	cf.rdi = id;
+	cf.rsi = (uint64_t) ts;
+	if ((r = sys_clock_gettime(&cf)) != 0)
+		return r;
+	*ns = ts[0] * NSEC + ts[1];
+	return 0;
+}
+
+/* Sleep 'ns' nanoseconds with select, as in the MINIX libc. If a signal
+ * interrupts the sleep, 'rm' (if it is not NULL) gets the remaining time,
+ * from CLOCK_MONOTONIC. Otherwise it gets 0.
  */
+static int
+sleep_ns(int64_t ns, int64_t *rm)
+{
+	struct timeval tv;
+	int64_t start = 0, now, left = 0;
+	uint64_t res;
+	int r;
+
+	if (rm != NULL)
+		(void) clock_ns(FBSD_CLOCK_MONOTONIC, &start);
+	tv.tv_sec = ns / NSEC;
+	tv.tv_usec = (suseconds_t) ((ns % NSEC + 999) / 1000);
+	r = vfs_select(0, NULL, NULL, NULL, &tv, NULL, &res);
+	if (r == FBSD_EINTR && rm != NULL &&
+	    clock_ns(FBSD_CLOCK_MONOTONIC, &now) == 0) {
+		left = ns - (now - start);
+		if (left < 0)
+			left = 0;
+	}
+	if (rm != NULL) {
+		rm[0] = left / NSEC;
+		rm[1] = left % NSEC;
+	}
+	return r;
+}
+
+static int
+bad_timespec(const int64_t *ts)
+{
+	return ts[0] < 0 || ts[1] < 0 || ts[1] >= NSEC;
+}
+
+/* nanosleep(const struct timespec *rqtp, struct timespec *rmtp) */
 int
 sys_nanosleep(struct shim_frame *f)
 {
 	const int64_t *ts = (const int64_t *) f->rdi;
-	struct timeval tv;
-	uint64_t res;
-	int r;
 
-	if (ts[0] < 0 || ts[1] < 0 || ts[1] >= 1000000000)
+	if (bad_timespec(ts))
 		return FBSD_EINVAL;
-	tv.tv_sec = ts[0];
-	tv.tv_usec = (suseconds_t) ((ts[1] + 999) / 1000);
-	r = vfs_select(0, NULL, NULL, NULL, &tv, NULL, &res);
-	if (f->rsi != 0)
-		memset((void *) f->rsi, 0, 2 * sizeof(int64_t));
 	f->result = 0;
-	return r;
+	return sleep_ns(ts[0] * NSEC + ts[1], (int64_t *) f->rsi);
 }
 
-/* clock_nanosleep(clockid_t, int flags, const struct timespec *,
- * struct timespec *): only relative sleeps.
+/* clock_nanosleep(clockid_t clock, int flags, const struct timespec *rqtp,
+ * struct timespec *rmtp). With TIMER_ABSTIME, the shim sleeps until
+ * 'clock' gets to the time 'rqtp', and does not write 'rmtp'. It returns
+ * the error, not -1.
  */
+#define FBSD_TIMER_ABSTIME	1
+
 int
 sys_clock_nanosleep(struct shim_frame *f)
 {
-	struct shim_frame nf = *f;
+	const int64_t *ts = (const int64_t *) f->rdx;
+	int64_t now, ns;
 	int r;
 
-	if (f->rsi != 0)		/* TIMER_ABSTIME */
-		return FBSD_EINVAL;
-	nf.rdi = f->rdx;
-	nf.rsi = f->r10;
-	r = sys_nanosleep(&nf);
 	f->result = 0;
-	return r;	/* clock_nanosleep returns the error, not -1 */
+	if (bad_timespec(ts))
+		return FBSD_EINVAL;
+	if (!(f->rsi & FBSD_TIMER_ABSTIME)) {
+		if ((r = clock_ns(f->rdi, &now)) != 0)
+			return r;
+		return sleep_ns(ts[0] * NSEC + ts[1], (int64_t *) f->r10);
+	}
+	for (;;) {
+		if ((r = clock_ns(f->rdi, &now)) != 0)
+			return r;
+		ns = ts[0] * NSEC + ts[1] - now;
+		if (ns <= 0)
+			return 0;
+		if ((r = sleep_ns(ns, NULL)) != 0)
+			return r;
+	}
 }
 
 /* sigsuspend(const sigset_t *sigmask) */
@@ -256,31 +316,43 @@ sys_sigpending(struct shim_frame *f)
 }
 
 /* setitimer(int which, const struct itimerval *value,
- * struct itimerval *ovalue): struct itimerval is two struct timeval, with
- * the same layout. The numbers of the timers are the same.
+ * struct itimerval *ovalue) and getitimer(int which, struct itimerval
+ * *value). The numbers of the timers are the same. A FreeBSD struct
+ * timeval has a 64-bit tv_usec; the MINIX tv_usec has 32 bits, then 32
+ * bits of padding. On little-endian amd64, PM reads the low 32 bits of
+ * the FreeBSD tv_usec. After PM writes 'ovalue', the shim sets the high 32
+ * bits of each tv_usec. PM checks the addresses (EFAULT).
  */
+static int
+itimer_call(int which, uint64_t value, uint64_t ovalue, uint64_t *result)
+{
+	int64_t *fv = (int64_t *) ovalue;
+	message m;
+	int r;
+
+	memset(&m, 0, sizeof(m));
+	m.m_lc_pm_itimer.which = which;
+	m.m_lc_pm_itimer.value = (vir_bytes) value;
+	m.m_lc_pm_itimer.ovalue = (vir_bytes) ovalue;
+	if ((r = shim_call(PM_PROC_NR, PM_ITIMER, &m, result)) != 0)
+		return r;
+	if (fv != NULL) {
+		fv[1] = (int32_t) fv[1];	/* it_interval.tv_usec */
+		fv[3] = (int32_t) fv[3];	/* it_value.tv_usec */
+	}
+	return 0;
+}
+
 int
 sys_setitimer(struct shim_frame *f)
 {
-	message m;
-
-	memset(&m, 0, sizeof(m));
-	m.m_lc_pm_itimer.which = (int) f->rdi;
-	m.m_lc_pm_itimer.value = (vir_bytes) f->rsi;
-	m.m_lc_pm_itimer.ovalue = (vir_bytes) f->rdx;
-	return shim_call(PM_PROC_NR, PM_ITIMER, &m, &f->result);
+	return itimer_call((int) f->rdi, f->rsi, f->rdx, &f->result);
 }
 
-/* getitimer(int which, struct itimerval *value) */
 int
 sys_getitimer(struct shim_frame *f)
 {
-	message m;
-
-	memset(&m, 0, sizeof(m));
-	m.m_lc_pm_itimer.which = (int) f->rdi;
-	m.m_lc_pm_itimer.ovalue = (vir_bytes) f->rsi;
-	return shim_call(PM_PROC_NR, PM_ITIMER, &m, &f->result);
+	return itimer_call((int) f->rdi, 0, f->rsi, &f->result);
 }
 
 /* getpgid(pid_t pid) */

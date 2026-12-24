@@ -12,7 +12,11 @@
  * a directory of /compat/freebsd; fdopendir(3) (fcntl F_ISUNIONSTACK);
  * the sysctl kern.vm_guest; sigqueue(2) with a value; procctl(2) with PROC_REAP_*: a reaper gets the
  * orphans below it, PROC_REAP_STATUS counts them and PROC_REAP_KILL
- * signals them.
+ * signals them; getitimer and setitimer give whole values (the 64-bit
+ * tv_usec); nanosleep gives the remaining time after a signal;
+ * clock_nanosleep with TIMER_ABSTIME; the errors of dup2 to -1 and of
+ * pipe2 with O_ASYNC; socketpair of AF_UNIX datagram sockets;
+ * getpriority and setpriority, also with a value out of the range.
  *
  * Root cause that it shows if it fails: the call in the shim
  * (minix/compat/fbsdshim).
@@ -404,6 +408,77 @@ queued(void)
 }
 
 static void
+timers(void)
+{
+	struct itimerval it, old;
+	struct timespec ts, rm, t0;
+	struct sigaction sa;
+	char c;
+	int fd[2];
+
+	/* alarm(2) of main() armed ITIMER_REAL. */
+	memset(&it, 0x5a, sizeof(it));
+	CHECK(getitimer(ITIMER_REAL, &it) == 0 && it.it_value.tv_sec > 0 &&
+	    it.it_value.tv_usec >= 0 && it.it_value.tv_usec < 1000000 &&
+	    it.it_interval.tv_sec == 0 && it.it_interval.tv_usec == 0,
+	    "getitimer: %ld s %ld us", (long) it.it_value.tv_sec,
+	    (long) it.it_value.tv_usec);
+	memset(&it, 0, sizeof(it));
+	it.it_value.tv_sec = 4;
+	it.it_value.tv_usec = 250000;
+	memset(&old, 0x5a, sizeof(old));
+	setitimer(ITIMER_REAL, &it, NULL);
+	CHECK(setitimer(ITIMER_REAL, &it, &old) == 0 &&
+	    old.it_value.tv_sec >= 3 && old.it_value.tv_sec <= 4 &&
+	    old.it_value.tv_usec >= 0 && old.it_value.tv_usec < 1000000,
+	    "setitimer old value: %ld s %ld us", (long) old.it_value.tv_sec,
+	    (long) old.it_value.tv_usec);
+	memset(&it, 0, sizeof(it));
+	setitimer(ITIMER_REAL, &it, NULL);
+
+	memset(&sa, 0, sizeof(sa));
+	sa.sa_handler = on_usr1;
+	sigaction(SIGALRM, &sa, NULL);
+	it.it_value.tv_usec = 200000;
+	setitimer(ITIMER_REAL, &it, NULL);
+	ts.tv_sec = 3;
+	ts.tv_nsec = 0;
+	memset(&rm, 0, sizeof(rm));
+	CHECK(nanosleep(&ts, &rm) == -1 && errno == EINTR &&
+	    rm.tv_sec >= 2 && rm.tv_sec <= 3,
+	    "nanosleep remaining time after a signal: %ld s", (long) rm.tv_sec);
+	signal(SIGALRM, SIG_DFL);
+
+	clock_gettime(CLOCK_MONOTONIC, &t0);
+	clock_gettime(CLOCK_REALTIME, &ts);
+	ts.tv_nsec += 300000000;
+	if (ts.tv_nsec >= 1000000000) {
+		ts.tv_sec++;
+		ts.tv_nsec -= 1000000000;
+	}
+	CHECK(clock_nanosleep(CLOCK_REALTIME, TIMER_ABSTIME, &ts, NULL) == 0 &&
+	    ms_since(&t0) >= 250 && ms_since(&t0) < 2000,
+	    "clock_nanosleep with TIMER_ABSTIME: %ld ms", ms_since(&t0));
+
+	errno = 0;
+	CHECK(dup2(1, -1) == -1 && errno == EBADF, "dup2 to -1");
+	errno = 0;
+	CHECK(pipe2(fd, O_ASYNC) == -1 && errno == EINVAL, "pipe2 O_ASYNC");
+	CHECK(socketpair(AF_UNIX, SOCK_DGRAM, 0, fd) == 0 &&
+	    send(fd[0], "d", 1, 0) == 1 && recv(fd[1], &c, 1, 0) == 1 &&
+	    c == 'd', "socketpair of datagram sockets");
+	close(fd[0]);
+	close(fd[1]);
+	alarm(60);
+
+	CHECK(setpriority(PRIO_PROCESS, 0, 3) == 0 &&
+	    getpriority(PRIO_PROCESS, 0) == 3, "setpriority and getpriority");
+	CHECK(setpriority(PRIO_PROCESS, 0, 99) == 0 &&
+	    getpriority(PRIO_PROCESS, 0) == 20,
+	    "setpriority out of the range: %d", getpriority(PRIO_PROCESS, 0));
+}
+
+static void
 reaper(void)
 {
 	struct procctl_reaper_status rs;
@@ -497,6 +572,7 @@ main(int argc, char **argv)
 	spawn_ifaddrs();
 	dirs();
 	queued();
+	timers();
 	reaper();
 	printf("%s: %s\n", argv[0], fail ? "FAIL" : "PASS");
 	return fail;

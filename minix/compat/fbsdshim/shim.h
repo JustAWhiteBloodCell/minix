@@ -38,6 +38,10 @@ typedef int (*shim_handler_t)(struct shim_frame *f);
 #define FBSD_O_EXCL		0x0800
 #define FBSD_O_CLOEXEC		0x00100000
 
+/* The FreeBSD clocks that the shim uses itself. */
+#define FBSD_CLOCK_REALTIME	0
+#define FBSD_CLOCK_MONOTONIC	4
+
 /* FreeBSD signals 1 to 32 have the same numbers as MINIX signals, and the
  * same bits in a sigset_t (word 0). MINIX signal 32 (SIGPWR) carries
  * FreeBSD SIGTHR, which libthr uses to cancel and suspend threads. The
@@ -281,6 +285,8 @@ int sys_sigpending(struct shim_frame *f);
 int sys_setitimer(struct shim_frame *f);
 int sys_getitimer(struct shim_frame *f);
 int sys_getpgid(struct shim_frame *f);
+int sys_getpriority(struct shim_frame *f);
+int sys_setpriority(struct shim_frame *f);
 int sys_getsid(struct shim_frame *f);
 int sys_sched_yield(struct shim_frame *f);
 
