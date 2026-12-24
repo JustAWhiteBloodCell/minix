@@ -318,8 +318,10 @@ sys_execve(struct shim_frame *f)
 #define FBSD_WEXITED		16
 
 /* wait4(int pid, int *status, int options, struct rusage *rusage). The
- * status and struct rusage have the same layout.
+ * struct rusage has the same layout, and so has the status, except for a
+ * child that continued: MINIX gives 0xffff, FreeBSD 0x13 (SIGCONT).
  */
+#define FBSD_W_CONTINUED	0x13
 int
 sys_wait4(struct shim_frame *f)
 {
@@ -345,7 +347,8 @@ sys_wait4(struct shim_frame *f)
 	if ((r = shim_call(PM_PROC_NR, PM_WAIT4, &m, &f->result)) != 0)
 		return r;
 	if (status != NULL)
-		*status = m.m_pm_lc_wait4.status;
+		*status = WIFCONTINUED(m.m_pm_lc_wait4.status) ?
+		    FBSD_W_CONTINUED : m.m_pm_lc_wait4.status;
 	return 0;
 }
 
@@ -517,6 +520,7 @@ shim_procdesc_close(int fd)
 #define FBSD_CLD_STOPPED	5
 #define FBSD_CLD_CONTINUED	6
 #define FBSD_SIGCHLD		20
+#define FBSD_SIGCONT		19
 #define WRUSAGE_SIZE		(2 * 144)
 #define SIGINFO_SIZE		80
 
@@ -544,7 +548,8 @@ sys_wait6(struct shim_frame *f)
 	default:
 		return FBSD_EINVAL;
 	}
-	if (!(f->r10 & (FBSD_WEXITED | FBSD_WSTOPPED | FBSD_WCONTINUED)))
+	if (!(f->r10 & (FBSD_WEXITED | FBSD_WSTOPPED | FBSD_WCONTINUED |
+	    FBSD_WTRAPPED)))
 		return FBSD_EINVAL;
 	wf.rsi = (uint64_t) &status;
 	wf.rdx = f->r10 & ~(uint64_t) (FBSD_WEXITED | FBSD_WTRAPPED);
@@ -559,7 +564,10 @@ sys_wait6(struct shim_frame *f)
 		if (wf.result != 0) {
 			info[0] = FBSD_SIGCHLD;		/* si_signo */
 			info[3] = (int32_t) wf.result;	/* si_pid */
-			if (WIFEXITED(status)) {
+			if (status == FBSD_W_CONTINUED) {
+				info[2] = FBSD_CLD_CONTINUED;
+				info[5] = FBSD_SIGCONT;
+			} else if (WIFEXITED(status)) {
 				info[2] = FBSD_CLD_EXITED;
 				info[5] = WEXITSTATUS(status);
 			} else if (WIFSIGNALED(status)) {
@@ -569,9 +577,6 @@ sys_wait6(struct shim_frame *f)
 			} else if (WIFSTOPPED(status)) {
 				info[2] = FBSD_CLD_STOPPED;
 				info[5] = WSTOPSIG(status);
-			} else {
-				info[2] = FBSD_CLD_CONTINUED;
-				info[5] = FBSD_SIGCHLD;
 			}
 		}
 	}

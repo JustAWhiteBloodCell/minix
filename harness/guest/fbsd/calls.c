@@ -1,7 +1,8 @@
 /*
  * calls: more calls of group 2 of a FreeBSD program
  * (docs/freebsd-compat.md). It checks pselect and ppoll with a time-out and
- * a mask; sigtimedwait, sigwaitinfo and sigwait; wait6 with siginfo;
+ * a mask; sigtimedwait, sigwaitinfo and sigwait; wait6 with siginfo, also
+ * for a child that stops and continues (WIFCONTINUED);
  * setrlimit and getrlimit of RLIMIT_NOFILE; getrusage; clock_getres;
  * time(3), which uses CLOCK_SECOND; flock
  * between two processes; mkfifo; closefrom and close_range;
@@ -153,6 +154,32 @@ waits(void)
 		_exit(6);
 	CHECK(waitid(P_ALL, 0, &si, WEXITED) == 0 && si.si_pid == pid &&
 	    si.si_status == 6, "waitid");
+
+	/* A child that stops and continues: WIFCONTINUED and CLD_CONTINUED. */
+	if ((pid = fork()) == 0) {
+		alarm(10);
+		for (;;)
+			pause();
+	}
+	kill(pid, SIGSTOP);
+	CHECK(wait6(P_PID, pid, &status, WSTOPPED, NULL, &si) == pid &&
+	    WIFSTOPPED(status) && si.si_code == CLD_STOPPED &&
+	    si.si_status == SIGSTOP, "wait6 WSTOPPED: status %#x", status);
+	kill(pid, SIGCONT);
+	CHECK(waitpid(pid, &status, WCONTINUED) == pid && WIFCONTINUED(status),
+	    "waitpid WCONTINUED: status %#x", status);
+	kill(pid, SIGSTOP);
+	wait6(P_PID, pid, &status, WSTOPPED, NULL, &si);
+	kill(pid, SIGCONT);
+	CHECK(wait6(P_PID, pid, &status, WCONTINUED, NULL, &si) == pid &&
+	    WIFCONTINUED(status) && si.si_code == CLD_CONTINUED &&
+	    si.si_status == SIGCONT, "wait6 WCONTINUED: status %#x code %d",
+	    status, si.si_code);
+	kill(pid, SIGKILL);
+	waitpid(pid, &status, 0);
+	errno = 0;
+	CHECK(wait6(P_ALL, 0, NULL, WTRAPPED | WNOHANG, NULL, NULL) == -1 &&
+	    errno == ECHILD, "wait6 WTRAPPED without children");
 	close(p[0]);
 	close(p[1]);
 }
