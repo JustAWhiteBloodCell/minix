@@ -42,6 +42,8 @@ __RCSID("$NetBSD: getpagesize.c,v 1.11 2012/06/24 15:26:03 christos Exp $");
 #include <sys/param.h>
 #include <sys/sysctl.h>
 #include <assert.h>
+#include <dlfcn.h>
+#include <elf.h>
 #include <unistd.h>
 
 #ifdef __weak_alias
@@ -54,8 +56,23 @@ getpagesize(void)
 	static int pagsz;
 
 	if (pagsz == 0) {
+		const AuxInfo *aux;
 		int mib[2];
 		size_t size;
+
+		/*
+		 * The exec of VFS and of RS gives the page size in the aux
+		 * vector. Use it before the sysctl: a sysctl is a call to the
+		 * MIB service, and that call cannot work in a service that
+		 * serves a call of MIB.
+		 */
+		for (aux = _dlauxinfo(); aux != NULL && aux->a_type != AT_NULL;
+		    aux++) {
+			if (aux->a_type == AT_PAGESZ && aux->a_v > 0) {
+				pagsz = (int)aux->a_v;
+				return (pagsz);
+			}
+		}
 
 		mib[0] = CTL_HW;
 		mib[1] = HW_PAGESIZE;

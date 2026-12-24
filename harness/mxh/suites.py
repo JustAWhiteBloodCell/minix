@@ -1367,7 +1367,9 @@ REGRESS_CHECKS = [
      "true", "sh ds_publish.sh"),
     ("RS runs the recovery script of a service that ends while MIB waits "
      "for its reply to a sysctl (the IPC callers of the service stayed "
-     "blocked, MIB too, and each program of the script waited on MIB)",
+     "blocked, MIB too, and each program of the script waited on MIB); "
+     "the first allocation of a service in a call of MIB (getpagesize() "
+     "asked MIB)",
      "true", "sh svc_end.sh"),
     ("the temporary file of mail is a new file that only the user can read "
      "(mail opened a name of mktemp in /tmp as root)",

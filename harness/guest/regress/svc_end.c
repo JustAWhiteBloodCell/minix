@@ -30,10 +30,23 @@ wait_for(const char *path, int present, int seconds)
 	return 0;
 }
 
+static int
+wait_child(pid_t pid, int seconds, int *status)
+{
+	int i;
+
+	for (i = 0; i < seconds * 10; i++) {
+		if (waitpid(pid, status, WNOHANG) == pid)
+			return 1;
+		usleep(100000);
+	}
+	return 0;
+}
+
 int
 main(int argc, char **argv)
 {
-	int v, r = 0;
+	int v, status, r = 0;
 	size_t len;
 	pid_t pid;
 
@@ -47,6 +60,21 @@ main(int argc, char **argv)
 	if (sysctlbyname("minix.svcend.alive", &v, &len, NULL, 0) != 0 ||
 	    v != 1) {
 		printf("FAIL: minix.svcend.alive does not give 1\n");
+		return 1;
+	}
+
+	/* The first allocation of the service occurs in a call of MIB. */
+	if ((pid = fork()) == 0) {
+		alarm(30);
+		len = sizeof(v);
+		if (sysctlbyname("minix.svcend.pagesize", &v, &len, NULL,
+		    0) != 0 || v != getpagesize())
+			_exit(1);
+		_exit(0);
+	}
+	if (!wait_child(pid, 10, &status) || status != 0) {
+		printf("FAIL: the service does not give the page size in a "
+		    "call of MIB (getpagesize() asks MIB)\n");
 		return 1;
 	}
 
