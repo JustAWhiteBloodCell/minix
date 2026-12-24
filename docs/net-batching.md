@@ -142,7 +142,6 @@ on any CPU. Fewer messages also make less work for the big kernel lock.
 
 ## Later steps
 
-1. lwIP 2.2 with selective acknowledgments (`LWIP_TCP_SACK_OUT`).
-2. More pending send requests in libnetdriver (`NETDRIVER_SENDQ_MAX`).
-3. Packet buffers in memory that lwIP and the driver share (`VM_REMAP`),
+1. More pending send requests in libnetdriver (`NETDRIVER_SENDQ_MAX`).
+2. Packet buffers in memory that lwIP and the driver share (`VM_REMAP`),
    so that the driver does not copy the data with a kernel call.

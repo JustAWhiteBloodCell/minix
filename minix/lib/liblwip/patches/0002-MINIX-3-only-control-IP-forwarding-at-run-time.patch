@@ -23,16 +23,10 @@ router, the following adjustments are made (see RFC 4861):
 - ICMPv6 Redirect messages are not accepted;
 - ICMPv6 Neighbor Advertisement messages carry the Router flag.
 ---
- src/core/ipv4/ip4.c |  7 +++++++
- src/core/ipv6/ip6.c |  7 +++++++
- src/core/ipv6/nd6.c | 14 ++++++++++++++
- 3 files changed, 28 insertions(+)
 
-diff --git a/src/core/ipv4/ip4.c b/src/core/ipv4/ip4.c
-index d2b1751..d2fde03 100644
 --- a/src/core/ipv4/ip4.c
 +++ b/src/core/ipv4/ip4.c
-@@ -272,6 +272,13 @@ ip4_forward(struct pbuf *p, struct ip_hdr *iphdr, struct netif *inp)
+@@ -283,6 +283,13 @@
  {
    struct netif *netif;
  
@@ -46,11 +40,9 @@ index d2b1751..d2fde03 100644
    PERF_START;
    LWIP_UNUSED_ARG(inp);
  
-diff --git a/src/core/ipv6/ip6.c b/src/core/ipv6/ip6.c
-index 88d998b..24ecaaa 100644
 --- a/src/core/ipv6/ip6.c
 +++ b/src/core/ipv6/ip6.c
-@@ -367,6 +367,13 @@ ip6_forward(struct pbuf *p, struct ip6_hdr *iphdr, struct netif *inp)
+@@ -369,6 +369,13 @@
  {
    struct netif *netif;
  
@@ -64,11 +56,9 @@ index 88d998b..24ecaaa 100644
    /* do not forward link-local or loopback addresses */
    if (ip6_addr_islinklocal(ip6_current_dest_addr()) ||
        ip6_addr_isloopback(ip6_current_dest_addr())) {
-diff --git a/src/core/ipv6/nd6.c b/src/core/ipv6/nd6.c
-index 0122d99..bd121f5 100644
 --- a/src/core/ipv6/nd6.c
 +++ b/src/core/ipv6/nd6.c
-@@ -790,6 +790,14 @@ nd6_input(struct pbuf *p, struct netif *inp)
+@@ -824,6 +824,14 @@
      struct lladdr_option *lladdr_opt;
      ip6_addr_t destination_address, target_address;
  
@@ -83,7 +73,7 @@ index 0122d99..bd121f5 100644
      /* Check that Redir header fits in packet. */
      if (p->len < sizeof(struct redirect_header)) {
        /* @todo debug message */
-@@ -1259,6 +1267,12 @@ nd6_send_na(struct netif *netif, const ip6_addr_t *target_addr, u8_t flags)
+@@ -1310,6 +1318,12 @@
    na_hdr->code = 0;
    na_hdr->chksum = 0;
    na_hdr->flags = flags & 0xf0;
@@ -96,6 +86,3 @@ index 0122d99..bd121f5 100644
    na_hdr->reserved[0] = 0;
    na_hdr->reserved[1] = 0;
    na_hdr->reserved[2] = 0;
--- 
-2.5.2
-

@@ -304,7 +304,7 @@ nd6_find_neighbor_cache_entry(const ip6_addr_t * addr)
 	int8_t i;
 
 	for (i = 0; i < LWIP_ND6_NUM_NEIGHBORS; i++) {
-		if (ip6_addr_cmp(addr, &neighbor_cache[i].next_hop_address))
+		if (ip6_addr_eq(addr, &neighbor_cache[i].next_hop_address))
 			return i;
 	}
 

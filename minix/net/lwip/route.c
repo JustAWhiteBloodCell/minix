@@ -168,7 +168,7 @@ static inline int
 rtcache_lookup_v4(const ip4_addr_t * ipaddr, struct route_entry ** route)
 {
 
-	if (rtcache_v4set && ip4_addr_cmp(&rtcache_v4addr, ipaddr)) {
+	if (rtcache_v4set && ip4_addr_eq(&rtcache_v4addr, ipaddr)) {
 		*route = rtcache_v4route;
 
 		return TRUE;
@@ -209,7 +209,7 @@ static inline int
 rtcache_lookup_v6(const ip6_addr_t * ipaddr, struct route_entry ** route)
 {
 
-	if (rtcache_v6set && ip6_addr_cmp(&rtcache_v6addr, ipaddr)) {
+	if (rtcache_v6set && ip6_addr_eq(&rtcache_v6addr, ipaddr)) {
 		*route = rtcache_v6route;
 
 		return TRUE;

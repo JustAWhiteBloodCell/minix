@@ -12,7 +12,7 @@ pchain_alloc(int layer, size_t size)
 {
 	struct pbuf *pbuf, *phead, **pnext;
 	size_t chunk, left;
-	int offset = 0;
+	int offset;
 
 	/*
 	 * Check for length overflow.  Note that we do this before prepending
@@ -27,32 +27,14 @@ pchain_alloc(int layer, size_t size)
 		return NULL;
 
 	/*
-	 * Unfortunately, we have no choice but to replicate this block from
-	 * lwIP's pbuf_alloc() code.  It is however unlikely that the offsets
-	 * change for the currently supported layer types, and we do not need
-	 * to support any layer types that we do not use ourselves.
+	 * The value of each lwIP layer type is the size of the space for the
+	 * headers in front of the data (see enum pbuf_layer).
 	 */
-	switch (layer) {
-	case PBUF_TRANSPORT:
-		offset = PBUF_LINK_ENCAPSULATION_HLEN + PBUF_LINK_HLEN +
-		    PBUF_IP_HLEN + PBUF_TRANSPORT_HLEN;
-		break;
-	case PBUF_IP:
-		offset = PBUF_LINK_ENCAPSULATION_HLEN + PBUF_LINK_HLEN +
-		    PBUF_IP_HLEN;
-		break;
-	case PBUF_LINK:
-		offset = PBUF_LINK_ENCAPSULATION_HLEN + PBUF_LINK_HLEN;
-		break;
-	case PBUF_RAW_TX:
-		offset = PBUF_LINK_ENCAPSULATION_HLEN;
-		break;
-	case PBUF_RAW:
-		offset = 0;
-		break;
-	default:
+	if (layer != PBUF_TRANSPORT && layer != PBUF_IP && layer != PBUF_LINK &&
+	    layer != PBUF_RAW_TX && layer != PBUF_RAW)
 		panic("invalid pbuf layer: %d", layer);
-	}
+
+	offset = layer;
 
 	chunk = size + offset;
 	if (chunk > MEMPOOL_BUFSIZE)
