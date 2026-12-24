@@ -28,7 +28,7 @@ import time
 import urllib.parse
 from pathlib import Path
 
-from . import agent, amd64, build, freebsd, packages, ports, qemu
+from . import agent, amd64, build, freebsd, packages, ports, prebuilt, qemu
 from . import httpserve as netboot_serve
 from .channel import Qmp
 from .config import Config, HarnessError
@@ -5693,12 +5693,47 @@ def _packages(cfg: Config, log) -> int:
     paths = [f for f in packages.files_with_path(sets, cfg.repo)
              if f not in ("usr/bin/clang", "usr/bin/llvm-symbolizer")]
     mix = packages.interface_mix(cfg, "amd64", True)
+    mix.update(_prebuilt_checks(cfg))
     for line in missing + different[:50] + paths:
         log(f"  {line}\n")
     return _report({
         "a package brings the packages of its shared libraries": not missing,
         "the system from packages is equal to the system from sets": not different,
         "no file contains the path of the checkout": not paths, **mix}, log)
+
+
+def _prebuilt_checks(cfg: Config) -> dict[str, bool]:
+    """Check how 'mxh build --prebuilt' selects a release and decides if a
+    full build is necessary. Two test releases: an older one of HEAD, and a
+    newer one of a commit that is not in the history."""
+    repo = packages.repository(cfg, "amd64", True)
+    head = build.git(cfg, "rev-parse", "HEAD")
+    results = {}
+    with tempfile.TemporaryDirectory(dir=cfg.state) as tmp:
+        tmp = Path(tmp)
+        key = tmp / "test.key"
+        packages.make_key(cfg, key)
+        www = tmp / "www"
+        for name, revision in (("20000101-000000", head), ("20000102-000000", "1" * 40)):
+            release = packages.publish(cfg, repo, www, "amd64", key, name)
+            (release / build.RECORD).write_text(json.dumps(
+                {"revision": revision, "x11": True, "dirty": False}) + "\n")
+        url, record = prebuilt.find_release(cfg, str(www), "amd64", True, True)
+        results["--prebuilt takes the newest release whose commit is in the history"] = \
+            url.endswith("/20000101-000000") and record["revision"] == head
+        try:
+            prebuilt.find_release(cfg, str(www), "amd64", True, False)
+            refused = False
+        except HarnessError:
+            refused = True
+        results["--prebuilt takes no release of a build with other options"] = refused
+    results["--prebuilt builds only the services after a change of their C files"] = \
+        prebuilt.reason_for(["minix/servers/vfs/open.c", "docs/packaging.md",
+                             "distrib/packages/base.rules"]) is None
+    results["--prebuilt makes a full build after a change of a header or a library"] = \
+        all(prebuilt.reason_for([path]) for path in
+            ("minix/servers/vfs/proto.h", "lib/libc/gen/err.c", "minix/servers/vfs/Makefile"))
+    return results
 
 
 # More than 2 GB: a byte offset of the last sectors does not fit in 32 bits.

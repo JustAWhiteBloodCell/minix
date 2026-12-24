@@ -189,6 +189,27 @@ git ignores, if the file is not in git: use `--full` for such a change. Make sti
 the change. To go through all directories in each case, use
 `mxh build --full`. The rules are in `harness/mxh/services.py`.
 
+### Builds from published packages
+
+The first build in a new worktree is a complete build. With `--prebuilt`,
+`mxh build` uses the packages that the CI computer publishes
+(`http://10.2.0.80:8081`, see "Published packages"), or the releases at the
+URL or in the directory after the option. It takes the newest release whose
+commit is in the history of the worktree and whose build had the same
+options. If only C or assembler files of the kernel and the services changed
+after that commit, it installs the packages as the destination directory,
+builds the kernel and the services, and makes the image (approximately 2
+minutes). For all other changes, and if the build tools are not in the build
+cache, it makes a complete build. Example:
+
+```
+harness/bin/mxh build --arch amd64 --smp --x11 --prebuilt
+```
+
+The rules are in `harness/mxh/prebuilt.py` and `docs/packaging.md`
+("Faster builds"). The `packages` suite checks the selection of the release
+and the rules.
+
 ### Builds in more than one worktree
 
 Each build uses all CPUs. Thus the builds of all worktrees take turns: `mxh
@@ -1270,6 +1291,7 @@ saved address past the `hlt`.
 | `guest/rc.local` | Agent start script for the guest. |
 | `mxh/cache.py` | Build cache: build tools, compiler cache, source archives. |
 | `mxh/services.py` | Builds of only the kernel and the services. |
+| `mxh/prebuilt.py` | Builds from published packages (`--prebuilt`). |
 | `mxh/turns.py` | Builds of all worktrees take turns. |
 | `ci/` | The CI server: `Jenkinsfile`, `jenkins.yaml`, `plugins.txt`, `setup.sh` (see "CI"). |
 | `build/Containerfile` | Build container. |

@@ -14,7 +14,7 @@ import tty
 from pathlib import Path
 
 from . import (amd64, build, capture, check, config, core, fuse, images, inspect, ktrace, mfs,
-               packages, ports, suites, turns, ufs)
+               packages, ports, prebuilt, suites, turns, ufs)
 from .channel import SerialChannel
 from .config import MAX_NODES, Config, HarnessError
 from .node import FB_DISPLAY_ID, Node, run_root
@@ -97,6 +97,12 @@ def _build(cfg: Config, args) -> int:
                                "of the host (for example http://192.168.0.10:8770/)")
         build.netboot(cfg, args.url, arch=args.arch, smp=args.smp, x11=args.x11,
                       sets=args.sets, overlay=args.overlay)
+        return 0
+    if args.prebuilt:
+        if args.action not in (None, "run") or args.image_only or args.full or not args.zfs:
+            raise HarnessError("--prebuilt is only for 'mxh build' without an action, "
+                               "--image-only, --full and --no-zfs")
+        build.prebuilt_build(cfg, args.prebuilt, x11=args.x11, arch=args.arch, smp=args.smp)
         return 0
     if args.arch == "amd64":
         if args.smp:
@@ -532,6 +538,10 @@ def parser() -> argparse.ArgumentParser:
                         "faster build")
     p.add_argument("--image-only", action="store_true",
                    help="run, qcow2: make only the disk image from the last build")
+    p.add_argument("--prebuilt", metavar="URL", nargs="?", const=prebuilt.DEFAULT_URL,
+                   help="build on the packages of the newest published release whose "
+                        "commit is in the history (default URL: the CI computer), if only "
+                        "the kernel and the services changed after it; else a full build")
     p.add_argument("--full", action="store_true",
                    help="run: go through all directories, also if only the kernel and "
                         "the services changed")

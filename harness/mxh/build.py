@@ -22,7 +22,7 @@ import urllib.parse
 import uuid
 from pathlib import Path
 
-from . import cache, esp, services
+from . import cache, esp, prebuilt, services
 from .config import Config, HarnessError
 
 DISK_IMAGE = "disk.img"
@@ -298,23 +298,11 @@ def build(cfg: Config, image_only: bool = False, x11: bool = False,
     Without zfs, leave out OpenZFS: its programs and the service.
     """
     obj = obj_dir(cfg, arch, smp)
-    scratch_img = obj / ("minix_x86.img" if arch == "i386" else f"minix_{arch}.img")
+    scratch_img = scratch_image(obj, arch)
     cached = {} if image_only else prepare(cfg, obj, arch)
-    env = {"OBJ": str(obj), "JOBS": str(cfg.jobs), "IMG": str(scratch_img),
-           # The image build copies this file to /usr/etc/rc.local.
-           "RC": str(cfg.guest_dir / "rc.local"), **cached, **tool_env(obj)}
-    if arch == "amd64":
-        env.update(ARCH="amd64", TOOLCHAIN_TRIPLET=TRIPLETS[arch])
-    if smp:
-        # bsd.own.mk takes these variables from the environment.
-        env.update(CONFIG_SMP="yes", CONFIG_MAX_CPUS=str(SMP_MAX_CPUS))
-    # Equal sources give equal files (packages.py): the system has the date of
-    # the commit, not of the build.
-    env.update(SOURCE_DATE_EPOCH=git(cfg, "log", "-1", "--format=%ct"), MKARZERO="yes")
+    env = build_env(cfg, obj, arch, smp, cached)
     if not image_only:
         env.update(zfs_env(cfg, obj, arch, zfs))
-    # The disk image goes to a node, not to a mirror: a fast compression.
-    env["SETS_GZIP"] = "-1n"
     log = cfg.state / f"build{flavor(arch, smp)}.log"
     log.unlink(missing_ok=True)
     print(f"mxh: building MINIX with {cfg.jobs} jobs (log: {log})")
@@ -343,6 +331,69 @@ def build(cfg: Config, image_only: bool = False, x11: bool = False,
     (obj / RECORD).write_text(json.dumps(record) + "\n")
     cache.save_distfiles(cfg, cfg.repo)
     return snapshot(cfg, scratch_img, arch, smp)
+
+
+def prebuilt_build(cfg: Config, url: str, x11: bool = False, arch: str = "i386",
+                   smp: bool = False) -> Path:
+    """Build MINIX from the packages of a published release (prebuilt.py):
+    install them as the destination directory, build the kernel, the services
+    and the programs of the boot RAM disk, and make the image. If the changes
+    after the release need more, or the tools are not in the cache, make a
+    complete build. The releases have ZFS."""
+    release, release_record = prebuilt.find_release(cfg, url, arch, smp, x11)
+    print(f"mxh: release {release} of {release_record['revision'][:12]}")
+    reason = prebuilt.full_build_reason(cfg, release_record["revision"])
+    obj = obj_dir(cfg, arch, smp)
+    cached = {} if reason else prepare(cfg, obj, arch)
+    if not reason and "MKTOOLS" not in cached:
+        reason = "the tools are not in the build cache"
+    if reason:
+        print(f"mxh: complete build: {reason}")
+        return build(cfg, x11=x11, arch=arch, smp=smp, full=True)
+    env = {**build_env(cfg, obj, arch, smp, cached), **zfs_env(cfg, obj, arch, True)}
+    log = cfg.state / f"build{flavor(arch, smp)}.log"
+    log.unlink(missing_ok=True)
+    print(f"mxh: building the kernel and the services on the packages (log: {log})")
+    options = []
+    if x11:
+        fetch_xsrc(cfg)
+        options = ["-x", "-X", str(cfg.xsrc)]
+    services.forget(obj)
+    record = start_record(cfg, obj, x11, arch)
+    prebuilt.prepare_destdir(cfg, obj, arch, smp, release)
+    # build.sh makes the make command of obj (nbmake-ARCH): the build cache
+    # does not have it.
+    run_in_container(cfg, ["sh", "build.sh", "-j", str(cfg.jobs), "-m", arch, "-O", str(obj),
+                           "-D", str(obj / f"destdir.{arch}"), "-T", str(tool_dir(obj)),
+                           *options, "-U", "-u", "makewrapper"], env, log)
+    run_in_container(cfg, ["bash", "-ec", services.commands(obj, arch, cfg.jobs,
+                                                           prebuilt=True)], env, log)
+    run_in_container(cfg, ["bash", "releasetools/x86_hdimage.sh", *options],
+                     {**env, "CREATE_IMAGE_ONLY": "1"}, log)
+    (obj / RECORD).write_text(json.dumps(record) + "\n")
+    return snapshot(cfg, scratch_image(obj, arch), arch, smp)
+
+
+def scratch_image(obj: Path, arch: str) -> Path:
+    return obj / ("minix_x86.img" if arch == "i386" else f"minix_{arch}.img")
+
+
+def build_env(cfg: Config, obj: Path, arch: str, smp: bool, cached: dict) -> dict[str, str]:
+    """The environment of a build in obj. cached is the result of prepare()."""
+    env = {"OBJ": str(obj), "JOBS": str(cfg.jobs), "IMG": str(scratch_image(obj, arch)),
+           # The image build copies this file to /usr/etc/rc.local.
+           "RC": str(cfg.guest_dir / "rc.local"), **cached, **tool_env(obj)}
+    if arch == "amd64":
+        env.update(ARCH="amd64", TOOLCHAIN_TRIPLET=TRIPLETS[arch])
+    if smp:
+        # bsd.own.mk takes these variables from the environment.
+        env.update(CONFIG_SMP="yes", CONFIG_MAX_CPUS=str(SMP_MAX_CPUS))
+    # Equal sources give equal files (packages.py): the system has the date of
+    # the commit, not of the build.
+    env.update(SOURCE_DATE_EPOCH=git(cfg, "log", "-1", "--format=%ct"), MKARZERO="yes")
+    # The disk image goes to a node, not to a mirror: a fast compression.
+    env["SETS_GZIP"] = "-1n"
+    return env
 
 
 # The directories where usb_image() looks for the modules of GRUB for BIOS

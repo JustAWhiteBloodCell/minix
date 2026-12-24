@@ -27,13 +27,15 @@ DIRS = ("minix/kernel", "minix/fs", "minix/net", "minix/servers", "minix/drivers
 # Other files (makefiles, configuration files) can change the file lists or
 # go to a different place in the system.
 SUFFIXES = (".c", ".h", ".S", ".s")
+# The files of SUFFIXES that contain code, not declarations.
+CODE_SUFFIXES = (".c", ".S", ".s")
 # These files have no effect on the system.
 NO_EFFECT = ("harness/", "docs/")
 # Directories of <obj> without dependency files of the system.
 SKIP = ("tooldir", "destdir", "releasedir", "work", cache.CC_DIR)
 
 
-def _in_services(path: str) -> bool:
+def in_services(path: str) -> bool:
     return path.startswith(tuple(d + "/" for d in DIRS))
 
 
@@ -57,7 +59,7 @@ def used_by_userland(repo: Path, obj: Path) -> list[str]:
             for word in set(text.split()):
                 if any(n in word for n in names):
                     path = os.path.normpath(os.path.join(top, word))
-                    if path.startswith(prefix) and _in_services(path[len(prefix):]):
+                    if path.startswith(prefix) and in_services(path[len(prefix):]):
                         used.add(path[len(prefix):])
     return sorted(used)
 
@@ -96,7 +98,7 @@ def full_build_needed(cfg: Config, obj: Path, options: dict, sources: str) -> st
     for path in filter(None, diff.stdout.split("\0")):
         if path.startswith(NO_EFFECT):
             continue
-        if not _in_services(path) or not path.endswith(SUFFIXES):
+        if not in_services(path) or not path.endswith(SUFFIXES):
             return f"{path} changed"
         if path in used:
             return f"{path} changed, and userland uses it"
@@ -124,14 +126,55 @@ def remember(cfg: Config, obj: Path, options: dict, sources: str) -> None:
     temp.replace(obj / RECORD)
 
 
-def commands(obj: Path, arch: str, jobs: int) -> str:
+# The directory of the boot RAM disk. It takes programs from the object
+# directories of other places: PROGRAMS, with the place dir.PROGRAM.
+RAMDISK = "minix/drivers/storage/ramdisk"
+
+
+def commands(obj: Path, arch: str, jobs: int, prebuilt: bool = False) -> str:
     """The shell commands that build and install the kernel and the services,
     and make the boot modules and the sets. These are the steps of
-    'build.sh release' without the other directories."""
+    'build.sh release' without the other directories. With prebuilt, the
+    destination directory comes from packages (prebuilt.py): see
+    prebuilt_steps()."""
     make = f"{obj}/tooldir/bin/nbmake-{arch} -j {jobs}"
     steps = [f"{make} -C distrib/sets clean_METALOG"]
+    if prebuilt:
+        steps += prebuilt_steps(make)
     steps += [f"{make} -C {d} {target}" for target in ("dependall", "install") for d in DIRS]
-    steps += [f"{make} -C releasetools do-hdboot",
-              f"{make} -C distrib/sets makesetfiles",
+    steps += [f"{make} -C releasetools do-hdboot"]
+    if prebuilt:
+        steps += [f"{make} -C minix/man makedb"]
+    steps += [f"{make} -C distrib/sets makesetfiles",
               f"{make} -C etc release DISTRIBUTION_DONE=1"]
     return " && ".join(steps)
+
+
+# The places of the boot image and of the boot RAM disk that take programs
+# from object directories, and the make variable that gives the programs.
+PROGRAM_USERS = ((RAMDISK, "${PROGRAMS:@p@${PROGROOT}/${dir.${p}}/${p}@}"),
+                 ("releasetools", "${PROGRAMS}"))
+
+
+def prebuilt_steps(make: str) -> list[str]:
+    """The steps of a full build that a destination directory from packages
+    did not get: the object directories of DIRS, the directories of the
+    system and the obsolete-file lists with their METALOG entries. Also the
+    programs outside DIRS that the boot image and the boot RAM disk take from
+    object directories: they did not change, so the installed programs are
+    copied there."""
+    steps = [f"{make} -C {d} obj" for d in (*DIRS, "etc", "minix/man")]
+    steps += [f"{make} -C etc/mtree distrib-dirs", f"{make} -C etc install-obsolete-lists"]
+    services = "|".join(f"*/{d}/*" for d in DIRS)
+    for place, variable in PROGRAM_USERS:
+        # For each file ROOT/DIR/NAME: make -C DIR gives its installed path.
+        steps.append(
+            f"root=$({make} -C {RAMDISK} -V PROGROOT) && "
+            f"for f in $({make} -C {place} -V '{variable}'); do "
+            f"case $f in {services}) continue ;; esac; "
+            f"d=${{f#$root/}}; d=${{d#/}}; d=${{d%/*}}; n=${{f##*/}}; "
+            f"prog=$({make} -C $d -V PROG); "
+            f"mkdir -p ${{f%/*}} && "
+            f"cp \"$({make} -C $d -V '${{DESTDIR}}${{BINDIR}}')/${{prog:-$n}}\" $f "
+            f"|| exit 1; done")
+    return steps

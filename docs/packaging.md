@@ -215,16 +215,26 @@ in other places:
 * **An image with a change in one service.** The harness builds the service
   and takes all other packages from the repository.
 
-`mxh build --prebuilt` does this:
+`mxh build --prebuilt` does this (`harness/mxh/prebuilt.py`):
 
-1. It finds the newest published commit that is in the history of the
-   worktree. The catalogue has the commit of each build.
-2. It compares the files with that commit. The rules of `services.py` tell
-   if only the kernel and the services changed.
-3. It then unpacks the packages as the system root, builds the changed
-   directories, and makes the image.
-4. A change in a header, a library or a makefile of the system gives a full
-   build, as now. A wrong package is worse than a slow build.
+1. It finds the newest published release whose commit is in the history of
+   the worktree and whose build had the same options (X11). Each release has
+   the record of its build, `build.json`.
+2. It compares the files with that commit. If a file changed that is not a C
+   or assembler file of the kernel and the services, it makes a full build.
+   A changed header also gives a full build, because the harness does not
+   know which programs of the release include it. A wrong package is worse
+   than a slow build.
+3. It installs the packages of the release as the destination directory of
+   the build, and writes the METALOG from the owners and the modes of the
+   packages. The boot image and the boot RAM disk take some programs from
+   object directories (`init`, `sh`, `mount`): these did not change, so the
+   harness copies the installed programs there.
+4. It builds the kernel and the services, and makes the sets and the image,
+   as a build of only the kernel and the services.
+
+In a new worktree with the build tools in the cache, this takes 2 minutes in
+place of 30 to 60 minutes.
 
 The build tools (667 MB on the disk) are not a MINIX-CS package. The CI
 publishes them as an archive, with the key of the build cache as its name.

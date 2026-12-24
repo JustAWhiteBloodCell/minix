@@ -217,6 +217,12 @@ package minix-devel: C headers, static libraries and makefiles
 
 # --- Tests, manuals, languages ------------------------------------------------
 
+package minix-netbsd-tests: The NetBSD tests (ATF and Kyua)
+	usr/tests/{Atffile,Kyuafile}
+	usr/tests/{atf,bin,dev,fs,games,include,ipf,kernel,kyua-atf-compat,kyua-cli,kyua-testers,lib,libexec,modules,net,rump,sbin,share,sys,usr.bin,usr.sbin}/**
+	usr/libdata/debug/usr/tests/**
+needs minix-tests
+
 package minix-tests: Tests of the system
 	usr/tests/**
 	usr/bin/{atf-*,atf2kyua,kyua,atnormalize}

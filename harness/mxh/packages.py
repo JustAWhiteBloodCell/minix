@@ -361,7 +361,7 @@ def last_build(cfg: Config, arch: str, smp: bool) -> tuple[dict, list[Path]]:
         record = json.loads((obj / build.RECORD).read_text())
     except FileNotFoundError:
         raise HarnessError(f"no complete build in {obj}: run 'mxh build' first") from None
-    sets = sorted(p for p in sets_dir(cfg, arch, smp).glob("*.tgz") if p.name != "tests.tgz")
+    sets = sorted(sets_dir(cfg, arch, smp).glob("*.tgz"))
     if not record["x11"]:
         # The object directory can have the X11 sets of an earlier build.
         sets = [p for p in sets if p.name.startswith("minix-")]
@@ -434,6 +434,9 @@ def make(cfg: Config, arch: str, smp: bool = False, repo: Path | None = None,
     if commands or keep != {item["file"] for item in index.values()}:
         run_pkg(cfg, f"pkg repo -q {repo}", [repo], ABI[arch])
     index_file.write_text(json.dumps(new_index, indent=1) + "\n")
+    # The build of the packages: 'mxh build --prebuilt' compares its commit
+    # and options with the checkout.
+    (repo / build.RECORD).write_text(json.dumps(record) + "\n")
     shutil.rmtree(work)
     for name in changed:
         item = new_index[name]
@@ -529,6 +532,8 @@ def publish(cfg: Config, source: Path, root: Path, arch: str, key: Path,
             linked += 1
         else:
             shutil.copy2(path, work / path.name)
+    if (source / build.RECORD).is_file():
+        shutil.copy2(source / build.RECORD, work / build.RECORD)
     # Only the container of pkg, which has no network, reads the key. The
     # state directory is not there in a new checkout.
     keys = Path(cfg.state) / f".publish-key-{os.getpid()}"
@@ -658,17 +663,42 @@ def mtree_name(path: str) -> str:
                    "".join(f"\\{b:03o}" for b in c.encode()) for c in path)
 
 
+# The directories of the base system, with their owners and modes.
+SYSTEM_DIRS = "etc/mtree/NetBSD.dist.base"
+
+
+def system_dirs(cfg: Config) -> dict[str, tuple[int, int, int]]:
+    """The directories of SYSTEM_DIRS: path, user ID, group ID and mode. The
+    file is an mtree(8) specification with "/set" lines and only the uid, gid
+    and mode keywords."""
+    defaults = {"uid": "0", "gid": "0", "mode": "755"}
+    result = {}
+    for line in (cfg.repo / SYSTEM_DIRS).read_text().splitlines():
+        words = line.split()
+        if not words or words[0].startswith("#"):
+            continue
+        keywords = dict(w.split("=", 1) for w in words[1:] if "=" in w)
+        if words[0] == "/set":
+            defaults.update(keywords)
+        elif words[0].startswith("./"):
+            values = {**defaults, **keywords}
+            result[words[0][2:]] = (int(values["uid"]), int(values["gid"]),
+                                    int(values["mode"], 8))
+    return result
+
+
 def install_root(cfg: Config, arch: str, smp: bool, dest: Path,
-                 names: list[str] | None = None) -> Path:
+                 names: list[str] | None = None, repo: Path | None = None) -> Path:
     """Install packages of the repository of the last build into the empty
     directory dest/system, as an installer does: all packages, or only names
     and the packages that they need. The system has the database of pkg.
     Write dest/spec, an mtree(8) specification of all files with the owners
     and the modes that pkg gave them: the image uses it in place of the
-    specifications of the sets, with the directories of the sets that no
-    package has. Return dest.
+    specifications of the sets, with the directories of the system that no
+    package has. With repo, the packages come from that repository. Return
+    dest.
     """
-    repo = repository(cfg, arch, smp)
+    repo = repo or repository(cfg, arch, smp)
     if not (repo / "packagesite.pkg").is_file():
         raise HarnessError(f"no repository in {repo}: run 'mxh build packages' first")
     shutil.rmtree(dest, ignore_errors=True)
@@ -696,18 +726,13 @@ tar -cf - . | tar -xf - --no-same-owner -C {dest}/system
         if kind == "l":
             line += f" link={mtree_name(link)}"
         lines.append(line + "\n")
-    # The directories that no package has (/dev) come from the sets.
+    # The directories that no package has (/dev) come from the list of the
+    # directories of the system.
     rules = parse_rules((cfg.repo / RULES).read_text())
-
-    def ids(name: str) -> dict[str, str]:
-        text = (dest / "system" / "etc" / name).read_text()
-        return {f[0]: f[2] for f in (line.split(":") for line in text.splitlines()) if len(f) > 2}
-    uids, gids = ids("passwd"), ids("group")
-    for path, entry in sorted(read_sets(last_build(cfg, arch, smp)[1]).items()):
-        if entry.kind == "dir" and rules.ignored(path):
+    for path, (uid, gid, mode) in system_dirs(cfg).items():
+        if rules.ignored(path):
             (dest / "system" / path).mkdir(parents=True, exist_ok=True)
-            lines.append(f"./{mtree_name(path)} type=dir uid={uids[entry.owner]} "
-                         f"gid={gids[entry.group]} mode={entry.mode:04o}\n")
+            lines.append(f"./{mtree_name(path)} type=dir uid={uid} gid={gid} mode={mode:04o}\n")
     (dest / "spec").write_text("".join(lines))
     return dest
 
