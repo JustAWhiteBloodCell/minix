@@ -9,13 +9,16 @@
  *   - A block of at most one page has a size class: a power of two from
  *     MINSIZE to PAGE_SIZE. A block starts at a multiple of its class
  *     size in a page of its class, thus it is in one page and is
- *     physically contiguous.
+ *     physically contiguous. Each page of a class has its own list of
+ *     free blocks. When all blocks of a page are free, the page goes back
+ *     to VM, except EMPTY_KEEP empty pages of each class: the caches of
+ *     ZFS (the ARC) and of the drivers give their memory back to the
+ *     programs.
  *   - A larger block has its own pages (KP_LARGE). They are not
  *     physically contiguous, as in FreeBSD.
  *   - Contiguous memory (KP_CONTIG) comes from mmap() with MAP_CONTIG.
  * A table of pages gives the kind of each page, thus free() and the size
- * functions work for all kinds of blocks. The pages of the size classes
- * stay in their class.
+ * functions work for all kinds of blocks.
  */
 #include <sys/mman.h>
 
@@ -34,16 +37,30 @@
 #define MINSIZE		(1UL << MINSHIFT)
 #define NCLASSES	(PAGE_SHIFT - MINSHIFT + 1)
 #define CHUNK_PAGES	16		/* the pages that a class gets at once */
+#define EMPTY_KEEP	16		/* the empty pages that a class keeps */
 #define NBUCKETS	1024
 
 enum { KP_LARGE = -1, KP_CONTIG = -2 };
 
 /* A page of a size class, or the first page of a large block. */
 struct kpage {
-	struct kpage	*next;
+	struct kpage	*next;		/* in the hash bucket */
 	uintptr_t	 va;
 	unsigned long	 size;		/* KP_LARGE, KP_CONTIG: the length */
 	int		 kind;		/* the size class, or KP_* */
+	/* A page of a size class: */
+	struct kpage	*cnext, *cprev;	/* in the list of free pages */
+	void		*free;		/* the free blocks of the page */
+	unsigned int	 used;		/* the blocks that are allocated */
+};
+
+/*
+ * The pages of a size class that have free blocks, and the number of
+ * pages of the list that are empty.
+ */
+struct kclass {
+	struct kpage	*pages;
+	unsigned int	 empty;
 };
 
 void *(*fbsdkpi_host_contig_pages)(unsigned long size,
@@ -51,7 +68,7 @@ void *(*fbsdkpi_host_contig_pages)(unsigned long size,
 
 static pthread_mutex_t kmem_lock = PTHREAD_MUTEX_INITIALIZER;
 static struct kpage *kpages[NBUCKETS];
-static void *freelist[NCLASSES];
+static struct kclass classes[NCLASSES];
 
 static unsigned
 bucket(uintptr_t va)
@@ -72,19 +89,19 @@ kpage_find(uintptr_t va)
 	return NULL;
 }
 
-static int
+static struct kpage *
 kpage_add(uintptr_t va, unsigned long size, int kind)
 {
 	struct kpage *kp;
 
-	if ((kp = malloc(sizeof(*kp))) == NULL)
-		return -1;
+	if ((kp = calloc(1, sizeof(*kp))) == NULL)
+		return NULL;
 	kp->va = va;
 	kp->size = size;
 	kp->kind = kind;
 	kp->next = kpages[bucket(va)];
 	kpages[bucket(va)] = kp;
-	return 0;
+	return kp;
 }
 
 static void
@@ -115,26 +132,52 @@ map_pages(unsigned long size, int flags)
 	return va == MAP_FAILED ? NULL : va;
 }
 
+static void
+class_insert(struct kclass *kc, struct kpage *kp)
+{
+
+	kp->cprev = NULL;
+	kp->cnext = kc->pages;
+	if (kc->pages != NULL)
+		kc->pages->cprev = kp;
+	kc->pages = kp;
+}
+
+static void
+class_remove(struct kclass *kc, struct kpage *kp)
+{
+
+	if (kp->cprev != NULL)
+		kp->cprev->cnext = kp->cnext;
+	else
+		kc->pages = kp->cnext;
+	if (kp->cnext != NULL)
+		kp->cnext->cprev = kp->cprev;
+}
+
 /* Give the size class pages of new memory. */
 static int
 class_refill(int cls)
 {
 	unsigned long csize = MINSIZE << cls, off;
+	struct kpage *kp;
 	uintptr_t va;
 	int i;
 
 	if ((va = (uintptr_t)map_pages(CHUNK_PAGES * PAGE_SIZE, 0)) == 0)
 		return -1;
 	for (i = 0; i < CHUNK_PAGES; i++) {
-		if (kpage_add(va + i * PAGE_SIZE, csize, cls) != 0) {
+		if ((kp = kpage_add(va + i * PAGE_SIZE, csize, cls)) == NULL) {
 			munmap((void *)(va + i * PAGE_SIZE),
 			    (CHUNK_PAGES - i) * PAGE_SIZE);
 			break;
 		}
-	}
-	for (off = (unsigned long)i * PAGE_SIZE; off > 0; off -= csize) {
-		*(void **)(va + off - csize) = freelist[cls];
-		freelist[cls] = (void *)(va + off - csize);
+		for (off = PAGE_SIZE; off > 0; off -= csize) {
+			*(void **)(kp->va + off - csize) = kp->free;
+			kp->free = (void *)(kp->va + off - csize);
+		}
+		class_insert(&classes[cls], kp);
+		classes[cls].empty++;
 	}
 	return i > 0 ? 0 : -1;
 }
@@ -142,20 +185,55 @@ class_refill(int cls)
 static void *
 alloc_small(unsigned long size)
 {
+	struct kclass *kc;
+	struct kpage *kp;
 	void *p;
 	int cls = 0;
 
 	while ((MINSIZE << cls) < size)
 		cls++;
+	kc = &classes[cls];
 	pthread_mutex_lock(&kmem_lock);
-	if (freelist[cls] == NULL && class_refill(cls) != 0) {
+	if (kc->pages == NULL && class_refill(cls) != 0) {
 		pthread_mutex_unlock(&kmem_lock);
 		return NULL;
 	}
-	p = freelist[cls];
-	freelist[cls] = *(void **)p;
+	kp = kc->pages;
+	p = kp->free;
+	kp->free = *(void **)p;
+	if (kp->used++ == 0)
+		kc->empty--;
+	if (kp->free == NULL)
+		class_remove(kc, kp);
 	pthread_mutex_unlock(&kmem_lock);
 	return p;
+}
+
+/*
+ * Put a block of a size class back into its page. Return the page if VM
+ * must get it back: it is empty, and its class has EMPTY_KEEP empty pages.
+ * kmem_lock is held.
+ */
+static void *
+free_small(struct kpage *kp, void *p)
+{
+	struct kclass *kc = &classes[kp->kind];
+	void *va;
+
+	if (kp->free == NULL)
+		class_insert(kc, kp);
+	*(void **)p = kp->free;
+	kp->free = p;
+	if (--kp->used != 0)
+		return NULL;
+	if (kc->empty < EMPTY_KEEP) {
+		kc->empty++;
+		return NULL;
+	}
+	class_remove(kc, kp);
+	va = (void *)kp->va;
+	kpage_remove(kp);
+	return va;
 }
 
 /* Record pages at 'va' as a block of kind 'kind'. */
@@ -165,9 +243,9 @@ add_pages(void *va, unsigned long size, int kind)
 	int r;
 
 	pthread_mutex_lock(&kmem_lock);
-	r = kpage_add((uintptr_t)va, size, kind);
+	r = kpage_add((uintptr_t)va, size, kind) == NULL;
 	pthread_mutex_unlock(&kmem_lock);
-	if (r != 0) {
+	if (r) {
 		munmap(va, size);
 		return NULL;
 	}
@@ -296,9 +374,11 @@ fbsdkpi_host_free(void *p)
 		bad_free(p, __builtin_return_address(0));
 	}
 	if (kp->kind >= 0) {
-		*(void **)p = freelist[kp->kind];
-		freelist[kp->kind] = p;
+		void *page = free_small(kp, p);
+
 		pthread_mutex_unlock(&kmem_lock);
+		if (page != NULL)
+			munmap(page, PAGE_SIZE);
 		return;
 	}
 	if (kp->va != (uintptr_t)p) {

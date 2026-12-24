@@ -31,6 +31,8 @@
 #include "vfsshim.h"
 #include "zfs_host.h"
 
+extern uint64_t zfs_arc_max;
+
 /* A function that no code of this process calls. */
 #define UNUSED_FUNCTION(name)						\
 	panic("zfs: %s() is not available", name)
@@ -209,6 +211,24 @@ zfs_set_hostid(unsigned long hostid)
 
 	prison0.pr_hostid = hostid;
 }
+
+/*
+ * The ARC gets at most 1/8 of the memory by default, as the buffer cache of
+ * UFS (libfbsdvfs/bio.c). FreeBSD gives it 5/8: there the page daemon takes
+ * memory back from the ARC before a program waits for a page. MINIX-CS has
+ * no page daemon: a page fault fails when VM has no free page. The tunable
+ * zfs_arc_max of the module sets a different limit. physmem is the memory
+ * that ZFS uses for its limits (arc_all_memory()).
+ */
+static void
+arc_max_init(void *arg __unused)
+{
+
+	/* ZFS ignores a limit below 64 MB (MIN_ARC_MAX). */
+	if (zfs_arc_max == 0)
+		zfs_arc_max = MAX(ptoa((uint64_t)physmem) / 8, 64 << 20);
+}
+SYSINIT(zfs_arc_max, SI_SUB_VM_CONF, SI_ORDER_ANY, arc_max_init, NULL);
 
 /* Give the jail with its lock. */
 struct prison *

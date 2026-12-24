@@ -6055,6 +6055,9 @@ ZFS_CHECKS = [
      "cc -o ufs_stress ../ufs/ufs_stress.c", "sh files.sh"),
     ("several datasets have a mount at the same time", "true", "sh datasets.sh"),
     ("a mirror and a RAID-Z repair a damaged disk", "true", "sh redundancy.sh"),
+    ("the ZFS service keeps its cache in 1/8 of the memory and gives memory "
+     "back (pages of malloc(9) stayed in their size class; the ARC took 5/8 "
+     "of the memory)", "true", "sh memory.sh"),
 ]
 # The directory of the pools of the zfs suite: a pool is larger than /tmp.
 ZFS_DIR = "/usr/tmp/zfs"

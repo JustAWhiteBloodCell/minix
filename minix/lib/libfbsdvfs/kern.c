@@ -57,13 +57,22 @@ SYSCTL_NODE(_kern, OID_AUTO, features, CTLFLAG_RD | CTLFLAG_MPSAFE, 0,
 SYSCTL_NODE(_debug, OID_AUTO, fail_point, CTLFLAG_RW | CTLFLAG_MPSAFE, 0,
     "fail points");
 
-/* The limits of the vnodes and of the caches depend on the memory. */
+/*
+ * The limits of the vnodes and of the caches depend on the memory. The
+ * free targets are those of the page daemon of FreeBSD (vm_pageout.c):
+ * the ARC of ZFS gives memory back when VM has fewer free pages than
+ * v_free_target (arc_available_memory()).
+ */
 static void
 vmmeter_init(void *arg __unused)
 {
+	u_int pages;
 
-	vm_cnt.v_page_count = fbsdvfs_host_mem_pages();
-	vm_kmem_size = (u_long)vm_cnt.v_page_count * PAGE_SIZE;
+	pages = vm_cnt.v_page_count = fbsdvfs_host_mem_pages();
+	vm_kmem_size = (u_long)pages * PAGE_SIZE;
+	vm_cnt.v_free_min = 4 + (pages > 1024 ? (pages - 1024) / 200 : 0);
+	vm_cnt.v_free_reserved = vm_cnt.v_free_min / 2 + 7;
+	vm_cnt.v_free_target = 4 * vm_cnt.v_free_min + vm_cnt.v_free_reserved;
 }
 SYSINIT(fbsdvfs_vmmeter, SI_SUB_VM, SI_ORDER_ANY, vmmeter_init, NULL);
 
