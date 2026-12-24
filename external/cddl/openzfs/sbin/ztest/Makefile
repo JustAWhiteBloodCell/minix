@@ -1,4 +1,5 @@
 PROG=	ztest
+BINDIR=	/usr/bin
 MAN=	ztest.1
 SRCS=	ztest.c
 ZFSLIBS=	zpool

@@ -6,10 +6,6 @@
 # mv out mi
 #
 ./usr/lib/libffi_g.a                                    minix-debug     debuglib
-./usr/libdata/debug/sbin/zdb.debug                      minix-debug     debug,zfs
-./usr/libdata/debug/sbin/zfs.debug                      minix-debug     debug,zfs
-./usr/libdata/debug/sbin/zpool.debug                    minix-debug     debug,zfs
-./usr/libdata/debug/sbin/ztest.debug                    minix-debug     debug,zfs
 ./usr/libdata/debug/service/3c90x.debug                 minix-debug     debug
 ./usr/libdata/debug/service/acpi.debug                  minix-debug     debug
 ./usr/libdata/debug/service/ahci.debug                  minix-debug     debug
@@ -50,7 +46,11 @@
 ./usr/libdata/debug/service/virtiofs.debug              minix-debug     debug
 ./usr/libdata/debug/service/vt6105.debug                minix-debug     debug
 ./usr/libdata/debug/service/xhci.debug                  minix-debug     debug
+./usr/libdata/debug/usr/bin/ztest.debug                 minix-debug     debug,zfs
 ./usr/libdata/debug/usr/lib/libffi.so.8.1.debug         minix-debug     debug
+./usr/libdata/debug/usr/sbin/zdb.debug                  minix-debug     debug,zfs
+./usr/libdata/debug/usr/sbin/zfs.debug                  minix-debug     debug,zfs
+./usr/libdata/debug/usr/sbin/zpool.debug                minix-debug     debug,zfs
 ./usr/libdata/debug/usr/service/bochs.debug             minix-debug     debug
 ./usr/libdata/debug/usr/service/i915.debug              minix-debug     debug
 ./usr/libdata/debug/usr/service/zfs.debug               minix-debug     debug,zfs

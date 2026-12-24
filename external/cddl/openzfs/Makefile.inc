@@ -6,7 +6,9 @@
 OPENZFSDIR=	${NETBSDSRCDIR}/external/cddl/openzfs
 ZFSTOP=		${OPENZFSDIR}/dist
 
-BINDIR?=	/sbin
+# The programs are on /usr, as the service /usr/service/zfs: the root file
+# system is small, and the pools are imported after /usr is mounted.
+BINDIR?=	/usr/sbin
 # The files of OpenZFS are not changed for MINIX-CS: their warnings do not
 # stop the build.
 WARNS=		0

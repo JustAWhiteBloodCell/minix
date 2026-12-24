@@ -5977,7 +5977,7 @@ def _zfs(cfg: Config, node: Node, log) -> int:
     Return the number of failures.
     """
     failures = 0
-    if node.run("test -x /sbin/zdb").status != 0:
+    if node.run("test -x /usr/sbin/zdb").status != 0:
         log("SKIP  ZFS: the build was made with --no-zfs\n")
         return 0
 

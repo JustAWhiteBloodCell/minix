@@ -38,10 +38,6 @@
 ./etc/init.d/zfs                                        minix-base      zfs
 ./etc/runlevels/boot/zfs                                minix-base      zfs
 ./etc/system.conf.d/zfs                                 minix-base      zfs
-./sbin/zdb                                              minix-base      zfs
-./sbin/zfs                                              minix-base      zfs
-./sbin/zpool                                            minix-base      zfs
-./sbin/ztest                                            minix-base      zfs
 ./service/3c90x                                         minix-base
 ./service/acpi                                          minix-base
 ./service/ahci                                          minix-base
@@ -83,6 +79,7 @@
 ./service/virtiofs                                      minix-base
 ./service/vt6105                                        minix-base
 ./service/xhci                                          minix-base
+./usr/bin/ztest                                         minix-base      zfs
 ./usr/lib/libacpi.a                                     minix-base
 ./usr/lib/libacpi_pic.a                                 minix-base
 ./usr/lib/libffi.so                                     minix-base
@@ -133,6 +130,9 @@
 ./usr/man/man8/vbfs.8                                   minix-base
 ./usr/man/man8/virtiofs.8                               minix-base
 ./usr/mdec                                              minix-base
+./usr/sbin/zdb                                          minix-base      zfs
+./usr/sbin/zfs                                          minix-base      zfs
+./usr/sbin/zpool                                        minix-base      zfs
 ./usr/service/bochs                                     minix-base
 ./usr/service/i915                                      minix-base
 ./usr/service/zfs                                       minix-base      zfs
