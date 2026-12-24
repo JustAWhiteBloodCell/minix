@@ -5,7 +5,7 @@
 #define NR_FILPS        4096	/* # slots in filp table */
 #define NR_KQUEUES	64	/* # kqueues */
 #define NR_KNOTES	1024	/* # events in all kqueues */
-#define NR_LOCKS           8	/* # slots in the file locking table */
+#define NR_LOCKS        1024	/* # slots in the file locking table */
 #define NR_MNTS	FS_MAX_MOUNTS	/* # slots in mount table (<minix/vfsif.h>) */
 #define NR_VNODES       2048	/* # slots in vnode table; a mount uses 2 */
 #define NR_SRV_WTHREADS	   8	/* # worker threads only for services */
