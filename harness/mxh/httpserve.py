@@ -7,13 +7,20 @@ The network boot needs ranges (RFC 9110, "Range" and "206 Partial
 Content"): with UEFI, iPXE reads the boot image as a disk (HTTP SAN boot),
 one part at a time. "python3 -m http.server" gives only full files.
 """
+import os
+import sys
+
+# Python puts the directory of a program first on the module path. Here that
+# is harness/mxh, and its inspect.py hides the module inspect of Python,
+# which argparse uses.
+if __name__ == "__main__" and sys.path[:1] == [os.path.dirname(os.path.abspath(__file__))]:
+    del sys.path[0]
+
 import argparse
 import functools
 import http.server
-import os
 import re
 import shutil
-import sys
 
 
 class RangeHandler(http.server.SimpleHTTPRequestHandler):
