@@ -1,0 +1,10 @@
+# libXxf86vm: the client library of the XFree86-VidModeExtension; GLX of
+# Mesa uses it for the gamma of the screen.
+version = "1.1.7"
+url = "https://xorg.freedesktop.org/releases/individual/lib/libXxf86vm-{version}.tar.xz"
+sha256 = "ae50c0f669e0af5a67cc4cd0f54f21d64a64d2660af883e80e95d3fe51b945d8"
+build = "autotools"
+depends = ["libXext"]
+# The malloc() of libc gives a pointer for a size of 0; configure cannot
+# run its test program when it cross-compiles.
+options = ["--disable-malloc0returnsnull"]

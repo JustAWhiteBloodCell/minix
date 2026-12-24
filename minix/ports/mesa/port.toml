@@ -1,0 +1,33 @@
+# Mesa: OpenGL, EGL and GBM. The softpipe driver renders on the CPU, and
+# needs no LLVM. GLX uses DRI with the DRM platform of Mesa.
+version = "26.3.3"
+url = "https://archive.mesa3d.org/mesa-{version}.tar.xz"
+sha256 = "36d5dd6f96244ceb3ab27e93cd20da63c8c57800151d032955d4d7adc81df025"
+build = "meson"
+depends = ["libdrm", "libX11", "libXext", "libXfixes", "libXxf86vm",
+           "libxcb", "libxshmfence", "xorgproto"]
+options = [
+    "-Dplatforms=x11",
+    "-Dgallium-drivers=softpipe",
+    "-Dvulkan-drivers=",
+    "-Dllvm=disabled",
+    "-Dglx=dri",
+    "-Degl=enabled",
+    "-Dgbm=enabled",
+    "-Dglvnd=disabled",
+    "-Dgles1=disabled",
+    "-Dgles2=enabled",
+    "-Dzstd=disabled",
+    # Mesa compresses the shader cache with zlib, and needs zlib 1.2.5.2 or
+    # later (z_const); the base system has zlib 1.2.3. The cache is off.
+    "-Dzlib=disabled",
+    "-Dvalgrind=disabled",
+    "-Dlibunwind=disabled",
+    "-Dlmsensors=disabled",
+    "-Dbuild-tests=false",
+    "-Dvideo-codecs=",
+    "-Dgallium-va=disabled",
+    "-Dgallium-rusticl=false",
+    "-Dxmlconfig=disabled",
+    "-Dshader-cache=disabled",
+]

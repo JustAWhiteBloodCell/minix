@@ -570,6 +570,41 @@ def _xorg_server(cfg: Config, node: Node, log, env: str) -> int:
         f"of xsetroot on the screen ({width}x{height}, first pixel {pixels[:3].hex()}, "
         f"last pixel {pixels[last:last + 3].hex()})\n{result.output}\n")
     failures += _xorg_input(cfg, node, log)
+    failures += _xorg_mesa(cfg, node, log, env)
+    return failures
+
+
+def _xorg_mesa(cfg: Config, node: Node, log, env: str) -> int:
+    """Check OpenGL of Mesa (the softpipe driver) through GLX of the X server
+    on display :1, and EGL on the DRM device without X (GBM)."""
+    checks = []
+    # The X server finds swrast_dri.so of Mesa in dridriverdir of dri.pc.
+    # The value must be the path on the node, not the one in the sysroot of
+    # the ports build.
+    result = node.run("grep -E 'GLX|AIGLX' /tmp/Xorg.1.log")
+    checks.append(("GLX: the X server loads the swrast DRI driver of Mesa "
+                   "from /usr/X11R7/lib/dri",
+                   "AIGLX error" not in result.output and
+                   "no usable GL providers" not in result.output, result))
+    result = node.run(f"DISPLAY=:1 {env} glxinfo -B 2>&1 | head -30")
+    checks.append(("GLX: glxinfo shows the softpipe renderer of Mesa 26",
+                   "softpipe" in result.output and "Mesa 26." in result.output, result))
+    result = node.run(f"DISPLAY=:1 {env} sh -c 'glxgears -info > /tmp/gears.out 2>&1 & "
+                      "p=$!; sleep 12; kill $p; cat /tmp/gears.out'", timeout=60)
+    frames = [int(m) for m in re.findall(r"(\d+) frames in", result.output)]
+    checks.append(("GLX: glxgears draws frames", bool(frames) and max(frames) > 0, result))
+    node.push([cfg.repo / "harness" / "guest" / "xorg" / "eglgbm.c"], "/tmp")
+    result = node.run("cd /tmp && cc -I/usr/X11R7/include -o eglgbm eglgbm.c "
+                      "-L/usr/X11R7/lib -Wl,-rpath,/usr/X11R7/lib "
+                      "-Wl,-rpath-link,/usr/X11R7/lib -lEGL -lGLESv2 -lgbm && "
+                      "./eglgbm 2>&1", timeout=120)
+    checks.append(("EGL: OpenGL ES 2 on a GBM device of /dev/dri/card0, without X, "
+                   "clears a renderbuffer to green",
+                   "eglgbm: all checks pass" in result.output, result))
+    failures = 0
+    for title, passed, res in checks:
+        failures += not passed
+        log(f"{'PASS' if passed else 'FAIL'}  {title}\n{res.output}\n")
     return failures
 
 

@@ -1,0 +1,37 @@
+diff -ru a/meson.build b/meson.build
+--- a/meson.build	2026-12-24 01:08:21.176860131 -0800
++++ b/meson.build	2026-12-24 01:11:28.276434353 -0800
+@@ -157,7 +157,7 @@
+ 
+ with_any_opengl = with_opengl or with_gles1 or with_gles2
+ 
+-system_has_kms_drm = ['openbsd', 'netbsd', 'freebsd', 'gnu/kfreebsd', 'dragonfly', 'linux', 'sunos', 'android', 'managarm'].contains(host_machine.system())
++system_has_kms_drm = ['openbsd', 'netbsd', 'freebsd', 'gnu/kfreebsd', 'dragonfly', 'linux', 'sunos', 'android', 'managarm', 'minix'].contains(host_machine.system())
+ 
+ gallium_drivers = get_option('gallium-drivers')
+ if gallium_drivers.contains('auto')
+@@ -1913,7 +1913,7 @@
+ endif
+ if dep_thread.found()
+   pre_args += '-DHAVE_PTHREAD'
+-  if host_machine.system() != 'netbsd' and cc.has_function(
++  if not ['netbsd', 'minix'].contains(host_machine.system()) and cc.has_function(
+       'pthread_setaffinity_np',
+       dependencies : dep_thread,
+       prefix : '#include <pthread.h>',
+diff -ru a/src/util/detect_os.h b/src/util/detect_os.h
+--- a/src/util/detect_os.h	2026-12-24 01:08:21.179635911 -0800
++++ b/src/util/detect_os.h	2026-12-24 01:08:21.194584161 -0800
+@@ -46,6 +46,12 @@
+ #define DETECT_OS_POSIX 1
+ #endif
+ 
++#if defined(__minix)
++#define DETECT_OS_MINIX 1
++#define DETECT_OS_BSD 1
++#define DETECT_OS_POSIX 1
++#endif
++
+ #if defined(__DragonFly__)
+ #define DETECT_OS_DRAGONFLY 1
+ #define DETECT_OS_BSD 1

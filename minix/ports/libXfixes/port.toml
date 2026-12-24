@@ -1,0 +1,6 @@
+# libXfixes: the client library of the XFIXES extension.
+version = "6.0.2"
+url = "https://xorg.freedesktop.org/releases/individual/lib/libXfixes-{version}.tar.xz"
+sha256 = "39f115d72d9c5f8111e4684164d3d68cc1fd21f9b27ff2401b08fddfc0f409ba"
+build = "autotools"
+depends = ["libX11"]

@@ -1,0 +1,9 @@
+# libX11: the Xlib client library, on the libxcb of the ports.
+version = "1.8.14"
+url = "https://xorg.freedesktop.org/releases/individual/lib/libX11-{version}.tar.xz"
+sha256 = "bbc78c46217174655c2b32b138ad119f3ac15f50808b4d0b3a2677a4b1afc950"
+build = "autotools"
+depends = ["xorgproto", "xtrans", "libxcb"]
+# The malloc() of libc gives a pointer for a size of 0; configure cannot
+# run its test program when it cross-compiles.
+options = ["--disable-malloc0returnsnull", "--disable-specs", "--without-xmlto", "--without-fop"]

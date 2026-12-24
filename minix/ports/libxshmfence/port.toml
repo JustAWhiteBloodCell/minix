@@ -1,0 +1,9 @@
+# libxshmfence: fences in shared memory between the X server and its
+# clients (DRI3). MINIX-CS has no futex, thus the fences use the
+# process-shared mutex and condition of libpthread.
+version = "1.3.3"
+url = "https://xorg.freedesktop.org/releases/individual/lib/libxshmfence-{version}.tar.xz"
+sha256 = "d4a4df096aba96fea02c029ee3a44e11a47eb7f7213c1a729be83e85ec3fde10"
+build = "autotools"
+depends = ["xorgproto"]
+options = ["--disable-futex"]

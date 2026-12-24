@@ -1,0 +1,18 @@
+# mesa-demos: glxinfo, glxgears, eglinfo and the other test programs of
+# Mesa. The checks of the xorg suite use them.
+version = "9.0.0"
+url = "https://archive.mesa3d.org/demos/mesa-demos-{version}.tar.xz"
+sha256 = "3046a3d26a7b051af7ebdd257a5f23bfeb160cad6ed952329cdff1e9f1ed496b"
+build = "meson"
+depends = ["mesa", "libX11", "libXext", "libdrm"]
+options = [
+    "-Dgles1=disabled",
+    "-Dglut=disabled",
+    "-Dosmesa=disabled",
+    "-Dvulkan=disabled",
+    "-Dwayland=disabled",
+    "-Degl=enabled",
+    "-Dgles2=enabled",
+    "-Dlibdrm=enabled",
+    "-Dx11=enabled",
+]

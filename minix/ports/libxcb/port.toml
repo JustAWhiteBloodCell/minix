@@ -1,0 +1,10 @@
+# libxcb: the C binding of the X protocol. Mesa needs 1.13 or later
+# (DRI3, Present). The base system has 1.11, with a different shared
+# library version: the X client libraries of the ports (libX11 and the
+# others) use this libxcb, so that a process has one libxcb.
+version = "1.17.0"
+url = "https://xorg.freedesktop.org/releases/individual/lib/libxcb-{version}.tar.xz"
+sha256 = "599ebf9996710fea71622e6e184f3a8ad5b43d0e5fa8c4e407123c88a59a6d55"
+build = "autotools"
+depends = ["xcb-proto", "libXau", "libXdmcp"]
+options = ["--disable-devel-docs", "--without-doxygen"]

@@ -196,6 +196,7 @@ Each patch that a port needs, with the reason. The goal is an empty list.
 
 | libevdev | `0001-minix-freebsd-evdev.patch` | libevdev selects its copy of the Linux evdev header by system. The patch gives MINIX-CS the FreeBSD header, as the interface is the one of FreeBSD. 3 lines; a candidate for upstream. |
 | xf86-input-evdev | `0001-libudev-optional.patch` | `configure.ac` stops without libudev, but the code works without it (`HAVE_LIBUDEV`). 1 line; a candidate for upstream. |
+| Mesa | `0001-minix-os.patch` | Mesa knows each system by name: the patch adds MINIX-CS to the systems with KMS and DRM (`meson.build`), to the BSD systems of `util/detect_os.h`, and to the systems without the `pthread_setaffinity_np()` of Linux (MINIX-CS has the one of NetBSD, as NetBSD). 9 lines; a candidate for upstream. |
 
 The ports container (`harness/build/ports`) has one patch of a build tool:
 `libtool-minix.patch` makes `libtool.m4` treat MINIX-CS as NetBSD with ELF,
@@ -220,7 +221,7 @@ stack must not need them:
 | 0 | Build container with meson, the meson cross file, `mxh build ports` with the first package (libdrm) | `drmdevice` of libdrm on a node (`xorg` suite) | Done |
 | 1 | Bochs KMS driver for QEMU | `modetest` sets a mode and draws; `screendump` shows it (`xorg` suite) | Done |
 | 2 | pixman, the protocol headers, the client libraries, the X server 26.1 with `modesetting` (no glamor), the input drivers | Xorg starts on the Bochs device and on i915, and answers `xdpyinfo`; `screendump`; the input smoke check | 4 to 6 days; done: the X server on the Bochs device and the input (evdev) (`xorg` suite), and the X server on i915 of the T480 (eDP and HDMI at 1920x1080). Open: a current `xkbcomp` (the one of the base system does not know some key symbols of the server; not fatal) |
-| 3 | Mesa with `softpipe`, GLX, EGL and GBM | `glxinfo` and `glxgears` on a node | 2 to 3 days |
+| 3 | Mesa with `softpipe`, GLX, EGL and GBM | `glxinfo` and `glxgears` on a node | Done on QEMU: Mesa 26.3.3 with `softpipe` renders through GLX of the X server (`glxinfo`, `glxgears` at approximately 200 frames per second) and through EGL on GBM without X (`harness/guest/xorg/eglgbm.c`). Open: `eglinfo -p gbm` (the EGL default display) does not find a device, because MINIX-CS has no DRM render nodes. The gaps that Mesa found in MINIX-CS, each with a regression check: `pthread_mutex_timedlock()`, the `pshared` attributes (process-private only), the CPU time clocks (`CLOCK_THREAD_CPUTIME_ID`, `pthread_getcpuclockid()`), `<stdalign.h>`, `<stdnoreturn.h>`, `static_assert`, `sincos()` |
 | 4 | Mesa `iris`, glamor and DRI3 on the T480 | `glxinfo` shows `iris`; `glxgears`; Xorg with glamor | 3 to 7 days; most of the risk is in the i915 shim |
 | 5 | The new stack becomes the default; LXQt work continues on it | all suites with `--x11` | 1 to 2 days |
 
