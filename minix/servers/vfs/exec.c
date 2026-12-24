@@ -722,6 +722,23 @@ static int shim_open(struct vfs_exec_info *si)
 }
 
 /*===========================================================================*
+ *				shim_reserve				     *
+ *===========================================================================*/
+static int shim_reserve(struct vfs_exec_info *si, vir_bytes start,
+	vir_bytes end)
+{
+/* Map the range from 'start' to 'end' of the region of the shim without
+ * access, so that no other mapping goes there.
+ */
+  if (end <= start)
+	return OK;
+  if (minix_mmap_for(si->args.proc_e, (void *) start, end - start, PROT_NONE,
+      MAP_ANON | MAP_PRIVATE | MAP_FIXED, -1, 0) == MAP_FAILED)
+	return ENOMEM;
+  return OK;
+}
+
+/*===========================================================================*
  *				shim_map				     *
  *===========================================================================*/
 static int shim_map(struct vfs_exec_info *execi, struct vfs_exec_info *si)
@@ -732,7 +749,7 @@ static int shim_map(struct vfs_exec_info *execi, struct vfs_exec_info *si)
  * kernel takes a SYSCALL from that region as a MINIX call, and sends any
  * other SYSCALL of the process to the entry (docs/freebsd-compat.md).
  */
-  vir_bytes region;
+  vir_bytes region, start, end;
   int r;
 
   si->args.copymem = read_seg;
@@ -754,6 +771,15 @@ static int shim_map(struct vfs_exec_info *execi, struct vfs_exec_info *si)
 	    "bytes\n", FBSD_SHIM_SIZE);
 	return ENOEXEC;
   }
+
+  /* Reserve the rest of the region: a mapping of the program there would
+   * make its SYSCALLs MINIX calls.
+   */
+  start = region << FBSD_SHIM_SHIFT;
+  end = start + FBSD_SHIM_SIZE;
+  if ((r = shim_reserve(si, start, si->args.load_base)) != OK ||
+      (r = shim_reserve(si, roundup(si->args.load_end, PAGE_SIZE), end)) != OK)
+	return r;
 
   execi->args.shim = si->args.pc;
   return OK;

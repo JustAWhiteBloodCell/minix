@@ -29,7 +29,8 @@
  * remaining time of a sleep that a signal does not interrupt; an absolute
  * symbolic link in /compat/freebsd, chdir into /compat/freebsd and getcwd;
  * System V shared memory (shmget, shmat, shmctl, shmdt) with fork; revoke;
- * setlogin and getlogin.
+ * setlogin and getlogin; no mapping of the program in the region of the
+ * shim, and a system call from a mapping near the shim.
  *
  * Root cause that it shows if it fails: the call in the shim
  * (minix/compat/fbsdshim).
@@ -875,6 +876,81 @@ reaper(void)
 	    errno == EINVAL, "PROC_REAP_RELEASE twice");
 }
 
+/*
+ * The aligned region of 2 MiB that holds the shim (FBSD_SHIM_BASE and
+ * FBSD_SHIM_SIZE in <minix/com.h>). The kernel takes a SYSCALL from that
+ * region as a MINIX call, which keeps only some registers. A library that
+ * VM mapped into the free part of the region thus lost %r12 to %r15 in its
+ * system calls (openbox stopped in its start).
+ */
+#define SHIM_REGION		0x7EFFFE000000UL
+#define SHIM_REGION_SIZE	(2UL << 20)
+
+static void
+shim_region(void)
+{
+	/* mov $SYS_getpid, %eax; syscall; ret */
+	static const unsigned char stub[] = {
+		0xb8, 20, 0, 0, 0, 0x0f, 0x05, 0xc3
+	};
+	char *hint = (char *) SHIM_REGION + SHIM_REGION_SIZE / 2;
+	long r, r12, r13, r14, r15;
+	int status = 0;
+	pid_t pid;
+	char *p;
+
+	p = mmap(hint, 4096, PROT_READ | PROT_WRITE | PROT_EXEC,
+	    MAP_ANON | MAP_PRIVATE, -1, 0);
+	CHECK(p != MAP_FAILED, "mmap of a page for a system call");
+	if (p == MAP_FAILED)
+		return;
+	CHECK((unsigned long) p - SHIM_REGION >= SHIM_REGION_SIZE,
+	    "mmap with an address in the region of the shim gives %p", p);
+
+	/* The call runs in a child: with lost registers the program can
+	 * stop.
+	 */
+	memcpy(p, stub, sizeof(stub));
+	fflush(stdout);
+	if ((pid = fork()) == 0) {
+		__asm__ volatile(
+		    "movq $0x1212, %%r12\n\t"
+		    "movq $0x1313, %%r13\n\t"
+		    "movq $0x1414, %%r14\n\t"
+		    "movq $0x1515, %%r15\n\t"
+		    "call *%5\n\t"
+		    "movq %%r12, %1\n\t"
+		    "movq %%r13, %2\n\t"
+		    "movq %%r14, %3\n\t"
+		    "movq %%r15, %4"
+		    : "=a" (r), "=m" (r12), "=m" (r13), "=m" (r14),
+		      "=m" (r15)
+		    : "b" (p)
+		    : "rcx", "rdx", "rsi", "rdi", "r8", "r9", "r10", "r11",
+		      "r12", "r13", "r14", "r15", "memory", "cc");
+		_exit(r == getpid() && r12 == 0x1212 && r13 == 0x1313 &&
+		    r14 == 0x1414 && r15 == 0x1515 ? 0 : 1);
+	}
+	CHECK(pid > 0 && waitpid(pid, &status, 0) == pid &&
+	    WIFEXITED(status) && WEXITSTATUS(status) == 0,
+	    "a system call from %p keeps %%r12 to %%r15 (status %#x)", p,
+	    status);
+	munmap(p, 4096);
+
+	/* In a child also: if they work, the shim is gone. */
+	if ((pid = fork()) == 0) {
+		r = mmap(hint, 4096, PROT_READ, MAP_ANON | MAP_PRIVATE |
+		    MAP_FIXED, -1, 0) == MAP_FAILED && errno == EINVAL;
+		r = r && munmap((void *) SHIM_REGION, 4096) == -1 &&
+		    errno == EINVAL;
+		_exit(r ? 0 : 1);
+	}
+	CHECK(pid > 0 && waitpid(pid, &status, 0) == pid &&
+	    WIFEXITED(status) && WEXITSTATUS(status) == 0,
+	    "MAP_FIXED and munmap in the region of the shim give EINVAL "
+	    "(status %#x)", status);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -898,6 +974,7 @@ main(int argc, char **argv)
 	compat_links();
 	sysv_shm();
 	reaper();
+	shim_region();
 	printf("%s: %s\n", argv[0], fail ? "FAIL" : "PASS");
 	return fail;
 }

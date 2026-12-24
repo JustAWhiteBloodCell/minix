@@ -72,6 +72,18 @@ vm_unmap(vir_bytes addr, size_t len)
 	return shim_call(VM_PROC_NR, VM_MUNMAP, &m, &res);
 }
 
+/* Does the range of 'len' bytes at 'addr' touch the region of the shim? The
+ * kernel takes a SYSCALL from that region as a MINIX call, so the program
+ * must not map or unmap there.
+ */
+static int
+in_shim_region(vir_bytes addr, size_t len)
+{
+	vir_bytes start = FBSD_SHIM_BASE & ~((vir_bytes) FBSD_SHIM_SIZE - 1);
+
+	return addr < start + FBSD_SHIM_SIZE && addr + len > start;
+}
+
 /* mmap(void *addr, size_t len, int prot, int flags, int fd, off_t pos) */
 int
 sys_mmap(struct shim_frame *f)
@@ -100,6 +112,9 @@ sys_mmap(struct shim_frame *f)
 		flags |= MAP_PRIVATE;
 		prot = PROT_NONE;
 	}
+
+	if ((fflags & FBSD_MAP_FIXED) && in_shim_region(addr, len))
+		return FBSD_EINVAL;
 
 	/* FreeBSD replaces the pages at a fixed address, unless MAP_EXCL is
 	 * set. MINIX does not replace them.
@@ -142,6 +157,8 @@ sys_mmap(struct shim_frame *f)
 int
 sys_munmap(struct shim_frame *f)
 {
+	if (in_shim_region(f->rdi, f->rsi))
+		return FBSD_EINVAL;
 	f->result = 0;
 	return vm_unmap(f->rdi, f->rsi);
 }
@@ -152,6 +169,8 @@ sys_mprotect(struct shim_frame *f)
 {
 	message m;
 
+	if (in_shim_region(f->rdi, f->rsi))
+		return FBSD_EINVAL;
 	memset(&m, 0, sizeof(m));
 	m.m_mmap.addr = (void *) f->rdi;
 	m.m_mmap.len = f->rsi;
