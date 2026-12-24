@@ -837,6 +837,21 @@ reaper(void)
 	CHECK(procctl(P_PID, getpid(), PROC_REAP_ACQUIRE, NULL) == -1 &&
 	    errno == EBUSY, "PROC_REAP_ACQUIRE twice");
 
+	/* A child that waitpid returned is not a child any more, also while
+	 * VFS still ends it and its slot in PM is in use.
+	 */
+	for (n = 0; n < 200; n++) {
+		if ((child = fork()) == 0)
+			_exit(0);
+		if (child < 0 || waitpid(child, &status, 0) != child)
+			break;
+		if (procctl(P_PID, 0, PROC_REAP_STATUS, &rs) != 0 ||
+		    rs.rs_children != 0)
+			break;
+	}
+	CHECK(n == 200, "PROC_REAP_STATUS after waitpid %d: children %u", n,
+	    rs.rs_children);
+
 	/* A child starts two grandchildren that wait, and exits: the
 	 * grandchildren are orphans, and this process is their parent.
 	 */
@@ -1018,7 +1033,7 @@ procdesc(void)
  * /compat/freebsd if it has the directory: dbus-uuidgen could not make
  * /var/lib/dbus/machine-id.
  */
-#define CREATE_DIR	"/var/db"
+#define CREATE_DIR	"/fbsd_calls_create"
 #define CREATE_FILE	CREATE_DIR "/fbsd_calls_new"
 #define CREATE_FILE2	CREATE_DIR "/fbsd_calls_new2"
 #define CREATE_SUBDIR	CREATE_DIR "/fbsd_calls_dir"
@@ -1033,9 +1048,12 @@ compat_paths(void)
 	CHECK(access("/usr/lib/libarchive.so.4", F_OK) == -1 &&
 	    errno == ENOENT, "a MINIX library in /usr/lib is visible");
 
+	/* The directory is in /compat/freebsd only. */
 	(void) unlink(CREATE_FILE);
 	(void) unlink(CREATE_FILE2);
 	(void) rmdir(CREATE_SUBDIR);
+	CHECK((mkdir(IN_COMPAT(CREATE_DIR), 0755) == 0 || errno == EEXIST) &&
+	    stat(CREATE_DIR, &st) == 0, "mkdir " IN_COMPAT(CREATE_DIR));
 	fd = open(CREATE_FILE, O_WRONLY | O_CREAT | O_EXCL, 0644);
 	CHECK(fd >= 0, "create " CREATE_FILE);
 	if (fd >= 0)
@@ -1052,6 +1070,7 @@ compat_paths(void)
 	    stat(IN_COMPAT(CREATE_SUBDIR), &st) == 0 && S_ISDIR(st.st_mode),
 	    "mkdir in " IN_COMPAT(CREATE_DIR));
 	CHECK(rmdir(CREATE_SUBDIR) == 0, "rmdir in " IN_COMPAT(CREATE_DIR));
+	(void) rmdir(IN_COMPAT(CREATE_DIR));
 }
 
 /*

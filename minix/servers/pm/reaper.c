@@ -41,9 +41,13 @@ reaper_of(int slot)
 static int
 is_process(struct mproc *rmp)
 {
-/* Return TRUE if 'rmp' is the leader slot of a user process. */
+/* Return TRUE if 'rmp' is the leader slot of a user process. A process
+ * that its parent waited for is not one: its slot stays in use until VFS
+ * ends the process, but wait(2) already returned it.
+ */
 
-	return (rmp->mp_flags & (IN_USE | THREAD | PRIV_PROC)) == IN_USE;
+	return (rmp->mp_flags & (IN_USE | THREAD | PRIV_PROC | TOLD_PARENT)) ==
+	    IN_USE;
 }
 
 /*===========================================================================*
