@@ -1,0 +1,14 @@
+# The interface number of MINIX-CS (docs/packaging.md, "Updates on a running
+# system"). System calls are messages between the C library and the servers.
+# If the format of a message changes, a new C library does not work with old
+# servers, and also not the opposite. The packages of the system then get a
+# new interface number: pkg does not install a mix of the two.
+#
+# "digest" is the SHA-256 of the message headers (packages.INTERFACE_HEADERS)
+# without comments and spaces. "mxh build packages" stops if the headers
+# change and this file does not. Then run one of these:
+#
+#   mxh build packages --interface new    a message changed: a new number
+#   mxh build packages --interface same   only new messages: the same number
+number 1
+digest 6254abb4b2c1ba0da0b39e81980b59a7d6e810e28abb66d80838b0cde74cb84c

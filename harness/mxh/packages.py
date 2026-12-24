@@ -29,6 +29,15 @@ from . import build
 from .config import Config, HarnessError
 
 RULES = "distrib/packages/base.rules"
+INTERFACE = "distrib/packages/interface"
+# The headers that give the format of the messages between the C library and
+# the servers.
+INTERFACE_HEADERS = [f"minix/include/minix/{name}.h"
+                     for name in ("callnr", "com", "ipc", "ipcconst", "vfsif")]
+# The kernel provides the interface, and the other packages of the system need
+# the same one.
+INTERFACE_PROVIDER = "minix-kernel"
+INTERFACE_USERS = ("minix-services", "minix-libs", "minix-runtime")
 # pkg gets the system and its version from the ELF note of the programs. This
 # is the name of the same system for packages without programs.
 ABI = {"amd64": "MINIX-CS:3:amd64"}
@@ -202,10 +211,12 @@ def divide(rules: Rules, entries: dict[str, Entry]) -> dict[str, list[Entry]]:
     return result
 
 
-def digest(package: Package, entries: list[Entry]) -> str:
+def digest(package: Package, entries: list[Entry], caps: dict) -> str:
     """A hash of all that a user gets from the package."""
     data = [dataclasses.asdict(package),
             [(*dataclasses.astuple(e), is_config(e)) for e in entries]]
+    if caps:
+        data.append(caps)
     return hashlib.sha256(json.dumps(data).encode()).hexdigest()
 
 
@@ -216,10 +227,63 @@ def is_config(entry: Entry) -> bool:
             and not entry.path.startswith(NOT_CONFIG))
 
 
+def code_digest(texts: list[str]) -> str:
+    """The SHA-256 of C texts without comments and spaces."""
+    text = re.sub(r"/\*.*?\*/|//[^\n]*", " ", "".join(texts), flags=re.S)
+    return hashlib.sha256(" ".join(text.split()).encode()).hexdigest()
+
+
+def headers_digest(cfg: Config) -> str:
+    """The digest of INTERFACE_HEADERS."""
+    return code_digest([(cfg.repo / name).read_text() for name in INTERFACE_HEADERS])
+
+
+def read_interface(cfg: Config) -> tuple[int, str]:
+    """The number and the digest in INTERFACE."""
+    values = dict(line.split(None, 1) for line in (cfg.repo / INTERFACE).read_text().splitlines()
+                  if line.strip() and not line.startswith("#"))
+    return int(values["number"]), values["digest"].strip()
+
+
+def set_interface(cfg: Config, change: str) -> int:
+    """Write the digest of the headers to INTERFACE. change: "new" gives a new
+    number, "same" keeps it. Return the number."""
+    number, _ = read_interface(cfg)
+    number += change == "new"
+    path = cfg.repo / INTERFACE
+    lines = [line for line in path.read_text().splitlines()
+             if line.startswith("#") or not line.strip()]
+    path.write_text("\n".join(lines + [f"number {number}",
+                                        f"digest {headers_digest(cfg)}"]) + "\n")
+    print(f"mxh: interface {number} in {INTERFACE}: commit it with the headers")
+    return number
+
+
+def interface(cfg: Config) -> int:
+    """The interface number. Stop if the headers changed and INTERFACE did not."""
+    number, recorded = read_interface(cfg)
+    if recorded != headers_digest(cfg):
+        raise HarnessError(
+            f"the message headers changed ({', '.join(INTERFACE_HEADERS)}), but not "
+            f"{INTERFACE}. If the format of a message changed, run 'mxh build packages "
+            f"--interface new'. If only new messages were added, run 'mxh build packages "
+            f"--interface same'.")
+    return number
+
+
+def capabilities(name: str, number: int) -> dict:
+    """The provides and requires of the manifest of the package name."""
+    if name == INTERFACE_PROVIDER:
+        return {"provides": [f"minix-interface-{number}"]}
+    if name in INTERFACE_USERS:
+        return {"requires": [f"minix-interface-{number}"]}
+    return {}
+
+
 def manifest(package: Package, entries: list[Entry], version: str, abi: str, commit: str,
-             content: str, versions: dict[str, str]) -> dict:
+             content: str, versions: dict[str, str], caps: dict) -> dict:
     """The manifest of a package, for 'pkg create -M'."""
-    return {
+    return {**caps,
         "name": package.name, "version": version, "origin": f"base/{package.name}",
         "comment": package.comment, "desc": package.comment + ".",
         "maintainer": "minix-cs", "www": WWW, "prefix": "/", "abi": abi,
@@ -304,6 +368,8 @@ def make(cfg: Config, arch: str, smp: bool = False) -> Path:
     # The date of the commit: a later commit gives a higher version.
     date = int(build.git(cfg, "log", "-1", "--format=%ct", record["revision"]))
     divided = divide(rules, read_sets(sets, stage, date))
+    number = interface(cfg)
+    caps = {name: capabilities(name, number) for name in divided}
 
     index_file = repo / INDEX
     index = json.loads(index_file.read_text()) if index_file.is_file() else {}
@@ -311,7 +377,7 @@ def make(cfg: Config, arch: str, smp: bool = False) -> Path:
         "%Y%m%d.%H%M%S")
     new_index, changed = {}, []
     for name, entries in divided.items():
-        content = digest(rules.packages[name], entries)
+        content = digest(rules.packages[name], entries, caps[name])
         old = index.get(name)
         if old and old["digest"] == content and (repo / old["file"]).is_file():
             new_index[name] = old
@@ -332,7 +398,7 @@ def make(cfg: Config, arch: str, smp: bool = False) -> Path:
         item, entries = new_index[name], divided[name]
         (work / f"{name}.json").write_text(json.dumps(manifest(
             rules.packages[name], entries, item["version"], ABI[arch], record["revision"],
-            item["digest"], versions)))
+            item["digest"], versions, caps[name])))
         (work / f"{name}.plist").write_text(plist(entries))
         commands.append(f"pkg create -q -r {stage} -M {work}/{name}.json "
                         f"-p {work}/{name}.plist -T 0 -o {new}")
@@ -618,6 +684,75 @@ def missing_libraries(cfg: Config, arch: str, smp: bool, name: str) -> list[str]
     out = run_pkg(cfg, INSTALL.format(repo=repo) + f"$P install -q {name}\n"
                   "$P check -d -a -n 2>&1 || true", [repo], ABI[arch], root=True)
     return [line for line in out.splitlines() if "missing" in line]
+
+
+def interface_mix(cfg: Config, arch: str, smp: bool) -> dict[str, bool]:
+    """Check that pkg does not install a mix of interfaces. A test package
+    needs the interface of the kernel. A second repository has its next
+    version, which needs the next interface, and a kernel that provides it.
+    An upgrade of the test package must also upgrade the kernel, and pkg must
+    refuse it if the kernel is locked. Return the results: title, True if it
+    passed.
+
+    pkg ignores a requirement that no package provides: thus each release must
+    have all packages of the system (publish() does that)."""
+    repo = repository(cfg, arch, smp)
+    number = read_interface(cfg)[0]
+
+    def package(name: str, version: str, out: str, **caps) -> str:
+        text = json.dumps({
+            "name": name, "version": version, "origin": f"test/{name}", "comment": "Test",
+            "desc": "Test.", "maintainer": "minix-cs", "www": WWW, "prefix": "/",
+            "abi": ABI[arch], **caps})
+        return (f"echo '{text}' >/tmp/test/m.json && "
+                f"pkg create -q -M /tmp/test/m.json -o {out}")
+
+    version = "$($P query %v minix-kernel)"
+    out = run_pkg(cfg, INSTALL.format(repo=repo) + "\n".join([
+        "mkdir -p /tmp/test/old /tmp/test/repo",
+        package("test-interface", "1", "/tmp/test/old",
+                requires=[f"minix-interface-{number}"]),
+        package("test-interface", "2", "/tmp/test/repo",
+                requires=[f"minix-interface-{number + 1}"]),
+        package("minix-kernel", "99999999", "/tmp/test/repo",
+                provides=[f"minix-interface-{number + 1}"]),
+        "pkg repo -q /tmp/test/repo",
+        "$P install -q minix-kernel",
+        "$P add -q /tmp/test/old/test-interface-1.pkg && echo same-ok",
+        "echo 'test: { url: \"file:///tmp/test/repo\", enabled: yes, "
+        "signature_type: none }' >/tmp/conf/test.conf",
+        "$P update -q",
+        "$P lock -q minix-kernel",
+        "$P upgrade -q test-interface >/dev/null 2>&1 || true",
+        "echo locked: $($P query %v test-interface) " + version,
+        "$P unlock -q minix-kernel",
+        "$P upgrade -q test-interface",
+        "echo free: $($P query %v test-interface) " + version, ""]),
+        [repo], ABI[arch], root=True)
+    lines = dict(line.split(":", 1) for line in out.splitlines() if ":" in line)
+    locked = lines.get("locked", "").split()
+    free = lines.get("free", "").split()
+    texts = [(cfg.repo / name).read_text() for name in INTERFACE_HEADERS]
+    comment = [texts[0] + "/* A comment. */\n", *texts[1:]]
+    change = [texts[0] + "#define TEST_CALL 1\n", *texts[1:]]
+    try:
+        interface(cfg)
+        recorded = True
+    except HarnessError:
+        recorded = False
+    return {
+        f"{INTERFACE} has the digest of the message headers": recorded,
+        "a new comment does not change the digest of the headers":
+            code_digest(comment) == code_digest(texts),
+        "a new definition changes the digest of the headers":
+            code_digest(change) != code_digest(texts),
+        f"pkg installs a package that needs interface {number} with the kernel":
+            "same-ok" in out,
+        f"pkg refuses a package that needs interface {number + 1} if the kernel "
+        f"cannot change": len(locked) == 2 and locked[0] == "1" and locked[1] != "99999999",
+        f"a package that needs interface {number + 1} brings the kernel that provides it":
+            free == ["2", "99999999"],
+    }
 
 
 def files_with_path(sets: list[Path], path: Path) -> list[str]:

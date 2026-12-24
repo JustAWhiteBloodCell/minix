@@ -108,10 +108,13 @@ C library and the servers. If a commit changes the format of a message, a new
 C library does not work with the old servers, and also not the opposite. The
 FreeBSD order (kernel, restart, then the programs) is thus not safe.
 
-* A number in one header, `MINIX_INTERFACE`, counts these changes. The
-  packages of the first group provide and need `minix-interface-N`, so `pkg`
-  does not install a mix. A harness check fails if the message headers change
-  and the number does not.
+* A number in `distrib/packages/interface` counts these changes. The kernel
+  package provides `minix-interface-N`, and `minix-services`, `minix-libs` and
+  `minix-runtime` need it, so `pkg` does not install a mix: an upgrade to a new
+  interface also upgrades the kernel. `pkg` ignores a requirement that no
+  package provides, thus each release has all packages of the system. The
+  file also has the digest of the message headers, and `mxh build packages`
+  stops if the headers change and the file does not.
 * The command `minix-update` hides the difference:
 
 | Update | What `minix-update` does |
@@ -454,7 +457,7 @@ from packages (step 4).
 | 2 | libarchive 3.x, zstd, CA certificates, then `pkg` on Linux and on MINIX-CS | `pkg` installs, updates and removes a test package on a node. The tests of `unzip` and `pkg_add`. The `pkg-install` suite: `pkg` of a node installs all packages on an empty disk |
 | 3 | Package rules, `mxh build packages` | Each file is in one package. A system from packages is equal to a system from sets |
 | 4 | Images and `minix-install` with packages (done for the qcow2 and the USB image) | The `qcow2-boot` and `install-packages` suites. `pkg check` finds no changed file |
-| 5 | `minix-update`, the interface number, the kernel in `/boot` | Updates between two builds with the same and with a new interface. A power failure during an update |
+| 5 | `minix-update`, the interface number (done), the kernel in `/boot` | Updates between two builds with the same and with a new interface. A power failure during an update |
 | 6 | The stages of the packages in Jenkins, then the web server, the signatures and the releases (`mxh publish`, its test, and the files of the publishing in `harness/ci/publish` are done; the setup on the CI computer waits) | A node updates from the published release. It refuses a changed package and a wrong key (the `pkg-publish` suite). The account of the builds cannot read the key. A build of a different branch does not change the release |
 | 7 | `mxh build --prebuilt` | The image is equal to the image of a full build |
 | 8 | The `pkg` format for pkgsrc, then the first packages, then Qt and LXQt | A node installs `git` and clones a repository |

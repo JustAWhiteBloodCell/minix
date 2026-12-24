@@ -80,6 +80,8 @@ def _build(cfg: Config, args) -> int:
                           image_only=args.image_only, from_packages=args.from_packages)
         return 0
     if args.action == "packages":
+        if args.interface:
+            packages.set_interface(cfg, args.interface)
         packages.make(cfg, args.arch, args.smp)
         return 0
     if args.action == "ports":
@@ -520,6 +522,10 @@ def parser() -> argparse.ArgumentParser:
                         ".mxh/netboot (for example http://192.168.0.10:8770/)")
     p.add_argument("--x11", action="store_true",
                    help="also build X11 (clones the xsrc repository to .mxh/xsrc)")
+    p.add_argument("--interface", choices=["new", "same"],
+                   help="packages: the message headers changed; new: a message changed "
+                        "(a new interface number), same: only new messages "
+                        "(distrib/packages/interface)")
     p.add_argument("--image-only", action="store_true",
                    help="run, qcow2: make only the disk image from the last build")
     p.add_argument("--full", action="store_true",

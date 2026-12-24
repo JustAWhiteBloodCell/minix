@@ -5355,12 +5355,13 @@ def _packages(cfg: Config, log) -> int:
     # with -ffile-prefix-map. The programs of LLVM have such names.
     paths = [f for f in packages.files_with_path(sets, cfg.repo)
              if f not in ("usr/bin/clang", "usr/bin/llvm-symbolizer")]
+    mix = packages.interface_mix(cfg, "amd64", True)
     for line in missing + different[:50] + paths:
         log(f"  {line}\n")
     return _report({
         "a package brings the packages of its shared libraries": not missing,
         "the system from packages is equal to the system from sets": not different,
-        "no file contains the path of the checkout": not paths}, log)
+        "no file contains the path of the checkout": not paths, **mix}, log)
 
 
 # More than 2 GB: a byte offset of the last sectors does not fit in 32 bits.
