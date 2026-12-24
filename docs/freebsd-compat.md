@@ -89,7 +89,15 @@ keep their behavior.
 
 1. VFS finds the brand. For a dynamic program, VFS looks for the
    interpreter first in `/compat/freebsd` (`/compat/freebsd/libexec/ld-elf.so.1`).
-2. VFS loads the program and the interpreter as it does today.
+2. VFS loads the program and the interpreter. For a dynamic program, VFS
+   maps the program itself as the FreeBSD kernel does (a PIE program at
+   `0x01021000`), and gives `AT_PHDR`, `AT_PHENT`, `AT_PHNUM`, `AT_ENTRY`
+   and `AT_BASE`, not `AT_EXECFD`. With `AT_EXECFD`, `ld-elf.so.1` maps
+   the program with `map_object()`, which keeps only the last `PT_NOTE`
+   segment. The `NT_FREEBSD_NOINIT_TAG` note is in the first one, and
+   without it `ld-elf.so.1` does not run the constructors (`init_array`) of
+   the program: Qt programs, which have a second note, did not start their
+   plugins. VFS does not map a program in the region of the shim.
 3. VFS also maps the shim, `/usr/libexec/fbsdshim`, at `FBSD_SHIM_BASE`
    (`<minix/com.h>`), below the place of the dynamic linker. The shim is a
    static MINIX-CS image that is linked at this address. All of it must be
@@ -356,6 +364,14 @@ FreeBSD amd64 uses TLS variant II with `%fs`, as MINIX-CS on amd64
 thus the vector must not show it. `sysarch` goes to `SYS_SETTLS` through
 PM. This occurs only at the start of a thread.
 
+The sandbox of Firefox (wasm2c) puts the base of the memory of WebAssembly
+in `%gs` with `sysarch(AMD64_SET_GSBASE)`. The kernel keeps a base of
+`%gs` for each process (`p_seg.p_gs_base`) and writes it to `MSR_GS_BASE`
+when the process runs. The kernel uses `%gs` only in the SYSCALL entry,
+between two `swapgs` instructions. `SYS_SETTLS` and `PM_SETTLS` select the
+base with `SETTLS_FS`, `SETTLS_GS` or `SETTLS_GET_GS`. `fork` copies the
+base of `%gs`, `exec` clears it.
+
 ## ioctl
 
 Each `ioctl` command goes through a table in the shim:
@@ -406,7 +422,8 @@ The shim has a table of FreeBSD names. Each name has a source:
 | `hw.ncpu`, `hw.pagesize`, `hw.pagesizes`, `kern.usrstack`, `kern.ps_strings` | The auxiliary vector. No message |
 | `hw.physmem`, `hw.realmem`, `vm.overcommit`, `hw.machine`, `hw.model` | MIB of MINIX-CS (`minix/servers/mib`), or VM |
 | `kern.arandom` | `getrandom` |
-| `kern.proc.pathname`, `kern.proc.args`, `kern.proc.pid`, `kern.proc.all` | PM and VFS. `struct kinfo_proc` of FreeBSD is large (1088 bytes). The first version fills the fields that `ps`, `top` and `pgrep` use |
+| `kern.proc.pathname` | `AT_EXECPATH` of the caller: without `/compat/freebsd`, with the links of the last component followed, and absolute (a relative path gets the working directory at the first system call). Firefox finds its directory with it |
+| `kern.proc.args`, `kern.proc.pid`, `kern.proc.all` | PM and VFS. `struct kinfo_proc` of FreeBSD is large (1088 bytes). The first version fills the fields that `ps`, `top` and `pgrep` use |
 | `kern.proc.sigtramp` | The address of `sigcode` |
 | `user.localbase` | `/usr/local` |
 
@@ -703,6 +720,10 @@ The owner of the project selected these on 2026-12-24:
   different process and its last close ends the process.
 * Collection of UNIX sockets that are in flight in a cycle: such sockets
   stay open until UDS closes them.
+* `EVFILT_EMPTY` of kqueue. GIO of FreeBSD watches files with
+  libinotify, which needs it ("Unable to find default local file monitor
+  type"). For a socket, it is a select operation for space of a full send
+  buffer: VFS, libsockdriver and libsockevent need it.
 
 ## References
 
