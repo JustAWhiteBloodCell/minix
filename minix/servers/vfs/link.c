@@ -430,6 +430,9 @@ truncate_vnode(struct vnode *vp, off_t newsize)
   assert(tll_locked_by_me(&vp->v_lock));
   if (!S_ISREG(vp->v_mode) && !S_ISFIFO(vp->v_mode)) return(EINVAL);
 
+  if ((r = seal_check_size(vp, newsize)) != OK)
+	return(r);
+
   /* We must not compare the old and the new size here: this function may be
    * called for open(2), which requires an update to the file times if O_TRUNC
    * is given, even if the file size remains the same.
@@ -440,6 +443,24 @@ truncate_vnode(struct vnode *vp, off_t newsize)
 	vp->v_size = newsize;
   }
   return(r);
+}
+
+
+/*===========================================================================*
+ *				seal_check_size				     *
+ *===========================================================================*/
+int
+seal_check_size(const struct vnode *vp, off_t newsize)
+{
+/* A memfd file with F_SEAL_SHRINK cannot become smaller, and one with
+ * F_SEAL_GROW cannot become larger (fcntl(2), F_ADD_SEALS).
+ */
+
+  if ((vp->v_seals & F_SEAL_SHRINK) && newsize < vp->v_size)
+	return(EPERM);
+  if ((vp->v_seals & F_SEAL_GROW) && newsize > vp->v_size)
+	return(EPERM);
+  return(OK);
 }
 
 

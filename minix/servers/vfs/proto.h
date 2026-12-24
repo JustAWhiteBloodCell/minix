@@ -109,6 +109,7 @@ int do_rename(void);
 int do_truncate(void);
 int do_ftruncate(void);
 int truncate_vnode(struct vnode *vp, off_t newsize);
+int seal_check_size(const struct vnode *vp, off_t newsize);
 int rdlink_direct(char *orig_path, char *link_path, struct fproc *rfp);
 
 /* lock.c */

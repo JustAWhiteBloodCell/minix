@@ -808,6 +808,9 @@ REGRESS_CHECKS = [
     ("SA_SIGINFO: the handler gets si_signo, si_code, si_pid and si_uid "
      "of kill(), and si_addr of SIGSEGV, SIGBUS and SIGFPE",
      "cc -o siginfo siginfo.c", "./siginfo"),
+    ("memfd seals: F_ADD_SEALS and F_GET_SEALS; F_SEAL_SHRINK, "
+     "F_SEAL_GROW and F_SEAL_SEAL stop changes of the size and new seals",
+     "cc -o memfd_seals memfd_seals.c", "./memfd_seals"),
     ("reallocarray() is declared in the default name space of <stdlib.h> "
      "(POSIX.1-2024), not only with _OPENBSD_SOURCE, and gives ENOMEM on an "
      "overflow of the size",

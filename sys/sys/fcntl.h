@@ -194,6 +194,15 @@
 #define	F_DUPFD_CLOEXEC	12		/* close on exec duplicated fd */
 #define	F_GETNOSIGPIPE	13		/* get SIGPIPE disposition */
 #define	F_SETNOSIGPIPE	14		/* set SIGPIPE disposition */
+#define	F_ADD_SEALS	19		/* add seals to a memfd file */
+#define	F_GET_SEALS	20		/* get the seals of a memfd file */
+
+/* seals (F_ADD_SEALS, F_GET_SEALS), with the values of FreeBSD and Linux */
+#define	F_SEAL_SEAL	0x0001		/* no more seals */
+#define	F_SEAL_SHRINK	0x0002		/* the file cannot become smaller */
+#define	F_SEAL_GROW	0x0004		/* the file cannot become larger */
+#define	F_SEAL_WRITE	0x0008		/* no writes (not supported) */
+#define	F_SEAL_FUTURE_WRITE 0x0010	/* no new writes (not supported) */
 #endif
 
 /* file descriptor flags (F_GETFD, F_SETFD) */
@@ -327,6 +336,7 @@ __END_DECLS
 #if defined(__minix)
 #define F_FREESP       100
 #define F_FLUSH_FS_CACHE	101	/* invalidate cache on associated FS */
+#define F_ALLOW_SEALING	102	/* memfd_create(2) of libc: seals allowed */
 #endif /* defined(__minix) */
 
 #endif /* !_SYS_FCNTL_H_ */

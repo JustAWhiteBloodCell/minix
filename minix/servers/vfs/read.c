@@ -285,6 +285,11 @@ int read_write(struct fproc *rfp, int rw_flag, int fd, struct filp *f,
 	if (rw_flag == WRITING) {
 		/* Check for O_APPEND flag. */
 		if (f->filp_flags & O_APPEND) position = vp->v_size;
+
+		/* A memfd file with F_SEAL_GROW cannot become larger. */
+		if ((vp->v_seals & F_SEAL_GROW) &&
+		    (position > vp->v_size || size > vp->v_size - position))
+			return(EPERM);
 	}
 
 	/* Issue request */

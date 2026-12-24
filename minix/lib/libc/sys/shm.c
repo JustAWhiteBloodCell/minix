@@ -87,6 +87,13 @@ int memfd_create(const char *name, unsigned int flags)
 		if(fd >= 0) {
 			saved = errno;
 			(void) unlink(path);
+			if((flags & MFD_ALLOW_SEALING) &&
+			    fcntl(fd, F_ALLOW_SEALING) != 0) {
+				saved = errno;
+				(void) close(fd);
+				errno = saved;
+				return -1;
+			}
 			errno = saved;
 			return fd;
 		}

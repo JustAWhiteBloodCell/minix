@@ -204,7 +204,7 @@ int	shm_open(const char *, int, mode_t);
 int	shm_unlink(const char *);
 #if defined(_NETBSD_SOURCE)
 #define	MFD_CLOEXEC		0x0001U	/* close the fd at exec(2) */
-#define	MFD_ALLOW_SEALING	0x0002U	/* accepted; seals not supported */
+#define	MFD_ALLOW_SEALING	0x0002U	/* allow F_ADD_SEALS of fcntl(2) */
 int	memfd_create(const char *, unsigned int);
 #endif
 

@@ -16,6 +16,7 @@
 #include <minix/vfsif.h>
 #include <assert.h>
 #include <sys/stat.h>
+#include <fcntl.h>
 
 /* The vnode table: the buckets, the reference counts, and the choice of a free
  * vnode. Threads in shared mode (threads.h) use it between
@@ -136,6 +137,7 @@ get_free_vnode(void)
 	vp->v_mapfs_count = 0;
 	vp->v_mapinode_nr = 0;
 	vp->v_revive = FALSE;
+	vp->v_seals = F_SEAL_SEAL;
 	return(vp);
   }
 

@@ -248,6 +248,10 @@ int do_fcntl(void)
 	}
 	if (r != OK) break;
 
+	if (flock_arg.l_len == 0 &&
+	    (r = seal_check_size(f->filp_vno, start)) != OK)
+		break;
+
 	r = req_ftrunc(f->filp_vno->v_fs_e, f->filp_vno->v_inode_nr,start,end);
 
 	if (r == OK)
@@ -265,6 +269,40 @@ int do_fcntl(void)
 		f->filp_flags |= O_NOSIGPIPE;
 	else
 		f->filp_flags &= ~O_NOSIGPIPE;
+	break;
+    case F_ADD_SEALS:
+	/* Seal a memfd file. A file of memfd_create(2) without
+	 * MFD_ALLOW_SEALING, and every other file, has F_SEAL_SEAL. Seals
+	 * that limit writes need a check of the writable shared mappings of
+	 * VM, and are not supported.
+	 */
+	if (!S_ISREG(f->filp_vno->v_mode))
+		r = EINVAL;
+	else if (fcntl_argx & ~(F_SEAL_SEAL | F_SEAL_SHRINK | F_SEAL_GROW))
+		r = EINVAL;
+	else if (!(f->filp_mode & W_BIT) ||
+	    (f->filp_vno->v_seals & F_SEAL_SEAL))
+		r = EPERM;
+	else
+		f->filp_vno->v_seals |= fcntl_argx;
+	break;
+    case F_GET_SEALS:
+	if (!S_ISREG(f->filp_vno->v_mode))
+		r = EINVAL;
+	else
+		r = f->filp_vno->v_seals;
+	break;
+    case F_ALLOW_SEALING:
+	/* memfd_create(2) of libc with MFD_ALLOW_SEALING: the new file of
+	 * SHMFS, that no other process can open, gets no seals.
+	 */
+	if (!S_ISREG(f->filp_vno->v_mode) || !(f->filp_mode & W_BIT) ||
+	    f->filp_vno->v_ref_count != 1 || f->filp_vno->v_vmnt == NULL ||
+	    strcmp(f->filp_vno->v_vmnt->m_fstype, "shmfs") != 0 ||
+	    f->filp_vno->v_seals != F_SEAL_SEAL)
+		r = EPERM;
+	else
+		f->filp_vno->v_seals = 0;
 	break;
     case F_FLUSH_FS_CACHE:
     {
