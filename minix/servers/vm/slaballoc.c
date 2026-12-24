@@ -342,12 +342,93 @@ static void *do_slaballoc(int bytes)
 	return ret;
 }
 
+/*===========================================================================*
+ *				slab_take				     *
+ *===========================================================================*/
+static int slab_take(int bytes, void **out, int n)
+{
+/* Allocate at most 'n' objects of size 'bytes' (rounded up) into 'out', with a
+ * scan of a byte of use bits at a time. Return the number of objects.
+ */
+	struct slabheader *s;
+	struct slabdata *sl;
+	int got = 0, items = ITEMSPERPAGE(bytes), e, i;
+	unsigned int free;
+
+#if SANITYCHECKS
+	/* Each object gets the checks and the marks of do_slaballoc(). */
+	while (got < n && (out[got] = do_slaballoc(bytes)) != NULL)
+		got++;
+#else
+	GETSLAB(bytes, s);
+	while (got < n) {
+		if ((sl = s->list_head) == NULL) {
+			if ((sl = newslabdata()) == NULL)
+				break;
+			ADDHEAD(sl, s);
+		}
+		for (e = 0; e * (int) ELBITS < items && got < n; e++) {
+			free = (element_t) ~sl->sdh.usebits[e];
+			while (free != 0 && got < n) {
+				i = e * ELBITS + __builtin_ctz(free);
+				free &= free - 1;
+				if (i >= items)
+					break;
+				sl->sdh.usebits[e] |= BITPAT(i);
+				sl->sdh.nused++;
+				out[got++] = (char *) sl + i * bytes;
+			}
+		}
+		if (sl->sdh.nused == items) {
+			UNLINKNODE(sl);
+			s->list_head = sl->sdh.next;
+		}
+	}
+#endif
+	return got;
+}
+
+/*===========================================================================*
+ *				slab_cache				     *
+ *===========================================================================*/
+static struct vm_slab_cache *slab_cache(int bytes)
+{
+/* Return the cache of the calling thread for objects of size 'bytes' (rounded
+ * up), or NULL if all its entries keep objects of other sizes. VM without
+ * threads has no cache: it takes no lock.
+ */
+	struct vm_slab_cache *c, *empty = NULL;
+
+	if (!vm_threaded())
+		return NULL;
+	for (c = vm_self()->vt_slab; c < &vm_self()->vt_slab[VM_SLAB_SIZES];
+	    c++) {
+		if (c->sc_bytes == bytes)
+			return c;
+		if (c->sc_n == 0 && empty == NULL)
+			empty = c;
+	}
+	if (empty != NULL)
+		empty->sc_bytes = bytes;
+	return empty;
+}
+
 void *slaballoc(int bytes)
 {
+	struct vm_slab_cache *c;
 	void *mem;
 
+	bytes = roundup(bytes, OBJALIGN);
+	if ((c = slab_cache(bytes)) != NULL && c->sc_n > 0)
+		return c->sc_obj[--c->sc_n];
+
 	vm_spin_lock(&slab_lock);
-	mem = do_slaballoc(bytes);
+	if (c == NULL)
+		mem = do_slaballoc(bytes);
+	else if ((c->sc_n = slab_take(bytes, c->sc_obj, VM_SLAB_BATCH)) > 0)
+		mem = c->sc_obj[--c->sc_n];
+	else
+		mem = NULL;
 	vm_spin_unlock(&slab_lock);
 	return mem;
 }
@@ -473,8 +554,18 @@ static void do_slabfree(void *mem, int bytes)
 
 void slabfree(void *mem, int bytes)
 {
+	struct vm_slab_cache *c;
+
+	bytes = roundup(bytes, OBJALIGN);
+	if ((c = slab_cache(bytes)) != NULL && c->sc_n < VM_SLAB_OBJS) {
+		c->sc_obj[c->sc_n++] = mem;
+		return;
+	}
+
 	vm_spin_lock(&slab_lock);
 	do_slabfree(mem, bytes);
+	while (c != NULL && c->sc_n > VM_SLAB_OBJS - VM_SLAB_BATCH)
+		do_slabfree(c->sc_obj[--c->sc_n], bytes);
 	vm_spin_unlock(&slab_lock);
 }
 

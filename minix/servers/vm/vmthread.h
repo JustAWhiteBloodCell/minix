@@ -12,6 +12,21 @@
 /* The length of the text of a page fault (pf_errstr()). */
 #define PF_ERRSTR_LEN	100
 
+/* The free slab objects that a thread keeps for itself, for some sizes
+ * (slaballoc.c). Threads in shared mode then take the slab lock once for a
+ * batch of objects, not for each object. A fork allocates an object for each
+ * page of the parent, and an exit frees them, often in a different thread.
+ */
+#define VM_SLAB_SIZES	8	/* sizes in the cache of a thread */
+#define VM_SLAB_OBJS	64	/* objects of one size, at most */
+#define VM_SLAB_BATCH	32	/* objects that one take of the lock moves */
+
+struct vm_slab_cache {
+	int		sc_bytes;	/* the size of the objects */
+	int		sc_n;		/* the number of objects */
+	void		*sc_obj[VM_SLAB_OBJS];
+};
+
 /* The state of the request that a thread of VM handles, and of the end of its
  * last request. Each thread has one (docs/vm-threads.md).
  */
@@ -34,6 +49,8 @@ struct vm_thread {
 
 	/* The allocations of the request are for a user process. */
 	int		vt_alloc_user;
+
+	struct vm_slab_cache vt_slab[VM_SLAB_SIZES];
 
 	char		vt_errstr[PF_ERRSTR_LEN];
 	struct vm_region_info vt_vri[MAX_VRI_COUNT];
