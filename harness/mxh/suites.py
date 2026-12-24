@@ -1438,6 +1438,8 @@ REGRESS_CHECKS = [
      "cc -o issetugid issetugid.c", "./issetugid"),
     ("sockets in flight in SCM_RIGHTS do not take all the sockets of UDS",
      "cc -o uds_inflight uds_inflight.c", "./uds_inflight"),
+    ("mmap(2) of a file checks the access mode; a fixed address is aligned",
+     "cc -o mmap_access mmap_access.c", "./mmap_access"),
     ("a signal directly after EV_ADD of EVFILT_SIGNAL counts (the kill "
      "overtook the message of VFS to PM)",
      "cc -o kqueue_sigorder kqueue_sigorder.c", "./kqueue_sigorder"),

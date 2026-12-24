@@ -213,6 +213,13 @@ static void mmap_file_cont(struct vmproc *vmp, message *replymsg, void *cbarg,
 		sys_diagctl_stacktrace(vmp->vm_endpoint);
 #endif
 		result = replymsg->VMV_RESULT;
+	} else if(replymsg->VMV_MEMOBJ == 0 &&
+	    !(replymsg->VMV_FDMODE & R_BIT)) {
+		/* POSIX: the descriptor of a file mapping must be open for
+		 * reading, whatever the protection.
+		 */
+		close_vfs_fd(vmp, replymsg->VMV_FD);
+		result = EACCES;
 	} else if(replymsg->VMV_MEMOBJ != 0) {
 		/* A character device gave a memory object. */
 		result = memobj_mmap_device(vmp, replymsg->VMV_DRIVER,
@@ -308,6 +315,10 @@ int do_mmap(message *m)
 	if(len <= 0) {
 		return EINVAL;
 	}
+
+	/* POSIX: a fixed address must be a multiple of the page size. */
+	if((m->m_mmap.flags & MAP_FIXED) && (addr % VM_PAGE_SIZE) != 0)
+		return EINVAL;
 
 	if(m->m_mmap.fd == -1 || (m->m_mmap.flags & MAP_ANON)) {
 		/* actual memory in some form */
