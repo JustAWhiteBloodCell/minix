@@ -77,6 +77,13 @@ static STAILQ_HEAD(free_list, packet) free_list;
 /* Packets on this list are to be given to inet */
 static STAILQ_HEAD(recv_list, packet) recv_list;
 
+/*
+ * Packets on this list wait for the copy of their data: to the TX queue
+ * (send_list) or to the free list (copied_list).
+ */
+static STAILQ_HEAD(send_list, packet) send_list;
+static STAILQ_HEAD(copied_list, packet) copied_list;
+
 /* Various state data */
 static int spurious_interrupt;
 
@@ -95,6 +102,8 @@ static int virtio_net_init(unsigned int instance, netdriver_addr_t * addr,
 static void virtio_net_stop(void);
 static int virtio_net_send(struct netdriver_data *data, size_t len);
 static ssize_t virtio_net_recv(struct netdriver_data *data, size_t max);
+static void virtio_net_send_done(void);
+static void virtio_net_recv_done(void);
 static void virtio_net_intr(unsigned int mask);
 
 static const struct netdriver virtio_net_table = {
@@ -104,6 +113,8 @@ static const struct netdriver virtio_net_table = {
 	.ndr_recv	= virtio_net_recv,
 	.ndr_send	= virtio_net_send,
 	.ndr_intr	= virtio_net_intr,
+	.ndr_send_done	= virtio_net_send_done,
+	.ndr_recv_done	= virtio_net_recv_done,
 };
 
 /* TODO: Features are pretty much ignored */
@@ -213,6 +224,8 @@ virtio_net_init_queues(void)
 	int i;
 	STAILQ_INIT(&free_list);
 	STAILQ_INIT(&recv_list);
+	STAILQ_INIT(&send_list);
+	STAILQ_INIT(&copied_list);
 
 	for (i = 0; i < BUF_PACKETS; i++) {
 		packets[i].idx = i;
@@ -315,13 +328,13 @@ virtio_net_intr(unsigned int __unused mask)
 }
 
 /*
- * Put user bytes into a free packet buffer, forward this packet to the TX
- * queue, and return OK.  If there are no free packet buffers, return SUSPEND.
+ * Put user bytes into a free packet buffer, and return OK.  The packet goes to
+ * the TX queue in virtio_net_send_done().  If there are no free packet
+ * buffers, return SUSPEND.
  */
 static int
 virtio_net_send(struct netdriver_data * data, size_t len)
 {
-	struct vumap_phys phys[2];
 	struct packet *p;
 
 	if (STAILQ_EMPTY(&free_list))
@@ -334,17 +347,36 @@ virtio_net_send(struct netdriver_data * data, size_t len)
 		panic("%s: packet too large to send: %zu",
 		    netdriver_name(), len);
 
-	netdriver_copyin(data, 0, p->vdata, len);
+	netdriver_copyin_defer(data, 0, p->vdata, len);
 
-	phys[0].vp_addr = p->phdr;
-	assert(!(phys[0].vp_addr & 1));
-	phys[0].vp_size = hdr_size;
-	phys[1].vp_addr = p->pdata;
-	assert(!(phys[1].vp_addr & 1));
-	phys[1].vp_size = len;
-	virtio_to_queue(net_dev, TX_Q, phys, 2, p);
+	/* The packet goes to the TX queue after the copy of its data. */
+	p->len = len;
+	STAILQ_INSERT_TAIL(&send_list, p, next);
 
 	return OK;
+}
+
+/*
+ * The data of the packets on the send list is copied: forward the packets to
+ * the TX queue.
+ */
+static void
+virtio_net_send_done(void)
+{
+	struct vumap_phys phys[2];
+	struct packet *p;
+
+	while ((p = STAILQ_FIRST(&send_list)) != NULL) {
+		STAILQ_REMOVE_HEAD(&send_list, next);
+
+		phys[0].vp_addr = p->phdr;
+		assert(!(phys[0].vp_addr & 1));
+		phys[0].vp_size = hdr_size;
+		phys[1].vp_addr = p->pdata;
+		assert(!(phys[1].vp_addr & 1));
+		phys[1].vp_size = p->len;
+		virtio_to_queue(net_dev, TX_Q, phys, 2, p);
+	}
 }
 
 /*
@@ -381,17 +413,33 @@ virtio_net_recv(struct netdriver_data * data, size_t max)
 	if (len < NDEV_ETH_PACKET_MIN)
 		len = NDEV_ETH_PACKET_MIN;
 
-	netdriver_copyout(data, 0, p->vdata, len);
+	netdriver_copyout_defer(data, 0, p->vdata, len);
 
-	/* Clean the packet. */
-	memset(p->vhdr, 0, sizeof(*p->vhdr));
-	memset(p->vdata, 0, MAX_PACK_SIZE);
-	STAILQ_INSERT_HEAD(&free_list, p, next);
+	/* The packet goes to the free list after the copy of its data. */
+	STAILQ_INSERT_TAIL(&copied_list, p, next);
+
+	return len;
+}
+
+/*
+ * The data of the packets on the copied list is copied: clean the packets,
+ * and give them to the RX queue again.
+ */
+static void
+virtio_net_recv_done(void)
+{
+	struct packet *p;
+
+	while ((p = STAILQ_FIRST(&copied_list)) != NULL) {
+		STAILQ_REMOVE_HEAD(&copied_list, next);
+
+		memset(p->vhdr, 0, sizeof(*p->vhdr));
+		memset(p->vdata, 0, MAX_PACK_SIZE);
+		STAILQ_INSERT_HEAD(&free_list, p, next);
+	}
 
 	/* Readd packets to the receive queue as necessary. */
 	virtio_net_refill_rx_queue();
-
-	return len;
 }
 
 /*

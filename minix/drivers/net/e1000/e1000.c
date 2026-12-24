@@ -18,6 +18,7 @@ static void e1000_set_mode(unsigned int, const netdriver_addr_t *,
 static void e1000_set_hwaddr(const netdriver_addr_t *);
 static int e1000_send(struct netdriver_data *data, size_t size);
 static ssize_t e1000_recv(struct netdriver_data *data, size_t max);
+static void e1000_send_done(void);
 static unsigned int e1000_get_link(uint32_t *);
 static void e1000_intr(unsigned int mask);
 static void e1000_tick(void);
@@ -46,7 +47,8 @@ static const struct netdriver e1000_table = {
 	.ndr_send	= e1000_send,
 	.ndr_get_link	= e1000_get_link,
 	.ndr_intr	= e1000_intr,
-	.ndr_tick	= e1000_tick
+	.ndr_tick	= e1000_tick,
+	.ndr_send_done	= e1000_send_done
 };
 
 /*
@@ -622,18 +624,34 @@ e1000_send(struct netdriver_data * data, size_t size)
 	/* Copy the packet from the caller. */
 	ptr = e->tx_buffer + e->tx_tail * E1000_IOBUF_SIZE;
 
-	netdriver_copyin(data, 0, ptr, size);
+	netdriver_copyin_defer(data, 0, ptr, size);
 
 	/* Mark this descriptor ready. */
 	desc->status = 0;
 	desc->length = size;
 	desc->command = E1000_TX_CMD_EOP | E1000_TX_CMD_FCS | E1000_TX_CMD_RS;
 
-	/* Increment tail.  Start transmission. */
+	/*
+	 * Increment the tail.  The controller gets the new tail in
+	 * e1000_send_done(), after the packet data is copied.
+	 */
 	e->tx_tail = next;
-	e1000_reg_write(e, E1000_REG_TDT, e->tx_tail);
 
 	return OK;
+}
+
+/*
+ * The data of all packets up to the tail is copied: start transmission.  One
+ * register write starts a batch of packets.
+ */
+static void
+e1000_send_done(void)
+{
+	e1000_t *e;
+
+	e = &e1000_state;
+
+	e1000_reg_write(e, E1000_REG_TDT, e->tx_tail);
 }
 
 /*
@@ -683,6 +701,12 @@ e1000_recv(struct netdriver_data * data, size_t max)
 	if (size > max)
 		size = max;
 
+	/*
+	 * Copy the packet at once, and give the descriptor back to the
+	 * controller at once.  A copy that waits for the end of the batch
+	 * makes receive slower on real hardware (T480: 32 MB/s, not 45),
+	 * although it is faster in QEMU.
+	 */
 	netdriver_copyout(data, 0, ptr, size);
 
 	/* Reset the descriptor. */
