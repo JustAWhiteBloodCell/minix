@@ -78,8 +78,9 @@ made.
 | Bytes in a file name (`NAME_MAX`) | 511 | 255 | 255 |
 | Bytes of an atomic pipe write (`PIPE_BUF`) | 32768 | 512 | 4096 |
 
-PM keeps the supplemental groups of a process out of the process table,
-because MIB copies that table. VFS sends to a file server only the groups
+PM and VFS keep one copy of each distinct list of supplemental groups,
+with a reference count: 256 lists in PM and 512 in VFS. setgroups(2) gives
+ENOMEM when PM has no free list. VFS sends to a file server only the groups
 in use. A credential message of a UNIX domain socket (`LOCAL_CREDS`) and
 the `kinfo_proc2` structure of `sysctl` hold the first 16 groups, as on
 FreeBSD and NetBSD.
@@ -89,12 +90,31 @@ FreeBSD and NetBSD.
 These limits stay below those of FreeBSD or Linux. Each item tells why it
 is not changed yet.
 
-* `NR_PROCS` (1024). The kernel, PM, VFS, VM, SCHED and MIB have a static
-  table of `NR_PROCS` entries, and `NR_SYS_PROCS` is equal to `NR_PROCS`:
-  the privilege table has a bitmap of `NR_SYS_PROCS` bits for each entry,
-  thus its size grows as the square of the value. The endpoint layout
-  permits approximately 32000 slots. The change needs `NR_SYS_PROCS`
-  apart from `NR_PROCS`, and work in PM and VM.
+* `NR_PROCS` (1024). Each process and each thread has a slot. The kernel,
+  PM, VFS, VM, MIB, IS and SCHED have static tables of `NR_PROCS` entries,
+  and the boot processes get all of their memory at the start. A slot costs
+  approximately 17 KB in all servers together (measured on amd64 SMP):
+
+  | Server | Bytes for each slot | Largest tables |
+  |---|---|---|
+  | Kernel | 3200 | `proc`, `priv`, `fpu_state` |
+  | PM | 4300 | `mpsigact`, `mpsigorigin`, `mproc` |
+  | VFS | 6000 | `selecttab`, `fdtable`, `fproc` |
+  | VM, MIB, IS | 2000 to 7000 each | copies of the kernel and PM tables |
+
+  `NR_SYS_PROCS` is equal to `NR_PROCS`. The privilege table has a bitmap
+  of `NR_SYS_PROCS` bits for each entry, thus its size grows as the square
+  of the value. The endpoint layout permits approximately 32000 slots.
+
+  The steps to 4096 slots or more:
+
+  1. Keep `NR_SYS_PROCS` at 1024 and apart from `NR_PROCS`. The services
+     and their threads need these entries, not the user processes.
+  2. Give the signal actions (`mpsigact`, `mpsigorigin`) only to the
+     leader of a process: a thread uses the actions of its leader.
+  3. Let IS and MIB allocate their copies of the tables when they need
+     them.
+  4. Then raise `NR_PROCS` and `NR_PIDS` (30000) to the values of FreeBSD.
 * lwIP: 256 TCP sockets, 256 UDP sockets, 16 raw sockets. The memory
   pools of lwIP grow with the number of TCP sockets.
 * The file systems MFS and ext2 have 512 inodes in memory. UFS has no
