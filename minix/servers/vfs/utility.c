@@ -218,3 +218,31 @@ int sys_datacopy_wrapper(endpoint_t src, vir_bytes srcv,
 	return r;
 }
 
+
+/*===========================================================================*
+ *				table_size				     *
+ *===========================================================================*/
+int table_size(const char *param, int def, int min, int max)
+{
+/* Give the number of entries of a table that VFS allocates at the start: the
+ * value of the boot parameter 'param', or 'def' if it is not set. VFS uses
+ * 'def' for a value that is not a number, and the nearest limit for a value
+ * that is not between 'min' and 'max'.
+ */
+  char buf[32], *end;
+  long value;
+
+  if (env_get_param(param, buf, sizeof(buf)) != OK)
+	return(def);
+  value = strtol(buf, &end, 10);
+  if (end == buf || *end != '\0') {
+	printf("VFS: boot parameter %s=%s is not a number\n", param, buf);
+	return(def);
+  }
+  if (value < min || value > max) {
+	value = (value < min) ? min : max;
+	printf("VFS: boot parameter %s must be between %d and %d; VFS uses "
+		"%ld\n", param, min, max, value);
+  }
+  return((int) value);
+}

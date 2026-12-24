@@ -12,7 +12,7 @@
  * allocated only when the socket is in use.  If this constant is increased
  * beyond 65535, a few field sizes need to be changed.
  */
-#define NR_UDSSOCK	256
+#define NR_UDSSOCK	4096
 
 /* Number of slots in the <dev,ino>-to-udssock hash table. */
 #define UDSHASH_SLOTS	64

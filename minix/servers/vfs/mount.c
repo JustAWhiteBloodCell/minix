@@ -52,7 +52,7 @@ static void update_bspec(dev_t dev, endpoint_t fs_e, int send_drv_e)
   devmajor_t major;
   int r;
 
-  for (vp = &vnode[0]; vp < &vnode[NR_VNODES]; ++vp)
+  for (vp = &vnode[0]; vp < &vnode[nr_vnodes]; ++vp)
 	if (vp->v_ref_count > 0 && S_ISBLK(vp->v_mode) && vp->v_sdev == dev) {
 		vp->v_bfs_e = fs_e;
 		if (send_drv_e) {
@@ -569,7 +569,7 @@ int unmount(
   /* See if the mounted device is busy.  Only 1 vnode using it should be
    * open -- the root vnode -- and that inode only 1 time. */
   locks = count = 0;
-  for (vp = &vnode[0]; vp < &vnode[NR_VNODES]; vp++)
+  for (vp = &vnode[0]; vp < &vnode[nr_vnodes]; vp++)
 	  if (vp->v_ref_count > 0 && vp->v_dev == dev) {
 		count += vp->v_ref_count;
 		if (is_vnode_locked(vp)) locks++;

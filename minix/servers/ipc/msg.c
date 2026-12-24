@@ -12,10 +12,10 @@
 
 #include <sys/msg.h>
 
-#define MSG_MNI		40		/* most queues */
+#define MSG_MNI		1024		/* most queues */
 #define MSG_MAX		8192		/* most bytes in a message */
 #define MSG_MNB		16384		/* bytes in a queue, by default */
-#define MSG_TQL		1024		/* most messages in all queues */
+#define MSG_TQL		16384		/* most messages in all queues */
 #define MSG_SSZ		8		/* "segment" size, for msginfo */
 
 #define MSG_ALLOC	0x10000		/* the queue is in use (in mode) */

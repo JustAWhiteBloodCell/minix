@@ -2,6 +2,7 @@
  *
  * The entry points into this file are
  *   lock_op:	perform locking operations for FCNTL system call
+ *   lock_release: release the locks of a process on a file (close)
  *   lock_revive: revive processes when a lock is released
  */
 
@@ -15,6 +16,56 @@
 #include "lock.h"
 #include "vnode.h"
 
+static struct file_lock *free_locks;	/* the list of free locks */
+static int max_locks;			/* the number of locks */
+
+/*===========================================================================*
+ *				init_locks				     *
+ *===========================================================================*/
+void init_locks(void)
+{
+/* Allocate the locks and put them all in the free list. */
+  struct file_lock *table;
+  int i, n;
+
+  n = table_size(LOCKS_PARAM, LOCKS_DEFAULT, LOCKS_MIN, LOCKS_MAX);
+  if ((table = calloc(n, sizeof(table[0]))) == NULL)
+	panic("no memory for %d file locks", n);
+  for (i = 0; i < n - 1; i++)
+	table[i].lock_next = &table[i + 1];
+  table[n - 1].lock_next = NULL;
+  free_locks = table;
+  max_locks = n;
+  nr_locks = 0;
+}
+
+/*===========================================================================*
+ *				alloc_lock				     *
+ *===========================================================================*/
+static struct file_lock *alloc_lock(void)
+{
+/* Take a lock from the free list. Return NULL if the list is empty. */
+  struct file_lock *flp;
+
+  if ((flp = free_locks) != NULL) {
+	free_locks = flp->lock_next;
+	nr_locks++;
+  }
+  return(flp);
+}
+
+/*===========================================================================*
+ *				free_lock				     *
+ *===========================================================================*/
+static void free_lock(struct file_lock *flp)
+{
+/* Put a lock in the free list. */
+  flp->lock_type = 0;
+  flp->lock_next = free_locks;
+  free_locks = flp;
+  nr_locks--;
+}
+
 /*===========================================================================*
  *				lock_op					     *
  *===========================================================================*/
@@ -25,17 +76,19 @@ int lock_op(int fd, int req, vir_bytes arg, int any_mode)
  * type of the lock: flock(2) gives an exclusive lock on a descriptor that
  * is open only for reading.
  */
-  int r, ltype, unlocking, need, free_slots;
+  int r, ltype, unlocking, need;
   mode_t mo;
   off_t first, last;
   struct filp *f;
+  struct vnode *vp;
   struct flock flock;
-  struct file_lock *flp, *flp2, *conflict;
+  struct file_lock *flp, *flp2, **flpp, *conflict;
 
   assert(req == F_GETLK || req == F_SETLK || req == F_SETLKW);
 
   f = fp->fp_fdt->fd_filp[fd];
   assert(f != NULL);
+  vp = f->filp_vno;
 
   /* Fetch the flock structure from user space. */
   r = sys_datacopy_wrapper(who_e, arg, VFS_PROC_NR, (vir_bytes)&flock,
@@ -77,9 +130,8 @@ int lock_op(int fd, int req, vir_bytes arg, int any_mode)
    */
   conflict = NULL;
   if (ltype != F_UNLCK) {
-	for (flp = &file_lock[0]; flp < &file_lock[NR_LOCKS]; flp++) {
-		if (flp->lock_type == 0 || flp->lock_vnode != f->filp_vno ||
-		    flp->lock_pid == fp->fp_pid)
+	for (flp = vp->v_locks; flp != NULL; flp = flp->lock_next) {
+		if (flp->lock_pid == fp->fp_pid)
 			continue;
 		if (last < flp->lock_first || first > flp->lock_last)
 			continue;
@@ -125,53 +177,58 @@ int lock_op(int fd, int req, vir_bytes arg, int any_mode)
    * slots, so that a failure changes nothing.
    */
   need = (ltype != F_UNLCK);
-  free_slots = NR_LOCKS - nr_locks;
-  for (flp = &file_lock[0]; flp < &file_lock[NR_LOCKS]; flp++) {
-	if (flp->lock_type != 0 && flp->lock_vnode == f->filp_vno &&
-	    flp->lock_pid == fp->fp_pid && flp->lock_first < first &&
+  for (flp = vp->v_locks; flp != NULL; flp = flp->lock_next) {
+	if (flp->lock_pid == fp->fp_pid && flp->lock_first < first &&
 	    flp->lock_last > last) {
 		need++;
 		break;
 	}
   }
-  if (need > free_slots)
+  if (nr_locks + need > max_locks)
 	return(ENOLCK);
 
   unlocking = 0;
-  for (flp = &file_lock[0]; flp < &file_lock[NR_LOCKS]; flp++) {
-	if (flp->lock_type == 0 || flp->lock_vnode != f->filp_vno ||
-	    flp->lock_pid != fp->fp_pid)
+  flpp = &vp->v_locks;
+  while ((flp = *flpp) != NULL) {
+	if (flp->lock_pid != fp->fp_pid ||
+	    last < flp->lock_first || first > flp->lock_last) {
+		flpp = &flp->lock_next;
 		continue;
-	if (last < flp->lock_first || first > flp->lock_last)
-		continue;
+	}
 	unlocking = 1;
 	if (first <= flp->lock_first && last >= flp->lock_last) {
-		flp->lock_type = 0;	/* the whole lock is in the region */
-		nr_locks--;
-	} else if (first <= flp->lock_first) {
+		/* The whole lock is in the region. */
+		*flpp = flp->lock_next;
+		free_lock(flp);
+		continue;
+	}
+	if (first <= flp->lock_first) {
 		flp->lock_first = last + 1;
 	} else if (last >= flp->lock_last) {
 		flp->lock_last = first - 1;
 	} else {
 		/* The region is in the middle of the lock: split it. */
-		for (flp2 = &file_lock[0]; flp2->lock_type != 0; flp2++)
-			;
+		flp2 = alloc_lock();
+		assert(flp2 != NULL);
 		*flp2 = *flp;
 		flp2->lock_first = last + 1;
 		flp->lock_last = first - 1;
-		nr_locks++;
+		flp->lock_next = flp2;
+		flp = flp2;
 	}
+	flpp = &flp->lock_next;
   }
 
   if (ltype != F_UNLCK) {
-	for (flp = &file_lock[0]; flp->lock_type != 0; flp++)
-		;
+	flp = alloc_lock();
+	assert(flp != NULL);
 	flp->lock_type = ltype;
 	flp->lock_pid = fp->fp_pid;
-	flp->lock_vnode = f->filp_vno;
+	flp->lock_vnode = vp;
 	flp->lock_first = first;
 	flp->lock_last = last;
-	nr_locks++;
+	flp->lock_next = vp->v_locks;
+	vp->v_locks = flp;
   }
 
   /* A lock that went away, or became a read lock, can let a waiting
@@ -181,6 +238,29 @@ int lock_op(int fd, int req, vir_bytes arg, int any_mode)
   return(OK);
 }
 
+
+/*===========================================================================*
+ *				lock_release				     *
+ *===========================================================================*/
+void lock_release(struct vnode *vp, pid_t pid)
+{
+/* Release all locks of process 'pid' on the file of 'vp' (close(2)). */
+  struct file_lock *flp, **flpp;
+  int released = 0;
+
+  flpp = &vp->v_locks;
+  while ((flp = *flpp) != NULL) {
+	if (flp->lock_pid == pid) {
+		*flpp = flp->lock_next;
+		free_lock(flp);
+		released = 1;
+	} else
+		flpp = &flp->lock_next;
+  }
+
+  if (released)
+	lock_revive();
+}
 
 /*===========================================================================*
  *				lock_revive				     *

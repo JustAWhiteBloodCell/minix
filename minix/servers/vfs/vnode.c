@@ -27,17 +27,17 @@ static volatile int table_busy;
 /* The vnodes by file system and inode number. A vnode stays in its bucket after
  * its last put, until get_free_vnode() gives it to another file.
  */
-#define VNODE_BUCKETS	256
 #define BUCKET(fs_e, ino) \
-	(((unsigned) (ino) ^ (unsigned) (fs_e) * 31) % VNODE_BUCKETS)
-static struct vnode *buckets[VNODE_BUCKETS];
+	(((unsigned) (ino) ^ (unsigned) (fs_e) * 31) & bucket_mask)
+static struct vnode **buckets;
+static unsigned bucket_mask;		/* the number of buckets - 1 */
 static int free_hint;			/* where the search for a free vnode starts */
 
 /* The time of the vnode table is the count of last puts. For each bucket,
  * 'put_time' has the time of the last one. See use_vnode().
  */
 static unsigned table_time;
-static unsigned put_time[VNODE_BUCKETS];
+static unsigned *put_time;
 
 /* Is vnode pointer reasonable? */
 #if NDEBUG
@@ -45,7 +45,7 @@ static unsigned put_time[VNODE_BUCKETS];
 #define CHECKVN(v)
 #define ASSERTVP(v)
 #else
-#define SANEVP(v) ((((v) >= &vnode[0] && (v) < &vnode[NR_VNODES])))
+#define SANEVP(v) ((((v) >= &vnode[0] && (v) < &vnode[nr_vnodes])))
 
 #define BADVP(v, f, l) printf("%s:%d: bad vp %p\n", f, l, v)
 
@@ -69,7 +69,7 @@ void check_vnode_locks_by_me(struct fproc *rfp)
 /* Check whether this thread still has locks held on vnodes */
   struct vnode *vp;
 
-  for (vp = &vnode[0]; vp < &vnode[NR_VNODES]; vp++) {
+  for (vp = &vnode[0]; vp < &vnode[nr_vnodes]; vp++) {
 	if (tll_locked_by_me(&vp->v_lock)) {
 		panic("Thread %d still holds vnode lock on vp %p call_nr=%d\n",
 		      thread_id(), vp, job_call_nr);
@@ -91,7 +91,7 @@ check_vnode_locks(void)
   struct vnode *vp;
   int count = 0;
 
-  for (vp = &vnode[0]; vp < &vnode[NR_VNODES]; vp++)
+  for (vp = &vnode[0]; vp < &vnode[nr_vnodes]; vp++)
 	if (is_vnode_locked(vp)) {
 		count++;
 	}
@@ -112,8 +112,8 @@ get_free_vnode(void)
   struct vnode *vp, **vpp;
   int i;
 
-  for (i = 0; i < NR_VNODES; i++) {
-	vp = &vnode[(free_hint + i) % NR_VNODES];
+  for (i = 0; i < nr_vnodes; i++) {
+	vp = &vnode[(free_hint + i) % nr_vnodes];
 	if (vp->v_ref_count != 0 || is_vnode_locked(vp))
 		continue;
 	/* A thread that releases the lock has 't_busy' until the end. */
@@ -121,6 +121,7 @@ get_free_vnode(void)
 	if (vp->v_lock.t_busy)
 		continue;
 	free_hint = (int) (vp - vnode) + 1;
+	assert(vp->v_locks == NULL);
 
 	if (vp->v_hashed) {
 		vpp = &buckets[BUCKET(vp->v_fs_e, vp->v_inode_nr)];
@@ -199,9 +200,25 @@ int is_vnode_locked(struct vnode *vp)
  *===========================================================================*/
 void init_vnodes(void)
 {
+/* Allocate the vnode table and its buckets. There are approximately four
+ * vnodes for each bucket.
+ */
   struct vnode *vp;
+  unsigned nr_buckets;
 
-  for (vp = &vnode[0]; vp < &vnode[NR_VNODES]; ++vp) {
+  nr_vnodes = table_size(VNODES_PARAM, VNODES_DEFAULT, VNODES_MIN,
+	VNODES_MAX);
+  for (nr_buckets = 1; nr_buckets < (unsigned) nr_vnodes / 4; nr_buckets <<= 1)
+	;
+  bucket_mask = nr_buckets - 1;
+
+  vnode = calloc(nr_vnodes, sizeof(vnode[0]));
+  buckets = calloc(nr_buckets, sizeof(buckets[0]));
+  put_time = calloc(nr_buckets, sizeof(put_time[0]));
+  if (vnode == NULL || buckets == NULL || put_time == NULL)
+	panic("no memory for %d vnodes", nr_vnodes);
+
+  for (vp = &vnode[0]; vp < &vnode[nr_vnodes]; ++vp) {
 	vp->v_fs_e = NONE;
 	vp->v_mapfs_e = NONE;
 	vp->v_inode_nr = 0;
@@ -210,6 +227,7 @@ void init_vnodes(void)
 	vp->v_mapfs_count = 0;
 	vp->v_revive = FALSE;
 	vp->v_hashed = FALSE;
+	vp->v_locks = NULL;
 	tll_init(&vp->v_lock);
   }
 }
@@ -254,7 +272,7 @@ void unlock_vnode(struct vnode *vp)
 	fp->fp_vp_rdlocks--;
   }
 
-  for (i = 0; i < NR_VNODES; i++) {
+  for (i = 0; i < nr_vnodes; i++) {
 	rvp = &vnode[i];
 
 	w = rvp->v_lock.t_write;

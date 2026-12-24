@@ -173,7 +173,7 @@ static int pty_master_open(devminor_t minor, int UNUSED(access),
 	 * with mknod. We disallow such tricks altogether, and thus, the rest
 	 * of the code deals with opening a non-Unix98 master only.
 	 */
-	if (minor < PTYPX_MINOR || minor >= PTYPX_MINOR + NR_PTYS)
+	if (minor < PTYPX_MINOR || minor >= PTYPX_MINOR + NR_BSD_PTYS)
 		return EIO;
 
 	if ((tp = line2tty(minor)) == NULL)

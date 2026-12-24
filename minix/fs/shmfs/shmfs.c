@@ -22,7 +22,7 @@
 
 #define ROOT_INO_NR	1	/* inode number of the root directory */
 #define BASE_INO_NR	2	/* inode number of the first file */
-#define NR_NODES	256	/* files in the file system */
+#define NR_NODES	4096	/* files in the file system */
 #define GETDENTS_BUF	1024	/* size of the buffer for getdents */
 #define MAX_FILE_SIZE	(1024L * 1024 * 1024)	/* limit of VM */
 

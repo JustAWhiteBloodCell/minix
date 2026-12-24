@@ -1535,6 +1535,11 @@ REGRESS_CHECKS = [
     ("a process maps more distinct files than OPEN_MAX (the descriptor "
      "table of VM in VFS had OPEN_MAX entries)",
      "cc -o mmap_many_files mmap_many_files.c", "./mmap_many_files"),
+    ("the system-wide tables hold as many files, locks, pipes, ptys, "
+     "sockets and IPC objects as a desktop needs (VFS had 2048 vnodes and "
+     "8 fcntl locks, PFS 512 pipes, PTY 32, UDS 256, SHMFS 256, IPC 10 "
+     "semaphore sets)",
+     "cc -o system_tables system_tables.c -lpthread", "./system_tables"),
     ("flock(2) gives an exclusive lock on a descriptor open only for reading "
      "(flock made a POSIX write lock, which needs write access)",
      "cc -o flock_rdonly flock_rdonly.c", "./flock_rdonly"),

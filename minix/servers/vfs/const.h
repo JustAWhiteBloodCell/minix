@@ -8,15 +8,25 @@
 #define NR_INOTIFY	64	/* # inotify descriptors */
 #define NR_IN_WATCHES	1024	/* # watches of all inotify descriptors */
 #define NR_IN_PARENTS	256	/* # open files in watched directories */
-#define NR_LOCKS        1024	/* # slots in the file locking table */
 #define NR_MNTS	FS_MAX_MOUNTS	/* # slots in mount table (<minix/vfsif.h>) */
-#define NR_VNODES       2048	/* # slots in vnode table; a mount uses 2 */
 #define NR_SRV_WTHREADS	   8	/* # worker threads only for services */
 #define NR_WTHREADS	  (8 + NR_SRV_WTHREADS) /* # slots in worker thread table */
 #define NR_GRANTS	 256	/* # memory grants at the start */
 #define NR_SOCKDEVS	   8	/* # slots in smap table */
 
 #define NR_NONEDEVS	NR_MNTS	/* # slots in nonedev bitmap */
+
+/* The sizes of the tables that VFS allocates at the start (table_size()). A
+ * boot parameter can change each size, between its minimum and its maximum.
+ */
+#define VNODES_PARAM	"vfs_vnodes"	/* vnodes: files in use and cached */
+#define VNODES_DEFAULT	32768
+#define VNODES_MIN	1024
+#define VNODES_MAX	(1 << 20)
+#define LOCKS_PARAM	"vfs_locks"	/* fcntl(2) locks of all files */
+#define LOCKS_DEFAULT	16384
+#define LOCKS_MIN	64
+#define LOCKS_MAX	(1 << 20)
 
 /* Miscellaneous constants */
 #define SU_UID 	 ((uid_t) 0)	/* super_user's uid_t */

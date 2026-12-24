@@ -571,6 +571,7 @@ static int sef_cb_init_fresh(int UNUSED(type), sef_init_info_t *info)
   }
 
   init_vnodes();		/* init vnodes */
+  init_locks();		/* init fcntl(2) locks */
   init_cache();			/* init the name and attribute caches */
   init_vmnts();			/* init vmnt structures */
   init_select();		/* init select() structures */

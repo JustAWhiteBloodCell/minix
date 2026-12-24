@@ -1,7 +1,7 @@
 #ifndef __VFS_VNODE_H__
 #define __VFS_VNODE_H__
 
-EXTERN struct vnode {
+struct vnode {
   endpoint_t v_fs_e;            /* FS process' endpoint number */
   endpoint_t v_mapfs_e;		/* mapped FS process' endpoint number */
   ino_t v_inode_nr;		/* inode number on its (minor) device */
@@ -26,7 +26,12 @@ EXTERN struct vnode {
 				 * vnode before put_vnode() use it again */
   struct vnode *v_hash_next;	/* next vnode in the bucket (vnode.c) */
   int v_hashed;			/* the vnode is in a bucket */
-} vnode[NR_VNODES];
+  struct file_lock *v_locks;	/* the fcntl(2) locks of the file (lock.c) */
+};
+
+/* The vnode table. VFS allocates it at the start (init_vnodes()). */
+EXTERN struct vnode *vnode;
+EXTERN int nr_vnodes;		/* the number of entries of 'vnode' */
 
 /* vnode lock types mapping */
 #define VNODE_NONE TLL_NONE	/* used only for get_filp2 to avoid locking */

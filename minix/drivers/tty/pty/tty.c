@@ -115,7 +115,7 @@ static int is_pty(devminor_t line)
 
   if (line == PTMX_MINOR)
 	return TRUE;
-  if (line >= PTYPX_MINOR && line < PTYPX_MINOR + NR_PTYS)
+  if (line >= PTYPX_MINOR && line < PTYPX_MINOR + NR_BSD_PTYS)
 	return TRUE;
   if (line >= UNIX98_MINOR && line < UNIX98_MINOR + NR_PTYS * 2 && !(line & 1))
 	return TRUE;
@@ -204,11 +204,11 @@ line2tty(devminor_t line)
 
 	tty_t* tp;
 
-	if ((line - TTYPX_MINOR) < NR_PTYS) {
+	if (line >= TTYPX_MINOR && line < TTYPX_MINOR + NR_BSD_PTYS) {
 		tp = tty_addr(line - TTYPX_MINOR);
-	} else if ((line - PTYPX_MINOR) < NR_PTYS) {
+	} else if (line >= PTYPX_MINOR && line < PTYPX_MINOR + NR_BSD_PTYS) {
 		tp = tty_addr(line - PTYPX_MINOR);
-	} else if ((line - UNIX98_MINOR) < NR_PTYS * 2) {
+	} else if (line >= UNIX98_MINOR && line < UNIX98_MINOR + NR_PTYS * 2) {
 		tp = tty_addr((line - UNIX98_MINOR) >> 1);
 	} else {
 		tp = NULL;

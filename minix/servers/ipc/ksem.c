@@ -19,9 +19,9 @@
 #include <stddef.h>
 #include <limits.h>
 
-#define KSEM_MAX	128		/* most semaphores at a time */
+#define KSEM_MAX	8192		/* most semaphores at a time */
 #define KSEM_NAME_MAX	64		/* most bytes in a name, with the null */
-#define KSEM_OPEN_MAX	256		/* most (process, semaphore) opens */
+#define KSEM_OPEN_MAX	8192		/* most (process, semaphore) opens */
 #define KSEM_VALUE_MAX	INT_MAX		/* SEM_VALUE_MAX */
 
 struct ksem {

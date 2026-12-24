@@ -16,6 +16,12 @@
 #include <sys/param.h>
 #include <sys/ipc.h>
 #include <sys/shm.h>
+/* The limits of System V semaphores (<sys/sem.h>): FreeBSD has 50 sets of at
+ * most 340 semaphores by default. IPC_INFO gives the total, SEMMNI * SEMMSL,
+ * and programs (and test88) expect a total that is not more than USHRT_MAX.
+ */
+#define SEMMNI		256	/* semaphore sets */
+#define SEMMSL		250	/* semaphores in a set */
 #include <sys/sem.h>
 #include <sys/stat.h>
 #include <sys/queue.h>

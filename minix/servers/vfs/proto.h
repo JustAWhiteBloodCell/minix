@@ -117,7 +117,9 @@ int seal_check_size(const struct vnode *vp, off_t newsize);
 int rdlink_direct(char *orig_path, char *link_path, struct fproc *rfp);
 
 /* lock.c */
+void init_locks(void);
 int lock_op(int fd, int req, vir_bytes arg, int any_mode);
+void lock_release(struct vnode *vp, pid_t pid);
 void lock_revive(void);
 
 /* main.c */
@@ -386,6 +388,7 @@ int sys_datacopy_wrapper(endpoint_t src, vir_bytes srcv, endpoint_t dst,
 	vir_bytes dstv, size_t len);
 void vfs_broken(struct fproc *rfp, const char *check, const char *file,
 	int line);
+int table_size(const char *param, int def, int min, int max);
 
 /* Check the state that the calls of process 'rfp' (NULL: not known)
  * change. Give the value of 'cond'. If it is false, vfs_broken() ends the

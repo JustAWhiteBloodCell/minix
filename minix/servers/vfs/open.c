@@ -781,8 +781,7 @@ close_fd(struct fproc * rfp, int fd_nr, int may_suspend)
 /* Perform the close(fd) system call. */
   register struct filp *rfilp;
   register struct vnode *vp;
-  struct file_lock *flp;
-  int r, lock_count;
+  int r;
 
   /* First locate the vnode that belongs to the file descriptor. */
   if ( (rfilp = get_filp2(rfp, fd_nr, VNODE_OPCL)) == NULL) return(err_code);
@@ -806,23 +805,15 @@ close_fd(struct fproc * rfp, int fd_nr, int may_suspend)
   /* The events of the descriptor in the kqueues of the table go. */
   kqueue_fd_close(rfp->fp_fdt, fd_nr);
 
+  /* The fcntl(2) locks of the process on the file go. This happens before
+   * close_filp(), which can release the vnode.
+   */
+  if (nr_locks > 0)
+	lock_release(vp, rfp->fp_pid);
+
   r = close_filp(rfilp, may_suspend);
 
   FDT_CLOEXEC_CLR(rfp->fp_fdt, fd_nr);
-
-  /* Check to see if the file is locked.  If so, release all locks. */
-  if (nr_locks > 0) {
-	lock_count = nr_locks;	/* save count of locks */
-	for (flp = &file_lock[0]; flp < &file_lock[NR_LOCKS]; flp++) {
-		if (flp->lock_type == 0) continue;	/* slot not in use */
-		if (flp->lock_vnode == vp && flp->lock_pid == rfp->fp_pid) {
-			flp->lock_type = 0;
-			nr_locks--;
-		}
-	}
-	if (nr_locks < lock_count)
-		lock_revive();	/* one or more locks released */
-  }
 
   return(r);
 }

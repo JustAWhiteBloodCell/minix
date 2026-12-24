@@ -7,6 +7,10 @@
 #define PTMX_MINOR	   0	/* minor of the Unix98 clone device */
 #define TTYPX_MINOR	 128
 #define PTYPX_MINOR	 192
+/* The BSD-style ptys (ttypX and ptypX) have 64 minor numbers each. Thus they
+ * are the first 64 ptys. The Unix98 ptys are all NR_PTYS ptys.
+ */
+#define NR_BSD_PTYS	(NR_PTYS < 64 ? NR_PTYS : 64)
 /* UNIX98_MINOR is defined in minix/dmap.h */
 
 #define TTY_IN_BYTES     256	/* tty input queue size */

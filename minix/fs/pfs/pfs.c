@@ -9,11 +9,12 @@
 /*
  * The following constant defines the number of inodes in PFS, which is
  * therefore the maximum number of open pipes and cloned devices that can be
- * used in the entire system.  If anything, it should be kept somewhat in sync
- * with VFS's maximum number of inodes.  In the future, inodes could be
- * allocated dynamically, but this will require extra infrastructure.
+ * used in the entire system.  A pipe gets its data buffer only when it is made,
+ * thus an inode that is not in use takes only the size of its entry.  The
+ * vnode table of VFS (boot parameter vfs_vnodes) also limits the number of
+ * pipes.
  */
-#define PFS_NR_INODES	512		/* maximum number of inodes in PFS */
+#define PFS_NR_INODES	16384		/* maximum number of inodes in PFS */
 
 /* The following bits can be combined in the inode's i_update field. */
 #define ATIME		0x1		/* update access time later */
