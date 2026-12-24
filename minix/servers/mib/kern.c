@@ -30,6 +30,57 @@ mib_kern_securelvl(struct mib_call * call __unused, struct mib_node * node,
 }
 
 /*
+ * Give the size of a table of VFS: the value of its boot parameter, with the
+ * default and the limits of VFS (table_size() of VFS).
+ */
+static int
+vfs_table_size(const char * param, int def, int min, int max)
+{
+	char buf[32], *end;
+	long value;
+
+	if (env_get_param(param, buf, sizeof(buf)) != OK)
+		return def;
+	value = strtol(buf, &end, 10);
+	if (end == buf || *end != '\0')
+		return def;
+	if (value < min)
+		return min;
+	if (value > max)
+		return max;
+	return (int)value;
+}
+
+/*
+ * Implementation of CTL_KERN KERN_MAXVNODES.
+ */
+static ssize_t
+mib_kern_maxvnodes(struct mib_call * call __unused,
+	struct mib_node * node __unused, struct mib_oldp * oldp,
+	struct mib_newp * newp __unused)
+{
+	int v;
+
+	v = vfs_table_size(VNODES_PARAM, VNODES_DEFAULT, VNODES_MIN,
+	    VNODES_MAX);
+	return mib_copyout(oldp, 0, &v, sizeof(v));
+}
+
+/*
+ * Implementation of CTL_KERN KERN_MAXFILES.
+ */
+static ssize_t
+mib_kern_maxfiles(struct mib_call * call __unused,
+	struct mib_node * node __unused, struct mib_oldp * oldp,
+	struct mib_newp * newp __unused)
+{
+	int v;
+
+	v = vfs_table_size(FILPS_PARAM, FILPS_DEFAULT, FILPS_MIN, FILPS_MAX);
+	return mib_copyout(oldp, 0, &v, sizeof(v));
+}
+
+/*
  * Implementation of CTL_KERN KERN_CLOCKRATE.
  */
 static ssize_t
@@ -342,12 +393,14 @@ static struct mib_node mib_kern_table[] = {
 				    "Operating system revision"),
 /* 4*/	[KERN_VERSION]		= MIB_STRING(_P | _RO, OS_VERSION, "version",
 				    "Kernel version"),
-/* 5*/	[KERN_MAXVNODES]	= MIB_INT(_P | _RO, NR_VNODES, "maxvnodes",
+/* 5*/	[KERN_MAXVNODES]	= MIB_FUNC(_P | _RO | CTLTYPE_INT, sizeof(int),
+				    mib_kern_maxvnodes, "maxvnodes",
 				    "Maximum number of vnodes"),
 /* 6*/	[KERN_MAXPROC]		= MIB_INT(_P | _RO, NR_PROCS, "maxproc",
 				    "Maximum number of simultaneous "
 				    "processes"),
-/* 7*/	[KERN_MAXFILES]		= MIB_INT(_P | _RO, NR_VNODES, "maxfiles",
+/* 7*/	[KERN_MAXFILES]		= MIB_FUNC(_P | _RO | CTLTYPE_INT, sizeof(int),
+				    mib_kern_maxfiles, "maxfiles",
 				    "Maximum number of open files"),
 /* 8*/	[KERN_ARGMAX]		= MIB_INT(_P | _RO, ARG_MAX, "argmax",
 				    "Maximum number of bytes of arguments to "
