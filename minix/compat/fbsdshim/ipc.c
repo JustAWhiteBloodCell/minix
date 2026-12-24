@@ -50,6 +50,24 @@ shim_ipc_unpark(endpoint_t lwp, const endpoint_t *lwps)
 	return ipc_syscall(UNPARK, lwp, (void *) lwps);
 }
 
+int
+shim_ipc_waitaddr(struct minix_waitaddr *mw)
+{
+	return ipc_syscall(WAITADDR, 0, mw);
+}
+
+int
+shim_ipc_wakeaddr(int count, vir_bytes addr)
+{
+	return ipc_syscall(WAKEADDR, count, (void *) addr);
+}
+
+int
+shim_ipc_addrkey(struct minix_addrkey *ak)
+{
+	return ipc_syscall(ADDRKEY, 0, ak);
+}
+
 /* The kernel information page, as in ipc_minix_kerninfo.S of libc. */
 struct minix_kerninfo *
 shim_kerninfo(void)

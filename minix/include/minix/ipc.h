@@ -2890,6 +2890,29 @@ struct minix_park {
 	int64_t	mp_nsec;
 };
 
+/*
+ * The argument of a WAITADDR call. The caller parks if the 32-bit word at
+ * mw_addr has the value mw_value. With MW_TIMEOUT, mw_park is the time-out.
+ */
+struct minix_waitaddr {
+	uint64_t mw_addr;
+	uint32_t mw_value;
+	uint32_t mw_flags;	/* MW_TIMEOUT */
+	struct minix_park mw_park;
+};
+
+#define MW_TIMEOUT	0x1	/* mw_park is the time-out of the wait */
+
+/*
+ * The argument of an ADDRKEY call: the kernel writes to ak_key a key of the
+ * memory at ak_addr. Two processes that map the same memory get the same
+ * key. The key does not tell the physical address.
+ */
+struct minix_addrkey {
+	uint64_t ak_addr;
+	uint64_t ak_key;
+};
+
 struct minix_ipcvecs {
 	int (*send)(endpoint_t dest, message *m_ptr);
 	int (*receive)(endpoint_t src, message *m_ptr, int *st);

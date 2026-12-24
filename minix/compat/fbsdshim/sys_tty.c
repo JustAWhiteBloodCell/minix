@@ -30,7 +30,6 @@
 #define FBSD_TIOCGPTN		0x4004740fUL
 #define FBSD_CCTS_OFLOW		0x00010000U
 #define FBSD_CRTS_IFLOW		0x00020000U
-#define FBSD_O_RDWR		0x0002
 #define FBSD_O_NOCTTY		0x8000
 
 struct fbsd_fiodgname_arg {
@@ -259,7 +258,6 @@ sys_posix_openpt(struct shim_frame *f)
 #define FBSD_EFD_SEMAPHORE	0x00000001
 #define FBSD_EFD_NONBLOCK	0x00000004
 #define FBSD_EFD_CLOEXEC	0x00100000
-#define FBSD_O_RDWR		0x0002
 
 /* struct specialfd_eventfd of FreeBSD */
 struct fbsd_specialfd_eventfd {

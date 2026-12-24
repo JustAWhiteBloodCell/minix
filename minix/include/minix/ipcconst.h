@@ -17,8 +17,11 @@
 #define POOLSENDNB	  11	/* SENDNB with the leader as source */
 #define POOLREPLYREC	  12	/* SENDNB, then POOLRECV */
 #define FAULTREC	  13	/* VM: end a page fault, then RECEIVE */
+#define WAITADDR	  14	/* park until a WAKEADDR of the address */
+#define WAKEADDR	  15	/* end the WAITADDR of an address */
 #define SENDA		   16	/* asynchronous send */
-#define IPCNO_HIGHEST	SENDA
+#define ADDRKEY		  17	/* give the key of a shared address */
+#define IPCNO_HIGHEST	ADDRKEY
 
 /* The most threads that one UNPARK call unparks. */
 #define UNPARK_MAX	64

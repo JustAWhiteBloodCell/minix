@@ -24,6 +24,9 @@ int park_take_unpark(struct proc *rp);
 int pool_unpark(struct proc *rp);
 void park_clear(struct proc *rp);
 void park_init(struct proc *rp);
+int do_waitaddr(struct proc *caller, vir_bytes mw_addr);
+int do_wakeaddr(struct proc *caller, int count, vir_bytes addr);
+int do_addrkey(struct proc *caller, vir_bytes ak_addr);
 
 /* proc.c: the receive pool of a service */
 void pool_clear(struct proc *rp);

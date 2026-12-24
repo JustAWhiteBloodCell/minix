@@ -1643,6 +1643,14 @@ int do_ipc(reg_t r1, reg_t r2, reg_t r3)
   	case UNPARK:
 	    caller_ptr->p_accounting.ipc_sync++;
 	    return do_unpark(caller_ptr, (endpoint_t) r2, (vir_bytes) r3);
+  	case WAITADDR:
+	    caller_ptr->p_accounting.ipc_sync++;
+	    return do_waitaddr(caller_ptr, (vir_bytes) r3);
+  	case WAKEADDR:
+	    caller_ptr->p_accounting.ipc_sync++;
+	    return do_wakeaddr(caller_ptr, (int) r2, (vir_bytes) r3);
+  	case ADDRKEY:
+	    return do_addrkey(caller_ptr, (vir_bytes) r3);
   	case MINIX_KERNINFO:
 	{
 		/* It might not be initialized yet. */

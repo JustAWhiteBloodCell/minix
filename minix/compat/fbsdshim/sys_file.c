@@ -1617,10 +1617,6 @@ sys_posix_fallocate(struct shim_frame *f)
 #define FBSD_SHM_ANON		((const char *) 1)
 #define FBSD_SHM_ALLOW_SEALING	0x01
 #define FBSD_SHM_GROW_ON_WRITE	0x02
-#define FBSD_O_EXCL		0x0800
-#define FBSD_O_CREAT		0x0200
-#define FBSD_O_NOFOLLOW		0x0100
-#define FBSD_O_RDWR		0x0002
 #define SHM_DIR			"/dev/shm/"
 
 static int

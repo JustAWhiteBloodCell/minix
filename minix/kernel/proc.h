@@ -176,6 +176,8 @@ struct proc {
 
   int p_park_flags;		/* PARK_UNPARKED: see park.c */
   minix_timer_t p_park_timer;	/* the time-out of the PARK call */
+  phys_bytes p_waitaddr;	/* WAITADDR: the key of the wait, or 0 */
+  struct proc *p_waitnext;	/* WAITADDR: next with the same hash */
 
 #if DEBUG_TRACE
   int p_schedules;

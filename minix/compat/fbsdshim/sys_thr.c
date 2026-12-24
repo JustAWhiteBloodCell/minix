@@ -14,8 +14,11 @@
  * old unpark, a signal): the callers of _umtx_op check the word again, as
  * on FreeBSD.
  *
- * The shared operations (between processes) need a wait on a physical
- * address in the kernel; they give EINVAL.
+ * A wait on an object that other processes can share (WAIT_UINT, and the
+ * objects with USYNC_PROCESS_SHARED) uses the WAITADDR and WAKEADDR calls
+ * of the kernel instead: their key is the physical address of the word,
+ * thus a wake-up from a different process comes. The kernel compares the
+ * word with the expected value, as for the table.
  */
 #include "shim.h"
 
@@ -284,6 +287,69 @@ timeout_in(uint64_t size, uint64_t addr, struct minix_park *mp)
 	return 1;
 }
 
+/* The result of a call of the kernel: the calls give -E or E. */
+static int
+kernel_errno(int r)
+{
+	return r < 0 ? -r : r;
+}
+
+/* Wait in the kernel while the 32-bit word at 'addr' has the value 'val',
+ * until a wake-up, a signal or the time-out. Return 0 also if the word has
+ * a different value, and for an early end: the callers examine the word
+ * again.
+ */
+static int
+shared_wait(volatile uint32_t *addr, uint32_t val, struct minix_park *mp)
+{
+	struct minix_waitaddr mw;
+	int r;
+
+	memset(&mw, 0, sizeof(mw));
+	mw.mw_addr = (uint64_t) addr;
+	mw.mw_value = val;
+	if (mp != NULL) {
+		mw.mw_flags = MW_TIMEOUT;
+		mw.mw_park = *mp;
+	}
+	r = kernel_errno(shim_ipc_waitaddr(&mw));
+	if (r == EFAULT) {
+		/* The page is not present, or it is a copy-on-write page:
+		 * a write makes it a page of this process.
+		 */
+		(void) __atomic_fetch_add(addr, 0, __ATOMIC_SEQ_CST);
+		r = kernel_errno(shim_ipc_waitaddr(&mw));
+	}
+	switch (r) {
+	case 0:
+	case EAGAIN:
+	case EALREADY:
+		return 0;
+	case ETIMEDOUT:
+		return FBSD_ETIMEDOUT;
+	case EINTR:
+		return FBSD_EINTR;
+	case EINVAL:
+		return FBSD_EINVAL;
+	default:
+		return FBSD_EFAULT;
+	}
+}
+
+/* Wake at most 'n' threads of all processes that wait in shared_wait() on
+ * the word at 'addr'.
+ */
+static void
+shared_wake(volatile uint32_t *addr, int n)
+{
+	if ((vir_bytes) addr % sizeof(uint32_t) != 0)
+		return;
+	if (kernel_errno(shim_ipc_wakeaddr(n, (vir_bytes) addr)) == EFAULT) {
+		(void) __atomic_fetch_add(addr, 0, __ATOMIC_SEQ_CST);
+		(void) shim_ipc_wakeaddr(n, (vir_bytes) addr);
+	}
+}
+
 /* Park until a wake-up, a signal or the time-out. Then make sure that 'w'
  * is not in the table. Return 0, FBSD_EINTR or FBSD_ETIMEDOUT.
  */
@@ -326,6 +392,7 @@ park(struct waiter *w, struct minix_park *mp)
 #define UMTX_OP_MUTEX_WAKE2		22
 #define UMTX_OP_SEM2_WAIT		23
 #define UMTX_OP_SEM2_WAKE		24
+#define UMTX_OP_SHM			25
 #define UMTX_OP__32BIT			0x80000000U
 
 #define UMUTEX_UNOWNED			0x0U
@@ -390,6 +457,22 @@ mutex_wait(struct fbsd_umutex *m, struct minix_park *mp)
 	struct waiter w;
 	uint32_t owner;
 
+	if (m->m_flags & USYNC_PROCESS_SHARED) {
+		for (;;) {
+			owner = m->m_owner;
+			if ((owner & ~UMUTEX_CONTESTED) == 0 ||
+			    owner == UMUTEX_RB_OWNERDEAD ||
+			    owner == UMUTEX_RB_NOTRECOV)
+				return 0;
+			if ((owner & UMUTEX_CONTESTED) ||
+			    __atomic_compare_exchange_n(&m->m_owner, &owner,
+			    owner | UMUTEX_CONTESTED, 0, __ATOMIC_ACQ_REL,
+			    __ATOMIC_RELAXED))
+				return shared_wait(&m->m_owner,
+				    owner | UMUTEX_CONTESTED, mp);
+		}
+	}
+
 	waiter_init(&w);
 	lock_table();
 	for (;;) {
@@ -412,13 +495,20 @@ mutex_wait(struct fbsd_umutex *m, struct minix_park *mp)
 }
 
 /* MUTEX_WAKE2: wake one waiter. If more wait, the word keeps (or gets)
- * UMUTEX_CONTESTED, so that the next unlock wakes the next one.
+ * UMUTEX_CONTESTED, so that the next unlock wakes the next one. The kernel
+ * does not tell if more threads wait on a shared mutex: all of them wake
+ * up, and those that do not get the mutex set UMUTEX_CONTESTED again.
  */
 static int
 mutex_wake(struct fbsd_umutex *m)
 {
 	uint32_t owner;
 	int lwp, count;
+
+	if (m->m_flags & USYNC_PROCESS_SHARED) {
+		shared_wake(&m->m_owner, 0x7fffffff);
+		return 0;
+	}
 
 	lock_table();
 	count = take((vir_bytes) m, 0, 1, &lwp, 1);
@@ -476,8 +566,8 @@ mutex_unlock(struct fbsd_umutex *m)
 struct fbsd_urwlock {
 	volatile int32_t rw_state;
 	uint32_t rw_flags;
-	uint32_t rw_blocked_readers;
-	uint32_t rw_blocked_writers;
+	volatile uint32_t rw_blocked_readers;
+	volatile uint32_t rw_blocked_writers;
 	uint32_t rw_spare[4];
 };
 
@@ -496,6 +586,30 @@ rw_cas(struct fbsd_urwlock *rw, uint32_t *old, uint32_t new)
 {
 	return __atomic_compare_exchange_n((volatile uint32_t *) &rw->rw_state,
 	    old, new, 0, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED);
+}
+
+/* Wait for a shared rwlock that is busy for the caller: set the flag of
+ * the waiters, and wait in the kernel while the state stays the same.
+ */
+static int
+rw_shared_wait(struct fbsd_urwlock *rw, int write, uint32_t busy,
+	struct minix_park *mp)
+{
+	volatile uint32_t *blocked = write ? &rw->rw_blocked_writers :
+	    &rw->rw_blocked_readers;
+	uint32_t state, next;
+	int r;
+
+	state = (uint32_t) rw->rw_state;
+	if (!(state & busy & ~(write ? 0 : URWLOCK_MAX_READERS)))
+		return 0;
+	next = state | (write ? URWLOCK_WRITE_WAITERS : URWLOCK_READ_WAITERS);
+	if (!rw_cas(rw, &state, next))
+		return 0;
+	(void) __atomic_add_fetch(blocked, 1, __ATOMIC_SEQ_CST);
+	r = shared_wait((volatile uint32_t *) &rw->rw_state, next, mp);
+	(void) __atomic_sub_fetch(blocked, 1, __ATOMIC_SEQ_CST);
+	return r;
 }
 
 static int
@@ -523,6 +637,11 @@ rw_lock(struct fbsd_urwlock *rw, int write, uint64_t fflags,
 			if (rw_cas(rw, &state, write ? state |
 			    URWLOCK_WRITE_OWNER : state + 1))
 				return 0;
+			continue;
+		}
+		if (rw->rw_flags & USYNC_PROCESS_SHARED) {
+			if ((r = rw_shared_wait(rw, write, busy, mp)) != 0)
+				return r;
 			continue;
 		}
 		waiter_init(&w);
@@ -572,6 +691,24 @@ rw_unlock(struct fbsd_urwlock *rw)
 		} else
 			return FBSD_EPERM;
 	}
+	if (rw->rw_flags & USYNC_PROCESS_SHARED) {
+		/* The kernel does not tell which threads wait: clear the
+		 * flags of the waiters and wake all of them. Those that do
+		 * not get the lock set the flags again.
+		 */
+		state = (uint32_t) rw->rw_state;
+		while (URWLOCK_READER_COUNT(state) == 0 &&
+		    !(state & URWLOCK_WRITE_OWNER) &&
+		    (state & (URWLOCK_WRITE_WAITERS | URWLOCK_READ_WAITERS))) {
+			if (rw_cas(rw, &state, state & ~(URWLOCK_WRITE_WAITERS |
+			    URWLOCK_READ_WAITERS))) {
+				shared_wake((volatile uint32_t *)
+				    &rw->rw_state, 0x7fffffff);
+				break;
+			}
+		}
+		return 0;
+	}
 	lock_table();
 	state = (uint32_t) rw->rw_state;
 	if (URWLOCK_READER_COUNT(state) == 0 && !(state & URWLOCK_WRITE_OWNER)) {
@@ -609,6 +746,18 @@ sem2_wait(struct fbsd_usem2 *sem, struct minix_park *mp)
 	struct waiter w;
 	uint32_t c;
 
+	if (sem->flags & USYNC_PROCESS_SHARED) {
+		c = sem->count;
+		while (USEM_COUNT(c) == 0 && !(c & USEM_HAS_WAITERS) &&
+		    !__atomic_compare_exchange_n(&sem->count, &c,
+		    c | USEM_HAS_WAITERS, 0, __ATOMIC_ACQ_REL,
+		    __ATOMIC_RELAXED))
+			;
+		if (USEM_COUNT(c) != 0)
+			return 0;
+		return shared_wait(&sem->count, c | USEM_HAS_WAITERS, mp);
+	}
+
 	waiter_init(&w);
 	lock_table();
 	c = sem->count;
@@ -625,11 +774,26 @@ sem2_wait(struct fbsd_usem2 *sem, struct minix_park *mp)
 	return park(&w, mp);
 }
 
+/* SEM2_WAKE: wake one waiter, and clear USEM_HAS_WAITERS if no more wait.
+ * For a shared semaphore, clear the flag and wake all waiters: a waiter
+ * that does not get the semaphore sets the flag again.
+ */
 static int
 sem2_wake(struct fbsd_usem2 *sem)
 {
 	uint32_t c;
 	int lwp, count;
+
+	if (sem->flags & USYNC_PROCESS_SHARED) {
+		c = sem->count;
+		while ((c & USEM_HAS_WAITERS) &&
+		    !__atomic_compare_exchange_n(&sem->count, &c,
+		    c & ~USEM_HAS_WAITERS, 0, __ATOMIC_ACQ_REL,
+		    __ATOMIC_RELAXED))
+			;
+		shared_wake(&sem->count, 0x7fffffff);
+		return 0;
+	}
 
 	lock_table();
 	count = take((vir_bytes) sem, 0, 1, &lwp, 1);
@@ -653,8 +817,14 @@ struct fbsd_ucond {
 	volatile uint32_t c_has_waiters;
 	uint32_t c_flags;
 	uint32_t c_clockid;
-	uint32_t c_spare[1];
+	volatile uint32_t c_spare[1];
 };
+
+/* The shim uses c_spare[0] of a shared condition as a sequence number: a
+ * wake-up increments it. A waiter reads it before it unlocks the mutex,
+ * thus it does not miss a wake-up that comes after the unlock.
+ */
+#define c_seq	c_spare[0]
 
 #define CVWAIT_ABSTIME		0x02
 #define CVWAIT_CLOCKID		0x04
@@ -667,7 +837,16 @@ static int
 cv_wait(struct fbsd_ucond *cv, struct fbsd_umutex *m, struct minix_park *mp)
 {
 	struct waiter w;
+	uint32_t seq;
 	int r;
+
+	if (cv->c_flags & USYNC_PROCESS_SHARED) {
+		__atomic_store_n(&cv->c_has_waiters, 1, __ATOMIC_SEQ_CST);
+		seq = __atomic_load_n(&cv->c_seq, __ATOMIC_SEQ_CST);
+		if ((r = mutex_unlock(m)) != 0)
+			return r;
+		return shared_wait(&cv->c_seq, seq, mp);
+	}
 
 	waiter_init(&w);
 	lock_table();
@@ -689,6 +868,15 @@ static int
 cv_wake(struct fbsd_ucond *cv, int all)
 {
 	int lwp, count;
+
+	if (cv->c_flags & USYNC_PROCESS_SHARED) {
+		if (all)
+			__atomic_store_n(&cv->c_has_waiters, 0,
+			    __ATOMIC_SEQ_CST);
+		(void) __atomic_fetch_add(&cv->c_seq, 1, __ATOMIC_SEQ_CST);
+		shared_wake(&cv->c_seq, all ? 0x7fffffff : 1);
+		return 0;
+	}
 
 	if (all) {
 		lock_table();
@@ -731,47 +919,88 @@ cv_timeout_in(const struct fbsd_ucond *cv, uint64_t flags, uint64_t addr,
 	return 1;
 }
 
-/* A wait on an object in memory that other processes share. The wait
- * table of the shim is in the process, thus a wake-up of a different
- * process does not come. The thread wakes up after SHARED_SLICE_MS at
- * the latest, and the call returns 0: the FreeBSD libc and libthr then
- * examine the object again. A wake-up in the process comes at once.
- * Return 1 if the call uses the slice: then a time-out is a return with 0.
+/* The flags of UMTX_OP_SHM. */
+#define UMTX_SHM_CREAT		0x0001
+#define UMTX_SHM_LOOKUP		0x0002
+#define UMTX_SHM_DESTROY	0x0004
+#define UMTX_SHM_ALIVE		0x0008
+
+#define UMTX_SHM_DIR		"/dev/shm/.umtx."
+#define UMTX_SHM_SIZE		4096	/* PAGE_SIZE of FreeBSD */
+
+/* UMTX_OP_SHM: a page of shared memory for the shared object at 'key',
+ * for example the data of a process-shared mutex of libthr. The page is a
+ * file in /dev/shm with the key of ADDRKEY in its name: all processes that
+ * map the memory at 'key' find the same file. CREAT and LOOKUP give a
+ * descriptor of the page, DESTROY removes it. ALIVE always gives 0: a
+ * page stays until DESTROY. The file has the mode 0600, thus only
+ * processes of the same user share the object.
  */
-#define SHARED_SLICE_MS		10
-
 static int
-shared_slice(struct minix_park **mpp, struct minix_park *slice)
+umtx_shm(uint64_t flags, vir_bytes key, uint64_t *result)
 {
-	struct minix_park *mp = *mpp;
-	message m;
-	uint64_t res;
-	int64_t sec;
-	long nsec;
+	static const char hex[] = "0123456789abcdef";
+	char path[sizeof(UMTX_SHM_DIR) + 16];
+	struct minix_addrkey ak;
+	struct shim_frame of;
+	int r, i, fd;
 
-	if (mp != NULL && !(mp->mp_flags & TIMER_ABSTIME) && mp->mp_sec == 0 &&
-	    mp->mp_nsec <= SHARED_SLICE_MS * 1000000L)
-		return 0;	/* a short relative time-out */
-	memset(slice, 0, sizeof(*slice));
-	slice->mp_clock = mp != NULL ? mp->mp_clock : CLOCK_MONOTONIC;
-	slice->mp_flags = TIMER_ABSTIME;
-	memset(&m, 0, sizeof(m));
-	m.m_lc_pm_time.clk_id = slice->mp_clock;
-	if (shim_call(PM_PROC_NR, PM_CLOCK_GETTIME, &m, &res) != 0)
+	switch (flags) {
+	case UMTX_SHM_CREAT:
+	case UMTX_SHM_LOOKUP:
+	case UMTX_SHM_DESTROY:
+		break;
+	case UMTX_SHM_ALIVE:
+		*result = 0;
 		return 0;
-	sec = m.m_pm_lc_time.sec;
-	nsec = m.m_pm_lc_time.nsec + SHARED_SLICE_MS * 1000000L;
-	if (nsec >= 1000000000L) {
-		sec++;
-		nsec -= 1000000000L;
+	default:
+		return FBSD_EINVAL;
 	}
-	if (mp != NULL && (mp->mp_flags & TIMER_ABSTIME) &&
-	    (mp->mp_sec < sec || (mp->mp_sec == sec && mp->mp_nsec <= nsec)))
-		return 0;	/* the time-out of the caller comes first */
-	slice->mp_sec = sec;
-	slice->mp_nsec = nsec;
-	*mpp = slice;
-	return 1;
+	if (key % sizeof(uint32_t) != 0)
+		return FBSD_EINVAL;
+	memset(&ak, 0, sizeof(ak));
+	ak.ak_addr = key;
+	if ((r = kernel_errno(shim_ipc_addrkey(&ak))) == EFAULT) {
+		(void) __atomic_fetch_add((volatile uint32_t *) key, 0,
+		    __ATOMIC_SEQ_CST);
+		r = kernel_errno(shim_ipc_addrkey(&ak));
+	}
+	if (r != 0)
+		return r == EINVAL ? FBSD_EINVAL : FBSD_EFAULT;
+
+	memcpy(path, UMTX_SHM_DIR, sizeof(UMTX_SHM_DIR) - 1);
+	for (i = 0; i < 16; i++)
+		path[sizeof(UMTX_SHM_DIR) - 1 + i] =
+		    hex[(ak.ak_key >> (60 - 4 * i)) & 0xf];
+	path[sizeof(UMTX_SHM_DIR) - 1 + 16] = '\0';
+
+	memset(&of, 0, sizeof(of));
+	of.rdi = (uint64_t) path;
+	if (flags == UMTX_SHM_DESTROY) {
+		r = sys_unlink(&of);
+		return r == FBSD_ENOENT ? FBSD_ESRCH : r;
+	}
+	of.rsi = FBSD_O_RDWR | FBSD_O_NOFOLLOW | FBSD_O_CLOEXEC |
+	    (flags == UMTX_SHM_CREAT ? FBSD_O_CREAT : 0);
+	of.rdx = 0600;
+	if ((r = sys_open(&of)) != 0)
+		return r == FBSD_ENOENT ? FBSD_ESRCH : r;
+	fd = (int) of.result;
+
+	/* Each process sets the size: a different process can map the page
+	 * before the creator has set it.
+	 */
+	memset(&of, 0, sizeof(of));
+	of.rdi = (uint64_t) fd;
+	of.rsi = UMTX_SHM_SIZE;
+	if ((r = sys_ftruncate(&of)) != 0) {
+		memset(&of, 0, sizeof(of));
+		of.rdi = (uint64_t) fd;
+		(void) sys_close(&of);
+		return r;
+	}
+	*result = (uint64_t) fd;
+	return 0;
 }
 
 /* _umtx_op(void *obj, int op, u_long val, void *uaddr1, void *uaddr2) */
@@ -781,9 +1010,9 @@ sys_umtx_op(struct shim_frame *f)
 	vir_bytes obj = f->rdi;
 	uint32_t op = (uint32_t) f->rsi & ~UMTX_OP__32BIT;
 	uint64_t val = f->rdx;
-	struct minix_park tm, slice, *mp = NULL;
+	struct minix_park tm, *mp = NULL;
 	void **list;
-	int r, i, sliced = 0;
+	int r, i, n;
 
 	f->result = 0;
 	switch (op) {
@@ -811,39 +1040,24 @@ sys_umtx_op(struct shim_frame *f)
 			return r;
 		if (r > 0)
 			mp = &tm;
-		if (cv->c_flags & USYNC_PROCESS_SHARED)
-			sliced = shared_slice(&mp, &slice);
-		r = cv_wait(cv, (struct fbsd_umutex *) f->r10, mp);
-		return (sliced && r == FBSD_ETIMEDOUT) ? 0 : r;
-	}
-
-	/* Waits that a different process can end. */
-	if (op == UMTX_OP_WAIT_UINT || (op == UMTX_OP_SEM2_WAIT &&
-	    (((struct fbsd_usem2 *) obj)->flags & USYNC_PROCESS_SHARED)) ||
-	    (op == UMTX_OP_MUTEX_WAIT &&
-	    (((struct fbsd_umutex *) obj)->m_flags & USYNC_PROCESS_SHARED))) {
-		sliced = shared_slice(&mp, &slice);
-		switch (op) {
-		case UMTX_OP_WAIT_UINT:
-			r = umtx_wait(obj, val, 1, mp);
-			break;
-		case UMTX_OP_SEM2_WAIT:
-			r = sem2_wait((struct fbsd_usem2 *) obj, mp);
-			break;
-		default:
-			r = mutex_wait((struct fbsd_umutex *) obj, mp);
-			break;
-		}
-		return (sliced && r == FBSD_ETIMEDOUT) ? 0 : r;
+		return cv_wait(cv, (struct fbsd_umutex *) f->r10, mp);
 	}
 
 	switch (op) {
 	case UMTX_OP_WAIT:
 		return umtx_wait(obj, val, (f->rsi & UMTX_OP__32BIT) != 0, mp);
 	case UMTX_OP_WAIT_UINT:
+		return shared_wait((volatile uint32_t *) obj, (uint32_t) val, mp);
 	case UMTX_OP_WAIT_UINT_PRIVATE:
 		return umtx_wait(obj, val, 1, mp);
 	case UMTX_OP_WAKE:
+		/* A shared wake-up: for WAIT_UINT, and for UMTX_OP_WAIT in
+		 * the process.
+		 */
+		n = (int) (val > 0x7fffffff ? 0x7fffffff : val);
+		shared_wake((volatile uint32_t *) obj, n);
+		(void) umtx_wake(obj, 0, n);
+		return 0;
 	case UMTX_OP_WAKE_PRIVATE:
 		(void) umtx_wake(obj, 0, (int) (val > 0x7fffffff ? 0x7fffffff :
 		    val));
@@ -877,6 +1091,8 @@ sys_umtx_op(struct shim_frame *f)
 		return cv_wake((struct fbsd_ucond *) obj, 0);
 	case UMTX_OP_CV_BROADCAST:
 		return cv_wake((struct fbsd_ucond *) obj, 1);
+	case UMTX_OP_SHM:
+		return umtx_shm(val, (vir_bytes) f->r10, &f->result);
 	default:
 		return FBSD_EINVAL;
 	}

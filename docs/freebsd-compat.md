@@ -596,13 +596,25 @@ the handler: PM has `sigqueueinfo` for MINIX and the shim. PM keeps one
 pending signal of each number, thus the value of a signal that is pending
 already is lost.
 
-The wait table of `_umtx_op` is in the process. Thus a wake-up from a
-different process does not come to a thread that waits on an object in
-shared memory. Until prerequisite 4 is done, such a wait (a semaphore
-with `USYNC_PROCESS_SHARED`, `UMTX_OP_WAIT_UINT`, and `UMTX_OP_MUTEX_WAIT`
-on a shared mutex) ends after 10 ms at the latest, and the FreeBSD libc
-examines the object again. A process-shared mutex of `libthr` also needs
-`UMTX_OP_SHM`, which is not done: `pthread_mutex_init` gives `EINVAL`.
+The wait table of `_umtx_op` is in the process. A wait on an object that
+other processes can share (`UMTX_OP_WAIT_UINT`, and a semaphore, a mutex,
+a condition variable or a rwlock with `USYNC_PROCESS_SHARED`) uses the
+calls
+`WAITADDR` and `WAKEADDR` of the kernel instead (`minix/kernel/park.c`).
+Their key is the physical address of the word, thus a wake-up from a
+different process comes at once. The kernel does not tell how many
+threads still wait: a wake-up of a shared mutex or semaphore wakes all
+its waiters, and those that do not get it wait again. A shared condition
+variable uses the spare word of `struct ucond` as a sequence number. A
+shared rwlock wakes all its waiters at an unlock that frees it.
+
+A process-shared mutex, condition variable or rwlock of `libthr` keeps its
+data in a page that `UMTX_OP_SHM` gives. The shim makes the page a file in
+`/dev/shm`. The name of the file has the key of the call `ADDRKEY` of the
+kernel: a SipHash of the physical address of the object, thus all
+processes that map the object find the same file, and the name does not
+tell the physical address. The file has the mode 0600: only processes of
+the same user share such an object.
 
 A process descriptor of the shim is a descriptor of `/dev/null` and an
 entry in a table of the process. A process that gets the descriptor in
@@ -618,7 +630,7 @@ Prerequisites:
 3. PM threads (`pm-threads.md`) and lookups in shared mode in VFS
    (`lock-removal.md`). Needed for speed, not for correct operation.
 4. A wait on a physical address in the kernel, for the shared `_umtx_op`
-   operations. Needed for step 3.
+   operations (`WAITADDR`, `WAKEADDR` and `ADDRKEY`). Done.
 
 ## Relation to other work
 

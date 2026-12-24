@@ -6,8 +6,11 @@
  * pthread_kill(3) (thr_kill), the join of many threads that end at
  * once, a barrier (_umtx_op CV_WAIT and CV_BROADCAST), pthread_cancel(3)
  * of a thread in pthread_cond_wait(3) (SIGTHR), pthread_attr_get_np(3)
- * (sysctl kern.sched.cpusetsize), and pthread_sigqueue(3) (sigqueue with
- * __SIGQUEUE_TID): the thread gets the value.
+ * (sysctl kern.sched.cpusetsize), pthread_sigqueue(3) (sigqueue with
+ * __SIGQUEUE_TID): the thread gets the value, and objects that two
+ * processes share: a process-shared mutex, condition variable and rwlock
+ * (UMTX_OP_SHM, and WAITADDR and WAKEADDR of the kernel) and the time from
+ * a sem_post(3) of a different process to the end of a sem_wait(3).
  *
  * Root causes that it shows if it fails: the thread calls and _umtx_op of
  * the shim (minix/compat/fbsdshim/sys_thr.c). The join stops if the shim
@@ -21,6 +24,8 @@
 #include <pthread.h>
 #include <pthread_np.h>
 #include <semaphore.h>
+#include <sys/mman.h>
+#include <sys/wait.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -252,6 +257,127 @@ queued(void)
 	pthread_sigmask(SIG_SETMASK, &old, NULL);
 }
 
+/* The objects in memory that a child process shares. */
+struct shared {
+	pthread_mutex_t mtx;
+	pthread_cond_t cond;
+	pthread_rwlock_t rw;
+	sem_t sem, ready;
+	volatile int state, reader;
+	struct timespec posted;
+};
+
+static long
+us_between(const struct timespec *a, const struct timespec *b)
+{
+	return (b->tv_sec - a->tv_sec) * 1000000L +
+	    (b->tv_nsec - a->tv_nsec) / 1000;
+}
+
+#define PSHARED_ROUNDS		30
+#define PSHARED_MEAN_US		3000
+
+/* A wake-up from a different process must come at once. Without a wait in
+ * the kernel, a waiter of a different process sees the change only after a
+ * time slice (10 ms): the mean time is then approximately 5 ms.
+ */
+static void
+pshared(void)
+{
+	pthread_mutexattr_t ma;
+	pthread_condattr_t ca;
+	pthread_rwlockattr_t ra;
+	struct shared *sh;
+	struct timespec now;
+	long total = 0, us;
+	pid_t pid;
+	int i, status, r;
+
+	stage("pshared");
+	sh = mmap(NULL, sizeof(*sh), PROT_READ | PROT_WRITE,
+	    MAP_SHARED | MAP_ANON, -1, 0);
+	if (sh == MAP_FAILED) {
+		CHECK(0, "mmap of shared memory");
+		return;
+	}
+	pthread_mutexattr_init(&ma);
+	pthread_mutexattr_setpshared(&ma, PTHREAD_PROCESS_SHARED);
+	r = pthread_mutex_init(&sh->mtx, &ma);
+	CHECK(r == 0, "pthread_mutex_init of a process-shared mutex: %d", r);
+	pthread_condattr_init(&ca);
+	pthread_condattr_setpshared(&ca, PTHREAD_PROCESS_SHARED);
+	r = pthread_cond_init(&sh->cond, &ca);
+	CHECK(r == 0, "pthread_cond_init of a process-shared condition: %d",
+	    r);
+	pthread_rwlockattr_init(&ra);
+	pthread_rwlockattr_setpshared(&ra, PTHREAD_PROCESS_SHARED);
+	r = pthread_rwlock_init(&sh->rw, &ra);
+	CHECK(r == 0, "pthread_rwlock_init of a process-shared rwlock: %d", r);
+	CHECK(sem_init(&sh->sem, 1, 0) == 0 && sem_init(&sh->ready, 1, 0) == 0,
+	    "sem_init of process-shared semaphores");
+	if (fail)
+		return;
+
+	pthread_rwlock_wrlock(&sh->rw);
+	if ((pid = fork()) == 0) {
+		alarm(30);
+		/* The rwlock: the parent has it for writing. */
+		pthread_rwlock_rdlock(&sh->rw);
+		sh->reader = 1;
+		pthread_rwlock_unlock(&sh->rw);
+		/* The mutex and the condition variable. */
+		pthread_mutex_lock(&sh->mtx);
+		sh->state = 1;
+		pthread_cond_signal(&sh->cond);
+		while (sh->state != 2)
+			pthread_cond_wait(&sh->cond, &sh->mtx);
+		pthread_mutex_unlock(&sh->mtx);
+		/* The semaphore. */
+		for (i = 0; i < PSHARED_ROUNDS; i++) {
+			sem_post(&sh->ready);
+			while (sem_wait(&sh->sem) != 0)
+				;
+			clock_gettime(CLOCK_MONOTONIC, &now);
+			us = us_between(&sh->posted, &now);
+			total += us;
+		}
+		_exit(total / PSHARED_ROUNDS > 255 * 100 ? 255 :
+		    (int) (total / PSHARED_ROUNDS / 100));
+	}
+
+	usleep(50000);			/* the child waits for the rwlock */
+	CHECK(sh->reader == 0, "a reader got a process-shared rwlock that a "
+	    "writer has");
+	pthread_rwlock_unlock(&sh->rw);
+
+	pthread_mutex_lock(&sh->mtx);
+	while (sh->state != 1)
+		pthread_cond_wait(&sh->cond, &sh->mtx);
+	CHECK(sh->reader == 1, "the reader of a process-shared rwlock");
+	sh->state = 2;
+	pthread_cond_signal(&sh->cond);
+	pthread_mutex_unlock(&sh->mtx);
+
+	for (i = 0; i < PSHARED_ROUNDS; i++) {
+		while (sem_wait(&sh->ready) != 0)
+			;
+		usleep(2000);		/* the child waits in sem_wait */
+		clock_gettime(CLOCK_MONOTONIC, &sh->posted);
+		sem_post(&sh->sem);
+	}
+	CHECK(waitpid(pid, &status, 0) == pid && WIFEXITED(status),
+	    "the child of the process-shared objects did not end: %#x",
+	    status);
+	if (WIFEXITED(status))
+		CHECK(WEXITSTATUS(status) * 100 < PSHARED_MEAN_US,
+		    "a sem_post of a different process wakes sem_wait after "
+		    "%d us (mean), not at once", WEXITSTATUS(status) * 100);
+	pthread_rwlock_destroy(&sh->rw);
+	pthread_cond_destroy(&sh->cond);
+	pthread_mutex_destroy(&sh->mtx);
+	munmap(sh, sizeof(*sh));
+}
+
 int
 main(int argc, char **argv)
 {
@@ -332,6 +458,7 @@ main(int argc, char **argv)
 
 	more();
 	queued();
+	pshared();
 
 	printf("%s: %s\n", argv[0], fail ? "FAIL" : "PASS");
 	return fail;

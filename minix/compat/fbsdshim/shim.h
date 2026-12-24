@@ -31,7 +31,12 @@ struct shim_frame {
 
 typedef int (*shim_handler_t)(struct shim_frame *f);
 
-#define FBSD_O_CLOEXEC		0x00100000	/* open(2) flag */
+/* Flags of open(2). */
+#define FBSD_O_RDWR		0x0002
+#define FBSD_O_NOFOLLOW		0x0100
+#define FBSD_O_CREAT		0x0200
+#define FBSD_O_EXCL		0x0800
+#define FBSD_O_CLOEXEC		0x00100000
 
 /* FreeBSD signals 1 to 32 have the same numbers as MINIX signals, and the
  * same bits in a sigset_t (word 0). MINIX signal 32 (SIGPWR) carries
@@ -51,6 +56,7 @@ typedef int (*shim_handler_t)(struct shim_frame *f);
 #define FBSD_ESRCH	3
 #define FBSD_EBADF	9
 #define FBSD_ENOMEM	12
+#define FBSD_EFAULT	14
 #define FBSD_EDEADLK	11
 #define FBSD_EBUSY	16
 #define FBSD_ENOTDIR	20
@@ -69,6 +75,9 @@ struct minix_kerninfo *shim_kerninfo(void);
 struct minix_park;
 int shim_ipc_park(endpoint_t unpark, struct minix_park *mp);
 int shim_ipc_unpark(endpoint_t lwp, const endpoint_t *lwps);
+int shim_ipc_waitaddr(struct minix_waitaddr *mw);
+int shim_ipc_wakeaddr(int count, vir_bytes addr);
+int shim_ipc_addrkey(struct minix_addrkey *ak);
 
 /* errno.c */
 int fbsd_errno(int minix_errno);
