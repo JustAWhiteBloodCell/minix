@@ -1,0 +1,10 @@
+# xinit: xinit and startx, which start the X server and the first clients.
+# The startx of the X tree of the base system gives the X server the
+# option -noretro, which the X server 26.1 does not know.
+version = "1.4.4"
+url = "https://xorg.freedesktop.org/releases/individual/app/xinit-{version}.tar.xz"
+sha256 = "40a47c7a164c7f981ce3787b4b37f7e411fb43231dcde543d70094075dacfef9"
+build = "autotools"
+depends = ["libX11"]
+# configure looks for mcookie on the build host; MINIX-CS has openssl.
+options = ["MCOOKIE=/usr/bin/openssl rand -hex 16"]

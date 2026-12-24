@@ -369,7 +369,15 @@ def stage_archive(cfg: Config) -> Path:
     if not stage.is_dir():
         raise HarnessError("no ports are built: run 'mxh build ports' first")
     path = work_dir(cfg) / "ports.tgz"
+
+    def system_owner(info: tarfile.TarInfo) -> tarfile.TarInfo:
+        # The files belong to root on MINIX-CS, not to the user of the build.
+        info.uid = info.gid = 0
+        info.uname, info.gname = "root", "wheel"
+        info.mode &= ~0o022
+        return info
+
     with tarfile.open(path, "w:gz", format=tarfile.GNU_FORMAT) as tar:
         for entry in sorted(stage.iterdir()):
-            tar.add(entry, arcname=entry.name)
+            tar.add(entry, arcname=entry.name, filter=system_owner)
     return path
