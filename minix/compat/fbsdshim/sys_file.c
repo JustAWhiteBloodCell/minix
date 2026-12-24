@@ -76,15 +76,6 @@ fbsd_open_flags(int f)
 	return ff;
 }
 
-static size_t
-str_len(const char *s)
-{
-	size_t n = 0;
-
-	while (s[n] != '\0')
-		n++;
-	return n;
-}
 
 /* Send the VFS request 'm' of the path call 'call'. The first path starts
  * in the directory 'dirfd1', the second path (of VFS_LINK and VFS_RENAME)
@@ -133,7 +124,7 @@ path_call(int call, const char *path, int dirfd, int flags, int compat,
 		dirfd = FBSD_AT_FDCWD;
 	if (compat && path[0] == '/' && path[1] != '\0') {
 		rlen = sizeof(FBSD_ROOT) - 1;
-		plen = str_len(path);
+		plen = strlen(path);
 		if (rlen + plen < sizeof(buf)) {
 			memcpy(buf, FBSD_ROOT, rlen);
 			memcpy(buf + rlen, path, plen + 1);
@@ -152,7 +143,7 @@ path_call(int call, const char *path, int dirfd, int flags, int compat,
 static void
 fill_path(message *m, const char *path, void *arg)
 {
-	size_t len = str_len(path) + 1;
+	size_t len = strlen(path) + 1;
 
 	(void) arg;
 	m->m_lc_vfs_path.len = len;
@@ -165,14 +156,14 @@ static void
 fill_creat(message *m, const char *path, void *arg)
 {
 	(void) arg;
-	m->m_lc_vfs_creat.len = str_len(path) + 1;
+	m->m_lc_vfs_creat.len = strlen(path) + 1;
 	m->m_lc_vfs_creat.name = (vir_bytes) path;
 }
 
 static void
 fill_stat(message *m, const char *path, void *arg)
 {
-	m->m_lc_vfs_stat.len = str_len(path) + 1;
+	m->m_lc_vfs_stat.len = strlen(path) + 1;
 	m->m_lc_vfs_stat.name = (vir_bytes) path;
 	m->m_lc_vfs_stat.buf = (vir_bytes) arg;
 }
@@ -181,7 +172,7 @@ static void
 fill_readlink(message *m, const char *path, void *arg)
 {
 	(void) arg;
-	m->m_lc_vfs_readlink.namelen = str_len(path) + 1;
+	m->m_lc_vfs_readlink.namelen = strlen(path) + 1;
 	m->m_lc_vfs_readlink.name = (vir_bytes) path;
 }
 
@@ -228,6 +219,7 @@ sys_close(struct shim_frame *f)
 {
 	message m;
 
+	shim_procdesc_close((int) f->rdi);
 	memset(&m, 0, sizeof(m));
 	m.m_lc_vfs_close.fd = (int) f->rdi;
 	return shim_call(VFS_PROC_NR, VFS_CLOSE, &m, &f->result);
@@ -407,6 +399,31 @@ sys_fstat(struct shim_frame *f)
 	return 0;
 }
 
+/* The MINIX stat of 'path', for other parts of the shim. */
+int
+shim_stat(const char *path, struct stat *st)
+{
+	message m;
+	uint64_t res;
+
+	memset(&m, 0, sizeof(m));
+	return path_call(VFS_STAT, path, FBSD_AT_FDCWD, 0, 0, fill_stat, st,
+	    &m, &res);
+}
+
+/* The MINIX stat of the open file 'fd'. */
+int
+shim_fstat(int fd, struct stat *st)
+{
+	message m;
+	uint64_t res;
+
+	memset(&m, 0, sizeof(m));
+	m.m_lc_vfs_fstat.fd = fd;
+	m.m_lc_vfs_fstat.buf = (vir_bytes) st;
+	return shim_call(VFS_PROC_NR, VFS_FSTAT, &m, &res);
+}
+
 #define FBSD_AT_SYMLINK_NOFOLLOW	0x200
 #define FBSD_AT_EACCESS			0x100
 
@@ -487,22 +504,6 @@ sys_readlinkat(struct shim_frame *f)
 {
 	return do_readlink(f, (int) f->rdi, (const char *) f->rsi,
 	    (char *) f->rdx, f->r10);
-}
-
-/* The ioctl requests of FreeBSD for terminals have the same numbers and
- * structures as those of MINIX (both come from 4.4BSD): TIOCGETA,
- * TIOCSETA, TIOCGWINSZ and others.
- */
-int
-sys_ioctl(struct shim_frame *f)
-{
-	message m;
-
-	memset(&m, 0, sizeof(m));
-	m.m_lc_vfs_ioctl.fd = (int) f->rdi;
-	m.m_lc_vfs_ioctl.req = (unsigned long) f->rsi;
-	m.m_lc_vfs_ioctl.arg = (vir_bytes) f->rdx;
-	return shim_call(VFS_PROC_NR, VFS_IOCTL, &m, &f->result);
 }
 
 #define FBSD_F_DUPFD		0
@@ -592,6 +593,7 @@ sys_dup2(struct shim_frame *f)
 		f->result = (uint64_t) to;
 		return 0;
 	}
+	shim_procdesc_close(to);
 	memset(&m, 0, sizeof(m));
 	m.m_lc_vfs_close.fd = to;
 	(void) shim_call(VFS_PROC_NR, VFS_CLOSE, &m, &res);
@@ -795,8 +797,8 @@ two_paths(struct shim_frame *f, int call, const char *p1, int fd1,
 	message m;
 
 	memset(&m, 0, sizeof(m));
-	m.m_lc_vfs_link.len1 = str_len(p1) + 1;
-	m.m_lc_vfs_link.len2 = str_len(p2) + 1;
+	m.m_lc_vfs_link.len1 = strlen(p1) + 1;
+	m.m_lc_vfs_link.len2 = strlen(p2) + 1;
 	m.m_lc_vfs_link.name1 = (vir_bytes) p1;
 	m.m_lc_vfs_link.name2 = (vir_bytes) p2;
 	return vfs_at2(call, &m, call == VFS_SYMLINK ? at_dir(fd2, p2) :
@@ -929,7 +931,7 @@ chown_at(struct shim_frame *f, int dirfd, const char *path, uint32_t owner,
 	if (flags & ~FBSD_AT_SYMLINK_NOFOLLOW)
 		return FBSD_EINVAL;
 	memset(&m, 0, sizeof(m));
-	m.m_lc_vfs_chown.len = str_len(path) + 1;
+	m.m_lc_vfs_chown.len = strlen(path) + 1;
 	m.m_lc_vfs_chown.owner = owner;
 	m.m_lc_vfs_chown.group = group;
 	m.m_lc_vfs_chown.name = (vir_bytes) path;
@@ -993,7 +995,7 @@ sys_truncate(struct shim_frame *f)
 
 	memset(&m, 0, sizeof(m));
 	m.m_lc_vfs_truncate.name = (vir_bytes) path;
-	m.m_lc_vfs_truncate.len = str_len(path) + 1;
+	m.m_lc_vfs_truncate.len = strlen(path) + 1;
 	m.m_lc_vfs_truncate.offset = (off_t) f->rsi;
 	return shim_call(VFS_PROC_NR, VFS_TRUNCATE, &m, &f->result);
 }
@@ -1072,7 +1074,7 @@ set_times(struct shim_frame *f, int fd, int dirfd, const char *path,
 	}
 	if (path[0] == '\0')
 		return FBSD_ENOENT;
-	m.m_vfs_utimens.len = str_len(path) + 1;
+	m.m_vfs_utimens.len = strlen(path) + 1;
 	m.m_vfs_utimens.name = (char *) path;
 	return vfs_at(VFS_UTIMENS, &m, at_dir(dirfd, path), 0, &f->result);
 }
@@ -1219,7 +1221,7 @@ statfs_call(struct shim_frame *f, int fd, const char *path,
 	m.m_lc_vfs_statvfs1.buf = (vir_bytes) &sv;
 	m.m_lc_vfs_statvfs1.flags = ST_WAIT;
 	if (path != NULL) {
-		m.m_lc_vfs_statvfs1.len = str_len(path) + 1;
+		m.m_lc_vfs_statvfs1.len = strlen(path) + 1;
 		m.m_lc_vfs_statvfs1.name = (vir_bytes) path;
 		r = shim_call(VFS_PROC_NR, VFS_STATVFS1, &m, &f->result);
 	} else {

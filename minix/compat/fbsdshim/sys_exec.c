@@ -32,15 +32,6 @@ sys_fork(struct shim_frame *f)
 	sizeof(AuxInfo) * PMEF_AUXVECTORS + PMEF_EXECNAMELEN1 + \
 	sizeof(struct ps_strings))
 
-static size_t
-str_len(const char *s)
-{
-	size_t n = 0;
-
-	while (s[n] != '\0')
-		n++;
-	return n;
-}
 
 static vir_bytes
 user_sp(void)
@@ -76,9 +67,9 @@ sys_execve(struct shim_frame *f)
 	uint64_t res;
 
 	for (i = 0; argv != NULL && argv[i] != NULL; i++, argc++)
-		size += sizeof(char *) + str_len(argv[i]) + 1;
+		size += sizeof(char *) + strlen(argv[i]) + 1;
 	for (i = 0; envp != NULL && envp[i] != NULL; i++, envc++)
-		size += sizeof(char *) + str_len(envp[i]) + 1;
+		size += sizeof(char *) + strlen(envp[i]) + 1;
 	size = (size + sizeof(void *) - 1) & ~(sizeof(void *) - 1);
 	if (size > ARG_MAX)
 		return FBSD_E2BIG;
@@ -100,14 +91,14 @@ sys_execve(struct shim_frame *f)
 	    (envc + argc) * sizeof(char *);
 	fp = strings;
 	for (i = 0; i < argc; i++) {
-		n = str_len(argv[i]) + 1;
+		n = strlen(argv[i]) + 1;
 		*fpw++ = (char *) (vsp + (fp - frame));
 		memcpy(fp, argv[i], n);
 		fp += n;
 	}
 	*fpw++ = NULL;
 	for (i = 0; i < envc; i++) {
-		n = str_len(envp[i]) + 1;
+		n = strlen(envp[i]) + 1;
 		*fpw++ = (char *) (vsp + (fp - frame));
 		memcpy(fp, envp[i], n);
 		fp += n;
@@ -124,7 +115,7 @@ sys_execve(struct shim_frame *f)
 
 	r = FBSD_ENOENT;
 	rlen = sizeof(FBSD_ROOT) - 1;
-	plen = str_len(path);
+	plen = strlen(path);
 	if (path[0] == '/' && rlen + plen < sizeof(cpath)) {
 		memcpy(cpath, FBSD_ROOT, rlen);
 		memcpy(cpath + rlen, path, plen + 1);
@@ -233,4 +224,114 @@ sys_getgroups(struct shim_frame *f)
 	m.m_lc_pm_groups.num = (int) f->rdi;
 	m.m_lc_pm_groups.ptr = (vir_bytes) f->rsi;
 	return shim_call(PM_PROC_NR, PM_GETGROUPS, &m, &f->result);
+}
+
+/* Process descriptors (pdfork, pdkill, pdgetpid). MINIX-CS has no process
+ * descriptor in VFS: a process descriptor is a descriptor of /dev/null,
+ * and the shim keeps its process ID in a table of the process. The table
+ * goes to a child of fork with the descriptors.
+ *
+ * Differences from FreeBSD: a process that gets the descriptor from a
+ * different process (SCM_RIGHTS) cannot use it with pdkill or pdgetpid.
+ * The close of the descriptor does not end the process, because the shim
+ * cannot know if it is the last reference: Casper sends the descriptor to
+ * a different process and closes it. The child is a usual child: it sends
+ * SIGCHLD and stays a zombie until its parent reaps it or ends.
+ */
+#define FBSD_PD_DAEMON		0x01
+#define FBSD_PD_CLOEXEC		0x02
+#define FBSD_PD_NOWAITPID	0x04
+#define FBSD_O_CLOEXEC		0x00100000
+#define NPROCDESC		64
+
+static struct procdesc {
+	int fd;			/* -1: free */
+	pid_t pid;
+} procdescs[NPROCDESC];
+static int procdescs_ready;
+
+static struct procdesc *
+procdesc_find(int fd)
+{
+	int i;
+
+	if (!procdescs_ready) {
+		for (i = 0; i < NPROCDESC; i++)
+			procdescs[i].fd = -1;
+		procdescs_ready = 1;
+	}
+	for (i = 0; i < NPROCDESC; i++)
+		if (procdescs[i].fd == fd)
+			return &procdescs[i];
+	return NULL;
+}
+
+/* pdfork(int *fdp, int flags) */
+int
+sys_pdfork(struct shim_frame *f)
+{
+	int *fdp = (int *) f->rdi;
+	struct procdesc *pd;
+	struct shim_frame of;
+	message m;
+	int fd, r;
+
+	if (f->rsi & ~(uint64_t) (FBSD_PD_DAEMON | FBSD_PD_CLOEXEC |
+	    FBSD_PD_NOWAITPID))
+		return FBSD_EINVAL;
+	if ((pd = procdesc_find(-1)) == NULL)
+		return 23;			/* ENFILE */
+	memset(&of, 0, sizeof(of));
+	of.rdi = (uint64_t) "/dev/null";
+	of.rsi = (f->rsi & FBSD_PD_CLOEXEC) ? FBSD_O_CLOEXEC : 0;
+	if ((r = sys_open(&of)) != 0)
+		return r;
+	fd = (int) of.result;
+	memset(&m, 0, sizeof(m));
+	if ((r = shim_call(PM_PROC_NR, PM_FORK, &m, &f->result)) != 0 ||
+	    f->result == 0) {
+		/* An error, or the child: it does not have the descriptor. */
+		of.rdi = (uint64_t) fd;
+		(void) sys_close(&of);
+		return r;
+	}
+	pd->fd = fd;
+	pd->pid = (pid_t) f->result;
+	*fdp = fd;
+	return 0;
+}
+
+/* pdgetpid(int fd, pid_t *pidp) */
+int
+sys_pdgetpid(struct shim_frame *f)
+{
+	struct procdesc *pd;
+
+	if (f->rdi > INT_MAX || (pd = procdesc_find((int) f->rdi)) == NULL)
+		return FBSD_EBADF;
+	*(pid_t *) f->rsi = pd->pid;
+	f->result = 0;
+	return 0;
+}
+
+/* pdkill(int fd, int signum) */
+int
+sys_pdkill(struct shim_frame *f)
+{
+	struct procdesc *pd;
+
+	if (f->rdi > INT_MAX || (pd = procdesc_find((int) f->rdi)) == NULL)
+		return FBSD_EBADF;
+	f->rdi = (uint64_t) pd->pid;
+	return sys_kill(f);
+}
+
+/* Called before the close of 'fd': forget a process descriptor. */
+void
+shim_procdesc_close(int fd)
+{
+	struct procdesc *pd;
+
+	if (fd >= 0 && (pd = procdesc_find(fd)) != NULL)
+		pd->fd = -1;
 }

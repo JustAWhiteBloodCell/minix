@@ -362,10 +362,14 @@ Each `ioctl` command goes through a table in the shim:
 
 | Kind | Examples | Action |
 |---|---|---|
-| Equal | `FIONREAD`, `FIONBIO`, `TIOCGWINSZ`, `TIOCSWINSZ`, `TIOCGPGRP`, `TIOCSPGRP` | Send as it is |
-| Converted | `TIOCGETA` and `TIOCSETA` (check `struct termios`), `SIOCGIFADDR`, `SIOCGIFCONF` | Convert the structure |
+| Equal | `FIONREAD`, `FIONBIO`, `TIOCGWINSZ`, `TIOCSWINSZ`, `TIOCGPGRP`, `TIOCSPGRP`, `TIOCSCTTY`, `TIOCGETA` | Send as it is |
+| Converted | `TIOCSETA` and `TIOCGETA` (`CRTSCTS`: two bits on FreeBSD, one on MINIX), `FIODGNAME` (from `TIOCPTSNAME`, or a search of `/dev` for the device number), `TIOCPTMASTER` and `TIOCGPTN` (from `TIOCPTSNAME`), `SIOCGIFADDR`, `SIOCGIFCONF` | Convert the structure |
 | DRM | `DRM_IOCTL_*` | Send as it is. FreeBSD drm-kmod and the MINIX-CS i915 service (`drm.md`) use the Linux numbers and structures |
-| Not known | All others | `ENOTTY`, and one line in the system log |
+| Not known | All others | Send as it is. The driver gives `ENOTTY` |
+
+`struct termios`, `struct winsize`, the `c_cc` indexes, the flags of
+`c_iflag`, `c_oflag` and `c_lflag`, and the speeds have the same values
+(a test program compiled for each system compared them).
 
 A command is equal only if a test shows it (see "Tests"). The number of a
 command has its size and direction, which helps the test.
@@ -380,7 +384,7 @@ FreeBSD programs use other device names:
 | FreeBSD | MINIX-CS |
 |---|---|
 | `/dev/null`, `/dev/zero`, `/dev/random`, `/dev/urandom`, `/dev/tty`, `/dev/console` | The same |
-| `/dev/pts/N` | The pty of MINIX-CS (check the names that `posix_openpt` and `ptsname` give) |
+| `/dev/pts/N` | The same names (ptyfs). MINIX-CS makes the slave at `TIOCGRANTPT`; FreeBSD has it after `posix_openpt`, thus the shim does `TIOCGRANTPT` in `posix_openpt` |
 | `/dev/dri/card0`, `/dev/dri/renderD128` | The same names (`drm.md`) |
 | `/dev/ada0`, `/dev/da0`, `/dev/nda0` | Not given. Programs that use disks directly are not a goal |
 | `/dev/fd/N` | `fdescfs` of FreeBSD; check what MINIX-CS gives |
@@ -534,9 +538,24 @@ suite). The private operations of `_umtx_op` and the thread calls of
 group 2 are in step 1 also, because `libc.so.7` needs `libthr` for some
 programs. Not done: the libc ATF tests, the shared page of VFS (the shim
 maps its own signal page), the lookup of `/compat/freebsd` in VFS (the
-shim does it), the `xsave` area in `ucontext_t`. FreeBSD `wc`, `head`
-and `tail` stop at `cap_init()`: Casper needs `socketpair` and `pdfork`
-(group 2).
+shim does it), the `xsave` area in `ucontext_t`.
+
+**State of step 2.** The socket calls (with `SCM_RIGHTS`), `pdfork`,
+`pdkill` and `pdgetpid`, the terminal calls (`posix_openpt`, `ptsname`,
+`ttyname`, `termios`) and `kqueue` and `kevent` are done (the programs
+`sock`, `tty` and `kq` in the `fbsd` suite). Casper runs, thus FreeBSD
+`wc`, `head` and `tail` run. Two changes of MINIX-CS were necessary:
+VFS lets a UNIX socket go over a UNIX socket in `SCM_RIGHTS`, and
+`FIONREAD` has the NetBSD value and works on terminals, pipes and files.
+Not done: `SCM_CREDS`, `EVFILT_USER` and `EVFILT_PROCDESC`, `NOTE_ABSTIME`
+timers, the programs from FreeBSD packages.
+
+A process descriptor of the shim is a descriptor of `/dev/null` and an
+entry in a table of the process. A process that gets the descriptor in
+`SCM_RIGHTS` cannot use it with `pdkill` or `pdgetpid`. The close of the
+descriptor does not end the process, because the shim cannot know if it
+is the last reference. The child sends `SIGCHLD` and stays a zombie until
+its parent reaps it or ends.
 
 Prerequisites:
 
@@ -585,9 +604,13 @@ The owner of the project selected these on 2026-12-24:
 * More than 16 real-time signals.
 * `ptrace` and the FreeBSD core file format for FreeBSD processes.
 * Capsicum as a capability of VFS (`cap_rights_limit` on descriptors).
-* Check `struct termios`, `struct sockaddr`, `struct ifreq`, `struct
-  cmsgcred` and the `SCM_CREDS` layout against FreeBSD; this design assumes
-  that only `cmsgcred` differs.
+* Check `struct sockaddr`, `struct ifreq`, `struct cmsgcred` and the
+  `SCM_CREDS` layout against FreeBSD; this design assumes that only
+  `cmsgcred` differs.
+* Process descriptors in VFS, so that a process descriptor can go to a
+  different process and its last close ends the process.
+* Collection of UNIX sockets that are in flight in a cycle: such sockets
+  stay open until UDS closes them.
 
 ## References
 

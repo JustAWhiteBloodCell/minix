@@ -4,6 +4,7 @@
 
 #include <sys/types.h>
 #include <stdint.h>
+#include <string.h>
 #include <minix/ipc.h>
 
 /* The registers of a FreeBSD system call, as entry.S saves them. A handler
@@ -66,6 +67,9 @@ void shim_abort(const char *why) __dead;
 void shim_log_nosys(uint64_t nr);
 void shim_log_call(const struct shim_frame *f);
 extern int shim_tls_set;	/* SHIM_TRACE only */
+extern pid_t shim_trace_pid_cache;
+pid_t shim_trace_pid(void);
+void shim_log_result(const struct shim_frame *f, int r);
 
 /* sys_signal.c */
 void shim_sigtramp(uint64_t *start, uint64_t *end);
@@ -134,6 +138,33 @@ int sys_unlinkat(struct shim_frame *f);
 int sys_mkdir(struct shim_frame *f);
 int sys_mkdirat(struct shim_frame *f);
 int sys_umask(struct shim_frame *f);
+int sys_pdfork(struct shim_frame *f);
+int sys_pdgetpid(struct shim_frame *f);
+int sys_pdkill(struct shim_frame *f);
+void shim_procdesc_close(int fd);
+int sys_posix_openpt(struct shim_frame *f);
+int sys_kqueue(struct shim_frame *f);
+int sys_kqueuex(struct shim_frame *f);
+int sys_kevent(struct shim_frame *f);
+struct stat;
+int shim_stat(const char *path, struct stat *st);
+int shim_fstat(int fd, struct stat *st);
+int sys_socket(struct shim_frame *f);
+int sys_socketpair(struct shim_frame *f);
+int sys_bind(struct shim_frame *f);
+int sys_connect(struct shim_frame *f);
+int sys_listen(struct shim_frame *f);
+int sys_accept(struct shim_frame *f);
+int sys_accept4(struct shim_frame *f);
+int sys_getsockname(struct shim_frame *f);
+int sys_getpeername(struct shim_frame *f);
+int sys_setsockopt(struct shim_frame *f);
+int sys_getsockopt(struct shim_frame *f);
+int sys_sendto(struct shim_frame *f);
+int sys_recvfrom(struct shim_frame *f);
+int sys_sendmsg(struct shim_frame *f);
+int sys_recvmsg(struct shim_frame *f);
+int sys_shutdown(struct shim_frame *f);
 int sys_statfs(struct shim_frame *f);
 int sys_fstatfs(struct shim_frame *f);
 int sys_copy_file_range(struct shim_frame *f);

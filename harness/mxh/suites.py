@@ -947,10 +947,10 @@ def _fbsdkpi(cfg: Config, node: Node, log) -> int:
 
 # The FreeBSD programs of harness/guest/fbsd (docs/freebsd-compat.md). The
 # host compiles each one static and dynamic against FreeBSD 15 (freebsd.py).
-FBSD_PROGRAMS = ["hello", "misc", "proc", "signal", "thread"]
+FBSD_PROGRAMS = ["hello", "misc", "proc", "signal", "sock", "thread", "tty", "kq"]
 # More compiler flags of some FBSD_PROGRAMS. Only "thread" uses libthr: it
 # puts its own function between the signal trampoline and a handler.
-FBSD_FLAGS = {"thread": ["-pthread"]}
+FBSD_FLAGS = {"thread": ["-pthread"], "tty": ["-lutil"]}
 
 # More checks of the fbsd suite: a title and a command. The FreeBSD files
 # are in /compat/freebsd.
@@ -975,6 +975,18 @@ FBSD_COMMANDS = [
      "test \"$(find b -name f3 | xargs cat | sed s/file/F/)\" = \"F 3\"; "
      "test $(cat b/a/x/y/f* | awk \"{ s += \\$2 } END { print s }\") -eq 15; "
      "echo tree ok'"),
+    # wc, head and tail start Casper: pdfork, socketpair, and sockets and
+    # process descriptors in SCM_RIGHTS.
+    ("FreeBSD wc, head and tail run with Casper; cut, tr, uniq, diff and cmp "
+     "work",
+     "/compat/freebsd/bin/sh -c '"
+     "set -e; cd /tmp/fbsd; printf \"b x\\na y\\na y\\nc z\\n\" > w; "
+     "set -- $(wc w); test $1 -eq 4 && test $2 -eq 8 && test $3 -eq 16; "
+     "test \"$(head -1 w)\" = \"b x\"; test \"$(tail -1 w)\" = \"c z\"; "
+     "set -- $(tail -n 3 w | uniq | wc -l); test $1 -eq 2; "
+     "test \"$(cut -d, -f1 w | cut -c3 | tr xyz XYZ | head -1)\" = X; "
+     "head -2 w > w2; if cmp -s w w2 || diff w w2 > /dev/null; then exit 1; fi; "
+     "echo casper ok'"),
 ]
 
 

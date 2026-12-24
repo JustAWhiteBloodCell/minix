@@ -82,6 +82,29 @@ static const shim_handler_t table[FBSD_SYS_MAXSYSCALL] = {
 	[FBSD_SYS_mkdir]	= sys_mkdir,
 	[FBSD_SYS_mkdirat]	= sys_mkdirat,
 	[FBSD_SYS_umask]	= sys_umask,
+	[FBSD_SYS_posix_openpt] = sys_posix_openpt,
+	[FBSD_SYS_kqueue]	= sys_kqueue,
+	[FBSD_SYS_kqueuex]	= sys_kqueuex,
+	[FBSD_SYS_kevent]	= sys_kevent,
+	[FBSD_SYS_pdfork]	= sys_pdfork,
+	[FBSD_SYS_pdgetpid]	= sys_pdgetpid,
+	[FBSD_SYS_pdkill]	= sys_pdkill,
+	[FBSD_SYS_socket]	= sys_socket,
+	[FBSD_SYS_socketpair]	= sys_socketpair,
+	[FBSD_SYS_bind]	= sys_bind,
+	[FBSD_SYS_connect]	= sys_connect,
+	[FBSD_SYS_listen]	= sys_listen,
+	[FBSD_SYS_accept]	= sys_accept,
+	[FBSD_SYS_accept4]	= sys_accept4,
+	[FBSD_SYS_getsockname]	= sys_getsockname,
+	[FBSD_SYS_getpeername]	= sys_getpeername,
+	[FBSD_SYS_setsockopt]	= sys_setsockopt,
+	[FBSD_SYS_getsockopt]	= sys_getsockopt,
+	[FBSD_SYS_sendto]	= sys_sendto,
+	[FBSD_SYS_recvfrom]	= sys_recvfrom,
+	[FBSD_SYS_sendmsg]	= sys_sendmsg,
+	[FBSD_SYS_recvmsg]	= sys_recvmsg,
+	[FBSD_SYS_shutdown]	= sys_shutdown,
 	[FBSD_SYS_statfs]	= sys_statfs,
 	[FBSD_SYS_fstatfs]	= sys_fstatfs,
 	[FBSD_SYS_copy_file_range]	= sys_copy_file_range,
@@ -162,6 +185,17 @@ dispatch(struct shim_frame *f)
 		shim_log_nosys(f->nr);
 		return FBSD_ENOSYS;
 	}
+#ifdef SHIM_TRACE
+	{
+		int r = table[f->nr](f);
+		/* A new child has a different process ID. */
+		if ((f->nr == FBSD_SYS_fork || f->nr == FBSD_SYS_vfork ||
+		    f->nr == FBSD_SYS_pdfork) && r == 0 && f->result == 0)
+			shim_trace_pid_cache = 0;
+		shim_log_result(f, r);
+		return r;
+	}
+#endif
 	return table[f->nr](f);
 }
 

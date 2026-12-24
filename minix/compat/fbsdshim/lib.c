@@ -25,6 +25,38 @@ memcpy(void *dst, const void *src, size_t n)
 	return dst;
 }
 
+size_t
+strlen(const char *s)
+{
+	size_t n = 0;
+
+	while (s[n] != '\0')
+		n++;
+	return n;
+}
+
+int
+strncmp(const char *a, const char *b, size_t n)
+{
+	for (; n > 0; a++, b++, n--) {
+		if (*a != *b)
+			return (unsigned char) *a - (unsigned char) *b;
+		if (*a == '\0')
+			break;
+	}
+	return 0;
+}
+
+char *
+strcpy(char *dst, const char *src)
+{
+	char *d = dst;
+
+	while ((*d++ = *src++) != '\0')
+		;
+	return dst;
+}
+
 /* Send the MINIX call 'type' in 'm' to 'who' and wait for the reply. Return
  * 0 and set *result to the reply value, or return a FreeBSD errno value.
  */
@@ -139,14 +171,50 @@ shim_log_call(const struct shim_frame *f)
 	/* The thread: the TCB address at %fs:0, after the TLS is set. */
 	if (shim_tls_set)
 		__asm__ volatile("movq %%fs:0, %0" : "=r"(self));
-	const uint64_t args[] = { self, f->nr, f->rdi, f->rsi, f->rdx };
+	const uint64_t args[] = { (uint64_t) shim_trace_pid(), self, f->nr,
+	    f->rdi, f->rsi, f->rdx };
 
 	memcpy(buf, "[shim ", 6);
 	len = 6;
-	for (i = 0; i < 5; i++) {
+	for (i = 0; i < 6; i++) {
 		len += put_hex(buf + len, args[i]);
-		buf[len++] = i == 4 ? ']' : ' ';
+		buf[len++] = i == 5 ? ']' : ' ';
 	}
+	buf[len++] = '\n';
+	shim_write2(buf, len);
+}
+
+/* The process ID for the trace. A child of fork clears it. */
+pid_t shim_trace_pid_cache;
+
+pid_t
+shim_trace_pid(void)
+{
+	message m;
+	uint64_t pid;
+
+	if (shim_trace_pid_cache == 0) {
+		memset(&m, 0, sizeof(m));
+		if (shim_call(PM_PROC_NR, PM_GETPID, &m, &pid) == 0)
+			shim_trace_pid_cache = (pid_t) pid;
+	}
+	return shim_trace_pid_cache;
+}
+
+void
+shim_log_result(const struct shim_frame *f, int r)
+{
+	char buf[64];
+	size_t len;
+
+	memcpy(buf, "[ret ", 5);
+	len = 5;
+	len += put_hex(buf + len, (uint64_t) shim_trace_pid());
+	buf[len++] = ' ';
+	len += put_hex(buf + len, f->nr);
+	buf[len++] = ' ';
+	len += put_hex(buf + len, r != 0 ? (uint64_t) r : f->result);
+	buf[len++] = r != 0 ? 'E' : ']';
 	buf[len++] = '\n';
 	shim_write2(buf, len);
 }

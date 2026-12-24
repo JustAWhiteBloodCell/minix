@@ -50,7 +50,10 @@ RUNTIME = ("libexec/ld-elf.so.1",
            "usr/lib/libarchive.so.7", "usr/lib/libbz2.so.4", "usr/lib/liblzma.so.5",
            "usr/lib/libprivatezstd.so.5", "usr/lib/libregex.so.1",
            "usr/bin/bsdtar", "usr/bin/find", "usr/bin/xargs", "usr/bin/sed",
-           "usr/bin/sort", "usr/bin/grep", "usr/bin/awk")
+           "usr/bin/sort", "usr/bin/grep", "usr/bin/awk",
+           "lib/libcasper.so.1", "lib/libnv.so.1", "lib/libcap_fileargs.so.1",
+           "usr/bin/wc", "usr/bin/head", "usr/bin/tail", "usr/bin/cut",
+           "usr/bin/tr", "usr/bin/uniq", "usr/bin/diff", "usr/bin/cmp")
 
 
 def release_dir(cfg: Config) -> Path:
