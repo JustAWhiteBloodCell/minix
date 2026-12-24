@@ -14,14 +14,41 @@
 #include <minix/type.h>
 #include <limits.h>
 
-/* fork(void) */
+/* fork(void). As on FreeBSD, %rdx is 1 in the child and 0 in the parent:
+ * rfork_thread(3) uses it.
+ */
 int
 sys_fork(struct shim_frame *f)
 {
 	message m;
+	int r;
 
 	memset(&m, 0, sizeof(m));
-	return shim_call(PM_PROC_NR, PM_FORK, &m, &f->result);
+	if ((r = shim_call(PM_PROC_NR, PM_FORK, &m, &f->result)) == 0)
+		f->result2 = f->result == 0;
+	return r;
+}
+
+#define FBSD_RFFDG	(1 << 2)
+#define FBSD_RFPROC	(1 << 4)
+#define FBSD_RFNOWAIT	(1 << 6)
+#define FBSD_RFSPAWN	(1U << 31)
+
+/* rfork(int flags): the forms that make a new process with a copy of the
+ * descriptors, as fork. RFSPAWN (posix_spawn(3)) is a vfork on FreeBSD;
+ * a copy of the memory is a correct vfork, but the parent does not see
+ * the error that the child writes when its exec fails: the child exits
+ * with status 127.
+ */
+int
+sys_rfork(struct shim_frame *f)
+{
+	uint64_t flags = f->rdi;
+
+	if (flags != FBSD_RFSPAWN && (flags & ~(uint64_t) FBSD_RFNOWAIT) !=
+	    (FBSD_RFPROC | FBSD_RFFDG))
+		return FBSD_EINVAL;
+	return sys_fork(f);
 }
 
 /* The frame of a new program, as minix_stack_fill() of the MINIX libc

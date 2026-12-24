@@ -565,6 +565,20 @@ They need `libdl.so.1` of the base system, and the hints file of
 the shim and makes the hints file:
 `/compat/freebsd/sbin/ldconfig -elf /lib /usr/lib /usr/local/lib`.
 
+FreeBSD `curl` fetches over HTTP and HTTPS, and FreeBSD `pkg` updates
+its catalogue from `pkg.FreeBSD.org` (with the check of the signature)
+and installs packages with `pkg -r /compat/freebsd install`. For this, the
+shim has `__specialfd` (`eventfd`, with the `eventfd` driver of
+MINIX-CS), the interface list of the routing `sysctl` (`getifaddrs`),
+`CLOCK_SECOND` (`time(3)`), the `set*id` and `setgroups` calls, `rfork`
+for `fork` and `posix_spawn`, and the lookup of `/compat/freebsd` for
+`statfs` and for a relative path from a descriptor of `/`. Not done:
+`procctl` (a reaper for the processes of package scripts). The scripts
+of packages run, but some of them use FreeBSD base programs, for example
+`service`, that are not in `/compat/freebsd`. `pkg` needs a
+`TMPDIR` with free space of two times the catalogue (`/usr/tmp` on a
+node).
+
 The wait table of `_umtx_op` is in the process. Thus a wake-up from a
 different process does not come to a thread that waits on an object in
 shared memory. Until prerequisite 4 is done, such a wait (a semaphore

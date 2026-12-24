@@ -107,9 +107,21 @@ vfs_at(int call, message *m, int dirfd, int flags, uint64_t *result)
 }
 
 /* A path call. 'fill' puts the path 'path' into the message. The lookup
- * of an absolute path tries FBSD_ROOT/path first, if 'compat' is set.
+ * of an absolute path tries FBSD_ROOT/path first, if 'compat' is set. A
+ * relative path from a descriptor of the root directory is an absolute
+ * path: programs such as pkg open "/" and look up the files from it.
  */
 typedef void (*fill_t)(message *m, const char *path, void *arg);
+
+static int
+is_root_fd(int fd)
+{
+	struct stat st, root;
+
+	return shim_fstat(fd, &st) == 0 && S_ISDIR(st.st_mode) &&
+	    shim_stat("/", &root) == 0 &&
+	    st.st_dev == root.st_dev && st.st_ino == root.st_ino;
+}
 
 static int
 path_call(int call, const char *path, int dirfd, int flags, int compat,
@@ -118,15 +130,19 @@ path_call(int call, const char *path, int dirfd, int flags, int compat,
 	char buf[PATH_MAX];
 	size_t rlen, plen;
 	message save;
-	int r;
+	int r, root_rel;
 
 	if (dirfd != FBSD_AT_FDCWD && path[0] == '/')
 		dirfd = FBSD_AT_FDCWD;
-	if (compat && path[0] == '/' && path[1] != '\0') {
+	root_rel = compat && dirfd != FBSD_AT_FDCWD && path[0] != '\0' &&
+	    is_root_fd(dirfd);
+	if (compat && ((path[0] == '/' && path[1] != '\0') || root_rel)) {
 		rlen = sizeof(FBSD_ROOT) - 1;
 		plen = strlen(path);
-		if (rlen + plen < sizeof(buf)) {
+		if (rlen + plen + 1 < sizeof(buf)) {
 			memcpy(buf, FBSD_ROOT, rlen);
+			if (root_rel)
+				buf[rlen++] = '/';
 			memcpy(buf + rlen, path, plen + 1);
 			save = *m;
 			fill(m, buf, arg);
@@ -929,16 +945,33 @@ sys_fchmod(struct shim_frame *f)
 }
 
 /* fchownat(int fd, const char *path, uid_t owner, gid_t group, int flag).
- * VFS follows symbolic links: lchown of a link changes nothing.
+ * VFS follows symbolic links: lchown of a link, and fchownat of a link
+ * with AT_SYMLINK_NOFOLLOW, change nothing.
  */
 static int
 chown_at(struct shim_frame *f, int dirfd, const char *path, uint32_t owner,
 	uint32_t group, int flags)
 {
+	struct shim_frame sf;
+	struct fbsd_stat st;
 	message m;
+	int r;
 
 	if (flags & ~FBSD_AT_SYMLINK_NOFOLLOW)
 		return FBSD_EINVAL;
+	if (flags & FBSD_AT_SYMLINK_NOFOLLOW) {
+		sf = *f;
+		sf.rdi = (uint64_t) dirfd;
+		sf.rsi = (uint64_t) path;
+		sf.rdx = (uint64_t) &st;
+		sf.r10 = FBSD_AT_SYMLINK_NOFOLLOW;
+		if ((r = sys_fstatat(&sf)) != 0)
+			return r;
+		if ((st.st_mode & 0170000) == 0120000) {
+			f->result = 0;
+			return 0;
+		}
+	}
 	memset(&m, 0, sizeof(m));
 	m.m_lc_vfs_chown.len = strlen(path) + 1;
 	m.m_lc_vfs_chown.owner = owner;
@@ -957,22 +990,8 @@ sys_chown(struct shim_frame *f)
 int
 sys_lchown(struct shim_frame *f)
 {
-	struct shim_frame sf;
-	struct fbsd_stat st;
-	int r;
-
-	sf = *f;
-	sf.rdi = (uint64_t) FBSD_AT_FDCWD;
-	sf.rsi = f->rdi;
-	sf.rdx = (uint64_t) &st;
-	sf.r10 = FBSD_AT_SYMLINK_NOFOLLOW;
-	if ((r = sys_fstatat(&sf)) != 0)
-		return r;
-	if ((st.st_mode & 0170000) == 0120000) {
-		f->result = 0;
-		return 0;
-	}
-	return sys_chown(f);
+	return chown_at(f, FBSD_AT_FDCWD, (const char *) f->rdi,
+	    (uint32_t) f->rsi, (uint32_t) f->rdx, FBSD_AT_SYMLINK_NOFOLLOW);
 }
 
 int
@@ -1244,12 +1263,26 @@ statfs_call(struct shim_frame *f, int fd, const char *path,
 	return 0;
 }
 
-/* statfs(const char *path, struct statfs *buf) */
+/* statfs(const char *path, struct statfs *buf). An absolute path is first
+ * looked up in FBSD_ROOT, as in path_call().
+ */
 int
 sys_statfs(struct shim_frame *f)
 {
-	return statfs_call(f, -1, (const char *) f->rdi,
-	    (struct fbsd_statfs *) f->rsi);
+	const char *path = (const char *) f->rdi;
+	char buf[PATH_MAX];
+	size_t rlen = sizeof(FBSD_ROOT) - 1, plen;
+	int r;
+
+	if (path[0] == '/' && path[1] != '\0' &&
+	    rlen + (plen = strlen(path)) < sizeof(buf)) {
+		memcpy(buf, FBSD_ROOT, rlen);
+		memcpy(buf + rlen, path, plen + 1);
+		r = statfs_call(f, -1, buf, (struct fbsd_statfs *) f->rsi);
+		if (r != FBSD_ENOENT && r != FBSD_ENOTDIR)
+			return r;
+	}
+	return statfs_call(f, -1, path, (struct fbsd_statfs *) f->rsi);
 }
 
 /* fstatfs(int fd, struct statfs *buf) */

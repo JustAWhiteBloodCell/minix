@@ -90,6 +90,16 @@ static const shim_handler_t table[FBSD_SYS_MAXSYSCALL] = {
 	[FBSD_SYS_mkfifoat]	= sys_mkfifoat,
 	[FBSD_SYS_mkfifo]	= sys_mkfifo,
 	[FBSD_SYS_eaccess]	= sys_eaccess,
+	[FBSD_SYS_setuid]	= sys_setuid,
+	[FBSD_SYS_seteuid]	= sys_seteuid,
+	[FBSD_SYS_setgid]	= sys_setgid,
+	[FBSD_SYS_setegid]	= sys_setegid,
+	[FBSD_SYS_setresuid]	= sys_setresuid,
+	[FBSD_SYS_setresgid]	= sys_setresgid,
+	[FBSD_SYS_setgroups]	= sys_setgroups,
+	[FBSD_SYS_setreuid]	= sys_setresuid,
+	[FBSD_SYS_setregid]	= sys_setresgid,
+	[FBSD_SYS___specialfd]	= sys___specialfd,
 	[FBSD_SYS_getdtablesize]	= sys_getdtablesize,
 	[FBSD_SYS_getresuid]	= sys_getresuid,
 	[FBSD_SYS_getresgid]	= sys_getresgid,
@@ -171,6 +181,7 @@ static const shim_handler_t table[FBSD_SYS_MAXSYSCALL] = {
 	[FBSD_SYS_fork]	= sys_fork,
 	/* vfork: fork is a correct vfork; the child has its own copy. */
 	[FBSD_SYS_vfork]	= sys_fork,
+	[FBSD_SYS_rfork]	= sys_rfork,
 	[FBSD_SYS_execve]	= sys_execve,
 	[FBSD_SYS_wait4]	= sys_wait4,
 	[FBSD_SYS_setsid]	= sys_setsid,
@@ -223,7 +234,8 @@ dispatch(struct shim_frame *f)
 		int r = table[f->nr](f);
 		/* A new child has a different process ID. */
 		if ((f->nr == FBSD_SYS_fork || f->nr == FBSD_SYS_vfork ||
-		    f->nr == FBSD_SYS_pdfork) && r == 0 && f->result == 0)
+		    f->nr == FBSD_SYS_pdfork || f->nr == FBSD_SYS_rfork) &&
+		    r == 0 && f->result == 0)
 			shim_trace_pid_cache = 0;
 		shim_log_result(f, r);
 		return r;

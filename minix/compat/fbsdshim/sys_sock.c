@@ -363,11 +363,12 @@ struct fbsd_msghdr {
 typedef char check_msghdr[sizeof(struct fbsd_msghdr) == sizeof(struct msghdr)
     ? 1 : -1];
 
-/* A buffer for the data of a msghdr with more than one part: VFS takes one
- * part. It comes from mmap, because it can be large.
+/* A buffer of the shim, from mmap, for data that can be large: for
+ * example the data of a msghdr with more than one part (VFS takes one
+ * part). Return NULL if there is no memory.
  */
-static void *
-buf_get(size_t len)
+void *
+shim_buf_get(size_t len)
 {
 	struct shim_frame mf;
 
@@ -381,8 +382,8 @@ buf_get(size_t len)
 	return (void *) mf.result;
 }
 
-static void
-buf_put(void *p, size_t len)
+void
+shim_buf_put(void *p, size_t len)
 {
 	struct shim_frame mf;
 
@@ -417,7 +418,7 @@ msg_call(struct shim_frame *f, int call)
 	if (msg->msg_iovlen > 1) {
 		for (i = 0; i < msg->msg_iovlen; i++)
 			total += msg->msg_iov[i].len;
-		if (total > 0 && (data = buf_get(total)) == NULL)
+		if (total > 0 && (data = shim_buf_get(total)) == NULL)
 			return FBSD_ENOMEM;
 		if (call == VFS_SENDMSG)
 			for (i = 0, done = 0; i < msg->msg_iovlen; i++) {
@@ -451,7 +452,7 @@ msg_call(struct shim_frame *f, int call)
 		msg->msg_flags = msg_flags_out(m2.msg_flags);
 	}
 	if (data != NULL)
-		buf_put(data, total);
+		shim_buf_put(data, total);
 	return r;
 }
 

@@ -191,14 +191,18 @@ sys_sigprocmask(struct shim_frame *f)
 	return 0;
 }
 
+#define FBSD_CLOCK_SECOND	13
+
 /* The MINIX clock of a FreeBSD clock: REALTIME (0) and MONOTONIC (4 on
- * FreeBSD, 3 on MINIX), with the FAST, PRECISE and UPTIME forms.
+ * FreeBSD, 3 on MINIX), with the FAST, PRECISE and UPTIME forms, and
+ * SECOND (the REALTIME seconds), which time(3) uses.
  */
 static int
 clock_in(uint64_t id)
 {
 	switch (id) {
 	case 0:				/* CLOCK_REALTIME */
+	case FBSD_CLOCK_SECOND:
 	case 9:				/* CLOCK_REALTIME_PRECISE */
 	case 10:			/* CLOCK_REALTIME_FAST */
 		return CLOCK_REALTIME;
@@ -229,7 +233,7 @@ clock_call(int call, struct shim_frame *f)
 		return r;
 	if (ts != NULL) {
 		ts[0] = m.m_pm_lc_time.sec;
-		ts[1] = m.m_pm_lc_time.nsec;
+		ts[1] = f->rdi == FBSD_CLOCK_SECOND ? 0 : m.m_pm_lc_time.nsec;
 	}
 	f->result = 0;
 	return 0;
@@ -452,4 +456,88 @@ sys_getdtablesize(struct shim_frame *f)
 		return r;
 	f->result = (uint64_t) m.m_lc_vfs_rlimit.cur;
 	return 0;
+}
+
+/* setuid, seteuid, setgid and setegid */
+static int
+set_id(int call, uint64_t id, uint64_t *result)
+{
+	message m;
+
+	memset(&m, 0, sizeof(m));
+	if (call == PM_SETUID || call == PM_SETEUID)
+		m.m_lc_pm_setuid.uid = (uid_t) id;
+	else
+		m.m_lc_pm_setgid.gid = (gid_t) id;
+	return shim_call(PM_PROC_NR, call, &m, result);
+}
+
+int
+sys_setuid(struct shim_frame *f)
+{
+	return set_id(PM_SETUID, f->rdi, &f->result);
+}
+
+int
+sys_seteuid(struct shim_frame *f)
+{
+	return set_id(PM_SETEUID, f->rdi, &f->result);
+}
+
+int
+sys_setgid(struct shim_frame *f)
+{
+	return set_id(PM_SETGID, f->rdi, &f->result);
+}
+
+int
+sys_setegid(struct shim_frame *f)
+{
+	return set_id(PM_SETEGID, f->rdi, &f->result);
+}
+
+/* setresuid(uid_t ruid, uid_t euid, uid_t suid) and setreuid, and the gid
+ * forms. MINIX has no separate saved id: a new real id goes with setuid
+ * (which sets all ids for root), then a different effective id with
+ * seteuid. (uid_t) -1 keeps an id.
+ */
+static int
+set_res(int uid, uint64_t r, uint64_t e, uint64_t *result)
+{
+	uint32_t real = (uint32_t) r, eff = (uint32_t) e;
+	int rc;
+
+	if (real != (uint32_t) -1) {
+		if ((rc = set_id(uid ? PM_SETUID : PM_SETGID, real,
+		    result)) != 0)
+			return rc;
+	}
+	if (eff != (uint32_t) -1 && (real == (uint32_t) -1 || eff != real))
+		return set_id(uid ? PM_SETEUID : PM_SETEGID, eff, result);
+	*result = 0;
+	return 0;
+}
+
+int
+sys_setresuid(struct shim_frame *f)
+{
+	return set_res(1, f->rdi, f->rsi, &f->result);
+}
+
+int
+sys_setresgid(struct shim_frame *f)
+{
+	return set_res(0, f->rdi, f->rsi, &f->result);
+}
+
+/* setgroups(int ngroups, const gid_t *gidset) */
+int
+sys_setgroups(struct shim_frame *f)
+{
+	message m;
+
+	memset(&m, 0, sizeof(m));
+	m.m_lc_pm_groups.ptr = (vir_bytes) f->rsi;
+	m.m_lc_pm_groups.num = (int) f->rdi;
+	return shim_call(PM_PROC_NR, PM_SETGROUPS, &m, &f->result);
 }

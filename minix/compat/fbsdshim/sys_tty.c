@@ -16,6 +16,7 @@
 #include "shim.h"
 
 #include <sys/ioctl.h>
+#include <sys/ioc_eventfd.h>
 #include <sys/stat.h>
 #include <sys/dirent.h>
 #include <fcntl.h>
@@ -249,6 +250,54 @@ sys_posix_openpt(struct shim_frame *f)
 	if ((r = vfs_ioctl((int) of.result, TIOCGRANTPT, NULL, &res)) != 0) {
 		of.rdi = of.result;
 		(void) sys_close(&of);
+		return r;
+	}
+	f->result = of.result;
+	return 0;
+}
+
+#define FBSD_SPECIALFD_EVENTFD	1
+#define FBSD_EFD_SEMAPHORE	0x00000001
+#define FBSD_EFD_NONBLOCK	0x00000004
+#define FBSD_EFD_CLOEXEC	0x00100000
+#define FBSD_O_RDWR		0x0002
+
+/* struct specialfd_eventfd of FreeBSD */
+struct fbsd_specialfd_eventfd {
+	uint32_t initval;
+	int32_t flags;
+};
+
+/* __specialfd(int type, const void *req, size_t len): an eventfd(2) is a
+ * descriptor of /dev/eventfd. The FreeBSD values of EFD_NONBLOCK and
+ * EFD_CLOEXEC are the values of O_NONBLOCK and O_CLOEXEC.
+ */
+int
+sys___specialfd(struct shim_frame *f)
+{
+	const struct fbsd_specialfd_eventfd *req = (const void *) f->rsi;
+	struct eventfd_init init;
+	struct shim_frame of, cf;
+	uint64_t res;
+	int r;
+
+	if (f->rdi != FBSD_SPECIALFD_EVENTFD)
+		return FBSD_EINVAL;
+	if (f->rdx != sizeof(*req) || (req->flags & ~(FBSD_EFD_SEMAPHORE |
+	    FBSD_EFD_NONBLOCK | FBSD_EFD_CLOEXEC)))
+		return FBSD_EINVAL;
+	memset(&of, 0, sizeof(of));
+	of.rdi = (uint64_t) EVENTFD_DEVICE;
+	of.rsi = FBSD_O_RDWR | (uint32_t) (req->flags &
+	    (FBSD_EFD_NONBLOCK | FBSD_EFD_CLOEXEC));
+	if ((r = sys_open(&of)) != 0)
+		return r;
+	init.initval = req->initval;
+	init.semaphore = (req->flags & FBSD_EFD_SEMAPHORE) != 0;
+	if ((r = vfs_ioctl((int) of.result, EFDIOC_INIT, &init, &res)) != 0) {
+		memset(&cf, 0, sizeof(cf));
+		cf.rdi = of.result;
+		(void) sys_close(&cf);
 		return r;
 	}
 	f->result = of.result;

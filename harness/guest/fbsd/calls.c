@@ -2,11 +2,13 @@
  * calls: more calls of group 2 of a FreeBSD program
  * (docs/freebsd-compat.md). It checks pselect and ppoll with a time-out and
  * a mask; sigtimedwait, sigwaitinfo and sigwait; wait6 with siginfo;
- * setrlimit and getrlimit of RLIMIT_NOFILE; getrusage; clock_getres; flock
+ * setrlimit and getrlimit of RLIMIT_NOFILE; getrusage; clock_getres;
+ * time(3), which uses CLOCK_SECOND; flock
  * between two processes; mkfifo; closefrom and close_range;
  * posix_fallocate; shm_open with SHM_ANON and with a name, shm_unlink and
  * memfd_create; msync and mlock; FIONBIO, FIOASYNC, FIOCLEX and FIONCLEX
- * on a socket; a semaphore that two processes share.
+ * on a socket; a semaphore that two processes share; eventfd;
+ * posix_spawn (rfork with RFSPAWN); getifaddrs.
  *
  * Root cause that it shows if it fails: the call in the shim
  * (minix/compat/fbsdshim).
@@ -15,6 +17,7 @@
  * check fails.
  */
 #include <sys/types.h>
+#include <sys/eventfd.h>
 #include <sys/file.h>
 #include <sys/filio.h>
 #include <sys/ioctl.h>
@@ -28,7 +31,9 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <ifaddrs.h>
 #include <poll.h>
+#include <spawn.h>
 #include <semaphore.h>
 #include <signal.h>
 #include <stdio.h>
@@ -137,6 +142,7 @@ limits(void)
 	struct rlimit rl, rl2;
 	struct rusage ru;
 	struct timespec res;
+	time_t now;
 	volatile unsigned long i, x = 0;
 
 	CHECK(getrlimit(RLIMIT_NOFILE, &rl) == 0, "getrlimit");
@@ -153,6 +159,10 @@ limits(void)
 	    ru.ru_utime.tv_sec + ru.ru_utime.tv_usec > 0, "getrusage");
 	CHECK(clock_getres(CLOCK_MONOTONIC, &res) == 0 && res.tv_sec == 0 &&
 	    res.tv_nsec > 0, "clock_getres");
+	clock_gettime(CLOCK_REALTIME, &res);
+	now = time(NULL);
+	CHECK(now >= res.tv_sec && now <= res.tv_sec + 2, "time() gives %jd",
+	    (intmax_t) now);
 }
 
 static void
@@ -289,6 +299,44 @@ pshared(void)
 	munmap(p, sizeof(*p));
 }
 
+static void
+evfd(void)
+{
+	eventfd_t v;
+	int fd;
+
+	fd = eventfd(1, EFD_NONBLOCK | EFD_CLOEXEC);
+	CHECK(fd >= 0 && fcntl(fd, F_GETFD) == FD_CLOEXEC, "eventfd");
+	CHECK(eventfd_write(fd, 4) == 0 && eventfd_read(fd, &v) == 0 && v == 5,
+	    "eventfd counter %ju", (uintmax_t) v);
+	CHECK(eventfd_read(fd, &v) == -1 && errno == EAGAIN,
+	    "eventfd EAGAIN");
+	close(fd);
+}
+
+extern char **environ;
+
+static void
+spawn_ifaddrs(void)
+{
+	char *argv[] = { "/bin/sh", "-c", "exit 7", NULL };
+	struct ifaddrs *ifa, *i;
+	int status, r, lo = 0;
+	pid_t pid;
+
+	r = posix_spawn(&pid, argv[0], NULL, NULL, argv, environ);
+	CHECK(r == 0 && waitpid(pid, &status, 0) == pid &&
+	    WIFEXITED(status) && WEXITSTATUS(status) == 7, "posix_spawn %d", r);
+
+	CHECK(getifaddrs(&ifa) == 0, "getifaddrs");
+	for (i = ifa; i != NULL; i = i->ifa_next)
+		if (strcmp(i->ifa_name, "lo0") == 0 && i->ifa_addr != NULL &&
+		    i->ifa_addr->sa_family == AF_INET)
+			lo++;
+	CHECK(lo == 1, "getifaddrs: %d IPv4 addresses of lo0", lo);
+	freeifaddrs(ifa);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -299,6 +347,8 @@ main(int argc, char **argv)
 	files();
 	fdflags();
 	pshared();
+	evfd();
+	spawn_ifaddrs();
 	printf("%s: %s\n", argv[0], fail ? "FAIL" : "PASS");
 	return fail;
 }

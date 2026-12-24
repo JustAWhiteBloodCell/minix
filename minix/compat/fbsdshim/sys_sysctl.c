@@ -234,6 +234,9 @@ sys_sysctl(struct shim_frame *f)
 		oldlenp = &dummy;
 	if (namelen == 4 && name[0] == 1 && name[1] == 14 && name[2] == 41)
 		return sigtramp((void *) f->rdx, oldlenp);
+	if (namelen == 6 && name[0] == 4 && name[1] == 17 && name[2] == 0 &&
+	    (name[4] == 3 || name[4] == 5))	/* net.route.0.<af>.iflist */
+		return shim_route_iflist(name, (void *) f->rdx, oldlenp);
 	if (name[0] == 0 && name[1] == 3)
 		return name2oid((const char *) f->r8, f->r9, (void *) f->rdx,
 		    oldlenp);
