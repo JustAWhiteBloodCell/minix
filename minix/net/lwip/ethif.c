@@ -110,8 +110,10 @@ struct ethif {
  * fairly high, because at any time there may be a lot of active TCP sockets
  * that all generate a (multi-pbuf) packet as a result of a clock tick.  It is
  * currently a function of the size of the buffer pool, capped to a value that
- * is a function of the number of TCP sockets (assuming one packet per socket;
- * up to MSS/BUFSIZE+1 data pbufs, one header pbuf, one extra as margin).  The
+ * is a function of the number of TCP sockets (one packet per socket: up to
+ * MSS/BUFSIZE+1 data pbufs, one header pbuf, one extra as margin), plus the
+ * full send queue of one TCP connection (TCP_SND_QUEUELEN pbufs), which lwIP
+ * sends as one burst when the window of the peer is open.  The
  * difference between the per-interface guaranteed minimum and the global
  * maximum is what makes up a pool of "spares", which are really just tokens
  * allowing for enqueuing of that many pbufs.  ETHIF_PBUF_MAX_1 is half of
@@ -122,7 +124,8 @@ struct ethif {
  */
 #define ETHIF_PBUF_MIN		(NDEV_IOV_MAX)
 #define ETHIF_PBUF_MAX_1	(mempool_max_buffers() >> 1)
-#define ETHIF_PBUF_MAX_2	(NR_TCPSOCK * (TCP_MSS / MEMPOOL_BUFSIZE + 3))
+#define ETHIF_PBUF_MAX_2	(NR_TCPSOCK * (TCP_MSS / MEMPOOL_BUFSIZE + 3) + \
+				    TCP_SND_QUEUELEN)
 
 static unsigned int ethif_spares;
 
