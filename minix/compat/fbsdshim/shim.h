@@ -249,6 +249,7 @@ int shim_kern_proc(const int *name, unsigned int namelen, void *oldp,
 void *shim_buf_get(size_t len);
 void shim_buf_put(void *p, size_t len);
 int shim_route_iflist(const int *name, void *oldp, size_t *oldlenp);
+int sys_cap_rights_limit(struct shim_frame *f);
 int vfs_fcntl(int fd, int cmd, int arg_int, vir_bytes arg_ptr,
     uint64_t *result);
 int shim_fstat(int fd, struct stat *st);

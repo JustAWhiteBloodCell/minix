@@ -37,7 +37,8 @@
  * renames in a directory that /compat/freebsd has; the sysctl kern.proc
  * (kinfo_proc), kern.proc.pathname and kern.pid_max; LOCAL_PEERCRED of a
  * local socket; the base of %gs (sysarch AMD64_SET_GSBASE); the CPU clocks
- * of the process and of a thread.
+ * of the process and of a thread; seals of memfd_create(2) and a read-only
+ * descriptor of cap_rights_limit(2).
  *
  * Root cause that it shows if it fails: the call in the shim
  * (minix/compat/fbsdshim).
@@ -64,6 +65,7 @@
 #include <sys/mount.h>
 #include <sys/resource.h>
 #include <sys/select.h>
+#include <sys/capsicum.h>
 #include <sys/stat.h>
 #include <machine/sysarch.h>
 #include <sys/time.h>
@@ -1150,6 +1152,55 @@ compat_paths(void)
  * it, and execve(2) clears it.
  */
 /*
+ * Firefox makes its shared memory with memfd_create(MFD_ALLOW_SEALING),
+ * seals its size (F_ADD_SEALS), and gives a read-only descriptor to its
+ * child processes: a copy limited with cap_rights_limit(CAP_MMAP_R). A
+ * child refuses memory without F_SEAL_SHRINK ("Shared memory PlatformHandle
+ * is not safe to map"). The shim had no seals and no cap_rights_limit.
+ */
+static void
+shm_seals(void)
+{
+	cap_rights_t rights;
+	char c = 'x';
+	void *p;
+	int fd, rofd, seals;
+
+	fd = memfd_create("calls", MFD_CLOEXEC);
+	CHECK(fd >= 0 && fcntl(fd, F_GET_SEALS) == F_SEAL_SEAL,
+	    "memfd_create without MFD_ALLOW_SEALING has F_SEAL_SEAL");
+	if (fd >= 0)
+		close(fd);
+	fd = memfd_create("calls", MFD_CLOEXEC | MFD_ALLOW_SEALING);
+	CHECK(fd >= 0 && ftruncate(fd, 4096) == 0 &&
+	    fcntl(fd, F_GET_SEALS) == 0, "memfd_create with MFD_ALLOW_SEALING");
+	if (fd < 0)
+		return;
+	CHECK(fcntl(fd, F_ADD_SEALS, F_SEAL_SHRINK | F_SEAL_GROW) == 0 &&
+	    (seals = fcntl(fd, F_GET_SEALS)) == (F_SEAL_SHRINK | F_SEAL_GROW),
+	    "F_ADD_SEALS and F_GET_SEALS");
+	CHECK(ftruncate(fd, 0) == -1 && errno == EPERM,
+	    "ftruncate of a file with F_SEAL_SHRINK");
+
+	rofd = fcntl(fd, F_DUPFD_CLOEXEC, 0);
+	cap_rights_init(&rights, CAP_FSTAT, CAP_MMAP_R);
+	CHECK(rofd >= 0 && cap_rights_limit(rofd, &rights) == 0,
+	    "cap_rights_limit(CAP_FSTAT, CAP_MMAP_R)");
+	CHECK(write(rofd, &c, 1) == -1, "write to the limited descriptor");
+	CHECK(mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, rofd, 0) ==
+	    MAP_FAILED, "a writable mapping of the limited descriptor");
+	p = mmap(NULL, 4096, PROT_READ, MAP_SHARED, rofd, 0);
+	CHECK(p != MAP_FAILED, "a read-only mapping of the limited descriptor");
+	CHECK(pwrite(fd, &c, 1, 0) == 1 && p != MAP_FAILED &&
+	    *(volatile char *) p == 'x',
+	    "the first descriptor keeps the right to write");
+	if (p != MAP_FAILED)
+		munmap(p, 4096);
+	close(rofd);
+	close(fd);
+}
+
+/*
  * The CPU clocks: CLOCK_THREAD_CPUTIME_ID, CLOCK_PROCESS_CPUTIME_ID, and
  * the clocks of clock_getcpuclockid(3) and of clock_getcpuclockid2(2),
  * which pthread_getcpuclockid(3) uses. Firefox uses the clock of a thread.
@@ -1303,6 +1354,7 @@ main(int argc, char **argv)
 	proc_info(&prog);
 	gs_base();
 	cpu_clocks();
+	shm_seals();
 	sched_calls();
 	printf("%s: %s\n", argv[0], fail ? "FAIL" : "PASS");
 	return fail;

@@ -138,7 +138,6 @@ int get_fd(struct fproc *rfp, int start, mode_t bits, int *k, struct filp **fpt)
  * may yet fail.
  */
 
-  register struct filp *f;
   register int i, limit = rfp->fp_fdt->fd_nofile_cur;
 
   /* Search the file descriptor table for a free file descriptor below the
@@ -158,7 +157,19 @@ int get_fd(struct fproc *rfp, int start, mode_t bits, int *k, struct filp **fpt)
   /* If we don't care about a filp, return now */
   if (fpt == NULL) return(OK);
 
-  /* Now that a file descriptor has been found, look for a free filp slot. */
+  return get_free_filp(bits, fpt);
+}
+
+/*===========================================================================*
+ *				get_free_filp				     *
+ *===========================================================================*/
+int get_free_filp(mode_t bits, struct filp **fpt)
+{
+/* Find a free filp slot, lock it and fill in the mode word, but do not claim
+ * it: the caller sets filp_count.
+ */
+  struct filp *f;
+
   for (f = &filp[0]; f < &filp[NR_FILPS]; f++) {
 	assert(f->filp_count >= 0);
 	if (f->filp_count == 0 && mutex_trylock(&f->filp_lock) == 0) {

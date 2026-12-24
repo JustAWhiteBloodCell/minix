@@ -130,6 +130,53 @@ static int closem(int fd)
 }
 
 /*===========================================================================*
+ *				limit_access				     *
+ *===========================================================================*/
+static int limit_access(int fd, struct filp *f, int keep)
+{
+/* Remove the right to read or to write from the file descriptor 'fd' of the
+ * regular file of 'f' (Capsicum rights of FreeBSD programs). The other file
+ * descriptors of 'f' keep their rights: if 'f' has more than one, 'fd' gets
+ * a new filp with the same position and flags. A right that was removed
+ * does not come back.
+ */
+  struct filp *nf;
+  mode_t mode;
+  int r;
+
+  if (keep & ~(F_LIMIT_READ | F_LIMIT_WRITE))
+	return(EINVAL);
+  if (!S_ISREG(f->filp_vno->v_mode) || f->filp_kqueue != NULL)
+	return(EINVAL);
+  mode = f->filp_mode & (((keep & F_LIMIT_READ) ? R_BIT : 0) |
+	((keep & F_LIMIT_WRITE) ? W_BIT : 0));
+  /* A filp mode of 0 marks a closed device: a descriptor keeps one right. */
+  if (mode == 0)
+	return(EINVAL);
+  if (mode == f->filp_mode)
+	return(OK);
+
+  if (f->filp_count > 1) {
+	if ((r = get_free_filp(mode, &nf)) != OK)
+		return(r);
+	nf->filp_vno = f->filp_vno;
+	dup_vnode(nf->filp_vno);
+	nf->filp_flags = f->filp_flags;
+	nf->filp_pos = f->filp_pos;
+	nf->filp_count = 1;
+	(void) mutex_unlock(&nf->filp_lock);
+	f->filp_count--;
+	fp->fp_fdt->fd_filp[fd] = nf;
+	f = nf;
+  } else
+	f->filp_mode = mode;
+  f->filp_flags = (f->filp_flags & ~O_ACCMODE) |
+	(mode == (R_BIT | W_BIT) ? O_RDWR : (mode == W_BIT ? O_WRONLY :
+	O_RDONLY));
+  return(OK);
+}
+
+/*===========================================================================*
  *				maxfd					     *
  *===========================================================================*/
 static int maxfd(void)
@@ -346,6 +393,9 @@ int do_fcntl(void)
 		r = EPERM;
 	else
 		f->filp_vno->v_seals = 0;
+	break;
+    case F_LIMIT_ACCESS:
+	r = limit_access(fd, f, fcntl_argx);
 	break;
     case F_FLUSH_FS_CACHE:
     {

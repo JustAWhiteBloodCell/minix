@@ -89,6 +89,7 @@ int check_fds(struct fproc *rfp, int nfds);
 void fdt_init(struct fdtable *fdt, int slot);
 int get_fd(struct fproc *rfp, int start, mode_t bits, int *k,
 	struct filp **fpt);
+int get_free_filp(mode_t bits, struct filp **fpt);
 struct filp *get_filp(int fild, tll_access_t locktype);
 struct filp *get_filp2(struct fproc *rfp, int fild, tll_access_t locktype);
 void lock_filp(struct filp *filp, tll_access_t locktype);

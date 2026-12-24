@@ -339,6 +339,9 @@ __END_DECLS
 #define F_ALLOW_SEALING	102	/* memfd_create(2) of libc: seals allowed */
 #define F_FLOCK_SETLK	103	/* F_SETLK for flock(2): any open mode */
 #define F_FLOCK_SETLKW	104	/* F_SETLKW for flock(2): any open mode */
+#define F_LIMIT_ACCESS	105	/* keep only these access rights of the fd */
+#define	F_LIMIT_READ	0x01	/* F_LIMIT_ACCESS: keep the right to read */
+#define	F_LIMIT_WRITE	0x02	/* F_LIMIT_ACCESS: keep the right to write */
 #endif /* defined(__minix) */
 
 #endif /* !_SYS_FCNTL_H_ */

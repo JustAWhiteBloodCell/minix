@@ -756,6 +756,8 @@ sys_readlinkat(struct shim_frame *f)
 
 static int dup_to(uint64_t, uint64_t, int, uint64_t *);
 #define FBSD_F_ISUNIONSTACK	21
+#define FBSD_F_ADD_SEALS	19	/* the same number and seals on MINIX */
+#define FBSD_F_GET_SEALS	20
 
 /* fcntl in VFS, with the MINIX command and flags */
 int
@@ -819,6 +821,10 @@ sys_fcntl(struct shim_frame *f)
 		return vfs_fcntl(fd, F_SETLK, 0, f->rdx, &f->result);
 	case FBSD_F_SETLKW:
 		return vfs_fcntl(fd, F_SETLKW, 0, f->rdx, &f->result);
+	case FBSD_F_ADD_SEALS:
+		return vfs_fcntl(fd, F_ADD_SEALS, (int) f->rdx, 0, &f->result);
+	case FBSD_F_GET_SEALS:
+		return vfs_fcntl(fd, F_GET_SEALS, 0, 0, &f->result);
 	case FBSD_F_ISUNIONSTACK:
 		/* fdopendir(3) asks it. MINIX-CS has no union mounts. */
 		if ((r = vfs_fcntl(fd, F_GETFD, 0, 0, &f->result)) != 0)
@@ -828,6 +834,40 @@ sys_fcntl(struct shim_frame *f)
 	default:
 		return FBSD_EINVAL;
 	}
+}
+
+/* The rights of cap_rights_limit(2): CAPRIGHT(0, bit) in cr_rights[0]. */
+#define FBSD_CAP_READ		0x1ULL
+#define FBSD_CAP_WRITE		0x2ULL
+#define FBSD_CAP_RIGHTS_VERSION(r)	((int) ((r)[0] >> 62))
+
+/* cap_rights_limit(int fd, const cap_rights_t *rights). VFS removes the
+ * right to read or to write from the descriptor of a regular file
+ * (F_LIMIT_ACCESS); the other rights of Capsicum are not limited. Firefox
+ * gives a read-only descriptor of shared memory to its child processes in
+ * this way. A descriptor keeps at least the right to read. For a file that
+ * is not a regular file the call gives ENOSYS, as on a FreeBSD kernel
+ * without Capsicum.
+ */
+int
+sys_cap_rights_limit(struct shim_frame *f)
+{
+	const uint64_t *rights = (const uint64_t *) f->rsi;
+	int keep = 0, r;
+
+	if (FBSD_CAP_RIGHTS_VERSION(rights) != 0)
+		return FBSD_EINVAL;
+	if (rights[0] & FBSD_CAP_READ)
+		keep |= F_LIMIT_READ;
+	if (rights[0] & FBSD_CAP_WRITE)
+		keep |= F_LIMIT_WRITE;
+	if (keep == 0)
+		keep = F_LIMIT_READ;
+	r = vfs_fcntl((int) f->rdi, F_LIMIT_ACCESS, keep, 0, &f->result);
+	if (r == FBSD_EINVAL)
+		return FBSD_ENOSYS;
+	f->result = 0;
+	return r;
 }
 
 /* dup(int fd) */
@@ -2146,6 +2186,17 @@ sys_shm_open2(struct shim_frame *f)
 		if ((r = sys_open(&of)) == 0) {
 			(void) path_only(&uf, VFS_UNLINK, path, FBSD_AT_FDCWD,
 			    0, 0);
+			/* A new anonymous object has no seals only with
+			 * SHM_ALLOW_SEALING, as memfd_create(2).
+			 */
+			if ((f->r10 & FBSD_SHM_ALLOW_SEALING) &&
+			    (r = vfs_fcntl((int) of.result, F_ALLOW_SEALING, 0,
+			    0, &uf.result)) != 0) {
+				memset(&uf, 0, sizeof(uf));
+				uf.rdi = of.result;
+				(void) sys_close(&uf);
+				return r;
+			}
 			f->result = of.result;
 			return 0;
 		}
