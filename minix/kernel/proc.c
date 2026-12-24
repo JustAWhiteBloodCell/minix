@@ -3417,7 +3417,8 @@ static struct donation *best_donation(struct proc *rp)
  * the service: then look at the donations to all its threads
  * (group_donations()). A thread with a donation of its own works for that
  * client, and the scan of all threads costs too much for each context
- * switch.
+ * switch. The function runs at each context switch (charged_proc()): it
+ * scans the threads only when the service has donations (p_group_gifts).
  */
   struct proc *leader = ipc_proc(rp), *tp;
   struct donation *d, *best = NULL;
@@ -3426,7 +3427,8 @@ static struct donation *best_donation(struct proc *rp)
   for (d = rp->p_donations; d != NULL; d = d->d_next)
 	if (best == NULL || d->d_prio < best->d_prio)
 		best = d;
-  if (best != NULL || !is_group(rp))
+  if (best != NULL || !is_group(rp) ||
+      __atomic_load_n(&leader->p_group_gifts, __ATOMIC_RELAXED) == 0)
 	return best;
   for (pp = BEG_PRIV_ADDR; pp < priv_top; pp++) {
 	if (pp->s_proc_nr == NONE)
@@ -3545,6 +3547,9 @@ static void add_donation(struct donation *d, struct proc *from,
   d->d_request = request;
   d->d_next = to->p_donations;
   to->p_donations = d;
+  d->d_group = is_group(to);
+  if (d->d_group)
+	__atomic_add_fetch(&counter->p_group_gifts, 1, __ATOMIC_RELAXED);
   d->d_counted = d->d_prio < counter->p_base_priority;
   if (!d->d_counted)
 	return;
@@ -3569,6 +3574,8 @@ static void remove_donation(struct donation *d)
 	assert(*dp != NULL);
   *dp = d->d_next;
   d->d_to = NULL;
+  if (d->d_group)
+	__atomic_sub_fetch(&counter->p_group_gifts, 1, __ATOMIC_RELAXED);
   /* This kernel entry does the end of the call of the client. */
   if (!d->d_request)
 	get_cpulocal_var(kbill_payer) = d->d_from;

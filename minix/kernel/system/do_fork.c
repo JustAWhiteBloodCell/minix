@@ -139,6 +139,7 @@ int do_fork(struct proc * caller, message * m_ptr)
   rpc->p_q_link = NULL;
   rpc->p_call.d_to = NULL;
   rpc->p_donations = NULL;
+  rpc->p_group_gifts = 0;
   rpc->p_requests = 0;
   memset(rpc->p_donors, 0, sizeof(rpc->p_donors));
   rpc->p_priority = rpc->p_base_priority;

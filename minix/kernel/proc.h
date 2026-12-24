@@ -35,6 +35,7 @@ struct donation {
   char d_prio;			/* the priority that d_from gives */
   char d_request;		/* an asynchronous request (AMF_REQUEST) */
   char d_counted;		/* p_donors counts it: it can raise d_to */
+  char d_group;			/* p_group_gifts of the leader counts it */
 };
 
 struct proc {
@@ -104,6 +105,9 @@ struct proc {
    */
   struct donation p_call;	/* the donation of the SENDREC */
   struct donation *p_donations;	/* the donations to the process */
+  int p_group_gifts;		/* leader of a LEADER_IPC service: the number
+				 * of donations to the service and its threads
+				 * (atomic: CPUs change it in shared mode) */
   u16_t p_donors[NR_SCHED_QUEUES]; /* donations to it for each priority that
 				    is higher than its base priority */
   u16_t p_requests;		/* donations of its asynchronous requests */
