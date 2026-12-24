@@ -2513,6 +2513,13 @@ def _vm_threads(cfg: Config, node: Node, log) -> int:
               result.output.strip()[-300:])
         result = _run_guest_check(
             node, "/usr/tmp/regress",
+            f"cc -O -o fork_parallel fork_parallel.c && ./fork_parallel "
+            f"{VM_THREADS_SECONDS}", VM_THREADS_SECONDS + 120)
+        check("4 processes fork at the same time: each reply of VM goes to the "
+              "PM slot that asked", result.status == 0,
+              result.output.strip()[-300:])
+        result = _run_guest_check(
+            node, "/usr/tmp/regress",
             "cc -O -o vm_fork_fault vm_fork_fault.c -lpthread && "
             f"./vm_fork_fault {VM_THREADS_SECONDS}", 120)
         check("a fork gives the child the pages of one time, while a thread "

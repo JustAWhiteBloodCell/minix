@@ -2601,7 +2601,9 @@ static void rwait_unlink(struct proc **pp)
  * which process 'server' sends. Several threads can wait for a service with a
  * receive pool, and its threads reply in any order: the reply goes to the
  * thread whose request 'server' received. The donation of the request tells
- * this (donate()). If there is no such thread, the reply goes to the thread
+ * this (donate()). The leader itself can also wait for 'src_e': then return
+ * NULL if its request went to 'server', or if no thread matches, and the
+ * reply goes to the leader. If nothing matches, the reply goes to the thread
  * that is first in the list: a service can receive a request in one thread and
  * reply from another. Remove the threads that do not wait any more.
  */
@@ -2609,6 +2611,12 @@ static struct proc *rwait_pick(struct proc *leader, endpoint_t src_e,
 	const struct proc *server)
 {
   struct proc **pp, **found = NULL, *t;
+  int leader_waits;
+
+  leader_waits = RTS_ISSET(leader, RTS_RECEIVING) &&
+	!RTS_ISSET(leader, RTS_SENDING) && leader->p_getfrom_e == src_e;
+  if (leader_waits && leader->p_call.d_to == server)
+	return NULL;
 
   pp = &leader->p_reply_waiting;
   while ((t = *pp) != NULL) {
@@ -2627,7 +2635,7 @@ static struct proc *rwait_pick(struct proc *leader, endpoint_t src_e,
 	}
 	pp = &t->p_rwait_next;
   }
-  if (found == NULL)
+  if (found == NULL || leader_waits)
 	return NULL;
   t = *found;
   rwait_unlink(found);

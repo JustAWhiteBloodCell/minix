@@ -110,6 +110,12 @@ do_fork(void)
 	return s;
   }
 
+  /* The child gets the slot that PM gave. A different slot shows that the
+   * reply of VM is for a different request of PM.
+   */
+  if (_ENDPOINT_P(child_ep) != next_child)
+	panic("do_fork: VM gave endpoint %d for slot %d", child_ep, next_child);
+
   /* PM may not fail fork after call to vm_fork(), as VM calls sys_fork(). */
 
   /* The child is a copy of the process; its only thread is the caller. */
