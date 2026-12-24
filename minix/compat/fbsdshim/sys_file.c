@@ -1835,7 +1835,7 @@ sys_funlinkat(struct shim_frame *f)
 #define FBSD_LOCK_UN		0x08
 
 /* flock(int fd, int how), with a lock of the whole file, as in the MINIX
- * libc.
+ * libc. The open mode of the descriptor does not limit the type of lock.
  */
 int
 sys_flock(struct shim_frame *f)
@@ -1851,8 +1851,8 @@ sys_flock(struct shim_frame *f)
 	default:		return FBSD_EINVAL;
 	}
 	lck.l_whence = SEEK_SET;
-	return vfs_fcntl((int) f->rdi, (how & FBSD_LOCK_NB) ? F_SETLK :
-	    F_SETLKW, 0, (uint64_t) &lck, &f->result);
+	return vfs_fcntl((int) f->rdi, (how & FBSD_LOCK_NB) ? F_FLOCK_SETLK :
+	    F_FLOCK_SETLKW, 0, (uint64_t) &lck, &f->result);
 }
 
 #define FBSD_CLOSE_RANGE_CLOEXEC	(1 << 2)

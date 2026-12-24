@@ -198,7 +198,14 @@ int do_fcntl(void)
     case F_SETLK:
     case F_SETLKW:
 	/* Set or clear a file lock. */
-	r = lock_op(fd, fcntl_req, addr);
+	r = lock_op(fd, fcntl_req, addr, FALSE);
+	break;
+
+    case F_FLOCK_SETLK:
+    case F_FLOCK_SETLKW:
+	/* Set or clear a lock of flock(2). */
+	r = lock_op(fd, fcntl_req == F_FLOCK_SETLK ? F_SETLK : F_SETLKW,
+	    addr, TRUE);
 	break;
 
     case F_FREESP:

@@ -5,7 +5,8 @@
  * for a child that stops and continues (WIFCONTINUED);
  * setrlimit and getrlimit of RLIMIT_NOFILE; getrusage; clock_getres;
  * time(3), which uses CLOCK_SECOND; flock
- * between two processes; mkfifo; closefrom and close_range;
+ * between two processes, and LOCK_EX of a descriptor open only for
+ * reading; mkfifo; closefrom and close_range;
  * posix_fallocate; shm_open with SHM_ANON and with a name, shm_unlink and
  * memfd_create; msync and mlock; FIONBIO, FIOASYNC, FIOCLEX and FIONCLEX
  * on a socket; a semaphore that two processes share; eventfd;
@@ -242,6 +243,12 @@ files(void)
 	CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0,
 	    "flock LOCK_NB of a locked file");
 	CHECK(flock(fd, LOCK_UN) == 0, "flock LOCK_UN");
+	/* pw(8) locks the user database open only for reading. */
+	fd2 = open("/tmp/calls.lock", O_RDONLY);
+	CHECK(fd2 >= 0 && flock(fd2, LOCK_EX | LOCK_NB) == 0 &&
+	    flock(fd2, LOCK_UN) == 0, "flock LOCK_EX of a descriptor open "
+	    "for reading");
+	close(fd2);
 
 	CHECK(posix_fallocate(fd, 0, 10000) == 0 && fstat(fd, &st) == 0 &&
 	    st.st_size == 10000, "posix_fallocate");

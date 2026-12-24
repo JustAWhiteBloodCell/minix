@@ -113,7 +113,7 @@ int seal_check_size(const struct vnode *vp, off_t newsize);
 int rdlink_direct(char *orig_path, char *link_path, struct fproc *rfp);
 
 /* lock.c */
-int lock_op(int fd, int req, vir_bytes arg);
+int lock_op(int fd, int req, vir_bytes arg, int any_mode);
 void lock_revive(void);
 
 /* main.c */

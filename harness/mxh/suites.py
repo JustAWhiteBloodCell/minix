@@ -1440,6 +1440,9 @@ REGRESS_CHECKS = [
      "cc -o uds_inflight uds_inflight.c", "./uds_inflight"),
     ("mmap(2) of a file checks the access mode; a fixed address is aligned",
      "cc -o mmap_access mmap_access.c", "./mmap_access"),
+    ("flock(2) gives an exclusive lock on a descriptor open only for reading "
+     "(flock made a POSIX write lock, which needs write access)",
+     "cc -o flock_rdonly flock_rdonly.c", "./flock_rdonly"),
     ("a signal directly after EV_ADD of EVFILT_SIGNAL counts (the kill "
      "overtook the message of VFS to PM)",
      "cc -o kqueue_sigorder kqueue_sigorder.c", "./kqueue_sigorder"),

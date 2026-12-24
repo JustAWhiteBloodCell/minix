@@ -37,6 +37,8 @@ int _sys_fcntl(int fd, int cmd, ...)
      case F_GETLK:
      case F_SETLK:
      case F_SETLKW:
+     case F_FLOCK_SETLK:
+     case F_FLOCK_SETLKW:
      case F_FREESP:
 	m.m_lc_vfs_fcntl.arg_ptr = (vir_bytes)va_arg(argp, struct flock *);
 	break;

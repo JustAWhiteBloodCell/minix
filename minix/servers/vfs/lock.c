@@ -18,9 +18,13 @@
 /*===========================================================================*
  *				lock_op					     *
  *===========================================================================*/
-int lock_op(int fd, int req, vir_bytes arg)
+int lock_op(int fd, int req, vir_bytes arg, int any_mode)
 {
-/* Perform the advisory locking required by POSIX. */
+/* Perform the advisory locking required by POSIX. If 'any_mode' is set (a
+ * lock of flock(2)), the open mode of the descriptor does not limit the
+ * type of the lock: flock(2) gives an exclusive lock on a descriptor that
+ * is open only for reading.
+ */
   int r, ltype, i, conflict = 0, unlocking = 0;
   mode_t mo;
   off_t first, last;
@@ -45,8 +49,10 @@ int lock_op(int fd, int req, vir_bytes arg)
   if (req == F_GETLK && ltype == F_UNLCK) return(EINVAL);
   if (!S_ISREG(f->filp_vno->v_mode) && !S_ISBLK(f->filp_vno->v_mode))
 	return(EINVAL);
-  if (req != F_GETLK && ltype == F_RDLCK && (mo & R_BIT) == 0) return(EBADF);
-  if (req != F_GETLK && ltype == F_WRLCK && (mo & W_BIT) == 0) return(EBADF);
+  if (!any_mode && req != F_GETLK && ltype == F_RDLCK && (mo & R_BIT) == 0)
+	return(EBADF);
+  if (!any_mode && req != F_GETLK && ltype == F_WRLCK && (mo & W_BIT) == 0)
+	return(EBADF);
 
   /* Compute the first and last bytes in the lock region. */
   switch (flock.l_whence) {

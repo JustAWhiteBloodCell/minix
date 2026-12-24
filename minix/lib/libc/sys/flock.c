@@ -29,7 +29,7 @@ int flock(int fd, int mode)
   case LOCK_UN: lck.l_type = F_UNLCK; break;
   default: errno = EINVAL; return -1;
   }
-  return fcntl(fd, mode & LOCK_NB ? F_SETLK : F_SETLKW, &lck);
+  return fcntl(fd, mode & LOCK_NB ? F_FLOCK_SETLK : F_FLOCK_SETLKW, &lck);
 }
 
 /** flock.c **/

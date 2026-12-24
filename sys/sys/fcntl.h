@@ -337,6 +337,8 @@ __END_DECLS
 #define F_FREESP       100
 #define F_FLUSH_FS_CACHE	101	/* invalidate cache on associated FS */
 #define F_ALLOW_SEALING	102	/* memfd_create(2) of libc: seals allowed */
+#define F_FLOCK_SETLK	103	/* F_SETLK for flock(2): any open mode */
+#define F_FLOCK_SETLKW	104	/* F_SETLKW for flock(2): any open mode */
 #endif /* defined(__minix) */
 
 #endif /* !_SYS_FCNTL_H_ */
