@@ -25,8 +25,14 @@
  * @{
  */
 
-/** Number of receive descriptors per card. */
-#define E1000_RXDESC_NR 256
+/**
+ * Number of receive descriptors per card.  The ring must hold a burst of a
+ * full TCP window (2 MB, about 1400 packets) at line rate, because the
+ * driver and the TCP/IP service empty it more slowly than a gigabit link
+ * fills it.  A full ring drops packets, and TCP without SACK needs one
+ * round trip for each lost packet.
+ */
+#define E1000_RXDESC_NR 2048
 
 /** Number of transmit descriptors per card. */
 #define E1000_TXDESC_NR 256

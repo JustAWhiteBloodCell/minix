@@ -114,10 +114,14 @@ struct ethif {
  * up to MSS/BUFSIZE+1 data pbufs, one header pbuf, one extra as margin).  The
  * difference between the per-interface guaranteed minimum and the global
  * maximum is what makes up a pool of "spares", which are really just tokens
- * allowing for enqueuing of that many pbufs.
+ * allowing for enqueuing of that many pbufs.  ETHIF_PBUF_MAX_1 is half of
+ * the maximum size of the pool, not of its current size: the pool grows
+ * only when an allocation needs it, and a limit from the current size
+ * drops the packets of a TCP burst (TCP_SND_BUF) that the pool can hold.
+ * lwIP does not send a dropped packet again before a timer expires.
  */
 #define ETHIF_PBUF_MIN		(NDEV_IOV_MAX)
-#define ETHIF_PBUF_MAX_1	(mempool_cur_buffers() >> 1)
+#define ETHIF_PBUF_MAX_1	(mempool_max_buffers() >> 1)
 #define ETHIF_PBUF_MAX_2	(NR_TCPSOCK * (TCP_MSS / MEMPOOL_BUFSIZE + 3))
 
 static unsigned int ethif_spares;
@@ -549,7 +553,7 @@ ethif_can_spare(unsigned int spares)
 	unsigned int max;
 
 	/*
-	 * Use the configured maximum, which depends on the current size of the
+	 * Use the configured maximum, which depends on the maximum size of the
 	 * buffer pool.
 	 */
 	max = ETHIF_PBUF_MAX_1;

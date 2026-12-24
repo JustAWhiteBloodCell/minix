@@ -2798,8 +2798,8 @@ LAN_GROUP = "230.77.88.1"
 # An EtherType for local experiments (IEEE 802): no protocol of the guest
 # uses the frames.
 NET_ETHERTYPE = 0x88B5
-NET_BURST = 2000
-NET_RING = 256  # E1000_RXDESC_NR
+NET_BURST = 5000
+NET_RING = 2048  # E1000_RXDESC_NR
 
 
 def _lan_frames(port: int, mac: bytes, count: int, gap: float = 0.0) -> None:
@@ -3164,13 +3164,22 @@ def _net(cfg: Config, node: Node, log) -> int:
     log(f"{'PASS' if ok else 'FAIL'}  em1 TCP offers a window of at least {NET_MIN_WINDOW} "
         f"bytes with a window scale for {NET_MIN_SCALED_WINDOW} bytes ({detail})\n")
 
+    oerrs = "netstat -in | awk '$1 == \"em1\" { print $8; exit }'"
+    oerrs_before = node.run_checked(oerrs).output.strip()
     inflight = _lan_tcp_inflight(port, mac, lambda: node.run_checked(
         f"{tcpbench} -c {NET_HOST_IP} {NET_TCP_SINK_PORT} 20 >/dev/null 2>&1 </dev/null &"))
     node.run("pkill -x tcpbench")
+    oerrs_after = node.run_checked(oerrs).output.strip()
     ok = inflight is not None and inflight >= NET_MIN_INFLIGHT
     failures += not ok
     log(f"{'PASS' if ok else 'FAIL'}  em1 TCP keeps at least {NET_MIN_INFLIGHT} bytes "
         f"in flight ({inflight})\n")
+    # A full send queue of TCP is one burst: the interface must queue all of
+    # it, not drop packets (output errors) while the buffer pool has room.
+    ok = oerrs_before == oerrs_after
+    failures += not ok
+    log(f"{'PASS' if ok else 'FAIL'}  em1 drops no packets of a TCP burst "
+        f"(output errors {oerrs_before} -> {oerrs_after})\n")
 
     _lan_arp_request(port, mac, NET_ECHO_IP)
     _lan_arp_request(port, NET_HOST_MAC, NET_OTHER_IP)
