@@ -18,7 +18,9 @@
  * pipe2 with O_ASYNC; socketpair of AF_UNIX datagram sockets;
  * getpriority and setpriority, also with a value out of the range;
  * EFAULT for a bad address that the shim reads or writes itself, a
- * SIGSEGV handler of the program, and the default action of SIGSEGV.
+ * SIGSEGV handler of the program, and the default action of SIGSEGV;
+ * getfsstat(2) and getmntinfo(3); getdomainname and setdomainname
+ * (kern.domainname).
  *
  * Root cause that it shows if it fails: the call in the shim
  * (minix/compat/fbsdshim).
@@ -35,6 +37,7 @@
 #include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <sys/mman.h>
+#include <sys/mount.h>
 #include <sys/resource.h>
 #include <sys/select.h>
 #include <sys/stat.h>
@@ -531,6 +534,31 @@ faults(void)
 }
 
 static void
+mounts(void)
+{
+	struct statfs *mi;
+	char old[256], name[256];
+	int n, i, root = 0;
+
+	n = getfsstat(NULL, 0, MNT_NOWAIT);
+	CHECK(n > 0, "getfsstat count: %d", n);
+	n = getmntinfo(&mi, MNT_NOWAIT);
+	for (i = 0; i < n; i++)
+		if (strcmp(mi[i].f_mntonname, "/") == 0 && mi[i].f_blocks > 0)
+			root = 1;
+	CHECK(n > 0 && root, "getmntinfo: %d entries, root %d", n, root);
+	errno = 0;
+	CHECK(getfsstat(NULL, 0, 0) == -1 && errno == EINVAL,
+	    "getfsstat with a bad mode");
+
+	CHECK(getdomainname(old, sizeof(old)) == 0, "getdomainname");
+	CHECK(setdomainname("fbsd.test", 9) == 0 &&
+	    getdomainname(name, sizeof(name)) == 0 &&
+	    strcmp(name, "fbsd.test") == 0, "setdomainname");
+	setdomainname(old, strlen(old));
+}
+
+static void
 reaper(void)
 {
 	struct procctl_reaper_status rs;
@@ -626,6 +654,7 @@ main(int argc, char **argv)
 	queued();
 	timers();
 	faults();
+	mounts();
 	reaper();
 	printf("%s: %s\n", argv[0], fail ? "FAIL" : "PASS");
 	return fail;

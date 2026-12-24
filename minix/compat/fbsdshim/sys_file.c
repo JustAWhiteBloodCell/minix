@@ -12,6 +12,7 @@
 #include <sys/stat.h>
 #include <sys/dirent.h>
 #include <sys/statvfs.h>
+#include <sys/mman.h>
 #include <fcntl.h>
 #include <limits.h>
 #include <minix/callnr.h>
@@ -1409,6 +1410,62 @@ sys_fstatfs(struct shim_frame *f)
 {
 	return statfs_call(f, (int) f->rdi, NULL,
 	    (struct fbsd_statfs *) f->rsi);
+}
+
+/* getfsstat(struct statfs *buf, long bufsize, int mode). The mode values
+ * MNT_WAIT and MNT_NOWAIT are the same as ST_WAIT and ST_NOWAIT; FreeBSD
+ * gives EINVAL for other modes. The MINIX
+ * entries go into memory of mmap: a struct statvfs is large.
+ */
+int
+sys_getfsstat(struct shim_frame *f)
+{
+	struct fbsd_statfs *out = (struct fbsd_statfs *) f->rdi;
+	int64_t bufsize = (int64_t) f->rsi;
+	struct shim_frame mf;
+	struct statvfs *sv;
+	message m;
+	uint64_t count, size, want, i;
+	int r;
+
+	if (bufsize < 0 || (f->rdx != ST_WAIT && f->rdx != ST_NOWAIT))
+		return FBSD_EINVAL;
+	memset(&m, 0, sizeof(m));
+	m.m_lc_vfs_getvfsstat.flags = (int) f->rdx;
+	if ((r = shim_call(VFS_PROC_NR, VFS_GETVFSSTAT, &m, &count)) != 0)
+		return r;
+	want = out == NULL ? 0 : (uint64_t) bufsize / sizeof(*out);
+	if (want == 0 || count == 0) {
+		f->result = count;
+		return 0;
+	}
+	if (want > count)
+		want = count;
+	size = want * sizeof(*sv);
+	memset(&mf, 0, sizeof(mf));
+	mf.rsi = size;
+	mf.rdx = PROT_READ | PROT_WRITE;
+	mf.r10 = 0x1000 | 0x0002;		/* MAP_ANON | MAP_PRIVATE */
+	mf.r8 = (uint64_t) -1;
+	if ((r = sys_mmap(&mf)) != 0)
+		return r;
+	sv = (struct statvfs *) mf.result;
+	memset(&m, 0, sizeof(m));
+	m.m_lc_vfs_getvfsstat.buf = (vir_bytes) sv;
+	m.m_lc_vfs_getvfsstat.len = size;
+	m.m_lc_vfs_getvfsstat.flags = (int) f->rdx;
+	if ((r = shim_call(VFS_PROC_NR, VFS_GETVFSSTAT, &m, &count)) == 0) {
+		if (count > want)
+			count = want;
+		for (i = 0; i < count; i++)
+			statfs_out(&sv[i], &out[i]);
+		f->result = count;
+	}
+	memset(&mf, 0, sizeof(mf));
+	mf.rdi = (uint64_t) sv;
+	mf.rsi = size;
+	(void) sys_munmap(&mf);
+	return r;
 }
 
 /* copy_file_range(int infd, off_t *inoffp, int outfd, off_t *outoffp,

@@ -38,7 +38,7 @@ static int usrstack(void *oldp, size_t *oldlenp);
 static int vm_guest(void *oldp, size_t *oldlenp);
 static int availpages(void *oldp, size_t *oldlenp);
 static int mib_sysctl(const int *name, unsigned int namelen, void *oldp,
-    size_t *oldlenp);
+    size_t *oldlenp, const void *newp, size_t newlen);
 
 static const struct node nodes[] = {
 	{ "kern.ostype", { 1, 1 }, 2, K_STR, "FreeBSD", 0, { 0 }, NULL },
@@ -51,6 +51,7 @@ static const struct node nodes[] = {
 	{ "kern.argmax", { 1, 8 }, 2, K_MIB, NULL, 0, { 1, 8 }, NULL },
 	{ "kern.hostname", { 1, 10 }, 2, K_MIB, NULL, 0, { 1, 10 }, NULL },
 	{ "kern.ngroups", { 1, 18 }, 2, K_MIB, NULL, 0, { 1, 18 }, NULL },
+	{ "kern.domainname", { 1, 22 }, 2, K_MIB, NULL, 0, { 1, 22 }, NULL },
 	{ "kern.boottime", { 1, 21 }, 2, K_MIB, NULL, 0, { 1, 83 }, NULL },
 	{ "kern.osreldate", { 1, 24 }, 2, K_INT, NULL, FBSD_OSRELDATE, { 0 },
 	    NULL },
@@ -167,14 +168,15 @@ availpages(void *oldp, size_t *oldlenp)
 	long pages;
 	int r;
 
-	if ((r = mib_sysctl(name, 2, &mem, &len)) != 0)
+	if ((r = mib_sysctl(name, 2, &mem, &len, NULL, 0)) != 0)
 		return r;
 	pages = (long) (mem / 4096);
 	return copy_out(&pages, sizeof(pages), oldp, oldlenp);
 }
 
 static int
-mib_sysctl(const int *name, unsigned int namelen, void *oldp, size_t *oldlenp)
+mib_sysctl(const int *name, unsigned int namelen, void *oldp, size_t *oldlenp,
+	const void *newp, size_t newlen)
 {
 	message m;
 	uint64_t res;
@@ -183,6 +185,8 @@ mib_sysctl(const int *name, unsigned int namelen, void *oldp, size_t *oldlenp)
 	memset(&m, 0, sizeof(m));
 	m.m_lc_mib_sysctl.oldp = (vir_bytes) oldp;
 	m.m_lc_mib_sysctl.oldlen = oldlenp != NULL ? *oldlenp : 0;
+	m.m_lc_mib_sysctl.newp = (vir_bytes) newp;
+	m.m_lc_mib_sysctl.newlen = newlen;
 	m.m_lc_mib_sysctl.namelen = namelen;
 	m.m_lc_mib_sysctl.namep = (vir_bytes) name;
 	memcpy(m.m_lc_mib_sysctl.name, name, sizeof(*name) * namelen);
@@ -192,12 +196,18 @@ mib_sysctl(const int *name, unsigned int namelen, void *oldp, size_t *oldlenp)
 	return r;
 }
 
+/* Get the value of node 'n', and set it to 'newp' if it is not NULL. Only
+ * the MINIX nodes can change; MIB checks the permissions.
+ */
 static int
-node_get(const struct node *n, void *oldp, size_t *oldlenp, const void *newp)
+node_get(const struct node *n, void *oldp, size_t *oldlenp, const void *newp,
+	size_t newlen)
 {
 	size_t len;
 	int iv;
 
+	if (n->kind == K_MIB)
+		return mib_sysctl(n->mmib, 2, oldp, oldlenp, newp, newlen);
 	if (newp != NULL)
 		return FBSD_EPERM;
 	switch (n->kind) {
@@ -210,10 +220,10 @@ node_get(const struct node *n, void *oldp, size_t *oldlenp, const void *newp)
 		return copy_out(&iv, sizeof(iv), oldp, oldlenp);
 	case K_LONG:
 		return copy_out(&n->val, sizeof(n->val), oldp, oldlenp);
-	case K_MIB:
-		return mib_sysctl(n->mmib, 2, oldp, oldlenp);
 	case K_FUNC:
 		return n->func(oldp, oldlenp);
+	case K_MIB:
+		break;
 	}
 	return FBSD_ENOENT;
 }
@@ -278,7 +288,7 @@ sys_sysctl(struct shim_frame *f)
 			;
 		if (j == namelen)
 			return node_get(&nodes[i], (void *) f->rdx, oldlenp,
-			    (const void *) f->r8);
+			    (const void *) f->r8, f->r9);
 	}
 	return FBSD_ENOENT;
 }
@@ -300,7 +310,7 @@ sys_sysctlbyname(struct shim_frame *f)
 	for (i = 0; i < NNODES; i++)
 		if (str_eq(nodes[i].name, name, namelen))
 			return node_get(&nodes[i], (void *) f->rdx, oldlenp,
-			    (const void *) f->r8);
+			    (const void *) f->r8, f->r9);
 	return FBSD_ENOENT;
 }
 

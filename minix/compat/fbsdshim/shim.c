@@ -150,6 +150,7 @@ static const shim_handler_t table[FBSD_SYS_MAXSYSCALL] = {
 	[FBSD_SYS_shutdown]	= sys_shutdown,
 	[FBSD_SYS_statfs]	= sys_statfs,
 	[FBSD_SYS_fstatfs]	= sys_fstatfs,
+	[FBSD_SYS_getfsstat]	= sys_getfsstat,
 	[FBSD_SYS_copy_file_range]	= sys_copy_file_range,
 	[FBSD_SYS_link]	= sys_link,
 	[FBSD_SYS_linkat]	= sys_linkat,
