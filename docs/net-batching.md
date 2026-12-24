@@ -100,11 +100,30 @@ sequence ID does not follow the last one. The drivers call
 `netdriver_send()` and `netdriver_recv()` once for each interrupt, thus a
 reply has the results of all packets of one interrupt.
 
-### 4. The drivers do not change
+### 4. The drivers do not have to change
 
 The driver interface (`ndr_send`, `ndr_recv`, `netdriver_copyin()`,
 `netdriver_copyout()`) does not change. All drivers use libnetdriver, thus
 all drivers get the batches when they are linked again.
+
+### 5. One copy call for a batch (optional for a driver)
+
+Each packet also costs one `SAFECOPY` kernel call for its data, and in most
+drivers one write to a device register (the tail of the descriptor queue).
+A driver can collect these for a batch:
+
+* `netdriver_copyin_defer()` and `netdriver_copyout_defer()` add the copy
+  to a list in libnetdriver, and do not copy at once.
+* Before libnetdriver sends a reply for any of the packets, it does all
+  copies of the list with one `VSAFECOPY` kernel call (at most `SCPVEC_NR`
+  elements; when the list is full, libnetdriver copies earlier).
+* Then libnetdriver calls `ndr_send_done` or `ndr_recv_done` of the driver.
+  The driver gives the buffers to the device only in these calls, with one
+  register write for all of them: until then the data is not there (send),
+  or the device must not write new data in the buffer (receive).
+
+`e1000` and `virtio_net` use the deferred copies. The other drivers use
+`netdriver_copyin()` and `netdriver_copyout()`, which copy at once.
 
 ## Result
 
@@ -142,6 +161,7 @@ on any CPU. Fewer messages also make less work for the big kernel lock.
 
 ## Later steps
 
-1. More pending send requests in libnetdriver (`NETDRIVER_SENDQ_MAX`).
+1. More pending send requests in libnetdriver (`NETDRIVER_SENDQ_MAX`), so
+   that a batch of deferred copies can hold more send packets.
 2. Packet buffers in memory that lwIP and the driver share (`VM_REMAP`),
    so that the driver does not copy the data with a kernel call.

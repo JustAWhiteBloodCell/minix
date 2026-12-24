@@ -37,6 +37,8 @@ struct netdriver {
 	void (* ndr_intr)(unsigned int mask);
 	void (* ndr_tick)(void);
 	void (* ndr_other)(const message * m_ptr, int ipc_status);
+	void (* ndr_send_done)(void);
+	void (* ndr_recv_done)(void);
 };
 
 /* Functions defined by libnetdriver. */
@@ -62,6 +64,10 @@ void netdriver_copyin(struct netdriver_data * __restrict data, size_t off,
 	void * __restrict ptr, size_t size);
 void netdriver_copyout(struct netdriver_data * __restrict data, size_t off,
 	const void * __restrict ptr, size_t size);
+void netdriver_copyin_defer(struct netdriver_data * __restrict data,
+	size_t off, void * __restrict ptr, size_t size);
+void netdriver_copyout_defer(struct netdriver_data * __restrict data,
+	size_t off, const void * __restrict ptr, size_t size);
 
 void netdriver_portinb(struct netdriver_data * data, size_t off, long port,
 	size_t size);

@@ -57,6 +57,17 @@ struct reply_batch {
 static struct reply_batch send_batch = { .rb_type = NDEV_SEND_REPLY };
 static struct reply_batch recv_batch = { .rb_type = NDEV_RECV_REPLY };
 
+/*
+ * Copies of packet data that netdriver_copyin_defer() and
+ * netdriver_copyout_defer() collect.  One SYS_VSAFECOPY kernel call does all
+ * of them.  The copies are done before the reply of any of their requests
+ * goes out, and before the driver gets the ndr_send_done or ndr_recv_done
+ * call that lets it give the buffers to the device.
+ */
+static struct vscp_vec defer_vec[SCPVEC_NR];
+static unsigned int defer_count;
+static int defer_send, defer_recv;
+
 static int pending_status;
 static endpoint_t status_endpt;
 
@@ -223,6 +234,121 @@ netdriver_copyout(struct netdriver_data * __restrict data, size_t off,
 }
 
 /*
+ * Do all collected copies of packet data with one kernel call.  Then tell the
+ * driver that the buffers of the copies are ready.
+ */
+static void
+flush_copies(void)
+{
+	int r, send, recv;
+
+	if (defer_count == 0)
+		return;
+
+	if (defer_count == 1)
+		r = (defer_vec[0].v_to == SELF) ?
+		    sys_safecopyfrom(defer_vec[0].v_from, defer_vec[0].v_gid,
+		    defer_vec[0].v_offset, defer_vec[0].v_addr,
+		    defer_vec[0].v_bytes) :
+		    sys_safecopyto(defer_vec[0].v_to, defer_vec[0].v_gid,
+		    defer_vec[0].v_offset, defer_vec[0].v_addr,
+		    defer_vec[0].v_bytes);
+	else
+		r = sys_vsafecopy(defer_vec, defer_count);
+
+	if (r != OK)
+		panic("netdriver: unable to copy data: %d", r);
+
+	send = defer_send;
+	recv = defer_recv;
+	defer_count = 0;
+	defer_send = defer_recv = FALSE;
+
+	if (send && netdriver_table->ndr_send_done != NULL)
+		netdriver_table->ndr_send_done();
+	if (recv && netdriver_table->ndr_recv_done != NULL)
+		netdriver_table->ndr_recv_done();
+}
+
+/*
+ * Add the copies of packet data for one request to the collected copies.  If
+ * there is not sufficient space for them, do the collected copies first.
+ */
+static void
+netdriver_copy_defer(struct netdriver_data * data, size_t off, vir_bytes addr,
+	size_t size, int copyin)
+{
+	size_t chunk;
+	unsigned int i, v;
+
+	off = netdriver_prepare_copy(data, off, size, &i);
+
+	if (defer_count + data->count - i > SCPVEC_NR)
+		flush_copies();
+
+	for (v = defer_count; size > 0; v++) {
+		chunk = data->iovec[i].iov_size - off;
+		if (chunk > size)
+			chunk = size;
+		assert(chunk > 0);
+		assert(v < SCPVEC_NR);
+
+		if (copyin) {
+			defer_vec[v].v_from = data->endpt;
+			defer_vec[v].v_to = SELF;
+		} else {
+			defer_vec[v].v_from = SELF;
+			defer_vec[v].v_to = data->endpt;
+		}
+		defer_vec[v].v_gid = data->iovec[i].iov_grant;
+		defer_vec[v].v_offset = off;
+		defer_vec[v].v_addr = addr;
+		defer_vec[v].v_bytes = chunk;
+
+		i++;
+		off = 0;
+		addr += chunk;
+		size -= chunk;
+	}
+
+	defer_count = v;
+	if (copyin)
+		defer_send = TRUE;
+	else
+		defer_recv = TRUE;
+}
+
+/*
+ * Copy in packet data later, before the ndr_send_done call.  The driver must
+ * not give the buffer at 'ptr' to the device before that call.  Only a driver
+ * with an ndr_send_done function can use this function.
+ */
+void
+netdriver_copyin_defer(struct netdriver_data * __restrict data, size_t off,
+	void * __restrict ptr, size_t size)
+{
+
+	assert(netdriver_table->ndr_send_done != NULL);
+
+	netdriver_copy_defer(data, off, (vir_bytes)ptr, size, TRUE /*copyin*/);
+}
+
+/*
+ * Copy out packet data later, before the ndr_recv_done call.  The driver must
+ * not give the buffer at 'ptr' back to the device before that call.  Only a
+ * driver with an ndr_recv_done function can use this function.
+ */
+void
+netdriver_copyout_defer(struct netdriver_data * __restrict data, size_t off,
+	const void * __restrict ptr, size_t size)
+{
+
+	assert(netdriver_table->ndr_recv_done != NULL);
+
+	netdriver_copy_defer(data, off, (vir_bytes)ptr, size, FALSE /*copyin*/);
+}
+
+/*
  * Send a reply to a request.
  */
 static void
@@ -244,6 +370,9 @@ flush_batch(struct reply_batch * rb)
 
 	if (rb->rb_count == 0)
 		return;
+
+	/* The data of the requests must be copied before their replies. */
+	flush_copies();
 
 	memset(&m, 0, sizeof(m));
 	m.m_type = rb->rb_type;
