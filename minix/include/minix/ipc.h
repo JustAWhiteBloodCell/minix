@@ -773,7 +773,7 @@ _ASSERT_MSG_SIZE(mess_lc_vfs_mount);
 typedef struct {
 	vir_bytes name;
 	size_t len;
-	int flags;
+	int flags;		/* of VFS_OPEN: O_*; of VFS_CHMOD: AT_SYMLINK_NOFOLLOW */
 	mode_t mode;
 	char buf[M_PATH_STRING_MAX];
 } mess_lc_vfs_path;

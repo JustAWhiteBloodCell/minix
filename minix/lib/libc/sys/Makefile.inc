@@ -1,7 +1,7 @@
 .PATH:	${NETBSDSRCDIR}/minix/lib/libc/sys
 
 SRCS+= 	accept.c access.c adjtime.c bind.c brk.c sbrk.c m_closefrom.c getsid.c getpgid.c modctl.c \
-	chdir.c chmod.c fchmod.c chown.c fchown.c lchown.c chroot.c close.c \
+	chdir.c chmod.c fchmod.c lchmod.c chown.c fchown.c lchown.c chroot.c close.c \
 	clock_getres.c clock_gettime.c clock_nanosleep.c clock_settime.c \
 	connect.c dup.c dup2.c execve.c fcntl.c flock.c fpathconf.c fork.c \
 	fstatfs.c fstatvfs.c fsync.c ftruncate.c gcov_flush_sys.c getdents.c \
@@ -35,10 +35,9 @@ SRCS+=	at.c madvise.c posix_fallocate.c
 # Minix specific syscalls / utils.
 SRCS+= kernel_utils.c sprofile.c stack_utils.c _mcontext.c
 
-# Emulation for missing lchmod/lchflags
-OBJS+= lchflags.o lchmod.o
+# Emulation for missing lchflags
+OBJS+= lchflags.o
 lchflags.go lchflags.o lchflags.pico lchflags.bc: ${NETBSDSRCDIR}/tools/compat/lchflags.c
-lchmod.go lchmod.o lchmod.pico lchmod.bc: ${NETBSDSRCDIR}/tools/compat/lchmod.c
 
 .include "${NETBSDSRCDIR}/minix/lib/libc/arch/${ARCHSUBDIR}/sys/Makefile.inc"
 .include "${NETBSDSRCDIR}/minix/lib/libc/arch/${ARCHSUBDIR}/Makefile.inc"

@@ -294,6 +294,19 @@ static const struct flags at_flags[] = {
 };
 
 static int
+vfs_chmod_out(struct trace_proc * proc, const message * m_out)
+{
+
+	put_path(proc, m_out);
+	put_mode(proc, "mode", m_out->m_lc_vfs_path.mode);
+	if (m_out->m_lc_vfs_path.flags != 0)
+		put_flags(proc, "flag", at_flags, COUNT(at_flags), "0x%x",
+		    m_out->m_lc_vfs_path.flags);
+
+	return CT_DONE;
+}
+
+static int
 vfs_chown_out(struct trace_proc * proc, const message * m_out)
 {
 
@@ -2381,7 +2394,7 @@ static const struct call_handler vfs_map[] = {
 	VFS_CALL(CHDIR) = HANDLER("chdir", vfs_path_out, default_in),
 	VFS_CALL(MKDIR) = HANDLER("mkdir", vfs_path_mode_out, default_in),
 	VFS_CALL(MKNOD) = HANDLER("mknod", vfs_mknod_out, default_in),
-	VFS_CALL(CHMOD) = HANDLER("chmod", vfs_path_mode_out, default_in),
+	VFS_CALL(CHMOD) = HANDLER("chmod", vfs_chmod_out, default_in),
 	VFS_CALL(CHOWN) = HANDLER("chown", vfs_chown_out, default_in),
 	VFS_CALL(MOUNT) = HANDLER("mount", vfs_mount_out, default_in),
 	VFS_CALL(UMOUNT) = HANDLER("umount", vfs_umount_out, vfs_umount_in),

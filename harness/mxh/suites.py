@@ -1230,7 +1230,8 @@ REGRESS_CHECKS = [
      "c++ -o siglist_cxx siglist_cxx.cpp", "./siglist_cxx"),
     ("posix_fallocate is in libc and checks its arguments",
      "cc -o posix_fallocate posix_fallocate.c", "./posix_fallocate"),
-    ("fchmodat is in libc",
+    ("fchmodat is in libc; fchmodat with AT_SYMLINK_NOFOLLOW and lchmod change a link "
+     "(the chmod request had no flag for a link)",
      "cc -o fchmodat fchmodat.c", "./fchmodat"),
     ("the *at calls start a relative path in the directory of the descriptor",
      "cc -o at_calls at_calls.c", "./at_calls"),

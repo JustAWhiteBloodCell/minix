@@ -169,39 +169,13 @@ readlinkat(int fd, const char *path, char *buf, size_t bufsize)
 	    0);
 }
 
-/*
- * The mode of a symbolic link has no effect, and VFS has no call to change it.
- * Thus fchmodat(2) with AT_SYMLINK_NOFOLLOW changes a file that is not a
- * symbolic link, and gives EOPNOTSUPP for a symbolic link.
- */
-static int
-at_nofollow_check(int fd, const char *path, int flags)
-{
-	struct stat st;
-
-	if ((flags & ~AT_SYMLINK_NOFOLLOW) != 0) {
-		errno = EINVAL;
-		return -1;
-	}
-	if (flags & AT_SYMLINK_NOFOLLOW) {
-		if (fstatat(fd, path, &st, AT_SYMLINK_NOFOLLOW) == -1)
-			return -1;
-		if (S_ISLNK(st.st_mode)) {
-			errno = EOPNOTSUPP;
-			return -1;
-		}
-	}
-	return 0;
-}
-
 int
 fchmodat(int fd, const char *path, mode_t mode, int flags)
 {
 	message m;
 
-	if (at_nofollow_check(fd, path, flags) == -1)
-		return -1;
 	memset(&m, 0, sizeof(m));
+	m.m_lc_vfs_path.flags = flags;
 	m.m_lc_vfs_path.mode = mode;
 	_loadname(path, &m);
 	return at_syscall(VFS_CHMOD, &m, at_dirfd(fd, path), AT_FDCWD, 0);

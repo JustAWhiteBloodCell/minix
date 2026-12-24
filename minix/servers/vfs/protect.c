@@ -25,8 +25,8 @@
  *===========================================================================*/
 int do_chmod(void)
 {
-/* Perform the chmod(name, mode) and fchmod(fd, mode) system calls.
- * syscall might provide 'name' embedded in the message.
+/* Perform the chmod(name, mode), lchmod(name, mode) and fchmod(fd, mode)
+ * system calls. The syscall might provide 'name' embedded in the message.
  */
 
   struct filp *flp;
@@ -40,11 +40,14 @@ int do_chmod(void)
 
   flp = NULL;
 
-  lookup_init(&resolve, fullpath, PATH_NOFLAGS, &vmp, &vp);
-  resolve.l_vmnt_lock = VMNT_READ;
-  resolve.l_vnode_lock = VNODE_WRITE;
-
   if (job_call_nr == VFS_CHMOD) {
+	if (job_m_in.m_lc_vfs_path.flags & ~AT_SYMLINK_NOFOLLOW)
+		return(EINVAL);
+	lookup_init(&resolve, fullpath,
+	    (job_m_in.m_lc_vfs_path.flags & AT_SYMLINK_NOFOLLOW) ?
+	    PATH_RET_SYMLINK : PATH_NOFLAGS, &vmp, &vp);
+	resolve.l_vmnt_lock = VMNT_READ;
+	resolve.l_vnode_lock = VNODE_WRITE;
 	new_mode = job_m_in.m_lc_vfs_path.mode;
 	/* Temporarily open the file */
 	if (copy_path(fullpath, sizeof(fullpath)) != OK)
