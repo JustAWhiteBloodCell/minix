@@ -26,7 +26,13 @@
 uma_zone_t namei_zone;
 u_int	ncsizefactor = 2;
 struct nchstats nchstats;
-struct vnode *rootvnode;
+/*
+ * The root directory of the system is not in this process. rootvnode stands
+ * for it: a vnode of no mount of this process. ffs_fsfail_cleanup_locked()
+ * compares the mount of a failed disk with rootvnode->v_mount.
+ */
+static struct vnode root_elsewhere;
+struct vnode *rootvnode = &root_elsewhere;
 __uint32_t inotify_rename_cookie;
 
 /* The vnode of the disk, with a reference of its own. */

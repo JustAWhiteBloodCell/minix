@@ -21,6 +21,11 @@ CPPFLAGS.${f}+=	${FBSDVFS_CPPFLAGS} -DFFS
 COPTS.${f}+=	-Wno-error
 .endfor
 
+# When the disk is gone (ENXIO), ffs_fsfail_cleanup_locked() starts a forced
+# unmount. In MINIX-CS VFS owns the mounts: fbsdvfs_fsfail_unmount() keeps
+# the file system mounted, and VFS unmounts it.
+CPPFLAGS.ffs_vfsops.c+=	-Ddounmount=fbsdvfs_fsfail_unmount
+
 # The SYSINITs of the libraries are in linker sets, which no symbol refers
 # to: the program links all of libfbsdvfs.
 DPADD+=	${LIBFBSDVFS} ${LIBFBSDKPI} ${LIBCHARDRIVER} ${LIBFSDRIVER} \

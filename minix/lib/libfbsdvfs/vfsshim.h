@@ -46,4 +46,8 @@ struct ucred *fbsdvfs_crget(uid_t uid, gid_t gid);
 /* namecache.c: the vnode of the disk of the mount, for namei(9). */
 extern struct vnode *fbsdvfs_disk_vnode;
 
+/* server.c: dounmount() of ffs_fsfail_cleanup_locked() (see the ufs Makefile). */
+int	fbsdvfs_fsfail_unmount(struct mount *mp, uint64_t flags,
+	    struct thread *td);
+
 #endif /* !_FBSDVFS_SHIM_H_ */

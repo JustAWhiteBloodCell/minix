@@ -268,6 +268,25 @@ fbsdvfs_unmount(void)
 	return (error);
 }
 
+/*
+ * The disk of the file system is gone (ENXIO): ffs_fsfail_cleanup_locked()
+ * calls this function in place of dounmount() (see the Makefile of ufs). An
+ * unmount in this process does not tell VFS, and the next request of VFS then
+ * finds no file system. Thus the file system stays mounted: the FreeBSD code
+ * ignores the errors of the disk from now on, the requests give errors, and
+ * VFS does the unmount.
+ */
+int
+fbsdvfs_fsfail_unmount(struct mount *mp, uint64_t flags __unused,
+    struct thread *td __unused)
+{
+
+	printf("%s: the disk is gone; unmount the file system\n",
+	    mp->mnt_stat.f_mntonname);
+	vfs_rel(mp);
+	return (0);
+}
+
 int
 fbsdvfs_statfs(struct fbsdvfs_statfs *st)
 {
@@ -346,11 +365,27 @@ static int
 srv_lookup(struct vnode *dvp, struct vnode **vpp, struct componentname *cn)
 {
 
+	int error;
+
 	*vpp = NULL;
 	if (dvp->v_type != VDIR)
 		return (ENOTDIR);
 	if (cn->cn_namelen > NAME_MAX)
 		return (ENAMETOOLONG);
+	/*
+	 * namei(9) gives "." from the name cache (vfs_cache_lookup()), without
+	 * VOP_LOOKUP(), which reads the directory. Each lookup of VFS starts
+	 * with ".", also when the disk is gone and the unmount needs it.
+	 */
+	if (cn->cn_nameiop == LOOKUP && cn->cn_namelen == 1 &&
+	    cn->cn_nameptr[0] == '.') {
+		if ((error = VOP_ACCESS(dvp, VEXEC, cn->cn_cred,
+		    curthread)) != 0)
+			return (error);
+		vref(dvp);
+		*vpp = dvp;
+		return (0);
+	}
 	return (VOP_LOOKUP(dvp, vpp, cn));
 }
 

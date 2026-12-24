@@ -3820,6 +3820,7 @@ def _usb_disk(cfg: Config, node: Node, log) -> int:
     first = gone = again = []
     mark = mark_again = parts = ""
     driver_gone = None
+    ufs_mounted = ufs_pulled = ""
     powered_off = False
     desc = None
     written = b""
@@ -3868,6 +3869,19 @@ def _usb_disk(cfg: Config, node: Node, log) -> int:
             again = wait_disk(True, 30)
             if again:
                 mark_again = read_mark(again[0])
+                # UFS on the stick, and the stick goes while it is mounted:
+                # the ufs service gets ENXIO. It must stay, give errors, and
+                # let VFS unmount the file system.
+                ufs_mounted = node.run(
+                    f"newfs /dev/{again[0]}s1 >/dev/null && mkdir -p /mnt/ustick && "
+                    f"mount -t ufs /dev/{again[0]}s1 /mnt/ustick && "
+                    "echo data >/mnt/ustick/f && sync && echo ufs-mounted",
+                    timeout=120).output
+                qmp("device_del", id="ustick")
+                wait_disk(False, 30)
+                ufs_pulled = node.run(
+                    "echo more >/mnt/ustick/g; sync; ls /mnt/ustick >/dev/null; "
+                    "umount /mnt/ustick && echo ufs-unmounted", timeout=120).output
             time.sleep(1)
             # With xhci, a shutdown stops a driver that has PCI functions
             # while devman has the SIGTERM of the shutdown: RS asks the PCI
@@ -3886,8 +3900,12 @@ def _usb_disk(cfg: Config, node: Node, log) -> int:
             node.machine.stop()
             node.start()
     log("".join(f"      {line}\n" for line in console.splitlines()
-                if re.match(r"(xhci|usb|devmand|New USB)", line)))
+                if re.match(r"(xhci|usb|devmand|New USB|UFS|VM:|/mnt)", line)))
     log(f"      disks: {first}, after the removal: {gone}, again: {again}\n")
+    log(f"      UFS on the stick: {ufs_mounted.split()}, after the removal: "
+        f"{ufs_pulled.split()}\n")
+    if not powered_off:
+        log("".join(f"      {line}\n" for line in console.splitlines()[-40:]))
     log(f"      partition nodes: {parts.split()}\n")
     log("".join(f"      {line}\n" for line in (desc.output if desc else "").splitlines()))
     checks = [
@@ -3903,6 +3921,10 @@ def _usb_disk(cfg: Config, node: Node, log) -> int:
         ("devmand stops usb_storage when the stick is removed", driver_gone == "0"),
         ("a stick that is added again works, as da0 again",
          again == ["da0"] and mark_again == USB_DISK_MARK.decode()),
+        ("UFS on a stick that goes while it is mounted: the ufs service stays, "
+         "and the unmount works",
+         "ufs-mounted" in ufs_mounted and "ufs-unmounted" in ufs_pulled and
+         "VM: pagefault" not in console),
         ("the node powers off while xhci and usb_storage run", powered_off),
         ("no panic", "panic" not in console),
     ]
