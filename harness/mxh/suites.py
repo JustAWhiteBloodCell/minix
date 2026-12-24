@@ -1141,6 +1141,10 @@ REGRESS_CHECKS = [
     ("the C11 headers <stdalign.h> and <stdnoreturn.h> are installed, and "
      "<assert.h> defines static_assert",
      "cc -std=c11 -o c11_headers c11_headers.c", "./c11_headers"),
+    ("dlclose(): an atexit() handler of the unloaded object runs at "
+     "dlclose, and exit() does not call into the unmapped object",
+     "cc -shared -fPIC -o dlclose_atexit_mod.so dlclose_atexit_mod.c && "
+     "cc -o dlclose_atexit dlclose_atexit.c", "./dlclose_atexit"),
     ("<float.h> defines the C11 macros FLT_DECIMAL_DIG, DBL_DECIMAL_DIG, "
      "LDBL_DECIMAL_DIG, the TRUE_MIN and the HAS_SUBNORM values",
      "cc -std=c11 -D_POSIX_C_SOURCE=200809L -o c11_float c11_float.c",

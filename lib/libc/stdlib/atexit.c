@@ -37,6 +37,7 @@ __RCSID("$NetBSD: atexit.c,v 1.29 2015/04/19 18:15:26 joerg Exp $");
 #include "reentrant.h"
 
 #include <assert.h>
+#include <dlfcn.h>
 #include <stdlib.h>
 
 #include "atexit.h"
@@ -173,8 +174,28 @@ __cxa_atexit(void (*func)(void *), void *arg, void *dso)
 }
 
 /*
+ * Return the load address of the object that holds addr, or NULL.
+ */
+static void *
+object_base(const void *addr)
+{
+#ifdef _LIBMINC
+	/* The system services do not load objects. */
+	return NULL;
+#else
+	Dl_info info;
+
+	if (dladdr(addr, &info) == 0)
+		return NULL;
+	return info.dli_fbase;
+#endif
+}
+
+/*
  * Run the list of atexit handlers.  If dso is NULL, run all of them,
- * otherwise run only those matching the specified dso.
+ * otherwise run only those matching the specified dso.  An atexit()
+ * handler has no dso; it matches when its function is in the object of
+ * dso, because dlclose() unmaps that object before exit() runs.
  *
  * Note that we can be recursively invoked; rtld cleanup is via an
  * atexit handler, and rtld cleanup invokes _fini() for DSOs, which
@@ -187,6 +208,7 @@ __cxa_finalize(void *dso)
 	struct atexit_handler *ah, *dead_handlers = NULL, **prevp;
 	void (*cxa_func)(void *);
 	void (*atexit_func)(void);
+	void *dso_base = dso == NULL ? NULL : object_base(dso);
 
 	mutex_lock(&__atexit_mutex);
 	call_depth++;
@@ -202,7 +224,9 @@ __cxa_finalize(void *dso)
 	 */
 again:
 	for (prevp = &atexit_handler_stack; (ah = (*prevp)) != NULL;) {
-		if (dso == NULL || dso == ah->ah_dso || ah->ah_atexit == NULL) {
+		if (dso == NULL || dso == ah->ah_dso || ah->ah_atexit == NULL ||
+		    (ah->ah_dso == NULL && dso_base != NULL &&
+		    object_base((const void *)ah->ah_atexit) == dso_base)) {
 			if (ah->ah_atexit != NULL) {
 				void *p = atexit_handler_stack;
 				if (ah->ah_dso != NULL) {
