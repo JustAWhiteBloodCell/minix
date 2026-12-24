@@ -91,7 +91,10 @@ main(void)
 	stop = 1;
 	pthread_join(t, NULL);
 
-	check(self0 >= 0 && self1 - self0 >= 1.0 && real < 20 &&
+	/* The clocks move in ticks: a difference of exactly 1 s can be a little
+	 * less than 1.0 as a double (1.001 - 0.001).
+	 */
+	check(self0 >= 0 && self1 - self0 >= 1.0 - 1e-6 && real < 20 &&
 	    self1 - self0 <= real + 0.1,
 	    "a thread that uses the CPU has that time on its clock, and not "
 	    "more than the real time");
