@@ -35,30 +35,32 @@ LDADD.test59=	-lmthread
 LDADD.test76=	-lutil
 LDADD.test77=	-lutil
 
-# Some have an extra file
+# Some have an extra file. The extra C files are in SRCS.<program>, not in
+# OBJS.<program>: then their objects have dependency files, and a change of
+# a header compiles them again.
 OBJS.test57=	test57loop.o
-OBJS.test56+=   common-socket.o
-OBJS.test80+=   common-socket.o
-OBJS.test81+=   common-socket.o
+SRCS.test56=	test56.c common-socket.c
+SRCS.test80=	test80.c common-socket.c
+SRCS.test81=	test81.c common-socket.c
 
 # Cache testing programs
-OBJS.test71+=	testcache.o
-OBJS.test72+=	testcache.o
-OBJS.test74+=	testcache.o
+SRCS.test71=	test71.c testcache.c
+SRCS.test72=	test72.c testcache.c
+SRCS.test74=	test74.c testcache.c
 LDADD.test72+=	-lminixfs
 
 PROGS += testvm
-OBJS.testvm+=	testcache.o
+SRCS.testvm=	testvm.c testcache.c
 LDSTATIC.testvm= -static
 LDADD.testvm+=	-lsys -ltimers 
 
 FILES += testvm.conf
 
 # Network stack testing programs
-OBJS.test90+=	socklib.o
-OBJS.test91+=	socklib.o
-OBJS.test92+=	socklib.o
-OBJS.test93+=	socklib.o
+SRCS.test90=	test90.c socklib.c
+SRCS.test91=	test91.c socklib.c
+SRCS.test92=	test92.c socklib.c
+SRCS.test93=	test93.c socklib.c
 # Uncomment the following lines to use SOCKLIB_SWEEP_GENERATE=1/2 in socklib.c
 #.PATH: ${NETBSDSRCDIR}/minix/usr.bin/trace
 #OBJS.test90+=	error.o
@@ -123,7 +125,8 @@ PROGS+=		test63 mod
 .endif # ${MKPIC} == "yes"
 
 .for o in ${PROGS}
-OBJS.${o} += common.o
+SRCS.${o}?=	${o}.c
+SRCS.${o}+=	common.c
 .endfor
 
 .include "./arch/${MACHINE_ARCH}/Makefile.inc"
