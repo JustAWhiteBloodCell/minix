@@ -28,7 +28,8 @@ void init_locks(void)
   struct file_lock *table;
   int i, n;
 
-  n = table_size(LOCKS_PARAM, LOCKS_DEFAULT, LOCKS_MIN, LOCKS_MAX);
+  n = env_table_size(LOCKS_PARAM, LOCKS_DEFAULT, LOCKS_MIN, LOCKS_MAX,
+	TRUE);
   if ((table = calloc(n, sizeof(table[0]))) == NULL)
 	panic("no memory for %d file locks", n);
   for (i = 0; i < n - 1; i++)

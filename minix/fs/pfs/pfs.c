@@ -7,14 +7,16 @@
 #include <assert.h>
 
 /*
- * The following constant defines the number of inodes in PFS, which is
- * therefore the maximum number of open pipes and cloned devices that can be
- * used in the entire system.  A pipe gets its data buffer only when it is made,
- * thus an inode that is not in use takes only the size of its entry.  The
- * vnode table of VFS (boot parameter vfs_vnodes) also limits the number of
- * pipes.
+ * The number of inodes in PFS is the maximum number of open pipes and sockets
+ * in the entire system. The boot parameter pfs_inodes gives it. A pipe gets
+ * its data buffer only when it is made, thus an inode that is not in use takes
+ * only the size of its entry. The vnode table of VFS (boot parameter
+ * vfs_vnodes) also limits the number of pipes and sockets.
  */
-#define PFS_NR_INODES	16384		/* maximum number of inodes in PFS */
+#define INODES_PARAM	"pfs_inodes"
+#define INODES_DEFAULT	16384
+#define INODES_MIN	64
+#define INODES_MAX	(1 << 20)
 
 /* The following bits can be combined in the inode's i_update field. */
 #define ATIME		0x1		/* update access time later */
@@ -40,7 +42,8 @@ static struct inode {
 	unsigned char i_free;		/* sanity check: is the inode free? */
 
 	LIST_ENTRY(inode) i_next;	/* next element in free list */
-} inode[PFS_NR_INODES];
+} *inode;
+static unsigned int nr_inodes;		/* number of entries in inode */
 
 static LIST_HEAD(, inode) free_inodes;	/* list of free inodes */
 
@@ -54,6 +57,13 @@ pfs_mount(dev_t __unused dev, unsigned int __unused flags,
 	struct inode *rip;
 	unsigned int i;
 
+	if (inode == NULL) {
+		nr_inodes = env_table_size(INODES_PARAM, INODES_DEFAULT,
+		    INODES_MIN, INODES_MAX, TRUE);
+		if ((inode = calloc(nr_inodes, sizeof(inode[0]))) == NULL)
+			panic("PFS: no memory for %u inodes", nr_inodes);
+	}
+
 	LIST_INIT(&free_inodes);	/* initialize the free list */
 
 	/*
@@ -61,7 +71,7 @@ pfs_mount(dev_t __unused dev, unsigned int __unused flags,
 	 * inode numbers end up being used first.  Silly?  Sure, but aesthetics
 	 * are worth something, too..
 	 */
-	for (i = PFS_NR_INODES; i > 0; i--) {
+	for (i = nr_inodes; i > 0; i--) {
 		rip = &inode[i - 1];
 
 		/* Inode number 0 is reserved.  See also pfs_findnode. */
@@ -91,11 +101,11 @@ pfs_unmount(void)
 	unsigned int i;
 
 	/* Warn about in-use inodes.  There's nothing else we can do. */
-	for (i = 0; i < PFS_NR_INODES; i++)
+	for (i = 0; i < nr_inodes; i++)
 		if (inode[i].i_free == FALSE)
 			break;
 
-	if (i < PFS_NR_INODES)
+	if (i < nr_inodes)
 		printf("PFS: unmounting while busy!\n");
 }
 
@@ -108,7 +118,7 @@ pfs_findnode(ino_t ino_nr)
 	struct inode *rip;
 
 	/* Inode numbers are 1-based, because inode number 0 is reserved. */
-	if (ino_nr < 1 || ino_nr > PFS_NR_INODES)
+	if (ino_nr < 1 || ino_nr > nr_inodes)
 		return NULL;
 
 	rip = &inode[ino_nr - 1];

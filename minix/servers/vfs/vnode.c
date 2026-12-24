@@ -206,8 +206,8 @@ void init_vnodes(void)
   struct vnode *vp;
   unsigned nr_buckets;
 
-  nr_vnodes = table_size(VNODES_PARAM, VNODES_DEFAULT, VNODES_MIN,
-	VNODES_MAX);
+  nr_vnodes = env_table_size(VNODES_PARAM, VNODES_DEFAULT, VNODES_MIN,
+	VNODES_MAX, TRUE);
   for (nr_buckets = 1; nr_buckets < (unsigned) nr_vnodes / 4; nr_buckets <<= 1)
 	;
   bucket_mask = nr_buckets - 1;

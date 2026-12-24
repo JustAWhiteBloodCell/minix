@@ -75,7 +75,8 @@ void init_filps(void)
 /* Initialize filps */
   struct filp *f;
 
-  nr_filps = table_size(FILPS_PARAM, FILPS_DEFAULT, FILPS_MIN, FILPS_MAX);
+  nr_filps = env_table_size(FILPS_PARAM, FILPS_DEFAULT, FILPS_MIN, FILPS_MAX,
+	TRUE);
   if ((filp = calloc(nr_filps, sizeof(filp[0]))) == NULL)
 	panic("no memory for %d filps", nr_filps);
   filp_top = 0;
@@ -124,10 +125,10 @@ void fdt_init(struct fdtable *fdt, int slot)
   static int nofile_cur = -1, nofile_max;
 
   if (nofile_cur < 0) {
-	nofile_max = table_size(NOFILE_MAX_PARAM, NOFILE_MAX_DEFAULT,
-		FD_CHUNK, FD_TABLE_MAX);
-	nofile_cur = table_size(NOFILE_PARAM, NOFILE_DEFAULT, 64,
-		nofile_max);
+	nofile_max = env_table_size(NOFILE_MAX_PARAM, NOFILE_MAX_DEFAULT,
+		FD_CHUNK, FD_TABLE_MAX, TRUE);
+	nofile_cur = env_table_size(NOFILE_PARAM, NOFILE_DEFAULT, 64,
+		nofile_max, TRUE);
   }
 
   memset(fdt->fd_chunk, 0, sizeof(fdt->fd_chunk));

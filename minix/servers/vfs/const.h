@@ -13,7 +13,7 @@
 
 #define NR_NONEDEVS	NR_MNTS	/* # slots in nonedev bitmap */
 
-/* The sizes of the tables that VFS allocates at the start (table_size()). A
+/* The sizes of the tables that VFS allocates at the start (env_table_size()). A
  * boot parameter can change each size, between its minimum and its maximum.
  */
 #define FILPS_PARAM	"vfs_files"	/* filps: open files of all processes */

@@ -19,7 +19,7 @@ console.
 VFS tables. `getrlimit(RLIMIT_NOFILE)` and `ulimit -n` give the
 descriptor limits of a process.
 
-## Files and descriptors (VFS)
+## Files and descriptors (VFS and PFS)
 
 | Limit | Value | Boot option (minimum to maximum) | FreeBSD | Linux |
 |---|---|---|---|---|
@@ -31,6 +31,7 @@ descriptor limits of a process.
 | kqueues of all processes | 512 | `vfs_kqueues` (16 to 16384) | no fixed limit | no fixed limit (epoll) |
 | kqueue events of all kqueues | 16384 | `vfs_knotes` (256 to 1048576) | no fixed limit | `max_user_watches`, from the memory |
 | `FD_SETSIZE` (select(2) of a program) | 1024 | none | 1024 | 1024 |
+| Pipes and sockets of all processes (PFS inodes) | 16384 | `pfs_inodes` (64 to 1048576) | from the memory | `fs.file-max` |
 
 A process can make its soft limit as large as its hard limit with
 `setrlimit(2)`. Only root can make the hard limit larger, up to 65536.
@@ -50,7 +51,6 @@ until the system uses its entries.
 
 | Limit | Value | Server | FreeBSD | Linux |
 |---|---|---|---|---|
-| Pipes of all processes | 16384 | PFS | from the memory | `fs.file-max` |
 | Pseudo terminals | 256 (the first 64 also have BSD-style names) | PTY | no fixed limit | 4096 |
 | UNIX domain sockets | 4096 | UDS | `kern.maxfiles` | `fs.file-max` |
 | POSIX shared memory objects | 4096 | SHMFS | no fixed limit | no fixed limit |
@@ -119,5 +119,5 @@ is not changed yet.
   pools of lwIP grow with the number of TCP sockets.
 * The file systems MFS and ext2 have 512 inodes in memory. UFS has no
   fixed limit.
-* The sizes of the PFS, PTY, UDS, SHMFS and IPC tables are fixed when
+* The sizes of the PTY, UDS, SHMFS and IPC tables are fixed when
   the system is built.

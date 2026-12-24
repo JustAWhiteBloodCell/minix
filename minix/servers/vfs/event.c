@@ -146,10 +146,10 @@ void init_kqueue(void)
 {
   int i;
 
-  nr_kqueues = table_size(KQUEUES_PARAM, KQUEUES_DEFAULT, KQUEUES_MIN,
-	KQUEUES_MAX);
-  nr_knotes = table_size(KNOTES_PARAM, KNOTES_DEFAULT, KNOTES_MIN,
-	KNOTES_MAX);
+  nr_kqueues = env_table_size(KQUEUES_PARAM, KQUEUES_DEFAULT, KQUEUES_MIN,
+	KQUEUES_MAX, TRUE);
+  nr_knotes = env_table_size(KNOTES_PARAM, KNOTES_DEFAULT, KNOTES_MIN,
+	KNOTES_MAX, TRUE);
   kqueues = calloc(nr_kqueues, sizeof(kqueues[0]));
   knotes = calloc(nr_knotes, sizeof(knotes[0]));
   if (kqueues == NULL || knotes == NULL)
