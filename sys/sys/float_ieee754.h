@@ -156,4 +156,27 @@ __END_DECLS
 #endif /* !defined(_ANSI_SOURCE) && ... */
 #endif /* LDBL_MANT_DIG */
 
+/*
+ * C11 (and C++17): the decimal digits that keep a value through a round
+ * trip, the smallest positive value, and the support of subnormal values.
+ * The compiler gives the values for the target.
+ */
+#if !defined(_ANSI_SOURCE) && !defined(_POSIX_C_SOURCE) && \
+    !defined(_XOPEN_SOURCE) || \
+    ((__STDC_VERSION__ - 0) >= 201112L) || \
+    ((__cplusplus - 0) >= 201703L) || \
+    defined(_ISOC11_SOURCE) || defined(_NETBSD_SOURCE)
+#if defined(__FLT_DECIMAL_DIG__)
+#define FLT_DECIMAL_DIG		__FLT_DECIMAL_DIG__
+#define DBL_DECIMAL_DIG		__DBL_DECIMAL_DIG__
+#define LDBL_DECIMAL_DIG	__LDBL_DECIMAL_DIG__
+#define FLT_TRUE_MIN		__FLT_DENORM_MIN__
+#define DBL_TRUE_MIN		__DBL_DENORM_MIN__
+#define LDBL_TRUE_MIN		__LDBL_DENORM_MIN__
+#define FLT_HAS_SUBNORM		__FLT_HAS_DENORM__
+#define DBL_HAS_SUBNORM		__DBL_HAS_DENORM__
+#define LDBL_HAS_SUBNORM	__LDBL_HAS_DENORM__
+#endif
+#endif /* C11 */
+
 #endif	/* _SYS_FLOAT_IEEE754_H_ */
