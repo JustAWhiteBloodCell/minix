@@ -75,7 +75,12 @@ RUNTIME = ("libexec/ld-elf.so.1",
            # Package scripts run "service ldconfig restart".
            "usr/sbin/service", "bin/kenv", "sbin/sysctl", "usr/bin/basename",
            "usr/bin/env", "usr/bin/id",
-           "etc/rc.subr", "etc/defaults/rc.conf", "etc/rc.d/ldconfig")
+           "etc/rc.subr", "etc/defaults/rc.conf", "etc/rc.d/ldconfig",
+           # Package scripts add users and groups with pw. The user
+           # database of /compat/freebsd starts as a copy of the database
+           # of MINIX (install()).
+           "usr/sbin/pw", "usr/sbin/pwd_mkdb", "etc/login.conf",
+           "etc/login.conf.db")
 
 
 def release_dir(cfg: Config) -> Path:
@@ -173,7 +178,10 @@ def compile(cfg: Config, sources: list[Path], output: Path, flags: list[str]) ->
 def install(cfg: Config, node) -> None:
     """Put the RUNTIME files in /compat/freebsd of NODE, if it does not have
     them. The FreeBSD ldconfig then makes the hints file of ld-elf.so.1, so
-    that programs from packages find the libraries in /usr/local/lib."""
+    that programs from packages find the libraries in /usr/local/lib.
+    /compat/freebsd/etc gets a copy of the users and groups of MINIX (the
+    two systems use the same format), so that pw of package scripts adds
+    to them and FreeBSD programs know the users of MINIX."""
     tgz = runtime_tgz(cfg)
     digest = hashlib.sha256(tgz.read_bytes()).hexdigest()
     stamp = "/compat/freebsd/.mxh-runtime"
@@ -184,6 +192,10 @@ def install(cfg: Config, node) -> None:
                      f"mkdir -p /compat /usr/compat/freebsd && "
                      f"ln -s /usr/compat/freebsd /compat/freebsd && cd /compat/freebsd && "
                      f"gzip -dc /tmp/{tgz.name} | tar -xf - && rm /tmp/{tgz.name} && "
+                     f"cp /etc/master.passwd /etc/group etc/ && "
+                     f"chmod 600 etc/master.passwd && "
+                     f"/compat/freebsd/usr/sbin/pwd_mkdb -p -d "
+                     f"/compat/freebsd/etc /compat/freebsd/etc/master.passwd && "
                      f"echo {digest} > {stamp} && "
                      f"/compat/freebsd/sbin/ldconfig -elf /lib /usr/lib /usr/local/lib",
                      timeout=600)
