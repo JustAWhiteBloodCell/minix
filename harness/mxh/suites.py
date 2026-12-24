@@ -1070,6 +1070,24 @@ REGRESS_CHECKS = [
      "registers kept through the kernel redirect",
      "cc -nostdlib -static -o fbsd_start fbsd_start.S",
      "./fbsd_start && ./fbsd_start a && ./fbsd_start ab && ./fbsd_start abcdefghi"),
+    ("sincos() and sincosf() of libm",
+     "cc -Werror=implicit-function-declaration -o sincos sincos.c -lm",
+     "./sincos"),
+    ("the CPU time clocks: CLOCK_THREAD_CPUTIME_ID, CLOCK_PROCESS_CPUTIME_ID, "
+     "pthread_getcpuclockid() and clock_getcpuclockid()",
+     "cc -Werror=implicit-function-declaration -o cputime_clocks "
+     "cputime_clocks.c -lpthread", "./cputime_clocks"),
+    ("the C11 headers <stdalign.h> and <stdnoreturn.h> are installed, and "
+     "<assert.h> defines static_assert",
+     "cc -std=c11 -o c11_headers c11_headers.c", "./c11_headers"),
+    ("pthread_mutex_timedlock(): a held mutex gives ETIMEDOUT at the time "
+     "limit, a bad time EINVAL, and the other waiters still get the mutex",
+     "cc -Werror=implicit-function-declaration -o mutex_timedlock "
+     "mutex_timedlock.c -lpthread", "./mutex_timedlock"),
+    ("pthread_mutexattr_setpshared() and pthread_condattr_setpshared(): "
+     "PTHREAD_PROCESS_PRIVATE works, PTHREAD_PROCESS_SHARED gives ENOSYS",
+     "cc -Werror=implicit-function-declaration -o pthread_pshared "
+     "pthread_pshared.c -lpthread", "./pthread_pshared"),
     ("the input server gives evdev devices (/dev/input/eventN): the ioctls of "
      "libevdev, EVIOCGRAB with an int value (_IOWINT), one open at a time",
      "cc -o evdev evdev.c", "./evdev"),

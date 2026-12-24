@@ -143,6 +143,7 @@ extern int getdate_err;
 struct sigevent;
 struct itimerspec;
 int clock_nanosleep(clockid_t, int, const struct timespec *, struct timespec *);
+int clock_getcpuclockid(pid_t, clockid_t *);
 #ifndef __LIBC12_SOURCE__
 int clock_getres(clockid_t, struct timespec *)
     __RENAME(__clock_getres50);

@@ -80,7 +80,8 @@ __RCSID("$NetBSD: pthread_mutex.c,v 1.59 2014/02/03 15:51:01 rmind Exp $");
 #endif
 
 static void	pthread__mutex_wakeup(pthread_t, pthread_mutex_t *);
-static int	pthread__mutex_lock_slow(pthread_mutex_t *);
+static int	pthread__mutex_lock_slow(pthread_mutex_t *,
+		    const struct timespec *);
 static int	pthread__mutex_unlock_slow(pthread_mutex_t *);
 static void	pthread__mutex_pause(void);
 
@@ -168,7 +169,31 @@ pthread_mutex_lock(pthread_mutex_t *ptm)
 #endif
 		return 0;
 	}
-	return pthread__mutex_lock_slow(ptm);
+	return pthread__mutex_lock_slow(ptm, NULL);
+}
+
+/*
+ * pthread_mutex_lock() with a time limit: abstime is a time of
+ * CLOCK_REALTIME. ETIMEDOUT when the time comes before the mutex is free.
+ */
+int
+pthread_mutex_timedlock(pthread_mutex_t * __restrict ptm,
+    const struct timespec * __restrict abstime)
+{
+	pthread_t self;
+	void *val;
+
+	self = pthread__self();
+	val = atomic_cas_ptr(&ptm->ptm_owner, NULL, self);
+	if (__predict_true(val == NULL)) {
+#ifndef PTHREAD__ATOMIC_IS_MEMBAR
+		membar_enter();
+#endif
+		return 0;
+	}
+	if (abstime->tv_nsec < 0 || abstime->tv_nsec >= 1000000000L)
+		return EINVAL;
+	return pthread__mutex_lock_slow(ptm, abstime);
 }
 
 /* We want function call overhead. */
@@ -258,11 +283,11 @@ again:
 }
 
 NOINLINE static int
-pthread__mutex_lock_slow(pthread_mutex_t *ptm)
+pthread__mutex_lock_slow(pthread_mutex_t *ptm, const struct timespec *ts)
 {
 	void *waiters, *new, *owner, *next;
 	pthread_t self;
-	int serrno;
+	int serrno, error;
 
 	pthread__error(EINVAL, "Invalid mutex",
 	    ptm->ptm_magic == _PT_MUTEX_MAGIC);
@@ -339,12 +364,30 @@ pthread__mutex_lock_slow(pthread_mutex_t *ptm)
 		 */
 		while (self->pt_mutexwait) {
 			self->pt_blocking++;
-			(void)_lwp_park(CLOCK_REALTIME, TIMER_ABSTIME, NULL,
-			    self->pt_unpark, __UNVOLATILE(&ptm->ptm_waiters),
+			error = _lwp_park(CLOCK_REALTIME, TIMER_ABSTIME,
+			    __UNCONST(ts), self->pt_unpark,
+			    __UNVOLATILE(&ptm->ptm_waiters),
 			    __UNVOLATILE(&ptm->ptm_waiters));
 			self->pt_unpark = 0;
 			self->pt_blocking--;
 			membar_sync();
+			if (error != -1 || errno != ETIMEDOUT ||
+			    !self->pt_mutexwait)
+				continue;
+			/*
+			 * The time limit came. Release all waiters (this
+			 * thread also), to take this thread from the list;
+			 * the other waiters try again. A different thread
+			 * can hold the list with this thread in it: wait
+			 * until it clears pt_mutexwait, because a later
+			 * lock writes pt_mutexnext again.
+			 */
+			pthread__mutex_wakeup(self, ptm);
+			while (self->pt_mutexwait)
+				pthread__smt_pause();
+			membar_sync();
+			errno = serrno;
+			return ETIMEDOUT;
 		}
 	}
 }
@@ -586,6 +629,37 @@ pthread_mutexattr_destroy(pthread_mutexattr_t *attr)
 	    attr->ptma_magic == _PT_MUTEXATTR_MAGIC);
 
 	return 0;
+}
+
+/*
+ * The mutexes are private to a process: the waiters park with the LWP
+ * numbers of the process. PTHREAD_PROCESS_SHARED needs a wait of the
+ * kernel on an address of shared memory.
+ */
+int
+pthread_mutexattr_getpshared(const pthread_mutexattr_t * __restrict attr,
+    int * __restrict pshared)
+{
+	pthread__error(EINVAL, "Invalid mutex attribute",
+	    attr->ptma_magic == _PT_MUTEXATTR_MAGIC);
+
+	*pshared = PTHREAD_PROCESS_PRIVATE;
+	return 0;
+}
+
+int
+pthread_mutexattr_setpshared(pthread_mutexattr_t *attr, int pshared)
+{
+	pthread__error(EINVAL, "Invalid mutex attribute",
+	    attr->ptma_magic == _PT_MUTEXATTR_MAGIC);
+
+	switch (pshared) {
+	case PTHREAD_PROCESS_PRIVATE:
+		return 0;
+	case PTHREAD_PROCESS_SHARED:
+		return ENOSYS;
+	}
+	return EINVAL;
 }
 
 int

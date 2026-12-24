@@ -286,6 +286,16 @@ struct	itimerspec {
 #define	CLOCK_PROF	2
 #endif /* !defined(__minix) */
 #define	CLOCK_MONOTONIC	3
+/*
+ * The CPU time of the calling thread and of the calling process. The low
+ * bits of a clock from pthread_getcpuclockid() or clock_getcpuclockid()
+ * select a thread (low bits of its LWP ID) or a process (its process ID).
+ */
+#define	CLOCK_THREAD_CPUTIME_ID		0x20000000
+#define	CLOCK_PROCESS_CPUTIME_ID	0x40000000
+#if defined(__minix)
+#define	__CLOCK_CPUTIME_MASK		0x1fffffff
+#endif
 
 #if defined(_NETBSD_SOURCE)
 #define	TIMER_RELTIME	0x0	/* relative timer */

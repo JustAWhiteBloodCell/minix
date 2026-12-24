@@ -93,12 +93,20 @@ int	pthread_mutex_init(pthread_mutex_t * __restrict,
 int	pthread_mutex_destroy(pthread_mutex_t *);
 int	pthread_mutex_lock(pthread_mutex_t *);
 int	pthread_mutex_trylock(pthread_mutex_t *);
+int	pthread_getcpuclockid(pthread_t, clockid_t *);
+#ifndef __LIBC12_SOURCE__
+int	pthread_mutex_timedlock(pthread_mutex_t * __restrict,
+	    const struct timespec * __restrict);
+#endif
 int	pthread_mutex_unlock(pthread_mutex_t *);
 int	pthread_mutexattr_init(pthread_mutexattr_t *);
 int	pthread_mutexattr_destroy(pthread_mutexattr_t *);
 int	pthread_mutexattr_gettype(const pthread_mutexattr_t * __restrict,
 	    int * __restrict);
 int	pthread_mutexattr_settype(pthread_mutexattr_t *attr, int);
+int	pthread_mutexattr_getpshared(const pthread_mutexattr_t * __restrict,
+	    int * __restrict);
+int	pthread_mutexattr_setpshared(pthread_mutexattr_t *, int);
 
 int	pthread_cond_init(pthread_cond_t * __restrict,
 	    const pthread_condattr_t * __restrict);
@@ -116,6 +124,9 @@ int	pthread_condattr_init(pthread_condattr_t *);
 int     pthread_condattr_setclock(pthread_condattr_t *, clockid_t);
 #endif
 int	pthread_condattr_destroy(pthread_condattr_t *);
+int	pthread_condattr_getpshared(const pthread_condattr_t * __restrict,
+	    int * __restrict);
+int	pthread_condattr_setpshared(pthread_condattr_t *, int);
 
 int	pthread_once(pthread_once_t *, void (*)(void));
 

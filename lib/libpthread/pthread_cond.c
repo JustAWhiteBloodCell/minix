@@ -369,6 +369,33 @@ pthread_condattr_setclock(pthread_condattr_t *attr, clockid_t clck)
 	}
 }
 
+/* The condition variables are private to a process, as the mutexes are. */
+int
+pthread_condattr_getpshared(const pthread_condattr_t * __restrict attr,
+    int * __restrict pshared)
+{
+	pthread__error(EINVAL, "Invalid condition variable attribute",
+	    attr->ptca_magic == _PT_CONDATTR_MAGIC);
+
+	*pshared = PTHREAD_PROCESS_PRIVATE;
+	return 0;
+}
+
+int
+pthread_condattr_setpshared(pthread_condattr_t *attr, int pshared)
+{
+	pthread__error(EINVAL, "Invalid condition variable attribute",
+	    attr->ptca_magic == _PT_CONDATTR_MAGIC);
+
+	switch (pshared) {
+	case PTHREAD_PROCESS_PRIVATE:
+		return 0;
+	case PTHREAD_PROCESS_SHARED:
+		return ENOSYS;
+	}
+	return EINVAL;
+}
+
 int
 pthread_condattr_destroy(pthread_condattr_t *attr)
 {

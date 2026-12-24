@@ -114,7 +114,7 @@ INCS+=	arm64intr.h
 .elif ${MACHINE_CPU} == "mips"
 INCS=	msa.h
 .endif
-INCS+=	stdatomic.h tgmath.h
+INCS+=	stdalign.h stdatomic.h stdnoreturn.h tgmath.h
 INCSDIR=	/usr/include/clang-${CLANG_VERSION:R}
 .endif # MKLLVM
 

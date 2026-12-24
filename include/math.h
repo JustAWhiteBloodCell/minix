@@ -495,6 +495,7 @@ int	matherr(struct exception *);
  * IEEE Test Vector
  */
 double	significand(double);
+void	sincos(double, double *, double *);
 
 /*
  * Functions callable from C, intended to support IEEE arithmetic.
@@ -541,6 +542,7 @@ float	scalbf(float, float);
  * float version of IEEE Test Vector
  */
 float	significandf(float);
+void	sincosf(float, float *, float *);
 
 /*
  * float versions of BSD math library entry points

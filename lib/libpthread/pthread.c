@@ -851,6 +851,20 @@ pthread_self(void)
 	return pthread__self();
 }
 
+#ifdef __minix
+/* Give the clock of the CPU time of 'thread'. */
+int
+pthread_getcpuclockid(pthread_t thread, clockid_t *clock_id)
+{
+	pthread__error(ESRCH, "Invalid thread",
+	    thread->pt_magic == PT_MAGIC);
+
+	*clock_id = CLOCK_THREAD_CPUTIME_ID |
+	    (thread->pt_lid & __CLOCK_CPUTIME_MASK);
+	return 0;
+}
+#endif
+
 
 int
 pthread_cancel(pthread_t thread)

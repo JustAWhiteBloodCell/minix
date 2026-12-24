@@ -65,6 +65,14 @@
 # endif /* !__STDC__ */
 #endif /* NDEBUG */
 
+/* C11: static_assert, when the C version is C11 or later. */
+#if !defined(__cplusplus) && \
+    (defined(_ISOC11_SOURCE) || \
+     (defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L))
+#undef static_assert
+#define static_assert _Static_assert
+#endif
+
 #undef _DIAGASSERT
 #if !defined(_DIAGNOSTIC)
 # if !defined(__lint__)

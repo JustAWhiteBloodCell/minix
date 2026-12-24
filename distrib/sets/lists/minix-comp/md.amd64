@@ -163,7 +163,9 @@
 ./usr/include/clang-13.0/sgxintrin.h                    minix-comp      llvmcmds
 ./usr/include/clang-13.0/shaintrin.h                    minix-comp      llvmcmds
 ./usr/include/clang-13.0/smmintrin.h                    minix-comp      llvmcmds
+./usr/include/clang-13.0/stdalign.h                     minix-comp      llvmcmds
 ./usr/include/clang-13.0/stdatomic.h                    minix-comp      llvmcmds
+./usr/include/clang-13.0/stdnoreturn.h                  minix-comp      llvmcmds
 ./usr/include/clang-13.0/tbmintrin.h                    minix-comp      llvmcmds
 ./usr/include/clang-13.0/tgmath.h                       minix-comp      llvmcmds
 ./usr/include/clang-13.0/tmmintrin.h                    minix-comp      llvmcmds
