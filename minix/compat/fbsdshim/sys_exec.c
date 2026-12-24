@@ -34,6 +34,15 @@ sys_fork(struct shim_frame *f)
 #define FBSD_RFNOWAIT	(1 << 6)
 #define FBSD_RFSPAWN	(1U << 31)
 
+/* The top of the stack of the shim in the child of posix_spawn(3), or 0.
+ * The child runs on a stack of some kilobytes that the program gives (one
+ * page on FreeBSD), and the calls of the shim, for example execve with
+ * a path in /compat/freebsd, need more. entry.S uses this stack if it is
+ * set. The child does not return from execve, or it exits.
+ */
+#define SPAWN_STACK_SIZE	(64 * 1024)
+vir_bytes shim_spawn_stack;
+
 /* rfork(int flags): the forms that make a new process with a copy of the
  * descriptors, as fork. RFSPAWN (posix_spawn(3)) is a vfork on FreeBSD;
  * a copy of the memory is a correct vfork, but the parent does not see
@@ -44,11 +53,25 @@ int
 sys_rfork(struct shim_frame *f)
 {
 	uint64_t flags = f->rdi;
+	struct shim_frame mf;
+	int r;
 
 	if (flags != FBSD_RFSPAWN && (flags & ~(uint64_t) FBSD_RFNOWAIT) !=
 	    (FBSD_RFPROC | FBSD_RFFDG))
 		return FBSD_EINVAL;
-	return sys_fork(f);
+	if ((r = sys_fork(f)) != 0 || f->result != 0 || flags != FBSD_RFSPAWN)
+		return r;
+
+	/* The child of posix_spawn. */
+	memset(&mf, 0, sizeof(mf));
+	mf.rsi = SPAWN_STACK_SIZE;
+	mf.rdx = PROT_READ | PROT_WRITE;
+	mf.r10 = 0x1000 | 0x0002;		/* MAP_ANON | MAP_PRIVATE */
+	mf.r8 = (uint64_t) -1;
+	if (sys_mmap(&mf) == 0)
+		shim_spawn_stack = (vir_bytes) mf.result + SPAWN_STACK_SIZE;
+	f->result = 0;
+	return 0;
 }
 
 /* The frame of a new program, as minix_stack_fill() of the MINIX libc

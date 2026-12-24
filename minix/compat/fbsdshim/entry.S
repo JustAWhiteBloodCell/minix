@@ -49,7 +49,16 @@ ENTRY(shim_entry)
 	pushq	%rdi
 	movabsq	$SHIM_FRAME_MARK, %rax
 	pushq	%rax
-	andq	$-16, %rsp
+
+	/* The child of posix_spawn(3) runs on a stack of some kilobytes that
+	 * the program gives (rfork with RFSPAWN): there the shim uses its
+	 * own stack (shim_spawn_stack, sys_exec.c).
+	 */
+	movq	_C_LABEL(shim_spawn_stack)(%rip), %rax
+	testq	%rax, %rax
+	jz	1f
+	movq	%rax, %rsp
+1:	andq	$-16, %rsp
 	cld
 	call	_C_LABEL(shim_syscall)
 

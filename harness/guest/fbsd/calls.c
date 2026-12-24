@@ -10,7 +10,8 @@
  * posix_fallocate; shm_open with SHM_ANON and with a name, shm_unlink and
  * memfd_create; msync and mlock; FIONBIO, FIOASYNC, FIOCLEX and FIONCLEX
  * on a socket; a semaphore that two processes share; eventfd;
- * posix_spawn (rfork with RFSPAWN); getifaddrs; getcwd(3) (__getcwd) in
+ * posix_spawn (rfork with RFSPAWN), also of an absolute path;
+ * getifaddrs; getcwd(3) (__getcwd) in
  * a directory of /compat/freebsd; fdopendir(3) (fcntl F_ISUNIONSTACK);
  * the sysctl kern.vm_guest; sigqueue(2) with a value; procctl(2) with PROC_REAP_*: a reaper gets the
  * orphans below it, PROC_REAP_STATUS counts them and PROC_REAP_KILL
@@ -418,6 +419,9 @@ dirs(void)
 	    len > 1, "sysctl kern.vm_guest: errno %d", errno);
 }
 
+/* The FreeBSD sh by a path that is not in /compat/freebsd. */
+#define SH_OUTSIDE	"/usr/compat/freebsd/bin/sh"
+
 static void
 spawn_ifaddrs(void)
 {
@@ -429,6 +433,16 @@ spawn_ifaddrs(void)
 	r = posix_spawn(&pid, argv[0], NULL, NULL, argv, environ);
 	CHECK(r == 0 && waitpid(pid, &status, 0) == pid &&
 	    WIFEXITED(status) && WEXITSTATUS(status) == 7, "posix_spawn %d", r);
+
+	/* The child of posix_spawn has a stack of one page: the execve of an
+	 * absolute path outside /compat/freebsd, which the shim looks up
+	 * there first, needs more stack (the child stopped with SIGSEGV).
+	 */
+	status = 0;
+	r = posix_spawn(&pid, SH_OUTSIDE, NULL, NULL, argv, environ);
+	CHECK(r == 0 && waitpid(pid, &status, 0) == pid &&
+	    WIFEXITED(status) && WEXITSTATUS(status) == 7,
+	    "posix_spawn of " SH_OUTSIDE ": status %#x", status);
 
 	CHECK(getifaddrs(&ifa) == 0, "getifaddrs");
 	for (i = ifa; i != NULL; i = i->ifa_next)
