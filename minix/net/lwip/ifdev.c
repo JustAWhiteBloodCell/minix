@@ -217,7 +217,7 @@ ifdev_output_v4(struct netif * netif, struct pbuf * pbuf,
 
 	/* Divert packets sent to the local interface address. */
 	if (!ifdev_is_loopback(ifdev) && ifdev->ifdev_v4set &&
-	    ip4_addr_cmp(netif_ip4_addr(&ifdev->ifdev_netif), ipaddr))
+	    ip4_addr_eq(netif_ip4_addr(&ifdev->ifdev_netif), ipaddr))
 		ifdev = ifdev_loopback;
 	else
 		netif = NULL;

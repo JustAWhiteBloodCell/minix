@@ -853,9 +853,12 @@ static ssize_t fxp_recv(struct netdriver_data *data, size_t max)
 			RFDS_OUTOFBUF | RFDS_DMAOVR | RFDS_TOOSHORT |
 			RFDS_RXERR)));
 	}
+	/*
+	 * In simplified mode the complete frame is in the RFD, thus a completed
+	 * RFD holds one frame.  The device sets EOF and F in the count word, but
+	 * the i8255x devices of QEMU write only the size: do not require them.
+	 */
 	rfd_res= rfdp->rfd_res;
-	assert(rfd_res & RFDR_EOF);
-	assert(rfd_res & RFDR_F);
 
 	packlen= rfd_res & RFDSZ_SIZE;
 

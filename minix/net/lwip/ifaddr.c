@@ -154,7 +154,7 @@ ifaddr_v4_find(struct ifdev * ifdev, const struct sockaddr_in * addr,
 		return r;
 
 	if (!ifdev->ifdev_v4set ||
-	    !ip_addr_cmp(netif_ip_addr4(ifdev_get_netif(ifdev)), &ipaddr))
+	    !ip_addr_eq(netif_ip_addr4(ifdev_get_netif(ifdev)), &ipaddr))
 		return EADDRNOTAVAIL;
 
 	*num = 0;
@@ -387,7 +387,7 @@ ifaddr_v4_dupcheck(struct ifdev * oifdev, const ip_addr_t * onetbase,
 
 		if (ifaddr_v4_netroute(ifdev, (ifaddr_v4_num_t)0, &netbase,
 		    &prefix) && prefix == oprefix &&
-		    ip_addr_cmp(&netbase, onetbase)) {
+		    ip_addr_eq(&netbase, onetbase)) {
 			(void)route_add(&netbase, prefix, NULL /*gateway*/,
 			    ifdev, IFADDR_NET_RTFLAGS, NULL /*rtr*/);
 
@@ -522,7 +522,7 @@ ifaddr_v4_add(struct ifdev * ifdev, const struct sockaddr_in * addr,
 
 	/* Should we add a new address, or update an existing one? */
 	if (!ifdev->ifdev_v4set ||
-	    !ip_addr_cmp(netif_ip_addr4(netif), &ipaddr)) {
+	    !ip_addr_eq(netif_ip_addr4(netif), &ipaddr)) {
 		/*
 		 * Add a new address.  lwIP supports only one IPv4 address per
 		 * netif.
@@ -619,7 +619,7 @@ ifaddr_v4_map_by_addr(const ip4_addr_t * ip4addr)
 	 */
 	for (ifdev = NULL; (ifdev = ifdev_enum(ifdev)) != NULL; ) {
 		if (ifdev->ifdev_v4set &&
-		    ip4_addr_cmp(netif_ip4_addr(ifdev_get_netif(ifdev)),
+		    ip4_addr_eq(netif_ip4_addr(ifdev_get_netif(ifdev)),
 		    ip4addr))
 			return ifdev;
 	}
@@ -1005,7 +1005,7 @@ ifaddr_v6_dupcheck(struct ifdev * oifdev, const ip_addr_t * onetbase,
 				continue;
 
 			if (prefix != oprefix ||
-			    !ip_addr_cmp(&netbase, onetbase))
+			    !ip_addr_eq(&netbase, onetbase))
 				continue;
 
 			(void)route_add(&netbase, prefix, NULL /*gateway*/,
@@ -1506,7 +1506,7 @@ ifaddr_v6_map_by_addr(const ip6_addr_t * ip6addr)
 			 * Ignore the zone if the given address does not have
 			 * one set.  Otherwise, the zone must match.
 			 */
-			if (ip6_addr_cmp_zoneless(netif_ip6_addr(netif, num),
+			if (ip6_addr_zoneless_eq(netif_ip6_addr(netif, num),
 			    ip6addr) && (!ip6_addr_has_zone(ip6addr) ||
 			    ip6_addr_test_zone(ip6addr, netif)))
 				return ifdev;
@@ -1613,7 +1613,7 @@ ifaddr_v6_select(struct ifdev * ifdev, const ip_addr_t * dest_addr)
 		cand_addr = netif_ip_addr6(ifdev_get_netif(ifdev), (int)num);
 
 		/* Rule 1 */
-		if (ip6_addr_cmp_zoneless(ip_2_ip6(cand_addr),
+		if (ip6_addr_zoneless_eq(ip_2_ip6(cand_addr),
 		    ip_2_ip6(dest_addr)))
 			return cand_addr;
 

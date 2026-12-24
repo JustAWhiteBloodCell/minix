@@ -1662,6 +1662,9 @@ REGRESS_CHECKS = [
      "$d/execname_s && $d/execname_d"),
     ("closefrom succeeds if no descriptor in the range is open",
      "cc -o closefrom closefrom.c", "./closefrom"),
+    ("lwIP takes the buffers of a full TCP receive queue from the memory pool "
+     "of LWIP, not from malloc() (the allocator options of lwIP 2.2)",
+     "cc -o tcp_fill_pool tcp_fill_pool.c", "./tcp_fill_pool"),
     ("threads of a static program use their own resolver state "
      "(curl: Could not resolve host)",
      "cc -static -o res_threads-static res_threads.c -lpthread",
@@ -3350,6 +3353,11 @@ NET_TCP_SINK_PORT = 7778
 NET_MIN_INFLIGHT = 192 * 1024
 NET_ACKED_SEGMENTS = 400
 
+# The out of order data of the SACK check: the bytes that are missing in
+# front of it, and its length.
+NET_SACK_GAP = 1000
+NET_SACK_LEN = 100
+
 # The least average number of results in one reply message from the driver
 # during a burst (docs/net-batching.md).
 NET_MIN_BATCH = 1.5
@@ -3365,6 +3373,118 @@ def _tcp_segment(src_ip: bytes, dst_ip: bytes, sport: int, dport: int, seq: int,
     ip = struct.pack("!BBHHHBBH4s4s", 0x45, 0, 20 + len(tcp), 1, 0, 64, 6, 0,
                      src_ip, dst_ip)
     return ip[:10] + struct.pack("!H", _inet_sum(ip)) + ip[12:] + tcp
+
+
+def _lan_tcp_sack(port: int, node_mac: bytes) -> tuple[bool, tuple[int, int] | None] | None:
+    """Check the selective acknowledgments of the node on the private network.
+
+    Connect from the host to NET_HOST_IP:NET_TCP_PORT on the node with a SYN
+    that has the SACK-permitted option, and complete the handshake. Then send
+    NET_SACK_LEN bytes of data NET_SACK_GAP bytes after the next expected
+    byte (out of order). Return whether the SYN-ACK has the SACK-permitted
+    option, and the first SACK block of the acknowledgment of the node,
+    relative to the first data byte (None if there is no SACK option). Return
+    None if no SYN-ACK came.
+    """
+    rx = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
+    tx = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        rx.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        if hasattr(socket, "SO_REUSEPORT"):
+            rx.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
+        rx.bind((LAN_GROUP, port))
+        rx.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP,
+                      socket.inet_aton(LAN_GROUP) + socket.inet_aton("0.0.0.0"))
+        tx.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_LOOP, 1)
+        tx.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 0)
+        host_ip = socket.inet_aton(NET_HOST_IP)
+        node_ip = socket.inet_aton(NET_NODE_IP)
+        sport = 40000 + secrets.randbelow(20000)
+        iss = 5000
+
+        def send(packet: bytes) -> None:
+            tx.sendto(node_mac + NET_HOST_MAC + b"\x08\x00" + packet, (LAN_GROUP, port))
+
+        def segment(flags: int, seq: int, ack: int, opts: bytes = b"",
+                    data: bytes = b"") -> bytes:
+            packet = _tcp_segment(host_ip, node_ip, sport, NET_TCP_PORT, seq, ack, flags,
+                                  65535, opts)
+            if not data:
+                return packet
+            # Add the data and compute the checksums again.
+            ihl = (packet[0] & 0x0F) * 4
+            tcp = bytearray(packet[ihl:] + data)
+            tcp[16:18] = b"\0\0"
+            pseudo = host_ip + node_ip + struct.pack("!BBH", 0, 6, len(tcp))
+            tcp[16:18] = struct.pack("!H", _inet_sum(pseudo + bytes(tcp)))
+            ip = bytearray(packet[:ihl])
+            ip[2:4] = struct.pack("!H", ihl + len(tcp))
+            ip[10:12] = b"\0\0"
+            ip[10:12] = struct.pack("!H", _inet_sum(bytes(ip)))
+            return bytes(ip) + bytes(tcp)
+
+        def options(seg: bytes) -> list[tuple[int, bytes]]:
+            found, opts, i = [], seg[20:(seg[12] >> 4) * 4], 0
+            while i < len(opts) and opts[i] != 0:
+                if opts[i] == 1:
+                    i += 1
+                    continue
+                size = max(opts[i + 1], 2)
+                found.append((opts[i], opts[i + 2:i + size]))
+                i += size
+            return found
+
+        # SYN with the options MSS 1460 and SACK permitted.
+        syn = segment(0x02, iss, 0, struct.pack("!BBHBB", 2, 4, 1460, 4, 2) + b"\x01\x01")
+        send(syn)
+        state, node_seq, sack_ok, block = "syn", None, False, None
+        deadline = time.monotonic() + 5
+        rx.settimeout(0.5)
+        while time.monotonic() < deadline:
+            try:
+                frame = rx.recv(2048)
+            except socket.timeout:
+                if state == "syn":
+                    send(syn)
+                continue
+            if frame[6:12] != node_mac:
+                continue
+            etype = struct.unpack("!H", frame[12:14])[0]
+            if etype == 0x0806 and frame[20:22] == b"\x00\x01" and frame[38:42] == host_ip:
+                tx.sendto(node_mac + NET_HOST_MAC + b"\x08\x06" + frame[14:20] +
+                          b"\x00\x02" + NET_HOST_MAC + host_ip + node_mac + node_ip,
+                          (LAN_GROUP, port))
+                continue
+            if etype != 0x0800 or frame[23] != 6:
+                continue
+            ihl = (frame[14] & 0x0F) * 4
+            seg = frame[14 + ihl:14 + struct.unpack("!H", frame[16:18])[0]]
+            if struct.unpack("!H", seg[2:4])[0] != sport:
+                continue
+            flags = seg[13]
+            if state == "syn" and flags & 0x12 == 0x12:
+                node_seq = (struct.unpack("!I", seg[4:8])[0] + 1) & 0xFFFFFFFF
+                sack_ok = any(kind == 4 for kind, _ in options(seg))
+                send(segment(0x10, iss + 1, node_seq))
+                send(segment(0x18, iss + 1 + NET_SACK_GAP, node_seq,
+                             data=bytes(NET_SACK_LEN)))
+                state = "data"
+                continue
+            if state == "data" and flags & 0x10:
+                for kind, value in options(seg):
+                    if kind == 5 and len(value) >= 8:
+                        left, right = struct.unpack("!II", value[:8])
+                        block = ((left - iss - 1) & 0xFFFFFFFF, (right - iss - 1) & 0xFFFFFFFF)
+                        break
+                if block is not None:
+                    break
+        if node_seq is None:
+            return None
+        send(segment(0x04, iss + 1, 0))
+        return sack_ok, block
+    finally:
+        rx.close()
+        tx.close()
 
 
 def _lan_tcp_inflight(port: int, node_mac: bytes, start) -> int | None:
@@ -3521,8 +3641,13 @@ def _net(cfg: Config, node: Node, log) -> int:
     with four TCP streams. The check: during the burst of frames to the
     node, and during the TCP burst from the node, one reply message from
     the driver must hold the results of more than one packet on average
-    (the minix.lwip.drivers.*_replies and *_results counters). Return the
-    number of failures.
+    (the minix.lwip.drivers.*_replies and *_results counters).
+
+    Issue: lwIP 2.0 had no selective acknowledgments (SACK). When one
+    packet of a large window was lost, the peer sent again all data after
+    it. The check: the SYN-ACK of the node has the SACK-permitted option,
+    and the node acknowledges out of order data with a SACK block for it.
+    Return the number of failures.
     """
     index = node.machine.runtime().get("index")
     port = node.machine.runtime().get("lan_port")
@@ -3613,6 +3738,16 @@ def _net(cfg: Config, node: Node, log) -> int:
     log(f"{'PASS' if ok else 'FAIL'}  em1 TCP offers a window of at least {NET_MIN_WINDOW} "
         f"bytes with a window scale for {NET_MIN_SCALED_WINDOW} bytes ({detail})\n")
 
+    node.run_checked(f"{tcpbench} -s {NET_TCP_PORT} >/dev/null 2>&1 </dev/null &")
+    time.sleep(1)
+    sack = _lan_tcp_sack(port, mac)
+    node.run("pkill -x tcpbench")
+    want = (NET_SACK_GAP, NET_SACK_GAP + NET_SACK_LEN)
+    ok = sack is not None and sack[0] and sack[1] == want
+    failures += not ok
+    log(f"{'PASS' if ok else 'FAIL'}  em1 TCP permits SACK and acknowledges out of order "
+        f"data with a SACK block {want} ({sack})\n")
+
     oerrs = "netstat -in | awk '$1 == \"em1\" { print $8; exit }'"
     oerrs_before = node.run_checked(oerrs).output.strip()
     send_first = batches("send")
@@ -3654,15 +3789,15 @@ def _net(cfg: Config, node: Node, log) -> int:
 # and two virtio-net cards (both transports). QEMU user networking gives
 # the guest the address .15 with DHCP, and the host (127.0.0.1) is the
 # gateway .2. QEMU has no device for 3c90x, atl2, dec21140A, dpeth,
-# ip1000, rtl8169 and vt6105. Two QEMU devices are not in the list: with
-# pcnet, the lance driver stops because alloc_contig() gets no memory below
-# 16 MB on amd64; with the i8255x devices, the fxp driver stops on the
-# first received frame (the assertion RFDR_EOF in fxp_recv()).
+# ip1000, rtl8169 and vt6105. The QEMU pcnet device is not in the list: the
+# lance driver stops because alloc_contig() gets no memory below 16 MB on
+# amd64.
 NET_CARDS = [
     ("virtio-net modern", "virtio-net-pci,disable-legacy=on", "10.0.3", 0x30),
     ("virtio-net transitional", "virtio-net-pci", "10.0.4", 0x31),
     ("rtl8139", "rtl8139", "10.0.5", 0x32),
     ("dp8390 (NE2000 PCI)", "ne2k_pci", "10.0.6", 0x33),
+    ("fxp (82558B)", "i82558b", "10.0.7", 0x34),
 ]
 NET_CARD_SLOT = 0x18  # the PCI slot of the first card (the disks are at 0x10 and 0x11)
 
@@ -4764,7 +4899,7 @@ SUITES = {
             "(certificate verification).",
     "net": "Send bursts of Ethernet frames from the host to the e1000 driver of the "
            "private network card; start the node again with a card for each network "
-           "driver that QEMU has a device for (virtio-net, rtl8139, dp8390) on "
+           "driver that QEMU has a device for (virtio-net, rtl8139, dp8390, fxp) on "
            "QEMU user networking.",
     "audio": "Start the node again with the HD Audio controller of QEMU and check the "
              "hdaudio driver.",

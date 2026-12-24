@@ -1,7 +1,6 @@
 
 SRCS+=	\
 	def.c \
-	ip.c \
 	inet_chksum.c \
 	init.c \
 	ip.c \

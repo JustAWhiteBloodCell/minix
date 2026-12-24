@@ -16,25 +16,22 @@ contiguous allocations, is in allocating the reply buffer for ICMP
 ping requests.  The result is that our implementation will never
 respond to ping requests that exceed 512 bytes, which is just fine.
 ---
- src/core/udp.c | 4 ++++
- 1 file changed, 4 insertions(+)
 
-diff --git a/src/core/udp.c b/src/core/udp.c
-index ec4b25f..f53fb66 100644
 --- a/src/core/udp.c
 +++ b/src/core/udp.c
-@@ -368,7 +368,11 @@ udp_input(struct pbuf *p, struct netif *inp)
-                   pbuf_header_force(p, hdrs_len);
-                   p_header_changed = 1;
-                 }
+@@ -388,7 +388,15 @@
+               /* pass a copy of the packet to all local matches */
+               if (mpcb->recv != NULL) {
+                 struct pbuf *q;
 +#if defined(__minix)
 +                q = pchain_alloc(PBUF_RAW, p->tot_len);
++                if (q != NULL && pbuf_copy(q, p) != ERR_OK) {
++                  pbuf_free(q);
++                  q = NULL;
++                }
 +#else /* !defined(__minix) */
-                 q = pbuf_alloc(PBUF_RAW, p->tot_len, PBUF_RAM);
+                 q = pbuf_clone(PBUF_RAW, PBUF_POOL, p);
 +#endif /* !defined(__minix) */
                  if (q != NULL) {
-                   err_t err = pbuf_copy(q, p);
-                   if (err == ERR_OK) {
--- 
-2.5.2
-
+                   mpcb->recv(mpcb->recv_arg, mpcb, q, ip_current_src_addr(), src);
+                 }

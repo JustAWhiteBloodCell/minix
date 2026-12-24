@@ -134,7 +134,7 @@ mcast_join(struct mcast_head * mcast_head, const ip_addr_t * group,
 	count = 0;
 
 	LIST_FOREACH(mm, &mcast_head->mh_list, mm_next) {
-		if (mm->mm_ifdev == ifdev && ip_addr_cmp(&mm->mm_group, group))
+		if (mm->mm_ifdev == ifdev && ip_addr_eq(&mm->mm_group, group))
 			return EEXIST;
 
 		count++;
@@ -236,7 +236,7 @@ mcast_leave(struct mcast_head * mcast_head, const ip_addr_t * group,
 	 */
 	LIST_FOREACH(mm, &mcast_head->mh_list, mm_next) {
 		if ((ifdev == NULL || mm->mm_ifdev == ifdev) &&
-		    ip_addr_cmp(&mm->mm_group, group))
+		    ip_addr_eq(&mm->mm_group, group))
 			break;
 	}
 

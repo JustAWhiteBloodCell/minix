@@ -65,7 +65,7 @@ addrpol_get_label(const ip_addr_t * iporig)
 	for (i = 0; i < __arraycount(addrpol_table); i++) {
 		addr_normalize(&ipaddr, iporig, addrpol_table[i].prefix);
 
-		if (ip_addr_cmp(&addrpol_table[i].ipaddr, &ipaddr))
+		if (ip_addr_eq(&addrpol_table[i].ipaddr, &ipaddr))
 			return addrpol_table[i].label;
 	}
 
