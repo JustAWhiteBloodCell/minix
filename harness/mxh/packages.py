@@ -25,7 +25,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from . import build
+from . import build, ports
 from .config import Config, HarnessError
 
 RULES = "distrib/packages/base.rules"
@@ -43,6 +43,8 @@ INTERFACE_ANNOTATION = "minix_interface"
 # is the name of the same system for packages without programs.
 ABI = {"amd64": "MINIX-CS:3:amd64"}
 INDEX = "index.json"
+# The files of the catalogue that "pkg repo" writes.
+CATALOGUE = ("data.pkg", "packagesite.pkg", "meta.conf")
 WWW = "https://github.com/JustAWhiteBloodCell/minix"
 # A user or the system changes these files: pkg keeps the changes at an
 # update, and "pkg check -s" does not examine them. The system writes the logs
@@ -197,6 +199,83 @@ def read_sets(sets: list[Path], stage: Path | None = None, date: int = 0) -> dic
     return entries
 
 
+def read_tree(root: Path, stage: Path, date: int) -> dict[str, Entry]:
+    """The files below root, owned by root, and a copy of them in stage, with
+    date as their time. A file of stage with the same path is replaced."""
+    entries = {}
+    for path in sorted(root.rglob("*")):
+        name = path.relative_to(root).as_posix()
+        if name.startswith(".mxh-"):
+            continue
+        target = stage / name
+        info = path.lstat()
+        mode = info.st_mode & 0o7777
+        if path.is_symlink():
+            kind, data, size = "link", os.readlink(path), 0
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.unlink(missing_ok=True)
+            target.symlink_to(data)
+        elif path.is_dir():
+            kind, data, size = "dir", "", 0
+            if target.is_symlink() or target.is_file():
+                target.unlink()
+            target.mkdir(parents=True, exist_ok=True)
+        elif path.is_file():
+            kind, size = "file", info.st_size
+            data = hashlib.sha256(path.read_bytes()).hexdigest()
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.unlink(missing_ok=True)
+            shutil.copyfile(path, target)
+            target.chmod(0o755 if mode & 0o111 else 0o644)
+            mode = 0o755 if mode & 0o111 else 0o644
+        else:
+            raise HarnessError(f"{path} is a special file")
+        entries[name] = Entry(name, kind, mode, "root", "wheel", data, size)
+    for name in sorted(entries, reverse=True):
+        os.utime(stage / name, (date, date), follow_symlinks=False)
+    return entries
+
+
+def port_comment(port: ports.Port) -> str:
+    """The comment of the package of a port: the first sentence of the first
+    comment of its port.toml, "# NAME: TEXT", without NAME."""
+    lines = []
+    for line in (port.directory / "port.toml").read_text().splitlines():
+        if not line.startswith("#"):
+            break
+        lines.append(line.lstrip("#").strip())
+    text = " ".join(lines).removeprefix(f"{port.name}:").strip()
+    text = re.split(r"[.;] ", text + " ", maxsplit=1)[0].strip().rstrip(".")
+    return text[0].upper() + text[1:] if text else port.name
+
+
+def read_ports(cfg: Config, entries: dict[str, Entry], stage: Path,
+               date: int) -> tuple[dict[str, Package], dict[str, list[Entry]], dict[str, str]]:
+    """The packages of the ports that 'mxh build ports' built. The files of a
+    port replace the files of the sets with the same path in entries and in
+    stage. Return the packages, their files and the version of each port. A
+    directory that the sets do not have goes in the first port that has it."""
+    found, divided, versions = {}, {}, {}
+    dest = ports.work_dir(cfg) / "dest"
+    for port in ports.order(cfg, ports.all_names(cfg)):
+        if not (dest / port.name / ".mxh-port").is_file():
+            continue
+        files = read_tree(dest / port.name, stage, date)
+        own = []
+        for name, entry in files.items():
+            if entry.kind == "dir":
+                if name in entries:
+                    continue
+            elif entries.get(name, entry).kind == "dir":
+                raise HarnessError(f"port {port.name}: {name} is a directory of the system")
+            entries[name] = entry
+            own.append(entry)
+        found[port.name] = Package(port.name, port_comment(port), list(port.depends))
+        divided[port.name] = own
+        versions[port.name] = port.version
+    return found, divided, versions
+
+
 def divide(rules: Rules, entries: dict[str, Entry]) -> dict[str, list[Entry]]:
     """The files of each package. An error if a file has no package."""
     result, missing = {}, []
@@ -293,18 +372,25 @@ def capabilities(name: str, number: int) -> dict:
     return {}
 
 
+def origin(name: str, port: bool) -> str:
+    """The origin of a package: ports/NAME for a port, base/NAME for the base
+    system."""
+    return f"{'ports' if port else 'base'}/{name}"
+
+
 def manifest(package: Package, entries: list[Entry], version: str, abi: str, commit: str,
-             content: str, versions: dict[str, str], caps: dict) -> dict:
-    """The manifest of a package, for 'pkg create -M'."""
+             content: str, versions: dict[str, str], caps: dict, port: bool = False) -> dict:
+    """The manifest of a package, for 'pkg create -M'. With port, the
+    package and its dependencies are ports."""
     caps = dict(caps)
     notes = caps.pop("annotations", {})
     return {**caps,
-        "name": package.name, "version": version, "origin": f"base/{package.name}",
+        "name": package.name, "version": version, "origin": origin(package.name, port),
         "comment": package.comment, "desc": package.comment + ".",
         "maintainer": "minix-cs", "www": WWW, "prefix": "/", "abi": abi,
-        "categories": ["base"],
+        "categories": ["ports" if port else "base"],
         "annotations": {"commit": commit, "digest": content, **notes},
-        "deps": {need: {"origin": f"base/{need}", "version": versions[need]}
+        "deps": {need: {"origin": origin(need, port), "version": versions[need]}
                  for need in package.needs},
         "config": [f"/{e.path}" for e in entries if is_config(e)],
     }
@@ -369,11 +455,12 @@ def last_build(cfg: Config, arch: str, smp: bool) -> tuple[dict, list[Path]]:
 
 
 def make(cfg: Config, arch: str, smp: bool = False, repo: Path | None = None,
-         renew: bool = False, number: int | None = None) -> Path:
+         renew: bool = False, number: int | None = None, with_ports: bool = False) -> Path:
     """Make the packages of the last build, and the catalogue, in the
-    repository of the build or in repo. The tests of updates use the other
-    arguments: renew gives all packages a new version, and number is the
-    interface number in place of that of INTERFACE."""
+    repository of the build or in repo. With with_ports, also make a package
+    of each port that 'mxh build ports' built (read_ports). The tests of
+    updates use the other arguments: renew gives all packages a new version,
+    and number is the interface number in place of that of INTERFACE."""
     record, sets = last_build(cfg, arch, smp)
     obj = build.obj_dir(cfg, arch, smp)
     rules = parse_rules((cfg.repo / RULES).read_text())
@@ -386,7 +473,16 @@ def make(cfg: Config, arch: str, smp: bool = False, repo: Path | None = None,
     print(f"mxh: packages of {record['revision'][:12]} from {len(sets)} sets")
     # The date of the commit: a later commit gives a higher version.
     date = int(build.git(cfg, "log", "-1", "--format=%ct", record["revision"]))
-    divided = divide(rules, read_sets(sets, stage, date))
+    entries = read_sets(sets, stage, date)
+    port_packages, port_files, port_versions = {}, {}, {}
+    if with_ports:
+        port_packages, port_files, port_versions = read_ports(cfg, entries, stage, date)
+        if not port_packages:
+            raise HarnessError("no ports: run 'mxh build ports' first")
+        replaced = {e.path for files in port_files.values() for e in files}
+        entries = {name: e for name, e in entries.items() if name not in replaced}
+    divided = {**divide(rules, entries), **port_files}
+    packages = {**rules.packages, **port_packages}
     number = number or interface(cfg)
     caps = {name: capabilities(name, number) for name in divided}
 
@@ -395,30 +491,32 @@ def make(cfg: Config, arch: str, smp: bool = False, repo: Path | None = None,
     version = datetime.datetime.fromtimestamp(date, datetime.timezone.utc).strftime(
         "%Y%m%d.%H%M%S")
     new_index, changed = {}, []
-    for name, entries in divided.items():
-        content = digest(rules.packages[name], entries, caps[name])
+    for name, files in divided.items():
+        content = digest(packages[name], files, caps[name])
         old = index.get(name)
         if not renew and old and old["digest"] == content and (repo / old["file"]).is_file():
             new_index[name] = old
             continue
-        this = version
-        if old and old["version"].startswith(version):
+        # A port has the version of its software first.
+        base = f"{port_versions[name]}.{version}" if name in port_versions else version
+        this = base
+        if old and old["version"].startswith(base):
             # A build with changes that are not committed, or new rules.
-            this = f"{version}.{int((old['version'][len(version) + 1:] or '0')) + 1}"
+            this = f"{base}.{int((old['version'][len(base) + 1:] or '0')) + 1}"
         changed.append(name)
         new_index[name] = {"version": this, "digest": content, "file": f"{name}-{this}.pkg",
-                           "files": sum(e.kind != "dir" for e in entries),
-                           "size": sum(e.size for e in entries), "commit": record["revision"]}
+                           "files": sum(e.kind != "dir" for e in files),
+                           "size": sum(e.size for e in files), "commit": record["revision"]}
     versions = {name: item["version"] for name, item in new_index.items()}
     new = work / "new"
     new.mkdir()
     commands = []
     for name in changed:
-        item, entries = new_index[name], divided[name]
+        item, files = new_index[name], divided[name]
         (work / f"{name}.json").write_text(json.dumps(manifest(
-            rules.packages[name], entries, item["version"], ABI[arch], record["revision"],
-            item["digest"], versions, caps[name])))
-        (work / f"{name}.plist").write_text(plist(entries))
+            packages[name], files, item["version"], ABI[arch], record["revision"],
+            item["digest"], versions, caps[name], port=name in port_versions)))
+        (work / f"{name}.plist").write_text(plist(files))
         commands.append(f"pkg create -q -r {stage} -M {work}/{name}.json "
                         f"-p {work}/{name}.plist -T 0 -o {new}")
     if commands:
@@ -428,8 +526,8 @@ def make(cfg: Config, arch: str, smp: bool = False, repo: Path | None = None,
     for name in changed:
         shutil.move(new / new_index[name]["file"], repo / new_index[name]["file"])
     keep = {item["file"] for item in new_index.values()}
-    for old_file in repo.glob("minix-*.pkg"):
-        if old_file.name not in keep:
+    for old_file in repo.glob("*.pkg"):
+        if old_file.name not in keep and old_file.name not in CATALOGUE:
             old_file.unlink()
     if commands or keep != {item["file"] for item in index.values()}:
         run_pkg(cfg, f"pkg repo -q {repo}", [repo], ABI[arch])
@@ -687,6 +785,11 @@ def system_dirs(cfg: Config) -> dict[str, tuple[int, int, int]]:
     return result
 
 
+def all_packages(repo: Path) -> list[str]:
+    """The names of the packages of the repository repo."""
+    return sorted(json.loads((repo / INDEX).read_text()))
+
+
 def install_root(cfg: Config, arch: str, smp: bool, dest: Path,
                  names: list[str] | None = None, repo: Path | None = None) -> Path:
     """Install packages of the repository of the last build into the empty
@@ -703,8 +806,7 @@ def install_root(cfg: Config, arch: str, smp: bool, dest: Path,
         raise HarnessError(f"no repository in {repo}: run 'mxh build packages' first")
     shutil.rmtree(dest, ignore_errors=True)
     dest.mkdir(parents=True)
-    wanted = " ".join(names) if names else \
-        "$(cd REPO && ls minix-*.pkg | sed 's/-[0-9.]*\\.pkg$//')".replace("REPO", str(repo))
+    wanted = " ".join(names or all_packages(repo))
     # The copy gets the owner of the host user (--no-same-owner), thus the
     # host can remove it. The list keeps the owners that pkg gave the files.
     listing = run_pkg(cfg, INSTALL.format(repo=repo) + f"""
@@ -827,19 +929,27 @@ def files_with_path(sets: list[Path], path: Path) -> list[str]:
     return found
 
 
-def compare_with_sets(cfg: Config, arch: str, smp: bool) -> list[str]:
-    """Install all packages. The result is the differences between that system
-    and the sets of the build."""
+def compare_with_sets(cfg: Config, arch: str, smp: bool, with_ports: bool = False,
+                      repo: Path | None = None) -> list[str]:
+    """Install all packages of the repository of the build, or of repo. The
+    result is the differences between that system and the sets of the build.
+    With with_ports, the files of the ports replace those of the sets, as in
+    make()."""
     _, sets = last_build(cfg, arch, smp)
-    repo = repository(cfg, arch, smp)
+    expected, ported = read_sets(sets), set()
+    if with_ports:
+        with tempfile.TemporaryDirectory(dir=cfg.state) as stage:
+            _, files, _ = read_ports(cfg, expected, Path(stage), 0)
+        ported = {e.path for entries in files.values() for e in entries}
+    repo = repo or repository(cfg, arch, smp)
     rules = parse_rules((cfg.repo / RULES).read_text())
     out = run_pkg(cfg, INSTALL.format(repo=repo) + """
-$P install -q $(cd REPO && ls minix-*.pkg | sed 's/-[0-9.]*\\.pkg$//')
+$P install -q """ + " ".join(all_packages(repo)) + """
 cd /tmp/root
 $P query -a '%Fp' | sed 's/^/owned /'
 find . -type f -printf 'mode %m %P\\n' -o -type l -printf 'link %l %P\\n'
 find . -type f -print0 | xargs -0 sha256sum | sed 's/^/sum /'
-""".replace("REPO", str(repo)), [repo], ABI[arch], root=True)
+""", [repo], ABI[arch], root=True)
     found = {}
     owned = set()
     for line in out.splitlines():
@@ -850,8 +960,8 @@ find . -type f -print0 | xargs -0 sha256sum | sed 's/^/sum /'
             value, _, path = rest.partition(" ")
             found.setdefault(path.strip().removeprefix("./"), {})[kind] = value
     problems = []
-    for path, entry in read_sets(sets).items():
-        if entry.kind == "dir" or rules.package_of(path) is None:
+    for path, entry in expected.items():
+        if entry.kind == "dir" or (path not in ported and rules.package_of(path) is None):
             continue
         want = ({"link": entry.data} if entry.kind == "link"
                 else {"mode": f"{entry.mode:o}", "sum": entry.data})

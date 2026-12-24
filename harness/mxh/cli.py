@@ -83,7 +83,7 @@ def _build(cfg: Config, args) -> int:
     if args.action == "packages":
         if args.interface:
             packages.set_interface(cfg, args.interface)
-        packages.make(cfg, args.arch, args.smp)
+        packages.make(cfg, args.arch, args.smp, with_ports=args.with_ports)
         return 0
     if args.action == "ports":
         if args.arch != "amd64":
@@ -533,6 +533,9 @@ def parser() -> argparse.ArgumentParser:
                    help="packages: the message headers changed; new: a message changed "
                         "(a new interface number), same: only new messages "
                         "(distrib/packages/interface)")
+    p.add_argument("--with-ports", action="store_true",
+                   help="packages: also a package of each port that 'mxh build ports' "
+                        "built; its files replace those of the sets")
     p.add_argument("--no-zfs", dest="zfs", action="store_false",
                    help="run, qcow2: leave out ZFS (its programs and the service), for a "
                         "faster build")

@@ -433,8 +433,12 @@ def _smoke_framebuffer(node: Node, log) -> int:
 def _install_ports(cfg: Config, node: Node, log) -> bool:
     """Install the ports of 'mxh build ports' (.mxh/ports/ports.tgz) on the node.
 
-    Return False if no ports are built.
+    Nothing to do if pkg installed the ports: their packages come from
+    'mxh build packages --with-ports'. Return False if no ports are built.
     """
+    if node.run("pkg info -e xorg-server").ok:
+        log("NOTE  the ports are installed as packages\n")
+        return True
     archive = ports.work_dir(cfg) / "ports.tgz"
     if not archive.is_file():
         log("SKIP  no ports: run 'mxh build ports --arch amd64 --smp'\n")
@@ -4234,7 +4238,7 @@ echo "minix: { url: \"file://$REPO\", enabled: yes, signature_type: none }" \
 export ASSUME_ALWAYS_YES=yes
 P="pkg -r $ROOT -o REPOS_DIR=/mnt/pkg/conf -o PKG_CACHEDIR=/mnt/pkg/cache -o RUN_SCRIPTS=no"
 $P update -q
-names=$(cd $REPO && ls minix-*.pkg | sed 's/-[0-9.]*\.pkg$//')
+names=$($P rquery -a %n)
 echo "packages: $(echo $names | wc -w | tr -d ' ')"
 $P install -q $names
 echo "installed: $($P query -a %n | wc -l | tr -d ' ')"
@@ -5694,12 +5698,31 @@ def _packages(cfg: Config, log) -> int:
              if f not in ("usr/bin/clang", "usr/bin/llvm-symbolizer")]
     mix = packages.interface_mix(cfg, "amd64", True)
     mix.update(_prebuilt_checks(cfg))
+    mix.update(_port_packages(cfg, log))
     for line in missing + different[:50] + paths:
         log(f"  {line}\n")
     return _report({
         "a package brings the packages of its shared libraries": not missing,
         "the system from packages is equal to the system from sets": not different,
         "no file contains the path of the checkout": not paths, **mix}, log)
+
+
+def _port_packages(cfg: Config, log) -> dict[str, bool]:
+    """Make the packages of the last build with the ports in a different
+    repository, and install them in an empty directory. Nothing if no port
+    is built."""
+    if not (ports.work_dir(cfg) / "dest").is_dir():
+        log("SKIP  packages of the ports: run 'mxh build ports --arch amd64 --smp'\n")
+        return {}
+    with tempfile.TemporaryDirectory(dir=cfg.state) as tmp:
+        repo = packages.make(cfg, "amd64", True, repo=Path(tmp) / "repo", with_ports=True)
+        names = packages.all_packages(repo)
+        different = packages.compare_with_sets(cfg, "amd64", True, with_ports=True, repo=repo)
+    for line in different[:50]:
+        log(f"  {line}\n")
+    return {"each port is a package": all(p in names for p in ports.all_names(cfg)),
+            "the system from packages with the ports is equal to the sets with the "
+            "files of the ports": not different}
 
 
 def _prebuilt_checks(cfg: Config) -> dict[str, bool]:

@@ -193,6 +193,11 @@ Recommendation: pkgsrc, at a fixed commit, with our changes as an overlay.
   `git`, `cmake`, `python`. If Qt is a package, the base build never compiles
   it.
 
+The ports of `minix/ports` (the X server 26.1, Mesa and their libraries) are
+the first own recipes. `mxh build packages --with-ports` makes a package of
+each port. The files of a port replace the files of the base system with the
+same path, thus no two packages have the same file.
+
 FreeBSD packages (binary) do not run on MINIX-CS.
 
 ## Faster builds
