@@ -73,10 +73,16 @@ made.
 | Stack of the main thread | 8 MB | 8 MB | 8 MB |
 | Processes (`NR_PROCS`) | 1024 | `kern.maxproc`, from the memory | `pid_max`, 32768 to 4194304 |
 | Process IDs | 0 to 29999 | 0 to 99999 | 0 to `pid_max` |
-| Supplementary groups (`NGROUPS_MAX`) | 16 | 1023 | 65536 |
+| Supplementary groups (`NGROUPS_MAX`) | 1023 | 1023 | 65536 |
 | Bytes in a path (`PATH_MAX`) | 1024 | 1024 | 4096 |
 | Bytes in a file name (`NAME_MAX`) | 511 | 255 | 255 |
 | Bytes of an atomic pipe write (`PIPE_BUF`) | 32768 | 512 | 4096 |
+
+PM keeps the supplemental groups of a process out of the process table,
+because MIB copies that table. VFS sends to a file server only the groups
+in use. A credential message of a UNIX domain socket (`LOCAL_CREDS`) and
+the `kinfo_proc2` structure of `sysctl` hold the first 16 groups, as on
+FreeBSD and NetBSD.
 
 ## Open items
 
@@ -89,9 +95,6 @@ is not changed yet.
   thus its size grows as the square of the value. The endpoint layout
   permits approximately 32000 slots. The change needs `NR_SYS_PROCS`
   apart from `NR_PROCS`, and work in PM and VM.
-* `NGROUPS_MAX` (16). PM and VFS keep the groups in each process slot,
-  and MIB copies the full PM table for each process query. A larger value
-  needs the groups out of the slot.
 * lwIP: 256 TCP sockets, 256 UDP sockets, 16 raw sockets. The memory
   pools of lwIP grow with the number of TCP sockets.
 * The file systems MFS and ext2 have 512 inodes in memory. UFS has no

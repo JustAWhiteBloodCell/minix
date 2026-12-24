@@ -7,6 +7,7 @@
 #include "pm.h"
 #include <minix/callnr.h>
 #include <minix/endpoint.h>
+#include <assert.h>
 #include <limits.h>
 #include <minix/com.h>
 #include <signal.h>
@@ -34,21 +35,22 @@ do_get(void)
 			return(EINVAL);
 
 		if (ngroups == 0) {
-			r = rmp->mp_ngroups;
+			r = MP_NGROUPS(rmp);
 			break;
 		}
 
-		if (ngroups < rmp->mp_ngroups)
+		if (ngroups < MP_NGROUPS(rmp))
 			/* Asking for less groups than available */
 			return(EINVAL);
 
-		r = sys_datacopy(SELF, (vir_bytes) rmp->mp_sgroups, who_e,
-			m_in.m_lc_pm_groups.ptr, ngroups * sizeof(gid_t));
+		r = sys_datacopy(SELF, (vir_bytes) MP_GROUPS(rmp), who_e,
+			m_in.m_lc_pm_groups.ptr,
+			MP_NGROUPS(rmp) * sizeof(gid_t));
 
 		if (r != OK)
 			return(r);
 
-		r = rmp->mp_ngroups;
+		r = MP_NGROUPS(rmp);
 		break;
 	case PM_GETUID:
 		r = rmp->mp_realuid;
@@ -126,12 +128,10 @@ do_set(void)
   gid_t gid;
   gid_t groups[NGROUPS_MAX];
   uid_t ids[6];
-  int old_ngroups = rmp->mp_ngroups;
-  gid_t old_groups[NGROUPS_MAX];
+  int groups_changed = FALSE, set;
 
   memset(&m, 0, sizeof(m));
   get_ids(rmp, ids);
-  memcpy(old_groups, rmp->mp_sgroups, sizeof(old_groups));
 
   switch(call_nr) {
 	case PM_SETUID:
@@ -210,7 +210,6 @@ do_set(void)
 		/* Check the groups before the change: an error leaves the
 		 * groups of the process as they are.
 		 */
-		memset(groups, 0, sizeof(groups));
 		r = sys_datacopy(who_e, m_in.m_lc_pm_groups.ptr, SELF,
 			     (vir_bytes) groups, ngroups * sizeof(gid_t));
 		if (r != OK)
@@ -220,13 +219,17 @@ do_set(void)
 			if (groups[i] > GID_MAX)
 				return(EINVAL);
 		}
-		memcpy(rmp->mp_sgroups, groups, sizeof(rmp->mp_sgroups));
-		rmp->mp_ngroups = ngroups;
+		if ((set = groupset_get(ngroups, groups)) < 0)
+			return(ENOMEM);
+		/* The same list of groups gives the same set. */
+		groups_changed = (set != rmp->mp_groupset);
+		groupset_unref(rmp->mp_groupset);
+		rmp->mp_groupset = set;
 
 		m.m_type = VFS_PM_SETGROUPS;
 		m.VFS_PM_ENDPT = rmp->mp_endpoint;
-		m.VFS_PM_GROUP_NO = rmp->mp_ngroups;
-		m.VFS_PM_GROUP_ADDR = (char *) rmp->mp_sgroups;
+		m.VFS_PM_GROUP_NO = MP_NGROUPS(rmp);
+		m.VFS_PM_GROUP_ADDR = (char *) MP_GROUPS(rmp);
 
 		break;
 	case PM_SETSID:
@@ -253,9 +256,7 @@ do_set(void)
 	uid_t now[6];
 
 	get_ids(rmp, now);
-	if (memcmp(ids, now, sizeof(ids)) != 0 ||
-	    rmp->mp_ngroups != old_ngroups ||
-	    memcmp(rmp->mp_sgroups, old_groups, sizeof(old_groups)) != 0)
+	if (memcmp(ids, now, sizeof(ids)) != 0 || groups_changed)
 		rmp->mp_flags |= TAINTED;
   }
 
@@ -316,8 +317,11 @@ share_ids(struct mproc *rmp)
 	tmp->mp_realgid = rmp->mp_realgid;
 	tmp->mp_effgid = rmp->mp_effgid;
 	tmp->mp_svgid = rmp->mp_svgid;
-	tmp->mp_ngroups = rmp->mp_ngroups;
-	memcpy(tmp->mp_sgroups, rmp->mp_sgroups, sizeof(tmp->mp_sgroups));
+	if (tmp->mp_groupset != rmp->mp_groupset) {
+		groupset_ref(rmp->mp_groupset);
+		groupset_unref(tmp->mp_groupset);
+		tmp->mp_groupset = rmp->mp_groupset;
+	}
 	tmp->mp_flags |= rmp->mp_flags & TAINTED;
   }
 }
@@ -376,4 +380,62 @@ do_setpgid(void)
 
   set_procgrp(target, target->mp_session, pgid);
   return(OK);
+}
+
+/*===========================================================================*
+ *			groupset_get, groupset_ref, groupset_unref	     *
+ *===========================================================================*/
+int
+groupset_get(int ngroups, const gid_t *groups)
+{
+/* Find the set with the list 'groups' of 'ngroups' groups, or make one, and
+ * give the caller a reference to it. Return the set, or -1 if all sets are in
+ * use.
+ */
+  struct groupset *gs;
+  int set, free_set = -1;
+
+  if (ngroups == 0)
+	return 0;
+
+  for (set = 1; set < NR_GROUPSETS; set++) {
+	gs = &groupsets[set];
+	if (gs->gs_refs == 0) {
+		if (free_set < 0)
+			free_set = set;
+		continue;
+	}
+	if (gs->gs_ngroups == ngroups &&
+	    memcmp(gs->gs_groups, groups, ngroups * sizeof(gid_t)) == 0) {
+		gs->gs_refs++;
+		return set;
+	}
+  }
+
+  if (free_set < 0)
+	return -1;
+
+  gs = &groupsets[free_set];
+  gs->gs_refs = 1;
+  gs->gs_ngroups = ngroups;
+  memcpy(gs->gs_groups, groups, ngroups * sizeof(gid_t));
+  return free_set;
+}
+
+void
+groupset_ref(int set)
+{
+/* A new slot has set 'set'. */
+  if (set != 0)
+	groupsets[set].gs_refs++;
+}
+
+void
+groupset_unref(int set)
+{
+/* A slot does not have set 'set' any more. */
+  if (set != 0) {
+	assert(groupsets[set].gs_refs > 0);
+	groupsets[set].gs_refs--;
+  }
 }

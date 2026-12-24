@@ -520,24 +520,25 @@ int req_lookup(
   m.m_vfs_fs_lookup.dir_ino 	= dir_ino;
   m.m_vfs_fs_lookup.root_ino 	= root_ino;
 
-  if(rfp->fp_ngroups > 0) { /* Is the process member of multiple groups? */
+  if(FP_NGROUPS(rfp) > 0) { /* Is the process member of multiple groups? */
 	/* In that case the FS has to copy the uid/gid credentials */
 	int i;
 
 	/* Set credentials */
 	credentials.vu_uid = rfp->fp_effuid;
 	credentials.vu_gid = rfp->fp_effgid;
-	credentials.vu_ngroups = rfp->fp_ngroups;
-	for (i = 0; i < rfp->fp_ngroups; i++)
-		credentials.vu_sgroups[i] = rfp->fp_sgroups[i];
+	credentials.vu_ngroups = FP_NGROUPS(rfp);
+	for (i = 0; i < FP_NGROUPS(rfp); i++)
+		credentials.vu_sgroups[i] = FP_GROUPS(rfp)[i];
 
+	/* Send only the groups that are in use. */
 	grant_id2 = req_grant_direct(fs_e, (vir_bytes) &credentials,
-				     sizeof(credentials), CPF_READ);
+				     VFS_UCRED_SIZE(FP_NGROUPS(rfp)), CPF_READ);
 	if(grant_id2 == -1)
 		panic("req_lookup: cpf_grant_direct failed");
 
 	m.m_vfs_fs_lookup.grant_ucred	= grant_id2;
-	m.m_vfs_fs_lookup.ucred_size	= sizeof(credentials);
+	m.m_vfs_fs_lookup.ucred_size	= VFS_UCRED_SIZE(FP_NGROUPS(rfp));
 	flags		|= PATH_GET_UCRED;
   } else {
 	/* When there's only one gid, we can send it directly */
@@ -561,7 +562,7 @@ int req_lookup(
   /* Send/rec request */
   r = fs_sendrec(fs_e, &m);
   req_revoke(grant_id);
-  if(rfp->fp_ngroups > 0) req_revoke(grant_id2);
+  if(FP_NGROUPS(rfp) > 0) req_revoke(grant_id2);
 
   if (grant_steps != GRANT_INVALID) {
 	req_revoke(grant_steps);

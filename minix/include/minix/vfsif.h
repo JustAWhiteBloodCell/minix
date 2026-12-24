@@ -3,6 +3,7 @@
 
 #include <sys/types.h>
 #include <limits.h>
+#include <stddef.h>
 
 /* VFS/FS flags */
 #define REQ_RDONLY		001	/* FS is mounted read-only */
@@ -65,6 +66,12 @@ typedef struct {
 	int vu_ngroups;
 	gid_t vu_sgroups[NGROUPS_MAX];
 } vfs_ucred_t;
+
+/* The size of a credential structure with 'n' supplemental groups. VFS
+ * sends only this part of the structure.
+ */
+#define VFS_UCRED_SIZE(n) \
+	(offsetof(vfs_ucred_t, vu_sgroups) + (size_t)(n) * sizeof(gid_t))
 
 /* One name that a lookup found: the characters of the path from 'ls_offset' are
  * the name of an inode in a directory. The file system gives the steps from the

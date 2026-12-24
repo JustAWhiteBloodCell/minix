@@ -186,11 +186,11 @@ int do_getepinfo(void)
   mp->mp_reply.m_pm_lsys_getepinfo.euid = rmp->mp_effuid;
   mp->mp_reply.m_pm_lsys_getepinfo.gid = rmp->mp_realgid;
   mp->mp_reply.m_pm_lsys_getepinfo.egid = rmp->mp_effgid;
-  mp->mp_reply.m_pm_lsys_getepinfo.ngroups = ngroups = rmp->mp_ngroups;
+  mp->mp_reply.m_pm_lsys_getepinfo.ngroups = ngroups = MP_NGROUPS(rmp);
   if (ngroups > m_in.m_lsys_pm_getepinfo.ngroups)
 	ngroups = m_in.m_lsys_pm_getepinfo.ngroups;
   if (ngroups > 0) {
-	if ((r = sys_datacopy(SELF, (vir_bytes)rmp->mp_sgroups, who_e,
+	if ((r = sys_datacopy(SELF, (vir_bytes)MP_GROUPS(rmp), who_e,
 	    m_in.m_lsys_pm_getepinfo.groups, ngroups * sizeof(gid_t))) != OK)
 		return(r);
   }

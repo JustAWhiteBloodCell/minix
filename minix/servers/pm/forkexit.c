@@ -127,6 +127,7 @@ do_fork(void)
   rmc->mp_tpgid = 0;		/* the child is not a session leader */
   rmc->mp_sigact = mpsigact[next_child];	/* restore mp_sigact ptr */
   memcpy(rmc->mp_sigact, rmp->mp_sigact, sizeof(mpsigact[next_child]));
+  groupset_ref(rmc->mp_groupset);
   rmc->mp_sigmask = mp->mp_sigmask;
   rmc->mp_sigaltstack = mp->mp_sigaltstack;	/* of the calling thread */
   rmc->mp_sigcount = 0;		/* VFS starts at 0 for the slot too */
@@ -229,6 +230,7 @@ do_srv_fork(void)
   rmc->mp_tpgid = 0;		/* the child is not a session leader */
   rmc->mp_sigact = mpsigact[next_child];	/* restore mp_sigact ptr */
   memcpy(rmc->mp_sigact, rmp->mp_sigact, sizeof(mpsigact[next_child]));
+  groupset_ref(rmc->mp_groupset);
   rmc->mp_parent = who_p;			/* record child's parent */
   rmc->mp_reaper = FALSE;
   if (!(rmc->mp_trace_flags & TO_TRACEFORK)) {

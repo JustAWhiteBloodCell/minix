@@ -73,7 +73,14 @@
 #define UDS_HAS_CRED	0x02	/* segment has sender credentials */
 #define UDS_HAS_PATH	0x04	/* segment has source socket path */
 
-#define UDS_MAXCREDLEN	SOCKCREDSIZE(NGROUPS_MAX)
+/*
+ * The credentials of a segment have at most UDS_NGROUPS supplemental groups,
+ * as with CMGROUP_MAX of FreeBSD. One byte gives the length of the
+ * credentials, thus UDS_MAXCREDLEN must not be more than 255.
+ */
+#define UDS_NGROUPS	16
+#define UDS_MAXCREDLEN	SOCKCREDSIZE(UDS_NGROUPS)
+__CTASSERT(UDS_MAXCREDLEN <= UCHAR_MAX);
 
 #define uds_get_head(uds) 	\
 	((size_t)((uds)->uds_tail + (uds)->uds_len) % UDS_BUF)
@@ -572,7 +579,7 @@ uds_send_data(struct udssock * uds, struct udssock * peer,
 	size_t * __restrict datalenp, unsigned int * __restrict segflagsp)
 {
 	struct sockcred sockcred;
-	gid_t groups[NGROUPS_MAX];
+	gid_t groups[UDS_NGROUPS];
 	iovec_t iov[2];
 	unsigned int iovcnt, segflags;
 	unsigned char lenbyte;
@@ -606,11 +613,11 @@ uds_send_data(struct udssock * uds, struct udssock * peer,
 
 		/*
 		 * getsockcred(3) returns the total number of groups for the
-		 * process, which may exceed the size of the given array.  Our
-		 * groups array should always be large enough for all groups,
-		 * but we check to be sure anyway.
+		 * process, which can be more than the size of the given array.
+		 * The array holds the first groups: send only these.
 		 */
-		assert(sockcred.sc_ngroups <= (int)__arraycount(groups));
+		if (sockcred.sc_ngroups > (int)__arraycount(groups))
+			sockcred.sc_ngroups = (int)__arraycount(groups);
 
 		credlen = 1 + SOCKCREDSIZE(sockcred.sc_ngroups);
 

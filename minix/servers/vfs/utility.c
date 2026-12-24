@@ -4,7 +4,7 @@
  *   copy_path:	  copy a path name from a path request from userland
  *   fetch_name:  go get a path name from user space
  *   panic:       something awful has occurred;  MINIX cannot continue
- *   in_group:    determines if group 'grp' is in rfp->fp_sgroups[]
+ *   in_group:    determines if group 'grp' is in FP_GROUPS(rfp)
  */
 
 #include "fs.h"
@@ -135,8 +135,8 @@ int in_group(struct fproc *rfp, gid_t grp)
 {
   int i;
 
-  for (i = 0; i < rfp->fp_ngroups; i++)
-	if (rfp->fp_sgroups[i] == grp)
+  for (i = 0; i < FP_NGROUPS(rfp); i++)
+	if (FP_GROUPS(rfp)[i] == grp)
 		return(OK);
 
   return(EINVAL);

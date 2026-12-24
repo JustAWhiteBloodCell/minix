@@ -1547,6 +1547,9 @@ REGRESS_CHECKS = [
     ("exec takes 1.5 MB of arguments and the main thread has a stack of "
      "8 MB (ARG_MAX was 256 KB and the stack 4 MB)",
      "cc -o exec_args exec_args.c", "./exec_args"),
+    ("a process has 1000 supplemental groups and the access checks of VFS "
+     "and the file servers use all of them (NGROUPS_MAX was 16)",
+     "cc -o groups_many groups_many.c", "./groups_many"),
     ("flock(2) gives an exclusive lock on a descriptor open only for reading "
      "(flock made a POSIX write lock, which needs write access)",
      "cc -o flock_rdonly flock_rdonly.c", "./flock_rdonly"),

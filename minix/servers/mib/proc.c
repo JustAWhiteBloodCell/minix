@@ -5,6 +5,7 @@
 
 #include <sys/exec.h>
 #include <sys/mman.h>
+#include <sys/socket.h>
 #include <uvm/uvm_param.h>
 #include <minix/sysinfo.h>
 
@@ -719,6 +720,8 @@ fill_proc2_user(struct kinfo_proc2 * p, int mslot)
 	time_t boottime;
 	dev_t tty;
 	struct timeval tv;
+	struct sockcred cred;
+	gid_t groups[KI_NGROUPS];
 	int i, r, kslot, zombie;
 
 	memset(p, 0, sizeof(*p));
@@ -758,9 +761,16 @@ fill_proc2_user(struct kinfo_proc2 * p, int mslot)
 	p->p_ruid = mp->mp_realuid;
 	p->p_gid = mp->mp_effgid;
 	p->p_rgid = mp->mp_realgid;
-	p->p_ngroups = MIN(mp->mp_ngroups, KI_NGROUPS);
-	for (i = 0; i < p->p_ngroups; i++)
-		p->p_groups[i] = mp->mp_sgroups[i];
+	/*
+	 * The groups are not in the PM table: ask PM for the first
+	 * KI_NGROUPS groups of the process.
+	 */
+	if (mp->mp_groupset != 0 && !zombie &&
+	    getsockcred(mp->mp_endpoint, &cred, groups, KI_NGROUPS) == OK) {
+		p->p_ngroups = MIN(cred.sc_ngroups, KI_NGROUPS);
+		for (i = 0; i < p->p_ngroups; i++)
+			p->p_groups[i] = groups[i];
+	}
 	p->p_tdev = tty;
 	memcpy(&p->p_siglist, &mp->mp_sigpending, sizeof(p->p_siglist));
 	memcpy(&p->p_sigmask, &mp->mp_sigmask, sizeof(p->p_sigmask));

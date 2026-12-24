@@ -52,6 +52,8 @@ void slot_free(int slot)
   assert(GET_BIT(slots_used, slot));
   UNSET_BIT(slots_used, slot);
   procs_in_use--;
+  groupset_unref(mproc[slot].mp_groupset);
+  mproc[slot].mp_groupset = 0;
 }
 
 /*===========================================================================*

@@ -843,6 +843,7 @@ void pm_fork(endpoint_t pproc, endpoint_t cproc, pid_t cpid)
   c_fp_lock = fproc[childno].fp_lock;
   fproc[childno] = fproc[parentno];
   fproc[childno].fp_lock = c_fp_lock;
+  groupset_ref(fproc[childno].fp_groupset);
 
   cp = &fproc[childno];
   cp->fp_fdt = &fdtable[childno];
@@ -984,6 +985,7 @@ void pm_thread(endpoint_t leader_e, endpoint_t thread_e, pid_t pid)
   tp = &fproc[threadno];
   t_fp_lock = tp->fp_lock;
   *tp = fproc[leaderno];
+  groupset_ref(tp->fp_groupset);
   tp->fp_lock = t_fp_lock;
 
   tp->fp_pid = pid;
@@ -1084,6 +1086,8 @@ static void free_proc(int flags)
   fp->fp_endpoint = NONE;
   fp->fp_pid = PID_FREE;
   fp->fp_flags = FP_NOFLAGS;
+  groupset_unref(fp->fp_groupset);
+  fp->fp_groupset = 0;
   fp->fp_fdt = &fdtable[fp - fproc];
 }
 
@@ -1137,23 +1141,96 @@ pm_setgid(endpoint_t proc_e, int egid, int rgid)
 void
 pm_setgroups(endpoint_t proc_e, int ngroups, gid_t *groups)
 {
-/* The groups belong to the process: change them in all its slots. */
+/* The groups belong to the process: change them in all its slots. Only the
+ * main thread calls this function, thus one buffer is sufficient.
+ */
+  static gid_t buf[NGROUPS_MAX];
   struct fproc *tfp, *rfp;
-  int slot;
+  int slot, set;
 
   okendpt(proc_e, &slot);
   tfp = &fproc[slot];
-  if (ngroups * sizeof(gid_t) > sizeof(tfp->fp_sgroups))
+  if (ngroups < 0 || ngroups > NGROUPS_MAX)
 	panic("VFS: pm_setgroups: too much data to copy");
   if (sys_datacopy_wrapper(who_e, (vir_bytes) groups, SELF,
-      (vir_bytes) tfp->fp_sgroups, ngroups * sizeof(gid_t)) != OK)
+      (vir_bytes) buf, ngroups * sizeof(gid_t)) != OK)
 	panic("VFS: pm_setgroups: datacopy failed");
-  tfp->fp_ngroups = ngroups;
+
+  /* PM has fewer sets than VFS: VFS keeps a set only longer, until a worker
+   * thread completes the exit of its last slot.
+   */
+  if ((set = groupset_get(ngroups, buf)) < 0)
+	panic("VFS: pm_setgroups: no free group set");
 
   for (rfp = &fproc[0]; rfp < &fproc[NR_PROCS]; rfp++) {
-	if (rfp == tfp || !same_process(rfp, tfp)) continue;
-	memcpy(rfp->fp_sgroups, tfp->fp_sgroups, sizeof(rfp->fp_sgroups));
-	rfp->fp_ngroups = ngroups;
+	if (rfp != tfp && !same_process(rfp, tfp)) continue;
+	groupset_ref(set);
+	groupset_unref(rfp->fp_groupset);
+	rfp->fp_groupset = set;
+  }
+  groupset_unref(set);
+}
+
+
+/*===========================================================================*
+ *			groupset_get, groupset_ref, groupset_unref	     *
+ *===========================================================================*/
+int
+groupset_get(int ngroups, const gid_t *groups)
+{
+/* Find the set with the list 'groups' of 'ngroups' groups, or make one, and
+ * give the caller a reference to it. Return the set, or -1 if all sets are in
+ * use. Only the main thread calls this function: a worker thread can only
+ * decrease a reference count, thus a set with no references stays free.
+ */
+  struct vfs_groupset *gs;
+  int set, free_set = -1;
+
+  if (ngroups == 0)
+	return 0;
+
+  for (set = 1; set < VFS_GROUPSETS; set++) {
+	gs = &vfs_groupsets[set];
+	if (__atomic_load_n(&gs->gs_refs, __ATOMIC_ACQUIRE) == 0) {
+		if (free_set < 0)
+			free_set = set;
+		continue;
+	}
+	if (gs->gs_ngroups == ngroups &&
+	    memcmp(gs->gs_groups, groups, ngroups * sizeof(gid_t)) == 0) {
+		groupset_ref(set);
+		return set;
+	}
+  }
+
+  if (free_set < 0)
+	return -1;
+
+  gs = &vfs_groupsets[free_set];
+  gs->gs_ngroups = ngroups;
+  memcpy(gs->gs_groups, groups, ngroups * sizeof(gid_t));
+  __atomic_store_n(&gs->gs_refs, 1, __ATOMIC_RELEASE);
+  return free_set;
+}
+
+void
+groupset_ref(int set)
+{
+/* A slot gets set 'set'. */
+  if (set != 0)
+	__atomic_add_fetch(&vfs_groupsets[set].gs_refs, 1, __ATOMIC_RELAXED);
+}
+
+void
+groupset_unref(int set)
+{
+/* A slot does not have set 'set' any more. */
+  int refs;
+
+  if (set != 0) {
+	refs = __atomic_sub_fetch(&vfs_groupsets[set].gs_refs, 1,
+	    __ATOMIC_RELEASE);
+	assert(refs >= 0);
   }
 }
 

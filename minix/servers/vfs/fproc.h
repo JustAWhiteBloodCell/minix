@@ -141,8 +141,7 @@ EXTERN struct fproc {
   uid_t fp_effuid;		/* effective user id */
   gid_t fp_realgid;		/* real group id */
   gid_t fp_effgid;		/* effective group id */
-  int fp_ngroups;		/* number of supplemental groups */
-  gid_t fp_sgroups[NGROUPS_MAX];/* supplemental groups */
+  int fp_groupset;		/* the set of groups, in vfs_groupsets */
   mode_t fp_umask;		/* mask set by umask system call */
 
   mutex_t fp_lock;		/* mutex to lock fproc object */
@@ -158,6 +157,22 @@ EXTERN struct fproc {
   int fp_vmnt_rdlocks;		/* number of read-only locks on vmnts */
 #endif
 } fproc[NR_PROCS];
+
+/* A list of supplemental groups. The slots with the same list share one set,
+ * and each slot has a reference to its set. Set 0 has no groups and no
+ * reference count. Only the main thread gives references and makes sets (the
+ * requests of PM); a worker thread can release a reference (an exit), thus
+ * the reference count is atomic.
+ */
+#define VFS_GROUPSETS	512
+struct vfs_groupset {
+  int gs_refs;			/* slots that have this set */
+  int gs_ngroups;		/* number of groups in gs_groups */
+  gid_t gs_groups[NGROUPS_MAX];	/* the groups */
+};
+EXTERN struct vfs_groupset vfs_groupsets[VFS_GROUPSETS];
+#define FP_NGROUPS(rfp)	(vfs_groupsets[(rfp)->fp_groupset].gs_ngroups)
+#define FP_GROUPS(rfp)	(vfs_groupsets[(rfp)->fp_groupset].gs_groups)
 
 /* Shortcuts for block state union substructures. */
 #define fp_pipe		fp_u.u_pipe

@@ -33,6 +33,21 @@ struct sigorigin {
 };
 EXTERN struct sigorigin mpsigorigin[NR_PROCS][_NSIG];
 
+/* A list of supplemental groups. The slots with the same list share one set,
+ * and each slot has a reference to its set. Set 0 has no groups and no
+ * reference count. The sets are outside of the mproc table, because a set
+ * takes 4 KB and MIB copies the table.
+ */
+#define NR_GROUPSETS	256
+struct groupset {
+  int gs_refs;			/* slots that have this set */
+  int gs_ngroups;		/* number of groups in gs_groups */
+  gid_t gs_groups[NGROUPS_MAX];	/* the groups */
+};
+EXTERN struct groupset groupsets[NR_GROUPSETS];
+#define MP_NGROUPS(rmp)	(groupsets[(rmp)->mp_groupset].gs_ngroups)
+#define MP_GROUPS(rmp)	(groupsets[(rmp)->mp_groupset].gs_groups)
+
 EXTERN struct mproc {
   unsigned char mp_exitstatus;	/* storage for status when process exits */
   mess_lc_pm_exec mp_exec_req;	/* EXEC_WAIT: the exec call of a slot */
@@ -71,8 +86,7 @@ EXTERN struct mproc {
   gid_t mp_svgid;		/* process' saved gid */
 
   /* Supplemental groups. */
-  int mp_ngroups;		/* number of supplemental groups */
-  gid_t mp_sgroups[NGROUPS_MAX];/* process' supplemental groups */
+  int mp_groupset;		/* the set of groups, in groupsets */
 
   /* Signal handling information. */
   sigset_t mp_ignore;		/* 1 means ignore the signal, 0 means don't */

@@ -88,6 +88,7 @@ do_thread_create(void)
 	rmc = &mproc[slot];
 	slot_use(slot);
 	*rmc = *leader;
+	groupset_ref(rmc->mp_groupset);
 	/* A thread of a system process is a system process: the kernel gives
 	 * it a copy of the privileges of the process (see vm_thread()).
 	 */

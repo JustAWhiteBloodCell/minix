@@ -142,7 +142,7 @@ fsdriver_lookup(const struct fsdriver * __restrict fdp,
 	cp_grant_id_t path_grant;
 	vfs_ucred_t ucred;
 	unsigned int flags;
-	size_t path_len, path_size;
+	size_t path_len, path_size, ucred_size;
 	int r, r2, going_up, is_mountpt, symloop, nr_steps;
 
 	if (fdp->fdr_lookup == NULL)
@@ -162,7 +162,10 @@ fsdriver_lookup(const struct fsdriver * __restrict fdp,
 
 	/* Fetch the caller's credentials. */
 	if (flags & PATH_GET_UCRED) {
-		if (m_in->m_vfs_fs_lookup.ucred_size != sizeof(ucred)) {
+		/* VFS sends only the supplemental groups in use. */
+		ucred_size = m_in->m_vfs_fs_lookup.ucred_size;
+		if (ucred_size < VFS_UCRED_SIZE(0) ||
+		    ucred_size > sizeof(ucred)) {
 			printf("fsdriver: bad credential structure\n");
 
 			return EINVAL;
@@ -170,8 +173,15 @@ fsdriver_lookup(const struct fsdriver * __restrict fdp,
 
 		if ((r = sys_safecopyfrom(m_in->m_source,
 		    m_in->m_vfs_fs_lookup.grant_ucred, 0, (vir_bytes)&ucred,
-		    (phys_bytes)m_in->m_vfs_fs_lookup.ucred_size)) != OK)
+		    (phys_bytes)ucred_size)) != OK)
 			return r;
+
+		if (ucred.vu_ngroups < 0 ||
+		    VFS_UCRED_SIZE(ucred.vu_ngroups) != ucred_size) {
+			printf("fsdriver: bad credential structure\n");
+
+			return EINVAL;
+		}
 	} else {
 		ucred.vu_uid = m_in->m_vfs_fs_lookup.uid;
 		ucred.vu_gid = m_in->m_vfs_fs_lookup.gid;
