@@ -149,6 +149,11 @@ exec_program(const char *path, char *const *argv, char *const *envp)
 		m.m_lc_pm_exec.framelen = size;
 		m.m_lc_pm_exec.ps_str = vsp + ((char *) psp - frame);
 		r = shim_call(PM_PROC_NR, PM_EXEC, &m, &res);
+		if ((r == FBSD_ENOENT || r == FBSD_ENOTDIR) &&
+		    compat_resolve(cpath, sizeof(cpath), 1)) {
+			m.m_lc_pm_exec.namelen = strlen(cpath) + 1;
+			r = shim_call(PM_PROC_NR, PM_EXEC, &m, &res);
+		}
 	}
 	if (r == FBSD_ENOENT || r == FBSD_ENOTDIR) {
 		memset(&m, 0, sizeof(m));

@@ -25,7 +25,10 @@
  * the UTF-8 locales in /compat/freebsd (setlocale and mbtowc); the errors
  * of dup2, dup3, truncate, ftruncate, fsync, poll and socketpair, a
  * negative nanosleep, getgroups with the FreeBSD NGROUPS_MAX, and the
- * remaining time of a sleep that a signal does not interrupt.
+ * remaining time of a sleep that a signal does not interrupt; an absolute
+ * symbolic link in /compat/freebsd, chdir into /compat/freebsd and getcwd;
+ * System V shared memory (shmget, shmat, shmctl, shmdt) with fork; revoke;
+ * setlogin and getlogin.
  *
  * Root cause that it shows if it fails: the call in the shim
  * (minix/compat/fbsdshim).
@@ -42,7 +45,9 @@
 #include <sys/filio.h>
 #include <sys/ioctl.h>
 #include <sys/socket.h>
+#include <sys/ipc.h>
 #include <sys/mman.h>
+#include <sys/shm.h>
 #include <sys/mount.h>
 #include <sys/resource.h>
 #include <sys/select.h>
@@ -55,6 +60,7 @@
 #include <setjmp.h>
 #include <fcntl.h>
 #include <ifaddrs.h>
+#include <limits.h>
 #include <locale.h>
 #include <poll.h>
 #include <spawn.h>
@@ -376,8 +382,8 @@ dirs(void)
 	int fd, n = 0;
 
 	CHECK(chdir("/compat/freebsd/usr/lib") == 0, "chdir");
-	CHECK(getcwd(buf, sizeof(buf)) != NULL &&
-	    strstr(buf, "/compat/freebsd/usr/lib") != NULL,
+	/* /compat/freebsd is the root of a FreeBSD program for getcwd. */
+	CHECK(getcwd(buf, sizeof(buf)) != NULL && strcmp(buf, "/usr/lib") == 0,
 	    "getcwd in /compat/freebsd/usr/lib: %s (errno %d)", buf, errno);
 	CHECK(chdir("/") == 0 && getcwd(buf, sizeof(buf)) != NULL &&
 	    strcmp(buf, "/") == 0, "getcwd in /: %s", buf);
@@ -707,6 +713,82 @@ errors(void)
 }
 
 static void
+compat_links(void)
+{
+	char cwd[PATH_MAX], here[PATH_MAX];
+	int fd;
+
+	/* /compat/freebsd/usr/share/mxh-link -> /usr/share/mxh-dir, a
+	 * directory that is only in /compat/freebsd.
+	 */
+	system("rm -rf /compat/freebsd/usr/share/mxh-dir "
+	    "/compat/freebsd/usr/share/mxh-link");
+	CHECK(mkdir("/compat/freebsd/usr/share/mxh-dir", 0755) == 0 &&
+	    symlink("/usr/share/mxh-dir", "/compat/freebsd/usr/share/mxh-link")
+	    == 0 && (fd = open("/compat/freebsd/usr/share/mxh-dir/f",
+	    O_CREAT | O_WRONLY, 0644)) >= 0 && close(fd) == 0,
+	    "make the absolute link in /compat/freebsd");
+	CHECK((fd = open("/usr/share/mxh-link/f", O_RDONLY)) >= 0,
+	    "open through an absolute link in /compat/freebsd");
+	close(fd);
+	CHECK(access("/usr/share/mxh-link", F_OK) == 0,
+	    "an absolute link in /compat/freebsd as the last component");
+	getcwd(here, sizeof(here));
+	CHECK(chdir("/usr/share/mxh-link") == 0 &&
+	    getcwd(cwd, sizeof(cwd)) != NULL &&
+	    strcmp(cwd, "/usr/share/mxh-dir") == 0 &&
+	    access("f", F_OK) == 0, "chdir into /compat/freebsd: cwd %s", cwd);
+	chdir(here);
+	system("rm -rf /compat/freebsd/usr/share/mxh-dir "
+	    "/compat/freebsd/usr/share/mxh-link");
+}
+
+static void
+sysv_shm(void)
+{
+	struct shmid_ds ds;
+	char name[64];
+	int id, status;
+	char *p;
+	pid_t pid;
+
+	id = shmget(IPC_PRIVATE, 8192, IPC_CREAT | 0600);
+	CHECK(id >= 0, "shmget");
+	if (id < 0)
+		return;
+	p = shmat(id, NULL, 0);
+	CHECK(p != (char *) -1, "shmat");
+	if (p == (char *) -1)
+		return;
+	strcpy(p, "parent");
+	if ((pid = fork()) == 0) {
+		char *c = shmat(id, NULL, 0);
+
+		if (c == (char *) -1 || strcmp(c, "parent") != 0)
+			_exit(1);
+		strcpy(c, "child");
+		_exit(0);
+	}
+	CHECK(waitpid(pid, &status, 0) == pid && status == 0 &&
+	    strcmp(p, "child") == 0, "shared memory between two processes");
+	memset(&ds, 0, sizeof(ds));
+	CHECK(shmctl(id, IPC_STAT, &ds) == 0 && ds.shm_segsz == 8192 &&
+	    ds.shm_perm.cuid == getuid() && ds.shm_perm.uid == getuid() &&
+	    (ds.shm_perm.mode & 0777) == 0600 && ds.shm_nattch >= 1 &&
+	    ds.shm_cpid == getpid(), "shmctl IPC_STAT: size %zu mode %o",
+	    ds.shm_segsz, (unsigned int) ds.shm_perm.mode);
+	CHECK(shmdt(p) == 0 && shmctl(id, IPC_RMID, NULL) == 0,
+	    "shmdt and IPC_RMID");
+
+	errno = 0;
+	CHECK(revoke("/etc/passwd") == -1 && errno == EINVAL,
+	    "revoke of a file that is not a device");
+	CHECK(revoke("/dev/null") == 0, "revoke of /dev/null");
+	CHECK(setlogin("mxhuser") == 0 && getlogin_r(name, sizeof(name)) == 0 &&
+	    strcmp(name, "mxhuser") == 0, "setlogin and getlogin");
+}
+
+static void
 reaper(void)
 {
 	struct procctl_reaper_status rs;
@@ -806,6 +888,8 @@ main(int argc, char **argv)
 	send_file();
 	locales();
 	errors();
+	compat_links();
+	sysv_shm();
 	reaper();
 	printf("%s: %s\n", argv[0], fail ? "FAIL" : "PASS");
 	return fail;

@@ -123,6 +123,80 @@ is_root_fd(int fd)
 	    st.st_dev == root.st_dev && st.st_ino == root.st_ino;
 }
 
+/* Read the symbolic link 'path' (no lookup in FBSD_ROOT) into 'link'.
+ * Return the length, or a negative FreeBSD error.
+ */
+static int
+read_link(const char *path, char *link, size_t size)
+{
+	message m;
+	uint64_t res;
+	size_t len = strlen(path) + 1;
+	int r;
+
+	memset(&m, 0, sizeof(m));
+	m.m_lc_vfs_readlink.name = (vir_bytes) path;
+	m.m_lc_vfs_readlink.namelen = len;
+	m.m_lc_vfs_readlink.buf = (vir_bytes) link;
+	m.m_lc_vfs_readlink.bufsize = size - 1;
+	if ((r = shim_call(VFS_PROC_NR, VFS_READLINK, &m, &res)) != 0)
+		return -r;
+	link[res] = '\0';
+	return (int) res;
+}
+
+/* 'buf' holds FBSD_ROOT and an absolute path, and its lookup failed. VFS
+ * looks up the target of an absolute symbolic link in the root of MINIX,
+ * but a link in FBSD_ROOT means a target in FBSD_ROOT, as on FreeBSD.
+ * Replace the first absolute link of the path (the last component only if
+ * 'follow_last' is set) with FBSD_ROOT and its target, as many times as
+ * necessary. Return 1 if 'buf' changed, 0 if not.
+ */
+int
+compat_resolve(char *buf, size_t size, int follow_last)
+{
+	char link[PATH_MAX], tmp[PATH_MAX];
+	size_t rlen = sizeof(FBSD_ROOT) - 1, llen, tlen;
+	char *p, *end;
+	int changed = 0, loops, n;
+
+	for (loops = 0; loops < _POSIX_SYMLOOP_MAX; loops++) {
+		for (p = buf + rlen; *p == '/'; p = end) {
+			for (end = p + 1; *end != '\0' && *end != '/'; end++)
+				;
+			if (*end == '\0')
+				end = NULL;
+			if (end == NULL && !follow_last)
+				return changed;
+			if (end != NULL)
+				*end = '\0';
+			n = read_link(buf, link, sizeof(link));
+			if (end != NULL)
+				*end = '/';
+			if (n == -FBSD_ENOENT || n == -FBSD_ENOTDIR)
+				return changed;
+			if (n > 0 && link[0] == '/')
+				break;
+			if (end == NULL)
+				return changed;
+		}
+		if (*p != '/')
+			return changed;
+		/* Replace buf up to 'end' with FBSD_ROOT and the target. */
+		llen = strlen(link);
+		tlen = end != NULL ? strlen(end) : 0;
+		if (rlen + llen + tlen + 1 > sizeof(tmp) || rlen + llen + tlen +
+		    1 > size)
+			return changed;
+		memcpy(tmp, FBSD_ROOT, rlen);
+		memcpy(tmp + rlen, link, llen);
+		memcpy(tmp + rlen + llen, end != NULL ? end : "", tlen + 1);
+		memcpy(buf, tmp, rlen + llen + tlen + 1);
+		changed = 1;
+	}
+	return changed;
+}
+
 static int
 path_call(int call, const char *path, int dirfd, int flags, int compat,
 	fill_t fill, void *arg, message *m, uint64_t *result)
@@ -150,6 +224,15 @@ path_call(int call, const char *path, int dirfd, int flags, int compat,
 			if (r != FBSD_ENOENT && r != FBSD_ENOTDIR)
 				return r;
 			*m = save;
+			if (compat_resolve(buf, sizeof(buf),
+			    call != VFS_LSTAT && call != VFS_READLINK)) {
+				fill(m, buf, arg);
+				r = vfs_at(call, m, FBSD_AT_FDCWD, flags,
+				    result);
+				if (r != FBSD_ENOENT && r != FBSD_ENOTDIR)
+					return r;
+				*m = save;
+			}
 		}
 	}
 	fill(m, path, arg);
@@ -825,8 +908,8 @@ dir_find(const char *dir, const struct stat *cur, char *name)
 
 /* __getcwd(char *buf, size_t size). The path of the working directory,
  * found up to the root with "..", as the MINIX libc does it but without
- * chdir. The lookups are relative, thus FBSD_ROOT does not change them:
- * the path is the MINIX path.
+ * chdir. FBSD_ROOT is a root also: in FBSD_ROOT/usr/local the path is
+ * /usr/local, as chdir("/usr/local") looks in FBSD_ROOT first.
  */
 int
 sys___getcwd(struct shim_frame *f)
@@ -835,15 +918,20 @@ sys___getcwd(struct shim_frame *f)
 	size_t size = f->rsi, len;
 	char up[PATH_MAX], name[NAME_MAX + 1], out[PATH_MAX];
 	struct stat cur, above;
+	struct stat froot;
 	char *p = out + sizeof(out) - 1;
 	size_t ulen = 1;
-	int r;
+	int r, has_froot;
 
 	*p = '\0';
 	strcpy(up, ".");
 	if ((r = shim_stat(up, &cur)) != 0)
 		return r;
+	has_froot = shim_stat(FBSD_ROOT, &froot) == 0;
 	for (;;) {
+		if (has_froot && cur.st_dev == froot.st_dev &&
+		    cur.st_ino == froot.st_ino)
+			break;
 		if (ulen + 3 >= sizeof(up))
 			return FBSD_ENAMETOOLONG;
 		strcpy(up + ulen, ulen == 1 ? "." : "/..");
@@ -884,7 +972,9 @@ path_only(struct shim_frame *f, int call, const char *path, int dirfd,
 	    &f->result);
 }
 
-/* chdir(const char *path) */
+/* chdir(const char *path). As for open, the lookup of an absolute path is
+ * in FBSD_ROOT first.
+ */
 int
 sys_chdir(struct shim_frame *f)
 {
@@ -892,7 +982,7 @@ sys_chdir(struct shim_frame *f)
 
 	memset(&m, 0, sizeof(m));
 	return path_call(VFS_CHDIR, (const char *) f->rdi, FBSD_AT_FDCWD, 0,
-	    0, fill_path, NULL, &m, &f->result);
+	    1, fill_path, NULL, &m, &f->result);
 }
 
 /* fchdir(int fd) */
@@ -1450,6 +1540,10 @@ sys_statfs(struct shim_frame *f)
 		memcpy(buf + rlen, path, plen + 1);
 		r = statfs_call(f, -1, buf, (struct fbsd_statfs *) f->rsi);
 		if (r != FBSD_ENOENT && r != FBSD_ENOTDIR)
+			return r;
+		if (compat_resolve(buf, sizeof(buf), 1) &&
+		    (r = statfs_call(f, -1, buf, (struct fbsd_statfs *) f->rsi))
+		    != FBSD_ENOENT && r != FBSD_ENOTDIR)
 			return r;
 	}
 	return statfs_call(f, -1, path, (struct fbsd_statfs *) f->rsi);
