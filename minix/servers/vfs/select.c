@@ -39,13 +39,12 @@
  * it does not return to the caller, and has no time-out. When a descriptor
  * of the slot becomes ready, event.c gets kqueue_ready().
  */
-#define MAXSELECTS (NR_PROCS + NR_KQUEUES)
 
 /* A slot has arrays for SELECT_FDS descriptors. A select(2) call or a kqueue
  * with a larger descriptor gets larger arrays (select_size()) until the slot
  * is used again.
  */
-#define SELECT_FDS	256
+#define SELECT_FDS	128
 #define SELECT_WORDS	howmany(SELECT_FDS, __NFDBITS)
 #define SELECT_NSETS	8	/* the descriptor sets of a slot */
 #define FROM_PROC 0
@@ -55,7 +54,7 @@
 
 typedef fd_set *ixfer_fd_set_ptr;
 
-static struct selectentry {
+struct selectentry {
   struct fproc *requestor;	/* slot is free iff this is NULL */
   struct kqueue *kq;		/* if not NULL, the slot of a kqueue */
   endpoint_t req_endpt;
@@ -78,7 +77,13 @@ static struct selectentry {
   char starting;
   clock_t expiry;
   minix_timer_t timer;	/* if expiry > 0 */
-} selecttab[MAXSELECTS];
+};
+
+/* The select table: a slot for each process and for each kqueue. VFS
+ * allocates it at the start (init_select()).
+ */
+static struct selectentry *selecttab;
+static int nr_selects;
 
 static int copy_fdsets(struct selectentry *se, int nfds, int direction,
 	int may_block);
@@ -166,10 +171,10 @@ int do_select(void)
   if (nfds < 0 || nfds > FD_TABLE_MAX) return(EINVAL);
 
   /* Find a slot to store this select request */
-  for (s = 0; s < MAXSELECTS; s++)
+  for (s = 0; s < nr_selects; s++)
 	if (selecttab[s].requestor == NULL) /* Unused slot */
 		break;
-  if (s >= MAXSELECTS) return(ENOSPC);
+  if (s >= nr_selects) return(ENOSPC);
 
   se = &selecttab[s];
   wipe_select(se);	/* Clear results of previous usage */
@@ -973,7 +978,7 @@ static struct selectentry *select_find(struct fproc *rfp)
 /* Find the slot of the select call of a process. */
   int slot;
 
-  for (slot = 0; slot < MAXSELECTS; slot++)
+  for (slot = 0; slot < nr_selects; slot++)
 	if (selecttab[slot].requestor == rfp && selecttab[slot].kq == NULL)
 		return(&selecttab[slot]);
   return(NULL);
@@ -1009,7 +1014,7 @@ void select_filp_close(struct filp *f)
   int fd, slot, found;
   struct selectentry *se;
 
-  for (slot = 0; slot < MAXSELECTS && f->filp_selectors > 0; slot++) {
+  for (slot = 0; slot < nr_selects && f->filp_selectors > 0; slot++) {
 	se = &selecttab[slot];
 	if (se->requestor == NULL || se->kq != NULL) continue;
 
@@ -1034,7 +1039,10 @@ void init_select(void)
 {
   int s;
 
-  for (s = 0; s < MAXSELECTS; s++) {
+  nr_selects = NR_PROCS + kqueue_max();
+  if ((selecttab = calloc(nr_selects, sizeof(selecttab[0]))) == NULL)
+	panic("no memory for %d select slots", nr_selects);
+  for (s = 0; s < nr_selects; s++) {
 	init_timer(&selecttab[s].timer);
 	wipe_select(&selecttab[s]);
   }
@@ -1072,7 +1080,7 @@ void select_timeout_check(int s)
  */
   struct selectentry *se;
 
-  if (s < 0 || s >= MAXSELECTS) return;	/* Entry does not exist */
+  if (s < 0 || s >= nr_selects) return;	/* Entry does not exist */
 
   se = &selecttab[s];
   if (se->requestor == NULL) return;
@@ -1104,7 +1112,7 @@ void select_unsuspend_by_endpt(endpoint_t proc_e)
 
   is_driver = (dp != NULL || sp != NULL);
 
-  for (s = 0; s < MAXSELECTS; s++) {
+  for (s = 0; s < nr_selects; s++) {
 	se = &selecttab[s];
 	if (se->requestor == NULL) continue;
 	if (se->kq == NULL && se->requestor->fp_endpoint == proc_e) {
@@ -1335,7 +1343,7 @@ static void select_reply2(int is_char, dev_t dev, int status)
   struct filp *f;
   struct selectentry *se;
 
-  for (slot = 0; slot < MAXSELECTS; slot++) {
+  for (slot = 0; slot < nr_selects; slot++) {
 	se = &selecttab[slot];
 	if (se->requestor == NULL) continue;	/* empty slot */
 
@@ -1452,7 +1460,7 @@ static void select_restart_filps(void)
   struct selectentry *se;
 
   /* Locate filps that can be restarted */
-  for (slot = 0; slot < MAXSELECTS; slot++) {
+  for (slot = 0; slot < nr_selects; slot++) {
 	se = &selecttab[slot];
 	if (se->requestor == NULL) continue; /* empty slot */
 
@@ -1507,7 +1515,7 @@ filp_status(struct filp *f, int status)
   int fd, slot, found;
   struct selectentry *se;
 
-  for (slot = 0; slot < MAXSELECTS; slot++) {
+  for (slot = 0; slot < nr_selects; slot++) {
 	se = &selecttab[slot];
 	if (se->requestor == NULL) continue; /* empty slot */
 
@@ -1669,10 +1677,10 @@ int select_kq_open(struct kqueue *kq, struct fproc *rfp)
   struct selectentry *se;
   int s;
 
-  for (s = 0; s < MAXSELECTS; s++)
+  for (s = 0; s < nr_selects; s++)
 	if (selecttab[s].requestor == NULL)
 		break;
-  if (s >= MAXSELECTS) return(ENOSPC);
+  if (s >= nr_selects) return(ENOSPC);
 
   se = &selecttab[s];
   wipe_select(se);
@@ -1877,7 +1885,7 @@ select_dump(void)
 	sockid_t sockid;
 	int s, fd;
 
-	for (s = 0; s < MAXSELECTS; s++) {
+	for (s = 0; s < nr_selects; s++) {
 		se = &selecttab[s];
 		if (se->requestor == NULL)
 			continue;

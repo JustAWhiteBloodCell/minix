@@ -476,6 +476,7 @@ int do_gcov_flush(void);
 struct kqueue;
 struct fdtable;
 void init_kqueue(void);
+int kqueue_max(void);
 int do_kqueue(void);
 int do_kevent(void);
 int do_rlimit(void);

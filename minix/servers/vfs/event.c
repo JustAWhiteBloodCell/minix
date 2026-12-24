@@ -87,10 +87,18 @@ struct kqueue {
   LIST_HEAD(, knote) kq_knotes;
 };
 
-static struct kqueue kqueues[NR_KQUEUES];
-static struct knote knotes[NR_KNOTES];
+/* The kqueues and the knotes. VFS allocates them at the start
+ * (init_kqueue()). A new kqueue or knote is the free one with the lowest
+ * index, and no entry at or above 'kq_top' or 'knote_top' was ever in use.
+ * Thus a search of the entries that are in use stops there.
+ */
+static struct kqueue *kqueues;
+static int nr_kqueues, kq_top;
+static struct knote *knotes;
+static int nr_knotes, knote_top;
 static int nr_vnode_knotes;	/* EVFILT_VNODE knotes in use */
 static int nr_send_knotes;	/* knotes that kqueue_sock_sent() checks */
+static int nr_proc_knotes;	/* EVFILT_PROC knotes in use */
 static minix_timer_t wait_timers[NR_PROCS];	/* kevent time-outs */
 
 static int knote_ops(const struct knote *kn);
@@ -103,13 +111,51 @@ static void kevent_timeout(int slot);
 static void knote_user_touch(struct knote *kn, const struct kevent *kev);
 
 /*===========================================================================*
+ *				kqueue_max				     *
+ *===========================================================================*/
+int kqueue_max(void)
+{
+/* Give the number of kqueues: each needs a slot in the select table. */
+  return(nr_kqueues);
+}
+
+/*===========================================================================*
+ *				knote_alloc				     *
+ *===========================================================================*/
+static struct knote *knote_alloc(void)
+{
+/* Give the free knote with the lowest index, or NULL if all are in use. The
+ * caller marks it as in use.
+ */
+  struct knote *kn;
+
+  for (kn = &knotes[0]; kn < &knotes[nr_knotes]; kn++) {
+	if (!kn->kn_in_use) {
+		if (kn - knotes >= knote_top)
+			knote_top = (int) (kn - knotes) + 1;
+		return(kn);
+	}
+  }
+  return(NULL);
+}
+
+/*===========================================================================*
  *				init_kqueue				     *
  *===========================================================================*/
 void init_kqueue(void)
 {
   int i;
 
-  for (i = 0; i < NR_KNOTES; i++)
+  nr_kqueues = table_size(KQUEUES_PARAM, KQUEUES_DEFAULT, KQUEUES_MIN,
+	KQUEUES_MAX);
+  nr_knotes = table_size(KNOTES_PARAM, KNOTES_DEFAULT, KNOTES_MIN,
+	KNOTES_MAX);
+  kqueues = calloc(nr_kqueues, sizeof(kqueues[0]));
+  knotes = calloc(nr_knotes, sizeof(knotes[0]));
+  if (kqueues == NULL || knotes == NULL)
+	panic("no memory for %d kqueues and %d knotes", nr_kqueues,
+		nr_knotes);
+  for (i = 0; i < nr_knotes; i++)
 	init_timer(&knotes[i].kn_timer);
   for (i = 0; i < NR_PROCS; i++)
 	init_timer(&wait_timers[i]);
@@ -145,10 +191,10 @@ int do_kqueue(void)
   if (flags & ~(O_CLOEXEC | O_NONBLOCK | O_NOSIGPIPE))
 	return(EINVAL);
 
-  for (kq = &kqueues[0]; kq < &kqueues[NR_KQUEUES]; kq++)
+  for (kq = &kqueues[0]; kq < &kqueues[nr_kqueues]; kq++)
 	if (!kq->kq_in_use)
 		break;
-  if (kq >= &kqueues[NR_KQUEUES])
+  if (kq >= &kqueues[nr_kqueues])
 	return(ENFILE);
 
   if ((slot = select_kq_open(kq, fp)) < 0)
@@ -161,6 +207,9 @@ int do_kqueue(void)
 
   memset(kq, 0, sizeof(*kq));
   kq->kq_in_use = TRUE;
+  if (kq - kqueues >= kq_top)
+	kq_top = (int) (kq - kqueues) + 1;
+  fp->fp_fdt->fd_nkqueues++;
   kq->kq_slot = slot;
   kq->kq_filp = filp;
   kq->kq_fdt = fp->fp_fdt;
@@ -190,6 +239,7 @@ void kqueue_close(struct filp *f)
   while ((kn = LIST_FIRST(&kq->kq_knotes)) != NULL)
 	knote_drop(kn);
   select_kq_close(kq->kq_slot);
+  kq->kq_fdt->fd_nkqueues--;
   kq->kq_in_use = FALSE;
   f->filp_kqueue = NULL;
 }
@@ -200,12 +250,8 @@ void kqueue_close(struct filp *f)
 int kqueue_fd_table(struct fdtable *fdt)
 {
 /* Tell if a kqueue belongs to file descriptor table 'fdt'. */
-  struct kqueue *kq;
 
-  for (kq = &kqueues[0]; kq < &kqueues[NR_KQUEUES]; kq++)
-	if (kq->kq_in_use && kq->kq_fdt == fdt)
-		return(TRUE);
-  return(FALSE);
+  return(fdt->fd_nkqueues > 0);
 }
 
 /*===========================================================================*
@@ -219,7 +265,8 @@ void kqueue_fd_close(struct fdtable *fdt, int fd)
   struct kqueue *kq;
   struct knote *kn, *next;
 
-  for (kq = &kqueues[0]; kq < &kqueues[NR_KQUEUES]; kq++) {
+  if (fdt->fd_nkqueues == 0) return;
+  for (kq = &kqueues[0]; kq < &kqueues[kq_top]; kq++) {
 	if (!kq->kq_in_use || kq->kq_fdt != fdt) continue;
 	for (kn = LIST_FIRST(&kq->kq_knotes); kn != NULL; kn = next) {
 		next = LIST_NEXT(kn, kn_next);
@@ -297,6 +344,8 @@ static void knote_drop(struct knote *kn)
 	nr_vnode_knotes--;
   if (knote_watches_send(kn))
 	nr_send_knotes--;
+  if (kn->kn_filter == EVFILT_PROC)
+	nr_proc_knotes--;
   LIST_REMOVE(kn, kn_next);
   kn->kn_in_use = FALSE;
   if (kn->kn_filter == EVFILT_SIGNAL)
@@ -313,7 +362,7 @@ static void knote_timer(int index)
  */
   struct knote *kn;
 
-  if (index < 0 || index >= NR_KNOTES) return;
+  if (index < 0 || index >= nr_knotes) return;
   kn = &knotes[index];
   if (!kn->kn_in_use || kn->kn_filter != EVFILT_TIMER) return;
 
@@ -471,10 +520,7 @@ static int knote_attach(struct kqueue *kq, const struct kevent *kev)
 	return(EINVAL);
   }
 
-  for (kn = &knotes[0]; kn < &knotes[NR_KNOTES]; kn++)
-	if (!kn->kn_in_use)
-		break;
-  if (kn >= &knotes[NR_KNOTES])
+  if ((kn = knote_alloc()) == NULL)
 	return(ENOMEM);
 
   kn->kn_in_use = TRUE;
@@ -502,6 +548,8 @@ static int knote_attach(struct kqueue *kq, const struct kevent *kev)
   }
   if (kn->kn_filter == EVFILT_VNODE)
 	nr_vnode_knotes++;
+  if (kn->kn_filter == EVFILT_PROC)
+	nr_proc_knotes++;
   if (kn->kn_filter == EVFILT_SIGNAL)
 	kqueue_signals_update(kqueue_owner(kq));
 
@@ -802,7 +850,7 @@ void kqueue_vnode(struct vnode *vp, uint32_t hint)
 
   if (vp == NULL || nr_vnode_knotes == 0) return;
 
-  for (kn = &knotes[0]; kn < &knotes[NR_KNOTES]; kn++) {
+  for (kn = &knotes[0]; kn < &knotes[knote_top]; kn++) {
 	if (!kn->kn_in_use || kn->kn_filter != EVFILT_VNODE ||
 	    kn->kn_vnode != vp)
 		continue;
@@ -843,7 +891,7 @@ void kqueue_sock_sent(dev_t dev)
 
   if (nr_send_knotes == 0) return;
 
-  for (kn = &knotes[0]; kn < &knotes[NR_KNOTES]; kn++) {
+  for (kn = &knotes[0]; kn < &knotes[knote_top]; kn++) {
 	if (!kn->kn_in_use || !knote_watches_send(kn))
 		continue;
 	f = fdt_filp(kn->kn_kq->kq_fdt, kn->kn_ident);
@@ -903,7 +951,8 @@ void kqueue_proc_fork(pid_t ppid, pid_t cpid)
   struct knote *kn, *ckn;
   int i;
 
-  for (i = 0; i < NR_KNOTES; i++) {
+  if (nr_proc_knotes == 0) return;
+  for (i = 0; i < knote_top; i++) {
 	kn = &knotes[i];
 	if (!kn->kn_in_use || kn->kn_filter != EVFILT_PROC || kn->kn_dead ||
 	    kn->kn_ident != (uintptr_t) ppid)
@@ -913,14 +962,12 @@ void kqueue_proc_fork(pid_t ppid, pid_t cpid)
 
 	if (!(kn->kn_sfflags & NOTE_TRACK)) continue;
 
-	for (ckn = &knotes[0]; ckn < &knotes[NR_KNOTES]; ckn++)
-		if (!ckn->kn_in_use)
-			break;
-	if (ckn >= &knotes[NR_KNOTES]) {
+	if ((ckn = knote_alloc()) == NULL) {
 		kn->kn_fflags |= NOTE_TRACKERR;
 		continue;
 	}
 	*ckn = *kn;
+	nr_proc_knotes++;
 	init_timer(&ckn->kn_timer);
 	ckn->kn_ident = (uintptr_t) cpid;
 	ckn->kn_fflags = NOTE_CHILD;
@@ -941,7 +988,8 @@ void kqueue_proc_exec(pid_t pid)
  */
   struct knote *kn;
 
-  for (kn = &knotes[0]; kn < &knotes[NR_KNOTES]; kn++)
+  if (nr_proc_knotes == 0) return;
+  for (kn = &knotes[0]; kn < &knotes[knote_top]; kn++)
 	if (kn->kn_in_use && kn->kn_filter == EVFILT_PROC && !kn->kn_dead &&
 	    kn->kn_ident == (uintptr_t) pid)
 		knote_proc_hit(kn, NOTE_EXEC, 0);
@@ -958,7 +1006,8 @@ void kqueue_proc_exit(pid_t pid, int status)
  */
   struct knote *kn;
 
-  for (kn = &knotes[0]; kn < &knotes[NR_KNOTES]; kn++) {
+  if (nr_proc_knotes == 0) return;
+  for (kn = &knotes[0]; kn < &knotes[knote_top]; kn++) {
 	if (!kn->kn_in_use || kn->kn_filter != EVFILT_PROC || kn->kn_dead ||
 	    kn->kn_ident != (uintptr_t) pid)
 		continue;
@@ -997,7 +1046,7 @@ static void kqueue_signals_update(struct fproc *owner)
   memset(&m, 0, sizeof(m));
   m.m_vfs_pm_kqsig.endpt = owner->fp_endpoint;
   sigemptyset(&m.m_vfs_pm_kqsig.set);
-  for (kq = &kqueues[0]; kq < &kqueues[NR_KQUEUES]; kq++) {
+  for (kq = &kqueues[0]; kq < &kqueues[kq_top]; kq++) {
 	if (!kq->kq_in_use || kqueue_owner(kq) != owner) continue;
 	LIST_FOREACH(kn, &kq->kq_knotes, kn_next)
 		if (kn->kn_filter == EVFILT_SIGNAL)
@@ -1024,7 +1073,7 @@ void kqueue_signal(endpoint_t proc_e, int signo)
   if (isokendpt(proc_e, &slot) != OK) return;
   owner = &fproc[slot];
 
-  for (kq = &kqueues[0]; kq < &kqueues[NR_KQUEUES]; kq++) {
+  for (kq = &kqueues[0]; kq < &kqueues[kq_top]; kq++) {
 	if (!kq->kq_in_use || kqueue_owner(kq) != owner) continue;
 	LIST_FOREACH(kn, &kq->kq_knotes, kn_next) {
 		if (kn->kn_filter != EVFILT_SIGNAL ||

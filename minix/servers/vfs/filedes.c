@@ -133,6 +133,7 @@ void fdt_init(struct fdtable *fdt, int slot)
   memset(fdt->fd_chunk, 0, sizeof(fdt->fd_chunk));
   memset(&fd_chunk0[slot], 0, sizeof(fd_chunk0[slot]));
   fdt->fd_chunk[0] = &fd_chunk0[slot];
+  fdt->fd_nkqueues = 0;
   if (slot == _ENDPOINT_P(VM_PROC_NR)) {
 	fdt->fd_nofile_cur = FD_TABLE_MAX;
 	fdt->fd_nofile_max = FD_TABLE_MAX;
@@ -194,6 +195,7 @@ int fdt_copy(struct fdtable *dst, struct fdtable *src)
   }
   dst->fd_nofile_cur = src->fd_nofile_cur;
   dst->fd_nofile_max = src->fd_nofile_max;
+  dst->fd_nkqueues = 0;		/* a child does not get the kqueues */
   return(OK);
 }
 

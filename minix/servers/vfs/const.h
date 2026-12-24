@@ -2,8 +2,6 @@
 #define __VFS_CONST_H__
 
 /* Tables sizes */
-#define NR_KQUEUES	64	/* # kqueues */
-#define NR_KNOTES	1024	/* # events in all kqueues */
 #define NR_INOTIFY	64	/* # inotify descriptors */
 #define NR_IN_WATCHES	1024	/* # watches of all inotify descriptors */
 #define NR_IN_PARENTS	256	/* # open files in watched directories */
@@ -30,6 +28,14 @@
 #define LOCKS_DEFAULT	16384
 #define LOCKS_MIN	64
 #define LOCKS_MAX	(1 << 20)
+#define KQUEUES_PARAM	"vfs_kqueues"	/* kqueues of all processes */
+#define KQUEUES_DEFAULT	512
+#define KQUEUES_MIN	16
+#define KQUEUES_MAX	16384
+#define KNOTES_PARAM	"vfs_knotes"	/* events in all kqueues */
+#define KNOTES_DEFAULT	16384
+#define KNOTES_MIN	256
+#define KNOTES_MAX	(1 << 20)
 
 /* RLIMIT_NOFILE: the descriptors of a process. The boot parameters
  * vfs_nofile and vfs_nofile_max set the soft limit and the hard limit of

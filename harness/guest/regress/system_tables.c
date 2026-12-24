@@ -6,7 +6,7 @@
  * VFS 2048 vnodes (files in use) and 8 fcntl(2) locks, PFS 512 pipes, PTY 32
  * pseudo terminals, UDS 256 UNIX domain sockets, SHMFS 256 POSIX shared
  * memory objects, IPC 10 semaphore sets, 40 message queues and 128 POSIX
- * semaphores. A program that made one more object got ENFILE, ENOLCK,
+ * semaphores, VFS 64 kqueues and 1024 kqueue events. A program that made one more object got ENFILE, ENOLCK,
  * EAGAIN or ENOSPC. FreeBSD and Linux have limits that are 10 to 1000 times
  * larger, or no fixed limit.
  *
@@ -15,6 +15,7 @@
  * one process. Each child makes its objects, tells the parent how many it
  * made, and keeps them until the parent ends it.
  */
+#include <sys/event.h>
 #include <sys/ipc.h>
 #include <sys/mman.h>
 #include <sys/msg.h>
@@ -352,6 +353,34 @@ check_ipc(void)
 	}
 }
 
+/* More kqueues (64) and kqueue events (1024) than the old tables of VFS had.
+ */
+static void
+check_kqueues(void)
+{
+	const int nkq = 200, nevents = 4000;
+	static int kqs[200];
+	struct kevent kev;
+	int i, n;
+
+	for (n = 0; n < nkq; n++)
+		if ((kqs[n] = kqueue()) < 0)
+			break;
+	if (n != nkq)
+		fail("kqueues", n, nkq);
+	if (n > 0) {
+		for (i = 0; i < nevents; i++) {
+			EV_SET(&kev, i, EVFILT_USER, EV_ADD, 0, 0, 0);
+			if (kevent(kqs[0], &kev, 1, NULL, 0, NULL) != 0)
+				break;
+		}
+		if (i != nevents)
+			fail("kqueue events", i, nevents);
+	}
+	for (i = 0; i < n; i++)
+		close(kqs[i]);
+}
+
 int
 main(void)
 {
@@ -364,6 +393,7 @@ main(void)
 	check_sockets();
 	check_shm();
 	check_ipc();
+	check_kqueues();
 	rmdir(DIR);
 
 	if (failures == 0)

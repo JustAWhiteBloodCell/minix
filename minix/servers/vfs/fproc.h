@@ -46,6 +46,7 @@ EXTERN struct fdtable {
   unsigned int fd_dirgen;	/* count of the changes of the three */
   int fd_nofile_cur;		/* RLIMIT_NOFILE: new descriptors are below */
   int fd_nofile_max;		/* the hard limit of fd_nofile_cur */
+  int fd_nkqueues;		/* the kqueues of the table (event.c) */
 } fdtable[NR_PROCS];
 
 #define FDT_CHUNK(fdt, fd)	((fdt)->fd_chunk[(unsigned) (fd) / FD_CHUNK])
