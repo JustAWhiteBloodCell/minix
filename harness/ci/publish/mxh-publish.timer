@@ -1,0 +1,12 @@
+# Starts mxh-publish.service each hour. A build that is published already
+# gives no new release.
+[Unit]
+Description=Publish the MINIX-CS packages each hour
+
+[Timer]
+OnCalendar=hourly
+RandomizedDelaySec=5min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

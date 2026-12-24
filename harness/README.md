@@ -935,7 +935,7 @@ Speed on KVM (`mxh bench`, median of 3 runs, 64 MiB with `dd bs=64k`):
 | `install` | Installation on a disk (see "Installation on a disk"). It does not use a node. The suite makes the USB image from the last amd64 SMP build. For an IDE, a SATA (AHCI), an NVMe and a virtio disk, it starts the image in QEMU from a USB stick, runs `minix-install`, and starts the computer two times from the disk without the stick. The SATA test uses UEFI (OVMF); the NVMe disk starts with a BIOS and then with UEFI. It checks that `minix-install -n` and a wrong disk name change nothing, and that the root file system has no errors. It cuts the power immediately after the installation. It also checks the host name, the time zone, the mount points and `/boot`, and that the files of the first boot are there in the second boot. | 15 minutes |
 | `makefs` | Large UFS images. It does not use a node. The suite makes a UFS1 image and a UFS2 image of 2.4 GB with the `nbmakefs` of the last `mxh build --arch amd64 --smp`. A byte offset above 2 GB must not overflow. | 1 minute |
 | `packages` | The packages of the base system (see "Packages"). It does not use a node. The suite makes the packages of the last amd64 SMP build. It installs `minix-curl` in an empty directory and checks that the packages of its shared libraries come with it. It installs all packages in an empty directory, and compares each file, its mode and its contents with the sets. It also checks that no file contains the path of the checkout. | 5 minutes |
-| `pkg-publish` | Signed releases (`mxh publish`). Run `mxh build packages` first. The host makes two test keys and publishes releases into a temporary directory: the second release must have hard links to the packages of the first, and `latest` must point to it. A Python HTTP server on the host gives the releases. `pkg` of the node trusts one key: it must get the catalogue and a package, and refuse a package with a changed byte, a catalogue of the other key, and a revoked key. | 2 minutes |
+| `pkg-publish` | Signed releases (`mxh publish`). Run `mxh build packages` first. The host makes two test keys and publishes releases into a temporary directory: the second release must have hard links to the packages of the first, and `latest` must point to it. With a fake Jenkins server, `mxh publish --jenkins` must publish a stable build of `master` one time, and refuse a build of a different branch. A Python HTTP server on the host gives the releases. `pkg` of the node trusts one key: it must get the catalogue and a package, and refuse a package with a changed byte, a catalogue of the other key, and a revoked key. | 2 minutes |
 | `pkg-install` | Install all packages with `pkg` of MINIX-CS, as an installer does. Run `mxh build packages` first. The suite starts the node again with an empty second disk on an NVM Express controller and makes a UFS file system on it. It copies the repository to the disk and installs all packages into an empty root. `pkg check` must find no changed file and no missing dependency, and the programs and libraries must be equal to the system of the node. Then programs of the new root run in a chroot, and `pkg` removes all packages. | 10 minutes |
 | `usb` | USB input (`minix/drivers/usb/xhci`). The suite starts the node again with the xHCI controller of QEMU, a USB keyboard, a USB mouse and a USB tablet, and reads `/dev/kbdmux0` and `/dev/sysmouse` (`harness/guest/usb/inputread.c`). It checks the key events in order, key repeat (with the guest clock), relative motion and buttons, absolute positions of the tablet (also as `EV_ABS` of `/dev/input/event8`), the removal and the addition of the keyboard, and a stop and start of the driver (a key while the driver is stopped must not give an interrupt storm). Then it adds a USB stick with QMP and checks the disk node `/dev/daN` and its partition, a read and a write, the removal of the stick (the node and `usb_storage` go), and the addition of the stick again. | 2 minutes |
 
@@ -1298,6 +1298,26 @@ test suites, and keeps the images of each build for download.
   `stress`), its own workspace, and the one executor of the server: it
   waits for a build of `minix-cs`.
 
+### Published packages
+
+The CI computer publishes the packages of the last stable build of `master`
+as signed releases (`docs/packaging.md`, "Hosting" and "Signatures").
+`harness/ci/publish/setup.sh` makes this, run as root one time:
+
+* The account `mxhsign` has its own checkout of `master` and the daily key
+  (`/home/mxhsign/keys/daily.key`). Only `mxhsign` can read the key and
+  write to `/mnt/ci/pkg`. Jenkins has no access to the key.
+* `mxh-publish.timer` starts `mxh publish --jenkins` each hour. It takes the
+  packages of the last stable build (`lastStableBuild`: all tests passed) of
+  the job `minix-cs`, if the build is of `master` and the latest release does
+  not have them. The release is `/mnt/ci/pkg/amd64/TIME-bNUMBER`, with the
+  number of the build in the file `BUILD`.
+* `mxh-pkg-www.service` gives `/mnt/ci/pkg` to the local network, read only,
+  on port 8081. The address of the repository is
+  `http://10.2.0.80:8081/amd64/latest`.
+* The script shows the fingerprint file of the daily key. The systems trust
+  the key with this file in `/usr/share/keys/pkg/trusted`.
+
 ### Files and directories
 
 | Path | Contents |
@@ -1306,6 +1326,8 @@ test suites, and keeps the images of each build for download.
 | `harness/ci/jenkins.yaml` | The settings of Jenkins and of the job: parameters, triggers, access (Configuration as Code) |
 | `harness/ci/plugins.txt` | The Jenkins plugins |
 | `harness/ci/setup.sh` | Installs or updates the server |
+| `harness/ci/publish` | The publishing of the packages: `setup.sh` and the systemd units (see "Published packages") |
+| `/mnt/ci/pkg` on `ci` | The releases of the packages |
 | `/mnt/ci/jenkins` on `ci` | `JENKINS_HOME`: the builds, the logs and the artifacts |
 | `/mnt/ci/work` on `ci` | The workspace of each job (checkout and `.mxh`), the build cache. Each build leaves a snapshot of more than 1 GB in `.mxh/builds`, thus it is not on the small disk of the system |
 

@@ -24,6 +24,7 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.parse
 from pathlib import Path
 
 from . import agent, amd64, build, freebsd, packages, ports, qemu
@@ -4098,6 +4099,71 @@ def _pkg_install(cfg: Config, node: Node, log) -> int:
     return failures
 
 
+class _FakeJenkins(http.server.BaseHTTPRequestHandler):
+    """The part of the API of Jenkins that 'mxh publish --jenkins' uses: the
+    last stable build of a job, and its artifacts. 'build' is the build."""
+    build: dict = {}
+    artifacts: Path = Path()
+
+    def log_message(self, *args) -> None:
+        pass
+
+    def do_GET(self) -> None:
+        number, ref = self.build["number"], self.build["ref"]
+        files = sorted(p.name for p in self.artifacts.iterdir())
+        path = urllib.parse.unquote(urllib.parse.urlsplit(self.path).path)
+        prefix = f"/job/minix-cs/{number}/artifact/packages/minix-amd64-smp/"
+        if path == "/job/minix-cs/lastStableBuild/api/json":
+            body = json.dumps({
+                "number": number, "timestamp": 1798000000000 + number * 1000,
+                "result": "SUCCESS",
+                "actions": [{}, {"parameters": [{"name": "REF", "value": ref}]}],
+                "artifacts": [{"relativePath": f"packages/minix-amd64-smp/{f}"}
+                              for f in files]}).encode()
+        elif path.startswith(prefix) and path[len(prefix):] in files:
+            body = (self.artifacts / path[len(prefix):]).read_bytes()
+        else:
+            self.send_error(404)
+            return
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+def _publish_from_jenkins(cfg: Config, repo: Path, www: Path, key: Path, check) -> int:
+    """Check 'mxh publish --jenkins' with a fake Jenkins server that has the
+    packages of repo as the artifacts of its builds. Return 0: check() counts
+    the failures."""
+    handler = type("Handler", (_FakeJenkins,), {"build": {"number": 7, "ref": "master"},
+                                                 "artifacts": repo})
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{server.server_address[1]}"
+    try:
+        release = packages.publish_from_jenkins(cfg, url, "minix-cs", www, "amd64", key)
+        latest = www / "amd64" / "latest"
+        check("publish --jenkins publishes the packages of the last stable build",
+              release is not None and latest.resolve() == release and
+              release.name.endswith("-b7") and
+              (release / "BUILD").read_text() == "7\n" and
+              len(list(release.glob("minix-*.pkg"))) == len(list(repo.glob("minix-*.pkg"))))
+        again = packages.publish_from_jenkins(cfg, url, "minix-cs", www, "amd64", key)
+        check("publish --jenkins does not publish the same build again",
+              again is None and latest.resolve() == release)
+        handler.build = {"number": 8, "ref": "feature"}
+        try:
+            packages.publish_from_jenkins(cfg, url, "minix-cs", www, "amd64", key)
+            refused = False
+        except HarnessError:
+            refused = True
+        check("publish --jenkins refuses a build of a branch that is not master",
+              refused and latest.resolve() == release)
+    finally:
+        server.shutdown()
+    return 0
+
+
 def _pkg_publish(cfg: Config, node: Node, log) -> int:
     """Publish the packages of the last amd64 SMP build as signed releases,
     and use them with pkg of the node over HTTP.
@@ -4136,6 +4202,7 @@ def _pkg_publish(cfg: Config, node: Node, log) -> int:
               (second / name).stat().st_ino == (first / name).stat().st_ino)
         check("'latest' points to the second release",
               (www / "amd64" / "latest").resolve() == second)
+        failures += _publish_from_jenkins(cfg, repo, www, tmp / "keys" / "good.key", check)
         # A package with a changed byte, in a release of its own.
         bad = www / "amd64" / "changed"
         shutil.copytree(second, bad)

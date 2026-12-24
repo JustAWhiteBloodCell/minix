@@ -1,0 +1,19 @@
+# Gives /mnt/ci/pkg to the local network over HTTP, read only. The address of
+# the repository on a system: http://ci:8081/amd64/latest
+[Unit]
+Description=The web server of the MINIX-CS packages
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+DynamicUser=yes
+ExecStart=/usr/bin/python3 -m http.server --directory /mnt/ci/pkg 8081
+ProtectSystem=strict
+ProtectHome=yes
+ReadOnlyPaths=/mnt/ci/pkg
+PrivateTmp=yes
+NoNewPrivileges=yes
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

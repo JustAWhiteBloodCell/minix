@@ -58,6 +58,10 @@ def cmd_publish(cfg: Config, args) -> int:
         return 0
     if not args.to or not args.key:
         raise HarnessError("give --to and --key (or --make-key)")
+    if args.jenkins:
+        packages.publish_from_jenkins(cfg, args.jenkins, args.job, Path(args.to).resolve(),
+                                      args.arch, Path(args.key).resolve(), args.keep)
+        return 0
     source = Path(args.source) if args.source else \
         packages.repository(cfg, args.arch, True)
     packages.publish(cfg, source.resolve(), Path(args.to).resolve(), args.arch,
@@ -563,6 +567,10 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--keep", type=int, default=packages.KEEP_RELEASES,
                    help=f"the number of releases that stay (default "
                         f"{packages.KEEP_RELEASES})")
+    p.add_argument("--jenkins", metavar="URL",
+                   help="publish the packages of the last stable build of master of the "
+                        "Jenkins job, if the latest release does not have them")
+    p.add_argument("--job", default="minix-cs", help="the Jenkins job (default: minix-cs)")
     p.add_argument("--make-key", metavar="FILE",
                    help="make an RSA key FILE and its public key FILE.pub, and show the "
                         "fingerprint file for the systems")

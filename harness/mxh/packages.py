@@ -20,6 +20,9 @@ import re
 import shutil
 import subprocess
 import tarfile
+import tempfile
+import urllib.parse
+import urllib.request
 from pathlib import Path
 
 from . import build
@@ -397,7 +400,8 @@ def same_file(a: Path, b: Path) -> bool:
 
 
 def publish(cfg: Config, source: Path, root: Path, arch: str, key: Path,
-            release: str | None = None, keep: int = KEEP_RELEASES) -> Path:
+            release: str | None = None, keep: int = KEEP_RELEASES,
+            notes: dict[str, str] | None = None) -> Path:
     """Publish the packages of the repository source as a new release in
     root/arch (docs/packaging.md, "Hosting"). Return the release directory.
 
@@ -405,7 +409,8 @@ def publish(cfg: Config, source: Path, root: Path, arch: str, key: Path,
     release that 'latest' points to is a hard link to that file. The RSA key
     'key' signs the catalogue (SIGN); the key goes only into the container of
     pkg, which has no network. Then 'latest' points to the new release, in
-    one step, and only the newest 'keep' releases stay.
+    one step, and only the newest 'keep' releases stay. 'notes' are more
+    files of the release: names and texts.
     """
     if arch not in ABI:
         raise HarnessError(f"no packages for {arch}")
@@ -449,6 +454,8 @@ def publish(cfg: Config, source: Path, root: Path, arch: str, key: Path,
                 [work, keys], ABI[arch])
     finally:
         shutil.rmtree(keys)
+    for name, text in (notes or {}).items():
+        (work / name).write_text(text)
     for path in work.iterdir():
         path.chmod(0o644)
     work.chmod(0o755)
@@ -465,6 +472,55 @@ def publish(cfg: Config, source: Path, root: Path, arch: str, key: Path,
     print(f"mxh: release {release} with {len(files)} packages ({len(files) - linked} new): "
           f"{final}")
     return final
+
+
+# The file in a release with the number of the Jenkins build of its packages.
+BUILD_FILE = "BUILD"
+# The artifacts of the Jenkins job (harness/ci/Jenkinsfile, stage "Packages").
+ARTIFACT_DIR = "packages/minix-amd64-smp/"
+
+
+def _get(url: str) -> bytes:
+    with urllib.request.urlopen(url, timeout=300) as response:
+        return response.read()
+
+
+def publish_from_jenkins(cfg: Config, url: str, job: str, root: Path, arch: str, key: Path,
+                         keep: int = KEEP_RELEASES) -> Path | None:
+    """Publish the packages of the last stable build of 'job' on the Jenkins
+    server url, if 'latest' does not have them. A stable build passed all
+    stages and tests. Only a build of master has packages. Return the new
+    release, or None if there is nothing new.
+    """
+    base = f"{url.rstrip('/')}/job/{urllib.parse.quote(job)}/lastStableBuild"
+    info = json.loads(_get(f"{base}/api/json?tree=number,timestamp,result,"
+                           "actions[parameters[name,value]],artifacts[relativePath]"))
+    number = info["number"]
+    params = {p["name"]: p.get("value") for action in info.get("actions") or []
+              if action and "parameters" in action for p in action["parameters"]}
+    if (params.get("REF") or "master") != "master":
+        raise HarnessError(f"build {number} of {job} is not of master")
+    files = [a["relativePath"] for a in info.get("artifacts") or []
+             if a["relativePath"].startswith(ARTIFACT_DIR)]
+    if not any(f.endswith(".pkg") for f in files):
+        raise HarnessError(f"build {number} of {job} has no packages")
+    latest = root / arch / LATEST
+    if latest.is_symlink() and (latest / BUILD_FILE).is_file() and \
+            (latest / BUILD_FILE).read_text().strip() == str(number):
+        print(f"mxh: the release {latest.resolve().name} has the packages of build {number}")
+        return None
+    with tempfile.TemporaryDirectory(dir=cfg.state) as tmp:
+        source = Path(tmp)
+        for name in files:
+            target = source / name[len(ARTIFACT_DIR):]
+            if "/" in target.relative_to(source).as_posix():
+                continue
+            target.write_bytes(_get(f"{base.rsplit('/', 1)[0]}/{number}/artifact/"
+                                    f"{urllib.parse.quote(name)}"))
+        stamp = datetime.datetime.fromtimestamp(info["timestamp"] / 1000,
+                                                datetime.timezone.utc)
+        return publish(cfg, source, root, arch, key, f"{stamp:%Y%m%d-%H%M%S}-b{number}",
+                       keep, {BUILD_FILE: f"{number}\n"})
 
 
 def make_key(cfg: Config, key: Path) -> Path:
