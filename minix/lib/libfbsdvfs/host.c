@@ -77,11 +77,9 @@ fbsdvfs_host_pages_alloc(unsigned long size)
 {
 	void *p;
 
-	p = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE,
-	    -1, 0);
-	if (p == MAP_FAILED)
-		panic("fbsdvfs: no memory for %lu bytes of buffers", size);
-	return p;
+	p = mmap(NULL, size, PROT_READ | PROT_WRITE,
+	    MAP_ANON | MAP_PRIVATE | MAP_PREALLOC, -1, 0);
+	return p == MAP_FAILED ? NULL : p;
 }
 
 void
@@ -99,6 +97,28 @@ fbsdvfs_host_mem_pages(void)
 	if (vm_info_stats(&vsi) != OK)
 		return 0;
 	return vsi.vsi_total;
+}
+
+/*
+ * VM keeps a reserve of 1/64 of the memory, from 1 MB to 16 MB, for the page
+ * faults of system processes (minix/servers/vm/alloc.c). A system process
+ * such as this server can use the reserve, but the buffer cache must not:
+ * the cache keeps free the reserve and the same amount again.
+ */
+int
+fbsdvfs_host_mem_low(unsigned long size)
+{
+	struct vm_stats_info vsi;
+	unsigned long reserve;
+
+	if (vm_info_stats(&vsi) != OK)
+		return 0;
+	reserve = vsi.vsi_total / 64;
+	if (reserve < 256)
+		reserve = 256;
+	if (reserve > 4096)
+		reserve = 4096;
+	return vsi.vsi_free < 2 * reserve + size / vsi.vsi_pagesize;
 }
 
 /*

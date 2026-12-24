@@ -16,11 +16,19 @@
  * The host part.
  */
 
-/* Page aligned memory for buffers. The allocation does not fail. */
+/*
+ * Page aligned memory for buffers. The pages are present at once: a page
+ * fault cannot fail later. NULL if there is no memory.
+ */
 void	*fbsdvfs_host_pages_alloc(unsigned long size);
 void	 fbsdvfs_host_pages_free(void *ptr, unsigned long size);
 /* The number of pages of memory of the system. */
 unsigned long fbsdvfs_host_mem_pages(void);
+/*
+ * Nonzero if an allocation of 'size' bytes leaves too little free memory
+ * for the system processes.
+ */
+int	 fbsdvfs_host_mem_low(unsigned long size);
 /* Random bytes. */
 void	 fbsdvfs_host_random(void *ptr, unsigned long len);
 

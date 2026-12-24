@@ -140,6 +140,8 @@ bufinit_sys(void *arg __unused)
 }
 SYSINIT(fbsdvfs_buf, SI_SUB_CPU, SI_ORDER_ANY, bufinit_sys, NULL);
 
+static bool buf_evict(struct bq_shard *bq);
+
 /*
  * Memory.
  */
@@ -151,7 +153,7 @@ data_class(int size)
 }
 
 static caddr_t
-data_alloc(int class)
+data_take(int class)
 {
 	struct data_class *dc = &data_classes[class];
 	struct data_free *df;
@@ -162,9 +164,56 @@ data_alloc(int class)
 		dc->count--;
 	}
 	mtx_unlock(&dc->lock);
-	if (df != NULL)
-		return ((caddr_t)df);
-	return (fbsdvfs_host_pages_alloc((unsigned long)PAGE_SIZE << class));
+	return ((caddr_t)df);
+}
+
+/* Give the free blocks of the classes other than 'keep' back to the system. */
+static void
+data_release(int keep)
+{
+	caddr_t data;
+	int class;
+
+	for (class = 0; class < DATA_CLASSES; class++)
+		if (class != keep)
+			while ((data = data_take(class)) != NULL)
+				fbsdvfs_host_pages_free(data,
+				    (unsigned long)PAGE_SIZE << class);
+}
+
+/*
+ * Get a block of a class. When the free memory is low, the cache does not
+ * grow: it removes a clean buffer and uses its memory, or waits for the
+ * buffer daemon to clean buffers. After DATA_WAITS waits, the cache takes
+ * the memory anyway, because the thread can hold the locks that the daemon
+ * needs.
+ */
+#define DATA_WAITS	100
+
+static caddr_t
+data_alloc(int class)
+{
+	unsigned long size = (unsigned long)PAGE_SIZE << class;
+	caddr_t data;
+	int i, waits;
+
+	for (waits = 0;; ) {
+		if ((data = data_take(class)) != NULL)
+			return (data);
+		if ((waits >= DATA_WAITS || !fbsdvfs_host_mem_low(size)) &&
+		    (data = fbsdvfs_host_pages_alloc(size)) != NULL)
+			return (data);
+		data_release(class);
+		for (i = 0; i < BQ_SHARDS; i++)
+			if (buf_evict(&bq_shards[i]))
+				break;
+		if (i < BQ_SHARDS)
+			continue;
+		if (curthread != bufdaemontd)
+			bd_speedup();
+		pause("bufmem", 1);
+		waits++;
+	}
 }
 
 static void

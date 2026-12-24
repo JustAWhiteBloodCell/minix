@@ -1649,6 +1649,10 @@ UFS_CHECKS = [
     ("dump and restore: a full and a level 1 dump, restored into a new file "
      "system, give the same tree; dump reads the mounted UFS root",
      "true", "sh dump.sh"),
+    ("the UFS service lives when user processes use all memory: the "
+     "buffer cache does not grow into the memory reserve of VM (its pages "
+     "came on demand, and a page fault of the service failed)",
+     "cc -o ufs_lowmem ufs_lowmem.c", "sh lowmem.sh"),
     ("an unmount stops the UFS file server at once (the leader dropped the "
      "SIGTERM of RS, and RS killed the server after 3 s)",
      "true", "sh umount_stop.sh"),
