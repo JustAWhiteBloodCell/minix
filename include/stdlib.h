@@ -261,14 +261,17 @@ int	 posix_memalign(void **, size_t, size_t);
  * Implementation-defined extensions
  */
 #if defined(_NETBSD_SOURCE)
-#if defined(alloca) && (alloca == __builtin_alloca) && \
-	defined(__GNUC__) && (__GNUC__ < 2)
-void	*alloca(int);     /* built-in for gcc */
-#elif defined(__PCC__) && !defined(__GNUC__)
+/*
+ * alloca() must be the built-in of the compiler: a function cannot change
+ * the stack frame of its caller safely. Clang knows the name alloca as a
+ * built-in only in the GNU modes, not with -std=c11.
+ */
+#if defined(__GNUC__) || defined(__PCC__)
+#undef alloca
 #define alloca(size) __builtin_alloca(size)
 #else
 void	*alloca(size_t);
-#endif /* __GNUC__ */
+#endif
 
 uint32_t arc4random(void);
 void	 arc4random_stir(void);

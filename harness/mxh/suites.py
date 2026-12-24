@@ -1141,6 +1141,9 @@ REGRESS_CHECKS = [
     ("the C11 headers <stdalign.h> and <stdnoreturn.h> are installed, and "
      "<assert.h> defines static_assert",
      "cc -std=c11 -o c11_headers c11_headers.c", "./c11_headers"),
+    ("alloca() with -std=c11 is the built-in of the compiler, not the "
+     "libc function that breaks the stack frame of its caller",
+     "cc -std=c11 -O2 -o alloca_c11 alloca_c11.c", "./alloca_c11"),
     ("dlclose(): an atexit() handler of the unloaded object runs at "
      "dlclose, and exit() does not call into the unmapped object",
      "cc -shared -fPIC -o dlclose_atexit_mod.so dlclose_atexit_mod.c && "
