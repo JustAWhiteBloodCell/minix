@@ -41,6 +41,22 @@ static unsigned int pending_sends, pending_sendtail;
 static struct netdriver_data pending_recvq[NETDRIVER_RECVQ_MAX];
 static unsigned int pending_recvs, pending_recvtail;
 
+/*
+ * The results of finished send or receive requests that have not been sent
+ * to the TCP/IP service yet.  One reply message holds the results of
+ * requests with consecutive sequence IDs.
+ */
+struct reply_batch {
+	int rb_type;			/* type of the reply message */
+	endpoint_t rb_endpt;		/* endpoint of the requesting party */
+	uint32_t rb_id;			/* sequence ID of the first result */
+	unsigned int rb_count;		/* number of results */
+	int16_t rb_result[NDEV_REPLY_MAX];	/* the results, in order */
+};
+
+static struct reply_batch send_batch = { .rb_type = NDEV_SEND_REPLY };
+static struct reply_batch recv_batch = { .rb_type = NDEV_RECV_REPLY };
+
 static int pending_status;
 static endpoint_t status_endpt;
 
@@ -219,24 +235,79 @@ send_reply(endpoint_t endpt, message * m_ptr)
 }
 
 /*
- * A packet receive request has finished.  Send a reply and clean up.
+ * Send the collected results of a reply batch, if any.
+ */
+static void
+flush_batch(struct reply_batch * rb)
+{
+	message m;
+
+	if (rb->rb_count == 0)
+		return;
+
+	memset(&m, 0, sizeof(m));
+	m.m_type = rb->rb_type;
+	m.m_netdriver_ndev_transfer_reply.id = rb->rb_id;
+	m.m_netdriver_ndev_transfer_reply.count = rb->rb_count;
+	memcpy(m.m_netdriver_ndev_transfer_reply.result, rb->rb_result,
+	    sizeof(rb->rb_result[0]) * rb->rb_count);
+
+	send_reply(rb->rb_endpt, &m);
+
+	rb->rb_count = 0;
+}
+
+/*
+ * Send the collected results of all reply batches.  The TCP/IP service
+ * expects the replies in the order of the requests, thus this function must
+ * be called before any other reply is sent.
+ */
+static void
+flush_replies(void)
+{
+
+	flush_batch(&send_batch);
+	flush_batch(&recv_batch);
+}
+
+/*
+ * Add the result of a finished request to a reply batch.  If the result
+ * cannot be part of the current batch, send the current batch first.
+ */
+static void
+add_result(struct reply_batch * rb, const struct netdriver_data * data,
+	int32_t result)
+{
+
+	if (result < INT16_MIN || result > INT16_MAX)
+		panic("netdriver: result does not fit in a reply: %d", result);
+
+	if (rb->rb_count > 0 && (rb->rb_count == __arraycount(rb->rb_result) ||
+	    rb->rb_endpt != data->endpt || rb->rb_id + rb->rb_count != data->id))
+		flush_batch(rb);
+
+	if (rb->rb_count == 0) {
+		rb->rb_endpt = data->endpt;
+		rb->rb_id = data->id;
+	}
+
+	rb->rb_result[rb->rb_count++] = (int16_t)result;
+}
+
+/*
+ * A packet receive request has finished.  Add its result to the reply batch
+ * and clean up.
  */
 static void
 finish_recv(int32_t result)
 {
 	struct netdriver_data *data;
-	message m;
 
 	assert(pending_recvs > 0);
 
 	data = &pending_recvq[pending_recvtail];
 
-	memset(&m, 0, sizeof(m));
-	m.m_type = NDEV_RECV_REPLY;
-	m.m_netdriver_ndev_reply.id = data->id;
-	m.m_netdriver_ndev_reply.result = result;
-
-	send_reply(data->endpt, &m);
+	add_result(&recv_batch, data, result);
 
 	pending_recvtail = (pending_recvtail + 1) %
 	    __arraycount(pending_recvq);
@@ -295,27 +366,24 @@ netdriver_recv(void)
 
 		finish_recv(r);
 	}
+
+	flush_batch(&recv_batch);
 }
 
 /*
- * A packet send request has finished.  Send a reply and clean up.
+ * A packet send request has finished.  Add its result to the reply batch and
+ * clean up.
  */
 static void
 finish_send(int32_t result)
 {
 	struct netdriver_data *data;
-	message m;
 
 	assert(pending_sends > 0);
 
 	data = &pending_sendq[pending_sendtail];
 
-	memset(&m, 0, sizeof(m));
-	m.m_type = NDEV_SEND_REPLY;
-	m.m_netdriver_ndev_reply.id = data->id;
-	m.m_netdriver_ndev_reply.result = result;
-
-	send_reply(data->endpt, &m);
+	add_result(&send_batch, data, result);
 
 	pending_sendtail = (pending_sendtail + 1) %
 	    __arraycount(pending_sendq);
@@ -350,80 +418,137 @@ netdriver_send(void)
 
 		finish_send(r);
 	}
+
+	flush_batch(&send_batch);
 }
 
 /*
- * Process a request to send or receive a packet.
+ * Copy in the descriptors of a batch of 'count' send or receive requests,
+ * starting with the request with sequence ID 'id', from the ring of the
+ * requesting party.  The batch may go past the end of the ring.
+ */
+static void
+copy_descs(endpoint_t endpt, cp_grant_id_t grant, uint32_t offset,
+	uint32_t slots, uint32_t id, unsigned int count, struct ndev_desc * desc)
+{
+	struct vscp_vec vec[2];
+	unsigned int first, part;
+	int r;
+
+	first = id % slots;
+	part = MIN(count, slots - first);
+
+	if (part == count) {
+		r = sys_safecopyfrom(endpt, grant,
+		    offset + first * sizeof(desc[0]), (vir_bytes)desc,
+		    count * sizeof(desc[0]));
+	} else {
+		vec[0].v_from = endpt;
+		vec[0].v_to = SELF;
+		vec[0].v_gid = grant;
+		vec[0].v_offset = offset + first * sizeof(desc[0]);
+		vec[0].v_addr = (vir_bytes)desc;
+		vec[0].v_bytes = part * sizeof(desc[0]);
+		vec[1].v_from = endpt;
+		vec[1].v_to = SELF;
+		vec[1].v_gid = grant;
+		vec[1].v_offset = offset;
+		vec[1].v_addr = (vir_bytes)&desc[part];
+		vec[1].v_bytes = (count - part) * sizeof(desc[0]);
+
+		r = sys_vsafecopy(vec, 2);
+	}
+
+	if (r != OK)
+		panic("netdriver: unable to copy request descriptors: %d", r);
+}
+
+/*
+ * Process a request to send or receive a batch of packets.
  */
 static void
 do_transfer(const struct netdriver * __restrict ndp, const message * m_ptr,
 	int do_write)
 {
+	struct ndev_desc desc[MAX(NETDRIVER_SENDQ_MAX, NETDRIVER_RECVQ_MAX)];
 	struct netdriver_data *data;
-	cp_grant_id_t grant;
+	unsigned int i, j, count, room;
+	uint32_t id, slots;
 	size_t size;
-	unsigned int i;
 
-	/* Prepare the local data structure. */
-	if (do_write) {
-		if (pending_sends == __arraycount(pending_sendq))
-			panic("netdriver: too many concurrent send requests");
-
-		data = &pending_sendq[(pending_sendtail + pending_sends) %
-		    __arraycount(pending_sendq)];
-	} else {
-		if (pending_recvs == __arraycount(pending_recvq))
-			panic("netdriver: too many concurrent receive "
-			    "requests");
-
-		data = &pending_recvq[(pending_recvtail + pending_recvs) %
-		    __arraycount(pending_recvq)];
-	}
-
-	data->endpt = m_ptr->m_source;
-	data->id = m_ptr->m_ndev_netdriver_transfer.id;
-	data->count = m_ptr->m_ndev_netdriver_transfer.count;
-
-	if (data->count == 0 || data->count > NDEV_IOV_MAX)
-		panic("netdriver: bad I/O vector count: %u", data->count);
-
-	data->size = 0;
-
-	for (i = 0; i < data->count; i++) {
-		grant = m_ptr->m_ndev_netdriver_transfer.grant[i];
-		size = (size_t)m_ptr->m_ndev_netdriver_transfer.len[i];
-
-		assert(size > 0);
-
-		data->iovec[i].iov_grant = grant;
-		data->iovec[i].iov_size = size;
-		data->size += size;
-	}
-
-	if (data->size < NDEV_ETH_PACKET_MIN ||
-	    (!do_write && data->size < NDEV_ETH_PACKET_MAX_TAGGED))
-		panic("netdriver: invalid I/O vector size: %zu\n", data->size);
+	id = m_ptr->m_ndev_netdriver_transfer.id;
+	count = m_ptr->m_ndev_netdriver_transfer.count;
+	slots = m_ptr->m_ndev_netdriver_transfer.slots;
 
 	if (do_write)
-		pending_sends++;
+		room = __arraycount(pending_sendq) - pending_sends;
 	else
-		pending_recvs++;
+		room = __arraycount(pending_recvq) - pending_recvs;
 
-	/*
-	 * If the driver is down, immediately abort the request again.  This
-	 * is not a common case but does occur as part of queue draining by the
-	 * TCP/IP stack, and is way easier to handle here than up there..
-	 */
-	if (!up) {
+	if (count == 0 || count > room)
+		panic("netdriver: bad request batch size: %u (room for %u)",
+		    count, room);
+	if (slots < count)
+		panic("netdriver: bad request ring size: %u", slots);
+
+	copy_descs(m_ptr->m_source, m_ptr->m_ndev_netdriver_transfer.grant,
+	    m_ptr->m_ndev_netdriver_transfer.offset, slots, id, count, desc);
+
+	for (i = 0; i < count; i++) {
+		/* Prepare the local data structure. */
 		if (do_write)
-			finish_send(EINTR);
+			data = &pending_sendq[(pending_sendtail +
+			    pending_sends) % __arraycount(pending_sendq)];
 		else
-			finish_recv(EINTR);
+			data = &pending_recvq[(pending_recvtail +
+			    pending_recvs) % __arraycount(pending_recvq)];
 
-		return;
+		data->endpt = m_ptr->m_source;
+		data->id = id + i;
+		data->count = desc[i].nd_count;
+
+		if (data->count == 0 || data->count > NDEV_IOV_MAX)
+			panic("netdriver: bad I/O vector count: %u",
+			    data->count);
+
+		data->size = 0;
+
+		for (j = 0; j < data->count; j++) {
+			size = (size_t)desc[i].nd_len[j];
+
+			if (size == 0)
+				panic("netdriver: empty I/O vector element");
+
+			data->iovec[j].iov_grant = desc[i].nd_grant[j];
+			data->iovec[j].iov_size = size;
+			data->size += size;
+		}
+
+		if (data->size < NDEV_ETH_PACKET_MIN ||
+		    (!do_write && data->size < NDEV_ETH_PACKET_MAX_TAGGED))
+			panic("netdriver: invalid I/O vector size: %zu\n",
+			    data->size);
+
+		if (do_write)
+			pending_sends++;
+		else
+			pending_recvs++;
+
+		/*
+		 * If the driver is down, immediately abort the request again.
+		 * This is not a common case but does occur as part of queue
+		 * draining by the TCP/IP stack, and is way easier to handle
+		 * here than up there.
+		 */
+		if (!up) {
+			if (do_write)
+				finish_send(EINTR);
+			else
+				finish_recv(EINTR);
+		}
 	}
 
-	/* Otherwise, resume sending or receiving. */
+	/* Resume sending or receiving.  This also sends the replies. */
 	if (do_write)
 		netdriver_send();
 	else
@@ -502,7 +627,12 @@ do_conf(const struct netdriver * __restrict ndp,
 			ndp->ndr_set_mode(mode, NULL, 0);
 	}
 
-	/* We always report OK: the caller cannot do anything upon failure. */
+	/*
+	 * We always report OK: the caller cannot do anything upon failure.
+	 * The replies to the send requests before this request go first.
+	 */
+	flush_replies();
+
 	memset(&m, 0, sizeof(m));
 	m.m_type = NDEV_CONF_REPLY;
 	m.m_netdriver_ndev_reply.id = m_ptr->m_ndev_netdriver_conf.id;
@@ -521,6 +651,8 @@ do_conf(const struct netdriver * __restrict ndp,
 
 			while (pending_recvs > 0)
 				finish_recv(EINTR);
+
+			flush_replies();
 
 			up = FALSE;
 		} else
@@ -721,6 +853,8 @@ do_init(const struct netdriver * __restrict ndp,
 	 */
 	pending_sends = 0;
 	pending_recvs = 0;
+	send_batch.rb_count = 0;
+	recv_batch.rb_count = 0;
 	pending_status = FALSE;
 
 	status_endpt = m_ptr->m_source;

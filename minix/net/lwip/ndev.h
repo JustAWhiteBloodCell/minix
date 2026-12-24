@@ -23,6 +23,7 @@ struct ndev_conf {
 
 void ndev_init(void);
 void ndev_check(void);
+void ndev_flush(void);
 void ndev_process(const message * m_ptr, int ipc_status);
 
 int ndev_conf(ndev_id_t id, const struct ndev_conf * nconf);

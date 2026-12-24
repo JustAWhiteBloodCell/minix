@@ -3017,6 +3017,10 @@ NET_TCP_SINK_PORT = 7778
 NET_MIN_INFLIGHT = 192 * 1024
 NET_ACKED_SEGMENTS = 400
 
+# The least average number of results in one reply message from the driver
+# during a burst (docs/net-batching.md).
+NET_MIN_BATCH = 1.5
+
 
 def _tcp_segment(src_ip: bytes, dst_ip: bytes, sport: int, dport: int, seq: int,
                  ack: int, flags: int, window: int, opts: bytes = b"") -> bytes:
@@ -3176,7 +3180,16 @@ def _net(cfg: Config, node: Node, log) -> int:
     added entries with the address of the card itself. The check: the host broadcasts an ARP request for the node
     with the address of the card as source address; the node must not add
     an ARP entry for the sender. The same request from a different address
-    must add an entry. Return the number of failures.
+    must add an entry.
+
+    Issue: each packet between the driver and lwIP cost one request message
+    and one reply message (docs/net-batching.md). The kernel and the e1000
+    driver used most of the CPU time, and the rate stopped at 25 MB/s also
+    with four TCP streams. The check: during the burst of frames to the
+    node, and during the TCP burst from the node, one reply message from
+    the driver must hold the results of more than one packet on average
+    (the minix.lwip.drivers.*_replies and *_results counters). Return the
+    number of failures.
     """
     index = node.machine.runtime().get("index")
     port = node.machine.runtime().get("lan_port")
@@ -3214,9 +3227,30 @@ def _net(cfg: Config, node: Node, log) -> int:
     failures += not ok
     log(f"{'PASS' if ok else 'FAIL'}  em1 receives 10 frames from the host ({single})\n")
 
+    def batches(kind: str) -> tuple[int, int] | None:
+        """Return the counts of reply messages and results of kind."""
+        out = node.run(f"sysctl -n minix.lwip.drivers.{kind}_replies "
+                       f"minix.lwip.drivers.{kind}_results").output.split()
+        return (int(out[0]), int(out[1])) if len(out) == 2 and all(
+            x.isdigit() for x in out) else None
+
+    def batch_check(kind: str, what: str, first, last) -> int:
+        ok = first is not None and last is not None
+        detail = "no counters"
+        if ok:
+            replies, results = last[0] - first[0], last[1] - first[1]
+            ok = replies > 0 and results >= NET_MIN_BATCH * replies
+            detail = f"{results} results in {replies} replies"
+        log(f"{'PASS' if ok else 'FAIL'}  em1 {kind} replies hold at least "
+            f"{NET_MIN_BATCH} results on average during {what} ({detail})\n")
+        return not ok
+
     before = settle()
+    recv_first = batches("recv")
     _lan_frames(port, mac, NET_BURST)
     burst = settle() - before
+    failures += batch_check("recv", f"a burst of {NET_BURST} frames", recv_first,
+                            batches("recv"))
     ok = burst > NET_RING
     failures += not ok
     log(f"{'PASS' if ok else 'FAIL'}  em1 receives more than {NET_RING} frames of a "
@@ -3248,10 +3282,13 @@ def _net(cfg: Config, node: Node, log) -> int:
 
     oerrs = "netstat -in | awk '$1 == \"em1\" { print $8; exit }'"
     oerrs_before = node.run_checked(oerrs).output.strip()
+    send_first = batches("send")
     inflight = _lan_tcp_inflight(port, mac, lambda: node.run_checked(
         f"{tcpbench} -c {NET_HOST_IP} {NET_TCP_SINK_PORT} 20 >/dev/null 2>&1 </dev/null &"))
     node.run("pkill -x tcpbench")
+    send_last = batches("send")
     oerrs_after = node.run_checked(oerrs).output.strip()
+    failures += batch_check("send", "a TCP burst", send_first, send_last)
     ok = inflight is not None and inflight >= NET_MIN_INFLIGHT
     failures += not ok
     log(f"{'PASS' if ok else 'FAIL'}  em1 TCP keeps at least {NET_MIN_INFLIGHT} bytes "
@@ -3278,15 +3315,23 @@ def _net(cfg: Config, node: Node, log) -> int:
     return failures
 
 
-# The virtio-net cards of the virtio check: (name, the QEMU option that
-# selects the transport, the network of QEMU user networking, the last
-# byte of the MAC address). QEMU user networking gives the guest the
-# address .15 with DHCP, and the host (127.0.0.1) is the gateway .2.
-NET_VIRTIO_CARDS = [
-    ("modern", ",disable-legacy=on", "10.0.3", 0x30),
-    ("transitional", "", "10.0.4", 0x31),
+# The network cards of the card check: (name, the QEMU device and its
+# options, the network of QEMU user networking, the last byte of the MAC
+# address). There is one card for each driver that QEMU has a device for,
+# and two virtio-net cards (both transports). QEMU user networking gives
+# the guest the address .15 with DHCP, and the host (127.0.0.1) is the
+# gateway .2. QEMU has no device for 3c90x, atl2, dec21140A, dpeth,
+# ip1000, rtl8169 and vt6105. Two QEMU devices are not in the list: with
+# pcnet, the lance driver stops because alloc_contig() gets no memory below
+# 16 MB on amd64; with the i8255x devices, the fxp driver stops on the
+# first received frame (the assertion RFDR_EOF in fxp_recv()).
+NET_CARDS = [
+    ("virtio-net modern", "virtio-net-pci,disable-legacy=on", "10.0.3", 0x30),
+    ("virtio-net transitional", "virtio-net-pci", "10.0.4", 0x31),
+    ("rtl8139", "rtl8139", "10.0.5", 0x32),
+    ("dp8390 (NE2000 PCI)", "ne2k_pci", "10.0.6", 0x33),
 ]
-NET_VIRTIO_SLOT = 0x18  # the PCI slot of the first card (the disks are at 0x10 and 0x11)
+NET_CARD_SLOT = 0x18  # the PCI slot of the first card (the disks are at 0x10 and 0x11)
 
 
 # The halt suite: the number of halts, the busy processes, and the time until the
@@ -3370,26 +3415,30 @@ def _kmess_crlf(cfg: Config, node: Node, log) -> int:
     return 0 if ok else 1
 
 
-def _net_virtio(cfg: Config, node: Node, log) -> int:
-    """Check the virtio_net driver with QEMU user networking.
+def _net_cards(cfg: Config, node: Node, log) -> int:
+    """Check the network drivers with the cards of NET_CARDS.
 
-    Start the node again with two virtio-net cards on QEMU user networks:
-    a modern card (virtio 1.0 only, PCI device 1af4:1041) and a
-    transitional card (1af4:1000). Issue: the driver took only 1af4:1000,
-    and it used the legacy header of 10 bytes in front of each packet. A
-    modern device (VIRTIO_F_VERSION_1) uses a header of 12 bytes (virtio
-    1.0, section 5.1.6), thus each frame was 2 bytes off. The check: each
-    card gets its address with DHCP, answers ping with a data pattern, and
-    receives a file from an HTTP server on the host with no change. Then
-    start the node again without the cards. Return the number of failures.
+    Start the node again with the cards on QEMU user networks. Each card
+    must get its address with DHCP, answer ping with a data pattern, and
+    receive a file from an HTTP server on the host with no change. Then
+    start the node again without the cards.
+
+    The virtio-net cards are a modern card (virtio 1.0 only, PCI device
+    1af4:1041) and a transitional card (1af4:1000). Issue: the driver took
+    only 1af4:1000, and it used the legacy header of 10 bytes in front of
+    each packet. A modern device (VIRTIO_F_VERSION_1) uses a header of 12
+    bytes (virtio 1.0, section 5.1.6), thus each frame was 2 bytes off.
+
+    The other cards check that each driver works with the packet batches
+    of libnetdriver (docs/net-batching.md). Return the number of failures.
     """
     failures = 0
     data = secrets.token_bytes(512 * 1024)
     extra = []
-    for i, (name, transport, net, mac) in enumerate(NET_VIRTIO_CARDS):
-        extra += ["-netdev", f"user,id=vio{i},net={net}.0/24",
-                  "-device", (f"virtio-net-pci,netdev=vio{i},mac=52:54:00:76:69:{mac:02x},"
-                              f"addr={NET_VIRTIO_SLOT + i:#x}{transport}")]
+    for i, (name, device, net, mac) in enumerate(NET_CARDS):
+        extra += ["-netdev", f"user,id=card{i},net={net}.0/24",
+                  "-device", (f"{device},netdev=card{i},mac=52:54:00:76:69:{mac:02x},"
+                              f"addr={NET_CARD_SLOT + i:#x}")]
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp) / "www"
         root.mkdir()
@@ -3402,43 +3451,42 @@ def _net_virtio(cfg: Config, node: Node, log) -> int:
         try:
             node.start(extra=extra)
             ifconfig = node.run("ifconfig -a", timeout=60).output
-            for name, _, net, mac in NET_VIRTIO_CARDS:
+            for name, _, net, mac in NET_CARDS:
                 card = f"52:54:00:76:69:{mac:02x}"
-                match = re.search(rf"^(vio\d+):(?:(?!^\S).)*?address: {card}", ifconfig,
+                match = re.search(rf"^([a-z]+\d+):(?:(?!^\S).)*?address: {card}", ifconfig,
                                   re.M | re.S)
                 ok = match is not None
                 failures += not ok
-                log(f"{'PASS' if ok else 'FAIL'}  the {name} virtio-net card has an "
-                    f"interface\n")
+                log(f"{'PASS' if ok else 'FAIL'}  the {name} card has an interface\n")
                 if not ok:
                     log(ifconfig + "\n")
                     continue
-                vio = match.group(1)
-                addr = node.run(f"i=0; while [ $i -lt 30 ]; do ifconfig {vio} | "
+                ifname = match.group(1)
+                addr = node.run(f"i=0; while [ $i -lt 30 ]; do ifconfig {ifname} | "
                                 f"grep -q 'inet {net}.15' && exit 0; sleep 1; "
                                 "i=$((i+1)); done; exit 1", timeout=60)
                 ok = addr.ok
                 failures += not ok
-                log(f"{'PASS' if ok else 'FAIL'}  {vio} ({name}) gets {net}.15 with DHCP\n")
+                log(f"{'PASS' if ok else 'FAIL'}  {ifname} ({name}) gets {net}.15 with DHCP\n")
                 if not ok:
                     continue
                 ping = node.run(f"ping -c 3 -s 1400 -p a5 {net}.2", timeout=60)
                 ok = ping.ok and " 0.0% packet loss" in ping.output
                 failures += not ok
-                log(f"{'PASS' if ok else 'FAIL'}  {vio} ({name}) answers ping with "
+                log(f"{'PASS' if ok else 'FAIL'}  {ifname} ({name}) answers ping with "
                     f"1400 bytes of data\n{ping.output if not ok else ''}")
                 url = f"http://{net}.2:{server.server_address[1]}/data.bin"
-                node.run_checked(f"rm -rf /tmp/vio && mkdir /tmp/vio")
-                get = node.run(f"cd /tmp/vio && curl -sSO --max-time 60 {url}", timeout=120)
+                node.run_checked(f"rm -rf /tmp/card && mkdir /tmp/card")
+                get = node.run(f"cd /tmp/card && curl -sSO --max-time 60 {url}", timeout=120)
                 same = False
                 if get.ok:
-                    pulled = Path(tmp) / f"pulled-{vio}"
-                    node.pull(["/tmp/vio/data.bin"], pulled)
+                    pulled = Path(tmp) / f"pulled-{ifname}"
+                    node.pull(["/tmp/card/data.bin"], pulled)
                     got = pulled / "data.bin"
                     same = got.exists() and got.read_bytes() == data
                 ok = get.ok and same
                 failures += not ok
-                log(f"{'PASS' if ok else 'FAIL'}  {vio} ({name}) receives {len(data)} "
+                log(f"{'PASS' if ok else 'FAIL'}  {ifname} ({name}) receives {len(data)} "
                     f"bytes over TCP with no change\n{get.output if not ok else ''}")
         finally:
             server.shutdown()
@@ -4077,7 +4125,8 @@ SUITES = {
     "curl": "Check curl with an HTTP server on the host and HTTPS in the guest "
             "(certificate verification).",
     "net": "Send bursts of Ethernet frames from the host to the e1000 driver of the "
-           "private network card; start the node again with virtio-net cards on "
+           "private network card; start the node again with a card for each network "
+           "driver that QEMU has a device for (virtio-net, rtl8139, dp8390) on "
            "QEMU user networking.",
     "audio": "Start the node again with the HD Audio controller of QEMU and check the "
              "hdaudio driver.",
@@ -5006,7 +5055,7 @@ def run_tests(cfg: Config, node: Node, suite: str, only: str | None,
         elif suite == "curl":
             status = _curl(cfg, node, log)
         elif suite == "net":
-            status = _net(cfg, node, log) + _net_virtio(cfg, node, log)
+            status = _net(cfg, node, log) + _net_cards(cfg, node, log)
         elif suite == "audio":
             status = _audio(cfg, node, log)
         elif suite == "nvme":

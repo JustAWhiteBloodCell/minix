@@ -1147,6 +1147,15 @@ static void rl_clear_rx(re_t *rep)
 
 	rl_outl(port, RL_RCR, RX_BUFBITS);
 
+	/*
+	 * Discard the contents of the receive buffer: set the read pointer
+	 * (CAPR) to the write pointer (CBR).  A device that keeps CBR when the
+	 * receiver is enabled again (QEMU) otherwise keeps a full buffer.  It
+	 * then receives no frames and gives no interrupts, thus the driver
+	 * never reads the buffer again.
+	 */
+	rl_outw(port, RL_CAPR, rl_inw(port, RL_CBR) - RL_CAPR_DATA_OFF);
+
 	rl_rec_mode(rep);
 
 	netdriver_stat_ierror(1);

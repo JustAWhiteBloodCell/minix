@@ -58,6 +58,12 @@
  * to a configured number of entries, at driver initialization time.  This
  * would require that the initialization request also involve a memory grant.
  *
+ * Send and receive requests go to the driver in batches.  A new request goes
+ * in a ring of descriptors in our memory, and ndev_flush() sends one message
+ * for all new requests of a queue.  The main loop calls ndev_flush() before
+ * it waits for the next message.  The driver replies with one message for
+ * the results of a batch of requests.  See docs/net-batching.md.
+ *
  * If necessary, it would not be too much work to split off this module into
  * its own libndev library.  For now, there is no point in doing this and the
  * tighter coupling allows us to optimize just a little but (see pbuf usage).
@@ -73,6 +79,11 @@
 #define NDEV_RECVQ	32	/* guaranteed receive queue depth */
 #define NREQ_SPARES	8	/* spare send queue (request) objects */
 #define NR_NREQ		((NDEV_SENDQ + NDEV_RECVQ) * NR_NDEV + NREQ_SPARES)
+#define NDEV_RING	32	/* descriptor slots in each request ring */
+
+#if NDEV_RECVQ > NDEV_RING
+#error "NDEV_RING must not be less than NDEV_RECVQ"
+#endif
 
 static SIMPLEQ_HEAD(, ndev_req) nreq_freelist;
 
@@ -88,6 +99,7 @@ struct ndev_queue {
 	uint32_t nq_head;		/* ID of oldest pending request */
 	uint8_t nq_count;		/* current nr of pending requests */
 	uint8_t nq_max;			/* maximum nr of pending requests */
+	uint8_t nq_unsent;		/* nr of newest requests not sent yet */
 	SIMPLEQ_HEAD(, ndev_req) nq_req; /* queue of pending requests */
 };
 
@@ -97,9 +109,16 @@ static struct ndev {
 	struct ethif *ndev_ethif;	/* ethif object, or NULL if init'ing */
 	struct ndev_queue ndev_sendq;	/* packet send and configure queue */
 	struct ndev_queue ndev_recvq;	/* packet receive queue */
+	cp_grant_id_t ndev_ring_grant;	/* driver's grant for the rings */
+	struct ndev_rings {
+		struct ndev_desc nr_send[NDEV_RING];	/* send requests */
+		struct ndev_desc nr_recv[NDEV_RING];	/* receive requests */
+	} ndev_rings;
 } ndev_array[NR_NDEV];
 
 static ndev_id_t ndev_max;		/* highest driver count ever seen */
+
+static void ndev_down(struct ndev * ndev);
 
 /*
  * This macro checks whether the network driver is active rather than
@@ -109,10 +128,22 @@ static ndev_id_t ndev_max;		/* highest driver count ever seen */
 
 static int ndev_pending;		/* number of initializing drivers */
 
+/* Counts of reply messages and results, to show the size of the batches. */
+static int ndev_recv_replies, ndev_recv_results;
+static int ndev_send_replies, ndev_send_results;
+
 /* The CTL_MINIX MINIX_LWIP "drivers" subtree.  Dynamically numbered. */
 static struct rmib_node minix_lwip_drivers_table[] = {
 	RMIB_INTPTR(RMIB_RO, &ndev_pending, "pending",
 	    "Number of drivers currently initializing"),
+	RMIB_INTPTR(RMIB_RO, &ndev_recv_replies, "recv_replies",
+	    "Number of receive reply messages from drivers"),
+	RMIB_INTPTR(RMIB_RO, &ndev_recv_results, "recv_results",
+	    "Number of receive results in those messages"),
+	RMIB_INTPTR(RMIB_RO, &ndev_send_replies, "send_replies",
+	    "Number of send reply messages from drivers"),
+	RMIB_INTPTR(RMIB_RO, &ndev_send_results, "send_results",
+	    "Number of send results in those messages"),
 };
 
 static struct rmib_node minix_lwip_drivers_node =
@@ -147,7 +178,7 @@ ndev_init(void)
 	 * altogether.  At time of writing, we end up preallocating 320 grants
 	 * using up a total of a bit under 9KB of memory.
 	 */
-	cpf_prealloc(NR_NREQ * NDEV_IOV_MAX);
+	cpf_prealloc(NR_NREQ * NDEV_IOV_MAX + NR_NDEV);
 
 
 	/*
@@ -158,6 +189,7 @@ ndev_init(void)
 	for (slot = 0; slot < __arraycount(ndev_array); slot++) {
 		ndev_array[slot].ndev_sendq.nq_head = slot << 21;
 		ndev_array[slot].ndev_recvq.nq_head = (slot * 2 + 1) << 20;
+		ndev_array[slot].ndev_ring_grant = GRANT_INVALID;
 	}
 
 	/* Subscribe to Data Store (DS) events from network drivers. */
@@ -190,7 +222,33 @@ ndev_queue_init(struct ndev_queue * nq)
 
 	nq->nq_count = 0;
 	nq->nq_max = 0;
+	nq->nq_unsent = 0;
 	SIMPLEQ_INIT(&nq->nq_req);
+}
+
+/*
+ * Give the driver of the given ndev object a read grant for the request
+ * rings, and revoke its previous grant, if any.  Return OK on success, or
+ * ENOMEM on grant allocation failure.
+ */
+static int
+ndev_grant_rings(struct ndev * ndev)
+{
+
+	if (GRANT_VALID(ndev->ndev_ring_grant)) {
+		if (cpf_revoke(ndev->ndev_ring_grant) != 0)
+			panic("unable to revoke grant: %d", -errno);
+
+		ndev->ndev_ring_grant = GRANT_INVALID;
+	}
+
+	if (ndev->ndev_endpt == NONE)
+		return OK;
+
+	ndev->ndev_ring_grant = cpf_grant_direct(ndev->ndev_endpt,
+	    (vir_bytes)&ndev->ndev_rings, sizeof(ndev->ndev_rings), CPF_READ);
+
+	return GRANT_VALID(ndev->ndev_ring_grant) ? OK : ENOMEM;
 }
 
 /*
@@ -246,6 +304,7 @@ ndev_queue_reset(struct ndev_queue * nq)
 	}
 
 	nq->nq_max = 0;
+	nq->nq_unsent = 0;
 }
 
 /*
@@ -304,6 +363,68 @@ ndev_queue_add(struct ndev_queue * nq, struct ndev_req * nreq)
 	SIMPLEQ_INSERT_TAIL(&nq->nq_req, nreq, nreq_next);
 
 	nq->nq_count++;
+}
+
+/*
+ * Send the requests of the given queue that have not been sent yet, if any,
+ * as one batch to the driver.  The requests are send or receive requests, as
+ * given by 'type', and their descriptors are at offset 'offset' in the rings.
+ */
+static void
+ndev_queue_flush(struct ndev * ndev, struct ndev_queue * nq, int type,
+	size_t offset)
+{
+	message m;
+	int r;
+
+	if (nq->nq_unsent == 0)
+		return;
+
+	memset(&m, 0, sizeof(m));
+	m.m_type = type;
+	m.m_ndev_netdriver_transfer.id = nq->nq_head + nq->nq_count -
+	    nq->nq_unsent;
+	m.m_ndev_netdriver_transfer.count = nq->nq_unsent;
+	m.m_ndev_netdriver_transfer.grant = ndev->ndev_ring_grant;
+	m.m_ndev_netdriver_transfer.offset = offset;
+	m.m_ndev_netdriver_transfer.slots = NDEV_RING;
+
+	if ((r = asynsend3(ndev->ndev_endpt, &m, AMF_NOREPLY)) != OK)
+		panic("asynsend to driver failed: %d", r);
+
+	nq->nq_unsent = 0;
+}
+
+/*
+ * Send the new send requests of the given driver to it.
+ */
+static void
+ndev_flush_send(struct ndev * ndev)
+{
+
+	ndev_queue_flush(ndev, &ndev->ndev_sendq, NDEV_SEND,
+	    offsetof(struct ndev_rings, nr_send));
+}
+
+/*
+ * Send all new send and receive requests to the drivers, one message for
+ * each queue that has new requests.
+ */
+void
+ndev_flush(void)
+{
+	struct ndev *ndev;
+	ndev_id_t slot;
+
+	for (slot = 0, ndev = ndev_array; slot < ndev_max; slot++, ndev++) {
+		if (ndev->ndev_endpt == NONE || !NDEV_ACTIVE(ndev))
+			continue;
+
+		ndev_flush_send(ndev);
+
+		ndev_queue_flush(ndev, &ndev->ndev_recvq, NDEV_RECV,
+		    offsetof(struct ndev_rings, nr_recv));
+	}
 }
 
 /*
@@ -389,6 +510,15 @@ ndev_up(const char * label, endpoint_t endpt)
 
 			ndev_array[slot].ndev_endpt = endpt;
 
+			if (ndev_grant_rings(&ndev_array[slot]) != OK) {
+				printf("LWIP: no grant for driver %d\n",
+				    endpt);
+
+				ndev_down(&ndev_array[slot]);
+
+				return;
+			}
+
 			/* Attempt to resume communication. */
 			ndev_send_init(&ndev_array[slot]);
 
@@ -421,9 +551,17 @@ ndev_up(const char * label, endpoint_t endpt)
 	ndev_queue_init(&ndev->ndev_sendq);
 	ndev_queue_init(&ndev->ndev_recvq);
 
-	ndev_send_init(ndev);
-
 	ndev_pending++;
+
+	if (ndev_grant_rings(ndev) != OK) {
+		printf("LWIP: no grant for driver %d\n", endpt);
+
+		ndev_down(ndev);
+
+		return;
+	}
+
+	ndev_send_init(ndev);
 }
 
 /*
@@ -448,6 +586,8 @@ ndev_down(struct ndev * ndev)
 
 	/* Remove the driver from our own administration. */
 	ndev->ndev_endpt = NONE;
+
+	(void)ndev_grant_rings(ndev);
 
 	while (ndev_max > 0 && ndev_array[ndev_max - 1].ndev_endpt == NONE)
 		ndev_max--;
@@ -585,6 +725,8 @@ ndev_init_reply(struct ndev * ndev, const message * m_ptr)
 		 * direction) first, because enabling the interface may cause
 		 * the ethif layer to start sending requests immediately.
 		 */
+		if (max_send > NDEV_RING)
+			max_send = NDEV_RING;
 		ndev->ndev_sendq.nq_max = max_send;
 		ndev->ndev_sendq.nq_head++;
 
@@ -700,6 +842,9 @@ ndev_conf(ndev_id_t id, const struct ndev_conf * nconf)
 		    nconf->nconf_hwaddr.nhwa_addr,
 		    __arraycount(m.m_ndev_netdriver_conf.hwaddr));
 
+	/* The driver must get the send requests before this one first. */
+	ndev_flush_send(ndev);
+
 	if ((r = asynsend3(ndev->ndev_endpt, &m, AMF_NOREPLY)) != OK)
 		panic("asynsend to driver failed: %d", r);
 
@@ -734,23 +879,21 @@ ndev_conf_reply(struct ndev * ndev, const message * m_ptr)
 }
 
 /*
- * Construct a packet send or receive request and send it off to a network
- * driver.  The given pbuf chain may be part of a queue.  Return OK if the
- * request was successfully sent, or ENOMEM on grant allocation failure.
+ * Construct a packet send or receive request in its slot of the ring 'ring'.
+ * The request goes to the driver with the next call to ndev_flush().  The
+ * given pbuf chain may be part of a queue.  Return OK if the request was
+ * made, or ENOMEM on grant allocation failure.
  */
 static int
 ndev_transfer(struct ndev * ndev, const struct pbuf * pbuf, int do_send,
-	uint32_t seq, struct ndev_req * nreq)
+	uint32_t seq, struct ndev_req * nreq, struct ndev_desc * ring)
 {
+	struct ndev_desc *desc;
 	cp_grant_id_t grant;
-	message m;
 	unsigned int i;
 	size_t left;
-	int r;
 
-	memset(&m, 0, sizeof(m));
-	m.m_type = (do_send) ? NDEV_SEND : NDEV_RECV;
-	m.m_ndev_netdriver_transfer.id = seq;
+	desc = &ring[seq % NDEV_RING];
 
 	left = pbuf->tot_len;
 
@@ -768,8 +911,8 @@ ndev_transfer(struct ndev * ndev, const struct pbuf * pbuf, int do_send,
 			return ENOMEM;
 		}
 
-		m.m_ndev_netdriver_transfer.grant[i] = grant;
-		m.m_ndev_netdriver_transfer.len[i] = pbuf->len;
+		desc->nd_grant[i] = grant;
+		desc->nd_len[i] = pbuf->len;
 
 		nreq->nreq_grant[i] = grant;
 
@@ -778,7 +921,7 @@ ndev_transfer(struct ndev * ndev, const struct pbuf * pbuf, int do_send,
 		pbuf = pbuf->next;
 	}
 
-	m.m_ndev_netdriver_transfer.count = i;
+	desc->nd_count = i;
 
 	/*
 	 * Unless the array is full, an invalid grant marks the end of the list
@@ -786,9 +929,6 @@ ndev_transfer(struct ndev * ndev, const struct pbuf * pbuf, int do_send,
 	 */
 	if (i < __arraycount(nreq->nreq_grant))
 		nreq->nreq_grant[i] = GRANT_INVALID;
-
-	if ((r = asynsend3(ndev->ndev_endpt, &m, AMF_NOREPLY)) != OK)
-		panic("asynsend to driver failed: %d", r);
 
 	return OK;
 }
@@ -820,34 +960,49 @@ ndev_send(ndev_id_t id, const struct pbuf * pbuf)
 	    &seq)) == NULL)
 		return EBUSY;
 
-	if ((r = ndev_transfer(ndev, pbuf, TRUE /*do_send*/, seq, nreq)) != OK)
+	if ((r = ndev_transfer(ndev, pbuf, TRUE /*do_send*/, seq, nreq,
+	    ndev->ndev_rings.nr_send)) != OK)
 		return r;
 
 	ndev_queue_add(&ndev->ndev_sendq, nreq);
+	ndev->ndev_sendq.nq_unsent++;
 
 	return OK;
 }
 
 /*
- * The network device driver has sent a reply to a send request.
+ * The network device driver has sent a reply to a batch of send requests.
  */
 static void
 ndev_send_reply(struct ndev * ndev, const message * m_ptr)
 {
+	const mess_netdriver_ndev_transfer_reply *mr;
+	unsigned int i;
 
-	/*
-	 * Was this the request we were waiting for?  If so, remove it from the
-	 * send queue.  Otherwise, ignore this reply message.
-	 */
-	if (!NDEV_ACTIVE(ndev) || !ndev_queue_remove(&ndev->ndev_sendq,
-	    NDEV_SEND, m_ptr->m_netdriver_ndev_reply.id))
+	mr = &m_ptr->m_netdriver_ndev_transfer_reply;
+
+	if (mr->count > __arraycount(mr->result))
 		return;
 
-	/* Tell the ethif layer about the result of the transmission. */
-	assert(ndev->ndev_ethif != NULL);
+	ndev_send_replies++;
 
-	ethif_sent(ndev->ndev_ethif,
-	    m_ptr->m_netdriver_ndev_reply.result);
+	for (i = 0; i < mr->count; i++) {
+		/*
+		 * Was this the request we were waiting for?  If so, remove it
+		 * from the send queue.  Otherwise, ignore the rest of this
+		 * reply message.
+		 */
+		if (!NDEV_ACTIVE(ndev) || !ndev_queue_remove(&ndev->ndev_sendq,
+		    NDEV_SEND, mr->id + i))
+			return;
+
+		ndev_send_results++;
+
+		/* Tell the ethif layer about the result of the transmission. */
+		assert(ndev->ndev_ethif != NULL);
+
+		ethif_sent(ndev->ndev_ethif, mr->result[i]);
+	}
 }
 
 /*
@@ -895,35 +1050,49 @@ ndev_recv(ndev_id_t id, struct pbuf * pbuf)
 	    &seq)) == NULL)
 		return EBUSY;
 
-	if ((r = ndev_transfer(ndev, pbuf, FALSE /*do_send*/, seq,
-	    nreq)) != OK)
+	if ((r = ndev_transfer(ndev, pbuf, FALSE /*do_send*/, seq, nreq,
+	    ndev->ndev_rings.nr_recv)) != OK)
 		return r;
 
 	ndev_queue_add(&ndev->ndev_recvq, nreq);
+	ndev->ndev_recvq.nq_unsent++;
 
 	return OK;
 }
 
 /*
- * The network device driver has sent a reply to a receive request.
+ * The network device driver has sent a reply to a batch of receive requests.
  */
 static void
 ndev_recv_reply(struct ndev * ndev, const message * m_ptr)
 {
+	const mess_netdriver_ndev_transfer_reply *mr;
+	unsigned int i;
 
-	/*
-	 * Was this the request we were waiting for?  If so, remove it from the
-	 * receive queue.  Otherwise, ignore this reply message.
-	 */
-	if (!NDEV_ACTIVE(ndev) || !ndev_queue_remove(&ndev->ndev_recvq,
-	    NDEV_RECV, m_ptr->m_netdriver_ndev_reply.id))
+	mr = &m_ptr->m_netdriver_ndev_transfer_reply;
+
+	if (mr->count > __arraycount(mr->result))
 		return;
 
-	/* Tell the ethif layer about the result of the receipt. */
-	assert(ndev->ndev_ethif != NULL);
+	ndev_recv_replies++;
 
-	ethif_received(ndev->ndev_ethif,
-	    m_ptr->m_netdriver_ndev_reply.result);
+	for (i = 0; i < mr->count; i++) {
+		/*
+		 * Was this the request we were waiting for?  If so, remove it
+		 * from the receive queue.  Otherwise, ignore the rest of this
+		 * reply message.
+		 */
+		if (!NDEV_ACTIVE(ndev) || !ndev_queue_remove(&ndev->ndev_recvq,
+		    NDEV_RECV, mr->id + i))
+			return;
+
+		ndev_recv_results++;
+
+		/* Tell the ethif layer about the result of the receipt. */
+		assert(ndev->ndev_ethif != NULL);
+
+		ethif_received(ndev->ndev_ethif, mr->result[i]);
+	}
 }
 
 /*

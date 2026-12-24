@@ -314,6 +314,12 @@ main(void)
 		 */
 		check_lwip_timer();
 
+		/*
+		 * Send the packet send and receive requests that the last
+		 * message caused to the network drivers, in batches.
+		 */
+		ndev_flush();
+
 		if ((r = sef_receive_status(ANY, &m, &ipc_status)) != OK) {
 			if (r == EINTR)
 				continue;	/* sef_cancel() was called */

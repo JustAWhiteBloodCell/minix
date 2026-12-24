@@ -1619,11 +1619,30 @@ typedef struct {
 } mess_ndev_netdriver_conf;
 _ASSERT_MSG_SIZE(mess_ndev_netdriver_conf);
 
+/*
+ * The descriptor of one packet send or receive request: the grants and the
+ * lengths of its I/O vector.  The TCP/IP service keeps the descriptors in a
+ * ring in its memory, and a transfer request message tells the driver where
+ * the descriptors of a batch of requests are.  See docs/net-batching.md.
+ */
+struct ndev_desc {
+	uint32_t nd_count;
+	cp_grant_id_t nd_grant[NDEV_IOV_MAX];
+	uint16_t nd_len[NDEV_IOV_MAX];
+};
+
+/*
+ * A batch of packet send or receive requests, with the sequence IDs 'id' to
+ * 'id' + 'count' - 1.  The descriptor of the request with the sequence ID n
+ * is at the offset 'offset' + (n % 'slots') * sizeof(struct ndev_desc) in the
+ * memory of the grant 'grant'.
+ */
 typedef struct {
 	uint32_t id;
 	uint32_t count;
-	cp_grant_id_t grant[NDEV_IOV_MAX];
-	uint16_t len[NDEV_IOV_MAX];
+	cp_grant_id_t grant;
+	uint32_t offset;
+	uint32_t slots;
 } mess_ndev_netdriver_transfer;
 _ASSERT_MSG_SIZE(mess_ndev_netdriver_transfer);
 
@@ -1650,6 +1669,21 @@ typedef struct {
 	int32_t result;
 } mess_netdriver_ndev_reply;
 _ASSERT_MSG_SIZE(mess_netdriver_ndev_reply);
+
+/*
+ * The results of a batch of packet send or receive requests, with the
+ * sequence IDs 'id' to 'id' + 'count' - 1, in order.  A result is a packet
+ * length or a negative error code.
+ */
+#define NDEV_REPLY_MAX	((MSG_PAYLOAD_SIZE - 2 * sizeof(uint32_t)) / \
+			    sizeof(int16_t))
+
+typedef struct {
+	uint32_t id;
+	uint32_t count;
+	int16_t result[NDEV_REPLY_MAX];
+} mess_netdriver_ndev_transfer_reply;
+_ASSERT_MSG_SIZE(mess_netdriver_ndev_transfer_reply);
 
 typedef struct {
 	uint32_t id;
@@ -2592,6 +2626,7 @@ typedef struct noxfer_message {
 		mess_ndev_netdriver_status_reply m_ndev_netdriver_status_reply;
 		mess_netdriver_ndev_init_reply m_netdriver_ndev_init_reply;
 		mess_netdriver_ndev_reply m_netdriver_ndev_reply;
+		mess_netdriver_ndev_transfer_reply m_netdriver_ndev_transfer_reply;
 		mess_netdriver_ndev_status m_netdriver_ndev_status;
 		mess_net_netdrv_dl_conf m_net_netdrv_dl_conf;
 		mess_net_netdrv_dl_getstat_s m_net_netdrv_dl_getstat_s;
