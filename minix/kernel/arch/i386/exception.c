@@ -10,33 +10,38 @@
 #include <assert.h>
 #include <machine/vm.h>
 
+/* The signal of each exception, and its si_code for siginfo_t. If at_pc is
+ * set, si_addr is the address of the instruction; otherwise it is 0.
+ */
 struct ex_s {
 	char *msg;
 	int signum;
 	int minprocessor;
+	int code;
+	int at_pc;
 };
 
 static struct ex_s ex_data[] = {
-	{ "Divide error", SIGFPE, 86 },
-	{ "Debug exception", SIGTRAP, 86 },
-	{ "Nonmaskable interrupt", SIGBUS, 86 },
-	{ "Breakpoint", SIGEMT, 86 },
-	{ "Overflow", SIGFPE, 86 },
-	{ "Bounds check", SIGFPE, 186 },
-	{ "Invalid opcode", SIGILL, 186 },
-	{ "Coprocessor not available", SIGFPE, 186 },
-	{ "Double fault", SIGBUS, 286 },
-	{ "Coprocessor segment overrun", SIGSEGV, 286 },
-	{ "Invalid TSS", SIGSEGV, 286 },
-	{ "Segment not present", SIGSEGV, 286 },
-	{ "Stack exception", SIGSEGV, 286 },	/* STACK_FAULT already used */
-	{ "General protection", SIGSEGV, 286 },
-	{ "Page fault", SIGSEGV, 386 },		/* not close */
-	{ NULL, SIGILL, 0 },			/* probably software trap */
-	{ "Coprocessor error", SIGFPE, 386 },
-	{ "Alignment check", SIGBUS, 386 },
-	{ "Machine check", SIGBUS, 386 },
-	{ "SIMD exception", SIGFPE, 386 },
+	{ "Divide error", SIGFPE, 86, FPE_INTDIV, 1 },
+	{ "Debug exception", SIGTRAP, 86, TRAP_TRACE, 1 },
+	{ "Nonmaskable interrupt", SIGBUS, 86, BUS_OBJERR, 0 },
+	{ "Breakpoint", SIGEMT, 86, TRAP_BRKPT, 1 },
+	{ "Overflow", SIGFPE, 86, FPE_INTOVF, 1 },
+	{ "Bounds check", SIGFPE, 186, FPE_FLTSUB, 1 },
+	{ "Invalid opcode", SIGILL, 186, ILL_ILLOPC, 1 },
+	{ "Coprocessor not available", SIGFPE, 186, FPE_FLTINV, 1 },
+	{ "Double fault", SIGBUS, 286, BUS_OBJERR, 0 },
+	{ "Coprocessor segment overrun", SIGSEGV, 286, SI_NOINFO, 0 },
+	{ "Invalid TSS", SIGSEGV, 286, SI_NOINFO, 0 },
+	{ "Segment not present", SIGSEGV, 286, SI_NOINFO, 0 },
+	{ "Stack exception", SIGSEGV, 286, SI_NOINFO, 0 },	/* STACK_FAULT already used */
+	{ "General protection", SIGSEGV, 286, SI_NOINFO, 0 },
+	{ "Page fault", SIGSEGV, 386, SEGV_MAPERR, 0 },		/* not close */
+	{ NULL, SIGILL, 0, ILL_ILLTRP, 1 },			/* probably software trap */
+	{ "Coprocessor error", SIGFPE, 386, FPE_FLTINV, 1 },
+	{ "Alignment check", SIGBUS, 386, BUS_ADRALN, 0 },
+	{ "Machine check", SIGBUS, 386, BUS_OBJERR, 0 },
+	{ "SIMD exception", SIGFPE, 386, FPE_FLTINV, 1 },
 };
 
 static void inkernel_disaster(struct proc *saved_proc,
@@ -280,7 +285,8 @@ void exception_handler(int is_nested, struct exception_frame * frame)
 		    (unsigned long)saved_proc->p_reg.sp);
 		proc_stacktrace(saved_proc);
 	}
-	cause_sig(proc_nr(saved_proc), ep->signum);
+	cause_fault_sig(proc_nr(saved_proc), ep->signum, ep->code,
+	    ep->at_pc ? (vir_bytes)frame->eip : 0);
 	return;
   }
 

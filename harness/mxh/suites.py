@@ -805,6 +805,9 @@ HIMEM_CHECKS = [
 # The checks of harness/guest/regress. Each check shows the root cause of an
 # issue that was found and fixed. The commands run as root.
 REGRESS_CHECKS = [
+    ("SA_SIGINFO: the handler gets si_signo, si_code, si_pid and si_uid "
+     "of kill(), and si_addr of SIGSEGV, SIGBUS and SIGFPE",
+     "cc -o siginfo siginfo.c", "./siginfo"),
     ("reallocarray() is declared in the default name space of <stdlib.h> "
      "(POSIX.1-2024), not only with _OPENBSD_SOURCE, and gives ENOMEM on an "
      "overflow of the size",

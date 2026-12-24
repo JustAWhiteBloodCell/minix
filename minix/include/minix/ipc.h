@@ -1881,6 +1881,8 @@ typedef struct {
 	endpoint_t endpt;	/* process number for inform */
 	int sig;		/* signal number to send */
 	void *sigctx;		/* pointer to signal context */
+	int code;		/* SYS_KILL: si_code of a fault, or 0 */
+	vir_bytes addr;		/* SYS_KILL: si_addr of a fault */
 } mess_sigcalls;
 _ASSERT_MSG_SIZE(mess_sigcalls);
 

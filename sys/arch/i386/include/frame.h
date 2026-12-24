@@ -165,6 +165,9 @@ struct sigframe_sigcontext {
 	struct	sigcontext *sf_scpcopy;	/* minix scp copy */
 #endif /* defined(__minix) */
 	struct	sigcontext sf_sc;	/* actual saved context */
+#if defined(__minix)
+	siginfo_t sf_si;		/* "info" argument (SA_SIGINFO) */
+#endif /* defined(__minix) */
 };
 #endif
 

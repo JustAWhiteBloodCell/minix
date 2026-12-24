@@ -37,6 +37,10 @@ static int sigwait_take(struct mproc *rmp, int signo);
 static int sig_send(struct mproc *rmp, int signo);
 static void sig_proc_exit(struct mproc *rmp, int signo);
 static void sig_deliver(struct mproc *rmp, int signo, int trace, int ksig);
+static int check_sig_from(pid_t proc_id, int signo, int ksig,
+	const struct sigorigin *origin);
+static void sig_proc_from(struct mproc *rmp, int signo, int trace, int ksig,
+	const struct sigorigin *origin);
 static void job_stop(struct mproc *leader, int signo);
 static void job_continue(struct mproc *leader);
 
@@ -416,8 +420,13 @@ int do_sigreturn(void)
 int do_kill(void)
 {
 /* Perform the kill(pid, signo) system call. */
+  struct sigorigin origin;
 
-  return check_sig(m_in.m_lc_pm_sig.pid, m_in.m_lc_pm_sig.nr, FALSE /* ksig */);
+  origin.so_code = SI_USER;
+  origin.so_pid = mp->mp_pid;
+  origin.so_uid = mp->mp_realuid;
+  return check_sig_from(m_in.m_lc_pm_sig.pid, m_in.m_lc_pm_sig.nr,
+	FALSE /* ksig */, &origin);
 }
 
 /*===========================================================================*
@@ -751,11 +760,49 @@ sig_proc(
 	int ksig			/* non-zero means signal comes from kernel  */
 )
 {
+/* Generate a signal for a process. The signal has no origin for siginfo_t
+ * (SI_NOINFO).
+ */
+
+  sig_proc_from(rmp, signo, trace, ksig, NULL);
+}
+
+/*===========================================================================*
+ *				sig_proc_from				     *
+ *===========================================================================*/
+static void
+sig_proc_from(
+	struct mproc *rmp,		/* pointer to the process to be signaled */
+	int signo,			/* signal to send to process (1 to _NSIG-1) */
+	int trace,			/* pass signal to tracer first? */
+	int ksig,			/* non-zero means signal comes from kernel  */
+	const struct sigorigin *origin	/* sender of kill(), or NULL */
+)
+{
 /* Generate a signal for a process. A kqueue counts the signals of its
  * process when they are generated, also the signals that the process
  * ignores, blocks or catches. A blocked or delayed signal goes through
  * sig_deliver() again later; it does not count again.
+ *
+ * Record the origin of the signal for the siginfo_t of a handler of
+ * SA_SIGINFO. A signal that is pending already is not queued again: it
+ * keeps the origin of its first generation.
  */
+  struct mproc *leader;
+  struct sigorigin *so;
+
+  leader = group_leader(rmp);
+  if (!sigismember(&leader->mp_sigpending, signo) &&
+      !sigismember(&rmp->mp_sigpending, signo)) {
+	so = &mpsigorigin[leader - mproc][signo];
+	if (origin != NULL) {
+		*so = *origin;
+	} else {
+		so->so_code = SI_NOINFO;
+		so->so_pid = 0;
+		so->so_uid = 0;
+	}
+  }
 
   kqueue_signal(rmp, signo);
   if (!(rmp->mp_flags & PRIV_PROC)) {
@@ -992,10 +1039,27 @@ sig_proc_exit(
 /*===========================================================================*
  *				check_sig				     *
  *===========================================================================*/
-int check_sig(proc_id, signo, ksig)
-pid_t proc_id;			/* pid of proc to sig, or 0 or -1, or -pgrp */
-int signo;			/* signal to send to process (0 to _NSIG-1) */
-int ksig;			/* non-zero means signal comes from kernel  */
+int check_sig(
+	pid_t proc_id,			/* pid of proc to sig, or 0 or -1, or -pgrp */
+	int signo,			/* signal to send to process (0 to _NSIG-1) */
+	int ksig			/* non-zero means signal comes from kernel  */
+)
+{
+/* Send a signal that has no origin for siginfo_t (SI_NOINFO). */
+
+  return check_sig_from(proc_id, signo, ksig, NULL);
+}
+
+/*===========================================================================*
+ *				check_sig_from				     *
+ *===========================================================================*/
+static int
+check_sig_from(
+	pid_t proc_id,			/* pid of proc to sig, or 0 or -1, or -pgrp */
+	int signo,			/* signal to send to process (0 to _NSIG-1) */
+	int ksig,			/* non-zero means signal comes from kernel  */
+	const struct sigorigin *origin	/* sender of kill(), or NULL */
+)
 {
 /* Check to see if it is possible to send a signal.  The signal may have to be
  * sent to a group of processes.  This routine is invoked by the KILL system
@@ -1064,7 +1128,7 @@ int ksig;			/* non-zero means signal comes from kernel  */
 	 * signal may be caught, blocked, ignored, or cause process
 	 * termination, possibly with core dump.
 	 */
-	sig_proc(rmp, signo, TRUE /*trace*/, ksig);
+	sig_proc_from(rmp, signo, TRUE /*trace*/, ksig, origin);
 
 	if (proc_id > 0) break;	/* only one process being signaled */
   }
@@ -1290,6 +1354,7 @@ sig_send(
  * Return TRUE if this succeeded, FALSE otherwise.
  */
   struct sigmsg sigmsg;
+  struct sigorigin *so;
   int i, r, sigflags, slot;
 
   assert(rmp->mp_flags & PROC_STOPPED);
@@ -1305,6 +1370,11 @@ sig_send(
   sigmsg.sm_sighandler =
 	(vir_bytes) rmp->mp_sigact[signo].sa_handler;
   sigmsg.sm_sigreturn = group_leader(rmp)->mp_sigreturn;
+  so = &mpsigorigin[group_leader(rmp) - mproc][signo];
+  sigmsg.sm_siginfo = (sigflags & SA_SIGINFO) != 0;
+  sigmsg.sm_code = so->so_code;
+  sigmsg.sm_pid = so->so_pid;
+  sigmsg.sm_uid = so->so_uid;
   sigmsg.sm_altstack_lo = sigmsg.sm_altstack_hi = 0;
   if ((sigflags & SA_ONSTACK) && altstack_enabled(&rmp->mp_sigaltstack)) {
 	sigmsg.sm_altstack_lo = (vir_bytes) rmp->mp_sigaltstack.ss_sp;

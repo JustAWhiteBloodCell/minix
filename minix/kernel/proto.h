@@ -137,6 +137,8 @@ void unset_sendto_bit(const struct proc *rc, int id);
 void fill_sendto_mask(struct proc *rc, sys_map_t *map);
 int send_sig(endpoint_t proc_nr, int sig_nr);
 void cause_sig(proc_nr_t proc_nr, int sig_nr);
+void cause_fault_sig(proc_nr_t proc_nr, int sig_nr, int code,
+	vir_bytes addr);
 void sig_delay_done(struct proc *rp);
 void send_diag_sig(void);
 void kernel_call(message *m_user, struct proc * caller);

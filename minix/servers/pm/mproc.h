@@ -21,6 +21,17 @@
 typedef struct sigaction ixfer_sigaction;
 EXTERN ixfer_sigaction mpsigact[NR_PROCS][_NSIG];
 
+/* The origin of each signal of a process, for the siginfo_t of a handler of
+ * SA_SIGINFO. The entries are in the slot of the leader of the process, and
+ * outside of the mproc table for the same reason as mpsigact.
+ */
+struct sigorigin {
+  int so_code;			/* si_code: SI_USER, or SI_NOINFO */
+  pid_t so_pid;			/* si_pid: the sender of kill() */
+  uid_t so_uid;			/* si_uid: the real user ID of the sender */
+};
+EXTERN struct sigorigin mpsigorigin[NR_PROCS][_NSIG];
+
 EXTERN struct mproc {
   unsigned char mp_exitstatus;	/* storage for status when process exits */
   mess_lc_pm_exec mp_exec_req;	/* EXEC_WAIT: the exec call of a slot */

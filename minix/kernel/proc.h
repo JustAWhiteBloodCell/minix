@@ -109,6 +109,11 @@ struct proc {
   u16_t p_requests;		/* donations of its asynchronous requests */
 
   sigset_t p_pending;		/* bit map for pending kernel signals */
+  struct {			/* the last fault signal (see cause_fault_sig) */
+	int signo;		/* signal, or 0 for none */
+	int code;		/* si_code for siginfo_t */
+	vir_bytes addr;		/* si_addr for siginfo_t */
+  } p_fault;
 
   char p_name[PROC_NAME_LEN];	/* name of the process, including \0 */
 

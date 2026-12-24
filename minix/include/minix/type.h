@@ -84,6 +84,11 @@ struct sigmsg {
   vir_bytes sm_stkptr;		/* user stack pointer */
   vir_bytes sm_altstack_lo;	/* alternate signal stack (sigaltstack(2)): */
   vir_bytes sm_altstack_hi;	/* from lo to hi, or hi is 0 for none */
+  int sm_siginfo;		/* handler of SA_SIGINFO: give a siginfo_t */
+  int sm_code;			/* si_code; SI_NOINFO: the kernel can give the
+				 * code of a fault */
+  pid_t sm_pid;			/* si_pid: sender of kill(), or 0 */
+  uid_t sm_uid;			/* si_uid: real user ID of the sender */
 };
 
 /* Structure used for computing per-process average CPU utilization. */

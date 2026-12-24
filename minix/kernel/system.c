@@ -561,6 +561,25 @@ int send_sig(endpoint_t ep, int sig_nr)
 }
 
 /*===========================================================================*
+ *				cause_fault_sig				     *
+ *===========================================================================*/
+void cause_fault_sig(proc_nr_t proc_nr, int sig_nr, int code, vir_bytes addr)
+{
+/* Signal a fault of process 'proc_nr' (for example SIGSEGV for an address
+ * that is not mapped). The process keeps the si_code and the si_addr of the
+ * fault until do_sigsend() puts them in the siginfo_t of the handler. A new
+ * fault replaces an earlier one that is not delivered.
+ */
+  struct proc *rp;
+
+  rp = proc_addr(proc_nr);
+  rp->p_fault.signo = sig_nr;
+  rp->p_fault.code = code;
+  rp->p_fault.addr = addr;
+  cause_sig(proc_nr, sig_nr);
+}
+
+/*===========================================================================*
  *				cause_sig				     *
  *===========================================================================*/
 void cause_sig(proc_nr_t proc_nr, int sig_nr)

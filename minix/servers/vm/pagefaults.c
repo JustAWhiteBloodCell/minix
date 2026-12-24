@@ -130,8 +130,8 @@ static void handle_pagefault(endpoint_t ep, vir_bytes addr, u32_t err, int retry
 					ep, addr, pf_errstr(err));
 			sys_diagctl_stacktrace(ep);
 		}
-		if((s=sys_kill(ep, SIGSEGV)) != OK)
-			panic("sys_kill failed: %d", s);
+		if((s=sys_killfault(ep, SIGSEGV, SEGV_MAPERR, addr)) != OK)
+			panic("sys_killfault failed: %d", s);
 		if((s=sys_vmctl(ep, VMCTL_CLEAR_PAGEFAULT, 0 /*unused*/)) != OK)
 			panic("do_pagefaults: sys_vmctl failed: %d", ep);
 		return;
@@ -142,8 +142,8 @@ static void handle_pagefault(endpoint_t ep, vir_bytes addr, u32_t err, int retry
 	    (!(region->flags & VR_WRITABLE) && wr)) {
 		printf("VM: pagefault: SIGSEGV %d ro map 0x%lx %s\n",
 				ep, addr, pf_errstr(err));
-		if((s=sys_kill(ep, SIGSEGV)) != OK)
-			panic("sys_kill failed: %d", s);
+		if((s=sys_killfault(ep, SIGSEGV, SEGV_ACCERR, addr)) != OK)
+			panic("sys_killfault failed: %d", s);
 		if((s=sys_vmctl(ep, VMCTL_CLEAR_PAGEFAULT, 0 /*unused*/)) != OK)
 			panic("do_pagefaults: sys_vmctl failed: %d", ep);
 		return;
@@ -174,11 +174,18 @@ static void handle_pagefault(endpoint_t ep, vir_bytes addr, u32_t err, int retry
 	}
 
 	if(result != OK) {
-		printf("VM: pagefault: SIGSEGV %d pagefault not handled at 0x%lx "
+		printf("VM: pagefault: %d pagefault not handled at 0x%lx "
 			"(error %d); %s\n", ep, addr, result, pf_errstr(err));
 		sys_diagctl_stacktrace(ep);
-		if((s=sys_kill(ep, SIGSEGV)) != OK)
-			panic("sys_kill failed: %d", s);
+		/* A page of a file that VM cannot get is SIGBUS (POSIX), for
+		 * example a page after the end of the file.
+		 */
+		if(region->def_memtype == &mem_type_mappedfile)
+			s = sys_killfault(ep, SIGBUS, BUS_OBJERR, addr);
+		else
+			s = sys_killfault(ep, SIGSEGV, SEGV_MAPERR, addr);
+		if(s != OK)
+			panic("sys_killfault failed: %d", s);
 		if((s=sys_vmctl(ep, VMCTL_CLEAR_PAGEFAULT, 0 /*unused*/)) != OK)
 			panic("do_pagefaults: sys_vmctl failed: %d", ep);
 		return;

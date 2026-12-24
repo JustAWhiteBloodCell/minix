@@ -54,6 +54,8 @@ int do_exec(struct proc * caller, message * m_ptr)
   /* Mark fpu_regs contents as not significant, so fpu
    * will be initialized, when it's used next time. */
   rp->p_misc_flags &= ~MF_FPU_INITIALIZED;
+  /* A fault of the old program is not for the new program. */
+  rp->p_fault.signo = 0;
   /* force reloading FPU if the current process is the owner */
   release_fpu(rp);
   return(OK);

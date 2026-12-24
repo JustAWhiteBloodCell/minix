@@ -170,6 +170,26 @@ int do_sigsend(struct proc * caller, message * m_ptr)
   /* Initialize the sigframe structure. */
   fpu_sigcontext(rp, &fr, &fr.sf_sc);
 
+#if defined(__i386__) || defined(__x86_64__)
+  /* A handler of SA_SIGINFO gets a siginfo_t. PM gives the origin of the
+   * signal. For a fault, the kernel or VM recorded the code and the address
+   * (cause_fault_sig).
+   */
+  if (smsg.sm_siginfo) {
+	fr.sf_si.si_signo = smsg.sm_signo;
+	fr.sf_si.si_code = smsg.sm_code;
+	fr.sf_si.si_pid = smsg.sm_pid;
+	fr.sf_si.si_uid = smsg.sm_uid;
+	if (smsg.sm_code == SI_NOINFO && rp->p_fault.signo == smsg.sm_signo) {
+		fr.sf_si.si_code = rp->p_fault.code;
+		fr.sf_si.si_pid = 0;
+		fr.sf_si.si_uid = 0;
+		fr.sf_si.si_addr = (void *) rp->p_fault.addr;
+	}
+	fr.sf_code = (vir_bytes) &frp->sf_si;
+  }
+#endif
+
   /* Copy the sigframe structure to the user's stack. */
   if ((r = data_copy_vmcheck(caller, KERNEL, (vir_bytes)&fr,
 		m_ptr->m_sigcalls.endpt, (vir_bytes)frp,
@@ -182,6 +202,10 @@ int do_sigsend(struct proc * caller, message * m_ptr)
    * this last copy -- otherwise, these changes will be made several times,
    * possibly leading to corrupted process state.
    */
+
+  /* The fault goes to this handler: forget it. */
+  if (rp->p_fault.signo == smsg.sm_signo)
+	rp->p_fault.signo = 0;
 
   /* Reset user registers to execute the signal handler. */
   rp->p_reg.sp = (reg_t) frp;

@@ -31,8 +31,14 @@ int do_kill(struct proc * caller, message * m_ptr)
   if (sig_nr >= _NSIG) return(EINVAL);
   if (iskerneln(proc_nr)) return(EPERM);
 
-  /* Set pending signal to be processed by the signal manager. */
-  cause_sig(proc_nr, sig_nr);
+  /* Set pending signal to be processed by the signal manager. A fault
+   * signal of VM (sys_killfault) has an si_code that is not 0.
+   */
+  if (m_ptr->m_sigcalls.code != 0)
+	cause_fault_sig(proc_nr, sig_nr, m_ptr->m_sigcalls.code,
+	    m_ptr->m_sigcalls.addr);
+  else
+	cause_sig(proc_nr, sig_nr);
 
   return(OK);
 }

@@ -211,6 +211,7 @@ int sys_whoami(endpoint_t *ep, char *name, int namelen, int
 
 /* Signal control. */
 int sys_kill(endpoint_t proc_ep, int sig);
+int sys_killfault(endpoint_t proc_ep, int sig, int code, vir_bytes addr);
 int sys_sigsend(endpoint_t proc_ep, struct sigmsg *sig_ctxt);
 int sys_sigreturn(endpoint_t proc_ep, struct sigmsg *sig_ctxt);
 int sys_getksig(endpoint_t *proc_ep, sigset_t *k_sig_map);
