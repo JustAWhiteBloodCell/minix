@@ -6,14 +6,17 @@
 # (-Dpciaccess=false). The VGA and video BIOS helpers need PCI access, and
 # the modesetting driver does not use them (-Dint10=false, -Dvgahw=false).
 # The modesetting driver opens the DRM device that the configuration gives
-# (Option "kmsdev"). GLX renders with the swrast provider of Mesa (DRI
-# loader, no DRI2).
+# (Option "kmsdev"). glamor accelerates 2D rendering with OpenGL (EGL on
+# GBM) where Mesa has a GPU driver. DRI3 gives the buffers of the GPU to
+# the clients of GLX and EGL. The GLX module of the server needs the DRI2
+# module for the GPU drivers of Mesa.
 version = "26.1.0"
 url = "https://www.x.org/releases/individual/xserver/xorg-server-{version}.tar.xz"
 sha256 = "c6733ccc95bef576112c8df23ad76284352e339fefbdf60758376522db835f1c"
 build = "meson"
 depends = ["xorgproto", "xtrans", "libXau", "libxcvt",
-           "libXfont2", "libxkbfile", "pixman", "libdrm", "mesa"]
+           "libXfont2", "libxkbfile", "pixman", "libdrm", "mesa",
+           "libepoxy", "libxshmfence"]
 options = [
     "-Dxorg=true",
     "-Dxvfb=true",
@@ -29,12 +32,12 @@ options = [
     "-Dhal=false",
     "-Dsystemd_notify=false",
     "-Dsystemd_logind=false",
-    "-Dglamor=false",
+    "-Dglamor=true",
     "-Dglx=true",
     "-Dglx_dri=true",
     "-Ddri1=false",
-    "-Ddri2=false",
-    "-Ddri3=false",
+    "-Ddri2=true",
+    "-Ddri3=true",
     "-Dxselinux=false",
     "-Dsha1=libc",
     "-Ddocs=false",
