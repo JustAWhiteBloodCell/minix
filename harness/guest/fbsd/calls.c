@@ -24,8 +24,8 @@
  * SIGSEGV handler of the program, and the default action of SIGSEGV;
  * getfsstat(2) and getmntinfo(3); getdomainname and setdomainname
  * (kern.domainname); sendfile(2) with headers and trailers, and ENOTCONN;
- * the UTF-8 locales in /compat/freebsd (setlocale and mbtowc); the errors
- * of dup2, dup3, truncate, ftruncate, fsync, poll and socketpair, a
+ * the UTF-8 locales in /compat/freebsd (setlocale and mbtowc); iconv(3);
+ * the errors of dup2, dup3, truncate, ftruncate, fsync, poll and socketpair, a
  * negative nanosleep, getgroups with the FreeBSD NGROUPS_MAX, and the
  * remaining time of a sleep that a signal does not interrupt; an absolute
  * symbolic link in /compat/freebsd, chdir into /compat/freebsd and getcwd;
@@ -72,6 +72,7 @@
 #include <fcntl.h>
 #include <ifaddrs.h>
 #include <limits.h>
+#include <iconv.h>
 #include <locale.h>
 #include <poll.h>
 #include <spawn.h>
@@ -683,7 +684,10 @@ send_file(void)
 static void
 locales(void)
 {
+	char latin[] = "\xe9", utf8[8], *in, *out;
+	size_t inleft, outleft;
 	wchar_t wc = 0;
+	iconv_t cd;
 
 	CHECK(setlocale(LC_ALL, "en_US.UTF-8") != NULL &&
 	    mbtowc(&wc, "\xc3\xa9", 2) == 2 && wc == 0xe9 &&
@@ -691,6 +695,23 @@ locales(void)
 	    (unsigned int) wc);
 	CHECK(setlocale(LC_CTYPE, "C.UTF-8") != NULL, "the locale C.UTF-8");
 	setlocale(LC_ALL, "C");
+
+	/* iconv(3) loads its conversion modules from /usr/lib/i18n and its
+	 * tables from /usr/share/i18n: GLib could not convert ("can't load
+	 * iconv conversion") when the FreeBSD files had neither.
+	 */
+	cd = iconv_open("UTF-8", "ISO-8859-1");
+	CHECK(cd != (iconv_t) -1, "iconv_open from ISO-8859-1 to UTF-8");
+	if (cd != (iconv_t) -1) {
+		in = latin;
+		inleft = 1;
+		out = utf8;
+		outleft = sizeof(utf8);
+		CHECK(iconv(cd, &in, &inleft, &out, &outleft) == 0 &&
+		    outleft == sizeof(utf8) - 2 && memcmp(utf8, "\xc3\xa9",
+		    2) == 0, "iconv of an e with an acute accent");
+		iconv_close(cd);
+	}
 }
 
 static void

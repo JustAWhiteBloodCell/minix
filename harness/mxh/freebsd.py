@@ -32,7 +32,8 @@ DEFAULT_MIRROR = "https://download.freebsd.org/releases/amd64"
 _EXTRACT = ("./bin/", "./lib/", "./libexec/", "./sbin/", "./usr/bin/",
             "./usr/include/", "./usr/lib/", "./usr/libexec/", "./usr/sbin/",
             "./etc/", "./usr/share/locale/C.UTF-8/",
-            "./usr/share/locale/en_US.UTF-8/", "./usr/share/keys/pkg/")
+            "./usr/share/locale/en_US.UTF-8/", "./usr/share/keys/pkg/",
+            "./usr/share/i18n/")
 _SKIP = ("./usr/lib/debug/", "./usr/lib32/")
 
 # The files that a node gets in /compat/freebsd (paths in base.txz, or
@@ -68,6 +69,8 @@ RUNTIME = ("libexec/ld-elf.so.1",
            "usr/share/locale/en_US.UTF-8/LC_MONETARY",
            "usr/share/locale/en_US.UTF-8/LC_NUMERIC",
            "usr/share/locale/en_US.UTF-8/LC_TIME",
+           # The modules and tables of iconv(3).
+           "usr/lib/i18n/*", "usr/share/i18n/**/*",
            # The keys of pkg.FreeBSD.org: pkg checks the signature of the
            # catalogue and the packages with them.
            "usr/share/keys/pkg",
@@ -187,11 +190,12 @@ def install(cfg: Config, node) -> None:
     stamp = "/compat/freebsd/.mxh-runtime"
     if node.run(f"cat {stamp}", timeout=60).output.strip() == digest:
         return
-    node.push([tgz], "/tmp")
+    # /usr/tmp: the root file system of a node is too small for the file.
+    node.push([tgz], "/usr/tmp")
     node.run_checked(f"rm -rf /compat/freebsd /usr/compat/freebsd && "
                      f"mkdir -p /compat /usr/compat/freebsd && "
                      f"ln -s /usr/compat/freebsd /compat/freebsd && cd /compat/freebsd && "
-                     f"gzip -dc /tmp/{tgz.name} | tar -xf - && rm /tmp/{tgz.name} && "
+                     f"gzip -dc /usr/tmp/{tgz.name} | tar -xf - && rm /usr/tmp/{tgz.name} && "
                      f"cp /etc/master.passwd /etc/group etc/ && "
                      f"chmod 600 etc/master.passwd && "
                      f"/compat/freebsd/usr/sbin/pwd_mkdb -p -d "
