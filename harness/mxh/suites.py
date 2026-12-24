@@ -1365,6 +1365,10 @@ REGRESS_CHECKS = [
     ("DS keeps an entry when a publish fails, and refuses an empty string "
      "and a key without a null character (it freed the data of the entry)",
      "true", "sh ds_publish.sh"),
+    ("RS runs the recovery script of a service that ends while MIB waits "
+     "for its reply to a sysctl (the IPC callers of the service stayed "
+     "blocked, MIB too, and each program of the script waited on MIB)",
+     "true", "sh svc_end.sh"),
     ("the temporary file of mail is a new file that only the user can read "
      "(mail opened a name of mktemp in /tmp as root)",
      "true", "sh mail_tmpfile.sh"),

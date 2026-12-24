@@ -14,6 +14,7 @@
 #include "kernel/proc.h"
 
 static int run_script(struct rproc *rp);
+static void unblock_callers(struct rproc *rp);
 
 /*===========================================================================*
  *				caller_is_root				     *
@@ -1171,12 +1172,29 @@ void terminate_service(struct rproc *rp)
 	  else {
               rp->r_backoff = 1;
 	  }
+          unblock_callers(rp);
           return;
       }
 
       /* Restart service. */
       restart_service(rp);
   }
+}
+
+/*===========================================================================*
+ *				unblock_callers				     *
+ *===========================================================================*/
+static void unblock_callers(struct rproc *rp)
+{
+/* The process of a service that ended cannot run, but it stays until the
+ * binary backoff ends or until the recovery script stops it. Its IPC callers
+ * get EDEADSRCDST now. Otherwise they wait for the process, and the restart
+ * can need them: for example, each program of a recovery script does a sysctl
+ * when it starts, and MIB has one thread.
+ */
+  if (!(rp->r_flags & RS_TERMINATED))
+      return;
+  sys_privctl(rp->r_pub->endpoint, SYS_PRIV_CLEAR_IPC_REFS, NULL);
 }
 
 /*===========================================================================*
@@ -1254,6 +1272,7 @@ void restart_service(struct rproc *rp)
 
   /* Run a recovery script if available. */
   if (rp->r_script[0] != '\0') {
+      unblock_callers(rp);
       r = run_script(rp);
       if(r != OK) {
           kill_service(rp, "unable to run script", errno);
