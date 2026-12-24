@@ -92,6 +92,27 @@ extern const struct memp_desc* const memp_pools[MEMP_MAX];
  * To relocate a pool, declare it as extern in cc.h. Example for GCC:
  *   extern u8_t \_\_attribute\_\_((section(".onchip_mem"))) memp_memory_my_private_pool_base[];
  */
+#if defined(__minix)
+/*
+ * MINIX 3 only: a pool has no static memory.  It allocates its elements in
+ * chunks when it needs them, up to 'num' elements (see memp_grow()).
+ */
+#define LWIP_MEMPOOL_DECLARE(name,num,size,desc) \
+  LWIP_MEMPOOL_DECLARE_STATS_INSTANCE(memp_stats_ ## name) \
+    \
+  static struct memp *memp_tab_ ## name; \
+  static u32_t memp_grown_ ## name; \
+    \
+  const struct memp_desc memp_ ## name = { \
+    DECLARE_LWIP_MEMPOOL_DESC(desc) \
+    LWIP_MEMPOOL_DECLARE_STATS_REFERENCE(memp_stats_ ## name) \
+    LWIP_MEM_ALIGN_SIZE(size), \
+    (num), \
+    NULL, \
+    &memp_tab_ ## name, \
+    &memp_grown_ ## name \
+  };
+#else /* !defined(__minix) */
 #define LWIP_MEMPOOL_DECLARE(name,num,size,desc) \
   LWIP_DECLARE_MEMORY_ALIGNED(memp_memory_ ## name ## _base, ((num) * (MEMP_SIZE + MEMP_ALIGN_SIZE(size)))); \
     \
@@ -107,6 +128,7 @@ extern const struct memp_desc* const memp_pools[MEMP_MAX];
     memp_memory_ ## name ## _base, \
     &memp_tab_ ## name \
   };
+#endif /* !defined(__minix) */
 
 #endif /* MEMP_MEM_MALLOC */
 

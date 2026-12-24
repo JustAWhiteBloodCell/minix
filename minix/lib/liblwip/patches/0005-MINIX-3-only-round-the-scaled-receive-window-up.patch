@@ -1,5 +1,5 @@
 From: MINIX-CS
-Subject: [PATCH 5/5] MINIX 3 only: round the scaled receive window up
+Subject: [PATCH 5/6] MINIX 3 only: round the scaled receive window up
 
 With window scaling, lwIP shifts the receive window to the right, which
 rounds it down to the scale unit (64 bytes for a scale of 6).  When the

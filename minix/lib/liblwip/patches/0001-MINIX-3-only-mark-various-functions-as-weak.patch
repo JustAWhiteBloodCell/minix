@@ -1,7 +1,7 @@
 From 2d18d1680a4ea3a0300955675b4e11f596a85a85 Mon Sep 17 00:00:00 2001
 From: David van Moolenbroek <david@minix3.org>
 Date: Fri, 27 Jan 2017 00:10:49 +0000
-Subject: [PATCH 1/5] MINIX 3 only: mark various functions as weak
+Subject: [PATCH 1/6] MINIX 3 only: mark various functions as weak
 
 This patch aims to mark the following functions as weak:
 

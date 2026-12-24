@@ -54,11 +54,15 @@
 #define MEM_ALIGNMENT                   __SIZEOF_POINTER__
 
 /*
- * The reason that we use lwIP's pools for its own objects, is that we actually
- * want the separation of pools to avoid allocating too many objects of one
- * type, e.g. wasting all memory on IP fragment reassembly.  As such, we do not
- * want to use our memory pool implementation for those pools, especially since
- * the pool information would be lost if we did.
+ * lwIP takes its objects (protocol control blocks, TCP segments, reference
+ * buffers and others) from its own pools, one for each type of object.  The
+ * separate pools limit the number of each type of object, for example the
+ * memory for IP fragment reassembly.  A pool has no static memory: it gets
+ * its objects from the heap in chunks when it needs them (MINIX patch 0006),
+ * up to its MEMP_NUM_ maximum.  Thus the maximums can be large (for
+ * NR_TCPSOCK TCP sockets with full send queues, the pools could hold tens of
+ * megabytes), but the service uses memory only for the objects that it
+ * used.  An allocation from a pool is faster than one from our memory pool.
  */
 #define MEMP_MEM_MALLOC                 0
 
@@ -162,7 +166,7 @@
 
 #define LWIP_RAW                        1
 
-#define MEMP_NUM_RAW_PCB                16
+#define MEMP_NUM_RAW_PCB                256
 
 /* DHCP is handled entirely by dhcpcd(8) in our case. */
 #define LWIP_DHCP                       0
@@ -195,7 +199,7 @@
 
 #define LWIP_UDP                        1
 
-#define MEMP_NUM_UDP_PCB                256
+#define MEMP_NUM_UDP_PCB                4096
 
 #define LWIP_TCP                        1
 
@@ -206,14 +210,11 @@
  * settings further below and elsewhere, we provision the LWIP service such
  * that it can support full-speed two-way communication for each TCP socket,
  * assuming an application that is built to use sockets efficiently by using
- * large I/O requests.  However, various necessary structures (especially
- * MEMP_NUM_PBUF and MEMP_NUM_TCP_SEG) cannot be allocated dynamically, so we
- * have to preallocate them all for the worst case.  The result is substantial
- * memory usage even when few buffers are in use.  We currently consider this
- * an acceptable trade-off.  However, should the LWIP service's static memory
- * usage become an issue, the best start is to lower this value.
+ * large I/O requests.  The lwIP pools grow when they are used (see
+ * MEMP_MEM_MALLOC), so a socket costs memory only when it is in use, apart
+ * from its entry in the socket array of tcpsock.
  */
-#define NR_TCPSOCK                      256
+#define NR_TCPSOCK                      4096
 
 /*
  * The maximum number of lwIP TCP PCBs.  Each TCP socket (NR_TCPSOCK) needs one

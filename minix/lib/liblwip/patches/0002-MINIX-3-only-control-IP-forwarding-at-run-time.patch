@@ -1,7 +1,7 @@
 From 7dd690e2c3f3350f5fd647ca52c3fdcc8ef17f4e Mon Sep 17 00:00:00 2001
 From: David van Moolenbroek <david@minix3.org>
 Date: Thu, 2 Feb 2017 18:21:57 +0000
-Subject: [PATCH 2/5] MINIX 3 only: control IP forwarding at run time
+Subject: [PATCH 2/6] MINIX 3 only: control IP forwarding at run time
 
 The lwIP core supports IPv4 and IPv6 packet forwarding, but allows
 this functionality to be enabled or disabled at compile time only.

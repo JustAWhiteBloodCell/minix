@@ -119,14 +119,24 @@ struct memp_desc {
   u16_t size;
 
 #if !MEMP_MEM_MALLOC
+#if defined(__minix)
+  /** Maximum number of elements */
+  u32_t num;
+#else /* !defined(__minix) */
   /** Number of elements */
   u16_t num;
+#endif /* !defined(__minix) */
 
   /** Base address */
   u8_t *base;
 
   /** First free element of each pool. Elements form a linked list. */
   struct memp **tab;
+
+#if defined(__minix)
+  /** Number of elements that the pool has allocated (see memp_grow()) */
+  u32_t *grown;
+#endif /* defined(__minix) */
 #endif /* MEMP_MEM_MALLOC */
 };
 

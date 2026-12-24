@@ -50,6 +50,9 @@
 #include "lwip/stats.h"
 
 #include <string.h>
+#if defined(__minix)
+#include <stdlib.h>
+#endif /* defined(__minix) */
 
 /* Make sure we include everything we need for size calculation required by memp_std.h */
 #include "lwip/pbuf.h"
@@ -176,6 +179,13 @@ memp_init_pool(const struct memp_desc *desc)
 {
 #if MEMP_MEM_MALLOC
   LWIP_UNUSED_ARG(desc);
+#elif defined(__minix)
+  /* The pool gets its elements when it needs them (memp_grow()). */
+  *desc->tab = NULL;
+  *desc->grown = 0;
+#if MEMP_STATS
+  desc->stats->avail = desc->num;
+#endif /* MEMP_STATS */
 #else
   int i;
   struct memp *memp;
@@ -240,6 +250,59 @@ memp_init(void)
 #endif /* MEMP_OVERFLOW_CHECK >= 2 */
 }
 
+#if defined(__minix) && !MEMP_MEM_MALLOC
+/*
+ * MINIX 3 only: give an empty pool a new chunk of free elements, from the
+ * heap.  A chunk has MEMP_GROW_SIZE bytes of elements (at least one
+ * element), and the pool has at most desc->num elements.  The pool keeps
+ * its elements: the pool uses memory only after a peak in use, not for
+ * the maximum number of elements, and an allocation from the free list
+ * stays as fast as with a static pool.
+ */
+#define MEMP_GROW_SIZE 16384
+
+static void
+memp_grow(const struct memp_desc *desc)
+{
+  struct memp *memp;
+  size_t stride;
+  u32_t i, count;
+  u8_t *chunk;
+
+  stride = MEMP_SIZE + desc->size
+#if MEMP_OVERFLOW_CHECK
+           + MEM_SANITY_REGION_AFTER_ALIGNED
+#endif
+           ;
+  count = (u32_t)(MEMP_GROW_SIZE / stride);
+  if (count == 0) {
+    count = 1;
+  }
+  if (count > desc->num - *desc->grown) {
+    count = desc->num - *desc->grown;
+  }
+  if (count == 0) {
+    return;
+  }
+
+  chunk = (u8_t *)malloc(count * stride + MEM_ALIGNMENT - 1);
+  if (chunk == NULL) {
+    return;
+  }
+
+  memp = (struct memp *)LWIP_MEM_ALIGN(chunk);
+  for (i = 0; i < count; ++i) {
+    memp->next = *desc->tab;
+    *desc->tab = memp;
+#if MEMP_OVERFLOW_CHECK
+    memp_overflow_init_element(memp, desc);
+#endif /* MEMP_OVERFLOW_CHECK */
+    memp = (struct memp *)(void *)((u8_t *)memp + stride);
+  }
+  *desc->grown += count;
+}
+#endif /* defined(__minix) && !MEMP_MEM_MALLOC */
+
 static void *
 #if !MEMP_OVERFLOW_CHECK
 do_memp_malloc_pool(const struct memp_desc *desc)
@@ -256,6 +319,11 @@ do_memp_malloc_pool_fn(const struct memp_desc *desc, const char *file, const int
 #else /* MEMP_MEM_MALLOC */
   SYS_ARCH_PROTECT(old_level);
 
+#if defined(__minix)
+  if (*desc->tab == NULL) {
+    memp_grow(desc);
+  }
+#endif /* defined(__minix) */
   memp = *desc->tab;
 #endif /* MEMP_MEM_MALLOC */
 

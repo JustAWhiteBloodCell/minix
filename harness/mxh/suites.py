@@ -1701,6 +1701,9 @@ REGRESS_CHECKS = [
     ("lwIP takes the buffers of a full TCP receive queue from the memory pool "
      "of LWIP, not from malloc() (the allocator options of lwIP 2.2)",
      "cc -o tcp_fill_pool tcp_fill_pool.c", "./tcp_fill_pool"),
+    ("LWIP gives more than 256 TCP and UDP sockets and more than 16 raw "
+     "sockets (lwIP took its objects from static pools sized for the limits)",
+     "cc -o many_sockets many_sockets.c", "./many_sockets"),
     ("threads of a static program use their own resolver state "
      "(curl: Could not resolve host)",
      "cc -static -o res_threads-static res_threads.c -lpthread",
