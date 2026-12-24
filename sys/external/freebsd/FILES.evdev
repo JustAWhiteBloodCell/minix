@@ -1,0 +1,4 @@
+# The evdev headers of FreeBSD (see import.sh): /usr/include/dev/evdev
+# (sys/dev/evdev/Makefile). libfbsdkpi does not install these.
+sys/dev/evdev/input-event-codes.h
+sys/dev/evdev/input.h

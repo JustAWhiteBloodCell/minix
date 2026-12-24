@@ -87,6 +87,21 @@
 #define	_IOW(g,n,t)	_IOC(IOC_IN,	(g), (n), sizeof(t))
 /* this should be _IORW, but stdio got there first */
 #define	_IOWR(g,n,t)	_IOC(IOC_INOUT,	(g), (n), sizeof(t))
+/*
+ * An ioctl whose argument is an int value, not a pointer (FreeBSD; Linux
+ * _IOW with an int value, for example EVIOCGRAB of evdev).
+ */
+#define	_IOWINT(g,n)	_IOC(IOC_VOID,	(g), (n), sizeof(int))
+#if defined(__minix)
+/*
+ * The driver gets an _IOWINT ioctl as _IOW with an int: libc copies the
+ * value to memory and gives its address.
+ */
+#define	_IOWINT_ISVOID(r)	(((r) & IOC_DIRMASK) == IOC_VOID && \
+				 !((r) & IOC_BIG) && \
+				 IOCPARM_LEN(r) == sizeof(int))
+#define	_IOWINT_TO_IOW(r)	(((r) & ~IOC_DIRMASK) | IOC_IN)
+#endif /* defined(__minix) */
 
 #define IOCSNPRINTF(buf, len, cmd) \
     snprintf((buf), (len), "_IO%s%s('%c', %hhu)", \

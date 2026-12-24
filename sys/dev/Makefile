@@ -2,6 +2,7 @@
 
 #__MINIX: a lot not imported
 SUBDIR=	\
+	evdev \
 	i2c \
 	pci \
 	

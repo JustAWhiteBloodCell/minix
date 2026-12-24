@@ -10,7 +10,14 @@ index d284ac3b..6a8e0613 100644
  #endif /* defined(__minix) */
  #ifdef WSCONS_SUPPORT
  #include <dev/wscons/wsconsio.h>
-@@ -859,13 +860,19 @@ minixReadInput(InputInfoPtr pInfo)
+@@ -853,19 +854,25 @@ minixReadInput(InputInfoPtr pInfo)
+ 		}
+ 
+ 		if (event->code == INPUT_GD_Y) {
+-		    dy -= event->value;
++		    dy += event->value;
+ 		}
+ 		break;
  	    }
  
  	    if (event->flags == INPUT_FLAG_ABS) {

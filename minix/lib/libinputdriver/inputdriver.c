@@ -11,6 +11,7 @@
 static endpoint_t input_endpt = NONE;
 static int kbd_id = INVALID_INPUT_ID;
 static int mouse_id = INVALID_INPUT_ID;
+static int tablet_id = INVALID_INPUT_ID;
 
 static int running;
 
@@ -40,7 +41,7 @@ inputdriver_announce(unsigned int type)
  * Send an event to the input server.
  */
 void
-inputdriver_send_event(int mouse, unsigned short page, unsigned short code,
+inputdriver_send_event(int kind, unsigned short page, unsigned short code,
 	int value, int flags)
 {
 	message m;
@@ -49,7 +50,12 @@ inputdriver_send_event(int mouse, unsigned short page, unsigned short code,
 	if (input_endpt == NONE)
 		return;
 
-	id = mouse ? mouse_id : kbd_id;
+	switch (kind) {
+	case INPUTDRIVER_KBD:	id = kbd_id; break;
+	case INPUTDRIVER_MOUSE:	id = mouse_id; break;
+	case INPUTDRIVER_TABLET: id = tablet_id; break;
+	default:		return;
+	}
 	if (id == INVALID_INPUT_ID)
 		return;
 
@@ -104,9 +110,11 @@ do_conf(message *m_ptr)
 	input_endpt = m_ptr->m_source;
 	kbd_id = m_ptr->m_input_linputdriver_input_conf.kbd_id;
 	mouse_id = m_ptr->m_input_linputdriver_input_conf.mouse_id;
+	tablet_id = m_ptr->m_input_linputdriver_input_conf.tablet_id;
 
 	/* If the input server is "full" there's nothing for us to do. */
-	if (kbd_id == INVALID_INPUT_ID && mouse_id == INVALID_INPUT_ID)
+	if (kbd_id == INVALID_INPUT_ID && mouse_id == INVALID_INPUT_ID &&
+	    tablet_id == INVALID_INPUT_ID)
 		printf("libinputdriver: no IDs given, driver disabled\n");
 }
 

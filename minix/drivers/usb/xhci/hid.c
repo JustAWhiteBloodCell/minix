@@ -192,12 +192,28 @@ field_value(const struct hid_field *f, const u8_t *buf, size_t len)
 	return (i32_t)v;
 }
 
+/*
+ * Tell if a pointer gives absolute X and Y (a tablet).
+ */
+static int
+hid_ptr_absolute(const struct hid_ptr *p)
+{
+	int n;
+
+	for (n = 0; n < p->nfields; n++)
+		if (p->field[n].page == INPUT_PAGE_GD && !p->field[n].rel)
+			return TRUE;
+	return FALSE;
+}
+
 void
 hid_ptr_report(struct hid_ptr *p, const u8_t *buf, size_t len)
 {
+	struct { unsigned short page, code; int value, flags; }
+	    ev[HID_MAX_BUTTONS + 2];
 	unsigned int buttons, changed, id = 0;
 	i32_t dx = 0, dy = 0, absx = 0, absy = 0;
-	int i, n, got_abs = FALSE, has_absx = FALSE, has_absy = FALSE;
+	int i, n, kind, got_abs = FALSE, has_absx = FALSE, has_absy = FALSE;
 
 	if (p->has_ids) {
 		if (len < 1)
@@ -251,29 +267,44 @@ hid_ptr_report(struct hid_ptr *p, const u8_t *buf, size_t len)
 
 	changed = buttons ^ p->buttons;
 	p->buttons = buttons;
-	for (i = 0; i < HID_MAX_BUTTONS; i++)
-		if (changed & (1U << i))
-			inputdriver_send_event(TRUE /*mouse*/, INPUT_PAGE_BUTTON,
-			    INPUT_BUTTON_1 + i, (buttons & (1U << i)) ?
-			    INPUT_PRESS : INPUT_RELEASE, 0);
-	if (dx != 0)
-		inputdriver_send_event(TRUE /*mouse*/, INPUT_PAGE_GD,
-		    INPUT_GD_X, dx, INPUT_FLAG_REL);
-	if (dy != 0)
-		inputdriver_send_event(TRUE /*mouse*/, INPUT_PAGE_GD,
-		    INPUT_GD_Y, dy, INPUT_FLAG_REL);
-	if (has_absx)
-		inputdriver_send_event(TRUE /*mouse*/, INPUT_PAGE_GD,
-		    INPUT_GD_X, absx, INPUT_FLAG_ABS);
-	if (has_absy)
-		inputdriver_send_event(TRUE /*mouse*/, INPUT_PAGE_GD,
-		    INPUT_GD_Y, absy, INPUT_FLAG_ABS);
+
+	/*
+	 * The events of one report go to the input server as one report. A
+	 * device with absolute X and Y is a tablet, also for its buttons.
+	 */
+	n = 0;
+	for (i = 0; i < HID_MAX_BUTTONS; i++) {
+		if (changed & (1U << i)) {
+			ev[n].page = INPUT_PAGE_BUTTON;
+			ev[n].code = INPUT_BUTTON_1 + i;
+			ev[n].value = (buttons & (1U << i)) ? INPUT_PRESS :
+			    INPUT_RELEASE;
+			ev[n++].flags = 0;
+		}
+	}
+	if (dx != 0 || has_absx) {
+		ev[n].page = INPUT_PAGE_GD;
+		ev[n].code = INPUT_GD_X;
+		ev[n].value = dx != 0 ? dx : absx;
+		ev[n++].flags = dx != 0 ? INPUT_FLAG_REL : INPUT_FLAG_ABS;
+	}
+	if (dy != 0 || has_absy) {
+		ev[n].page = INPUT_PAGE_GD;
+		ev[n].code = INPUT_GD_Y;
+		ev[n].value = dy != 0 ? dy : absy;
+		ev[n++].flags = dy != 0 ? INPUT_FLAG_REL : INPUT_FLAG_ABS;
+	}
+	kind = hid_ptr_absolute(p) ? INPUTDRIVER_TABLET : INPUTDRIVER_MOUSE;
+	for (i = 0; i < n; i++)
+		inputdriver_send_event(kind, ev[i].page, ev[i].code,
+		    ev[i].value,
+		    ev[i].flags | (i < n - 1 ? INPUT_FLAG_MORE : 0));
 }
 
 static void
 key_event(unsigned int code, int value)
 {
-	inputdriver_send_event(FALSE /*mouse*/, INPUT_PAGE_KEY, code, value, 0);
+	inputdriver_send_event(INPUTDRIVER_KBD, INPUT_PAGE_KEY, code, value, 0);
 }
 
 static int

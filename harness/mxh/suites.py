@@ -104,6 +104,7 @@ def _smoke(node: Node, log) -> int:
     failures += _smoke_file_time(node.cfg, node, log)
     failures += _smoke_serial_input(node, log)
     failures += _smoke_input(node, log)
+    failures += _smoke_evdev(node, log)
     failures += _smoke_framebuffer(node, log)
     if node.share() is not None:
         failures += _smoke_virtiofs(node, node.share(), log)
@@ -345,6 +346,58 @@ def _smoke_input(node: Node, log) -> int:
         log(f"{'PASS' if passed else 'FAIL'}  input: {title} event comes from "
             f"/dev/{dev}\n{result.output}\n")
     node.run(" ".join(f"rm -f /tmp/mxh_{dev} /tmp/mxh_{dev}.err;" for _, dev, _ in checks))
+    return failures
+
+
+def _smoke_evdev(node: Node, log) -> int:
+    """Send a key, a mouse movement and a click, and read them from the evdev
+    devices of the PS/2 keyboard (event0) and mouse (event4) with
+    harness/guest/input/evdevread.c.
+
+    The events of one report end with one SYN_REPORT: the X and Y motion of
+    one mouse packet come in one report (pckbd marks them with
+    INPUT_FLAG_MORE). Y counts down, as in HID and evdev (a PS/2 mouse
+    counts up). A device has one reader at a time: when a program such as
+    Xorg has it open, skip the check.
+    """
+    node.push([node.cfg.guest_dir / "input"], "/tmp")
+    start = node.run("cd /tmp/input && cc -o evdevread evdevread.c && "
+                     "(./evdevread 4 /dev/input/event0 /dev/input/event4 > ev.out 2>&1 &) "
+                     "&& sleep 1; cat ev.out")
+    if "Device busy" in start.output:
+        log("SKIP  evdev: a device is in use (by Xorg?)\n")
+        return 0
+    for down in (True, False):
+        node.send_input([{"type": "key", "data": {
+            "down": down, "key": {"type": "qcode", "data": "shift"}}}])
+        time.sleep(0.1)
+    node.send_input([{"type": "rel", "data": {"axis": "x", "value": 10}},
+                     {"type": "rel", "data": {"axis": "y", "value": 5}}])
+    time.sleep(0.2)
+    for down in (True, False):
+        node.send_input([{"type": "btn", "data": {"down": down, "button": "left"}}])
+        time.sleep(0.1)
+    result = node.run("sleep 4; cat /tmp/input/ev.out", timeout=60)
+    got = {"event0": [], "event4": []}
+    for m in re.finditer(r"^(event[04]) type (\d+) code (\d+) value (-?\d+)$",
+                         result.output, re.M):
+        got[m.group(1)].append(tuple(int(v) for v in m.groups()[1:]))
+    syn, key, rel = (0, 0), 1, 2
+    expected = {
+        # KEY_LEFTSHIFT down and up, each in its own report.
+        "event0": [(key, 42, 1), (*syn, 0), (key, 42, 0), (*syn, 0)],
+        # REL_X and REL_Y in one report; BTN_LEFT down and up.
+        "event4": [(rel, 0, 10), (rel, 1, 5), (*syn, 0),
+                   (key, 272, 1), (*syn, 0), (key, 272, 0), (*syn, 0)],
+    }
+    failures = 0
+    for dev, title in (("event0", "keyboard"), ("event4", "mouse")):
+        passed = got[dev] == expected[dev]
+        failures += not passed
+        log(f"{'PASS' if passed else 'FAIL'}  evdev: the {title} events come from "
+            f"/dev/input/{dev} in reports\n")
+    if failures:
+        log(result.output + "\n")
     return failures
 
 
@@ -882,6 +935,9 @@ REGRESS_CHECKS = [
      "registers kept through the kernel redirect",
      "cc -nostdlib -static -o fbsd_start fbsd_start.S",
      "./fbsd_start"),
+    ("the input server gives evdev devices (/dev/input/eventN): the ioctls of "
+     "libevdev, EVIOCGRAB with an int value (_IOWINT), one open at a time",
+     "cc -o evdev evdev.c", "./evdev"),
     ("SA_SIGINFO: the handler gets si_signo, si_code, si_pid and si_uid "
      "of kill(), and si_addr of SIGSEGV, SIGBUS and SIGFPE",
      "cc -o siginfo siginfo.c", "./siginfo"),
@@ -3768,7 +3824,7 @@ def _usb(cfg: Config, node: Node, log) -> int:
     node.machine.stop()
     start = node.machine.console_log.stat().st_size \
         if node.machine.console_log.exists() else 0
-    events = again = ""
+    events = again = tablet = ""
     hotplug = down = alive = restart = None
     try:
         node.start(extra=USB_QEMU_ARGS)
@@ -3806,6 +3862,15 @@ def _usb(cfg: Config, node: Node, log) -> int:
                 time.sleep(0.1)
 
         events = read_events(8, send_all)
+
+        # The tablet is the first tablet slot: /dev/input/event8.
+        node.push([cfg.guest_dir / "input"], "/tmp")
+        node.run_checked("cd /tmp/input && cc -o evdevread evdevread.c")
+        node.run("cd /tmp/input && (./evdevread 3 /dev/input/event8 > ev.out 2>&1 &); sleep 1")
+        # Values that differ from the last position: the driver sends changes.
+        node.send_input([{"type": "abs", "data": {"axis": "x", "value": 4096}},
+                         {"type": "abs", "data": {"axis": "y", "value": 12288}}])
+        tablet = node.run("sleep 4; cat /tmp/input/ev.out", timeout=60).output
 
         def replug():
             with Qmp(node.machine.qmp_sock) as qmp:
@@ -3868,6 +3933,7 @@ def _usb(cfg: Config, node: Node, log) -> int:
     log("".join(f"      {line}\n" for line in console.splitlines() if line.startswith("xhci")))
     log("".join(f"      events: {line}\n" for line in events.splitlines()))
     log("".join(f"      hotplug: {line}\n" for line in (hotplug or "").splitlines()))
+    log("".join(f"      tablet: {line}\n" for line in tablet.splitlines()))
     # The times of the press events of the held key, in guest milliseconds:
     # the first repeat comes after the delay (500 ms), the next repeats
     # every 33 ms (HID_REPEAT_DELAY and HID_REPEAT_RATE in hid.c). The
@@ -3899,6 +3965,10 @@ def _usb(cfg: Config, node: Node, log) -> int:
                             ("sysmouse", 1, 49, scaled(8192), 0),
                             ("sysmouse", 1, 48, scaled(24576), 0),
                             ("sysmouse", 1, 49, scaled(16384), 0)])),
+        # EV_ABS (3) ABS_X and ABS_Y in one report, then SYN_REPORT.
+        ("the tablet gives EV_ABS X and Y in one report on its evdev device",
+         f"event8 type 3 code 0 value {scaled(4096)}\nevent8 type 3 code 1 value "
+         f"{scaled(12288)}\nevent8 type 0 code 0 value 0" in tablet),
         ("the driver sees the removal of the keyboard",
          re.search(r"xhci: port \d+: device removed", console) is not None),
         ("a keyboard that is added again works",

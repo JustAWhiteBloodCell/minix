@@ -383,6 +383,9 @@
 ./usr/include/ddekit/usb.h                              minix-comp
 ./usr/include/des.h                                     minix-comp      crypto
 ./usr/include/dev                                       minix-comp
+./usr/include/dev/evdev                                 minix-comp
+./usr/include/dev/evdev/input-event-codes.h             minix-comp
+./usr/include/dev/evdev/input.h                         minix-comp
 ./usr/include/dev/i2c                                   minix-comp
 ./usr/include/dev/i2c/i2c_io.h                          minix-comp
 ./usr/include/dev/pci                                   minix-comp
@@ -472,9 +475,9 @@
 ./usr/include/fbsdkpi/compat/linuxkpi/common/include/acpi/acpi_bus.h minix-comp
 ./usr/include/fbsdkpi/compat/linuxkpi/common/include/acpi/actbl.h minix-comp
 ./usr/include/fbsdkpi/compat/linuxkpi/common/include/acpi/video.h minix-comp
-./usr/include/fbsdkpi/compat/linuxkpi/common/include/asm minix-comp
 ./usr/include/fbsdkpi/compat/linuxkpi/common/include/asm-generic minix-comp
 ./usr/include/fbsdkpi/compat/linuxkpi/common/include/asm-generic/io.h minix-comp
+./usr/include/fbsdkpi/compat/linuxkpi/common/include/asm minix-comp
 ./usr/include/fbsdkpi/compat/linuxkpi/common/include/asm/atomic-long.h minix-comp
 ./usr/include/fbsdkpi/compat/linuxkpi/common/include/asm/atomic.h minix-comp
 ./usr/include/fbsdkpi/compat/linuxkpi/common/include/asm/atomic64.h minix-comp
@@ -2333,6 +2336,9 @@
 ./usr/include/link.h                                    minix-comp
 ./usr/include/link_aout.h                               minix-comp
 ./usr/include/link_elf.h                                minix-comp
+./usr/include/linux                                     minix-comp
+./usr/include/linux/input-event-codes.h                 minix-comp
+./usr/include/linux/input.h                             minix-comp
 ./usr/include/locale.h                                  minix-comp
 ./usr/include/login_cap.h                               minix-comp
 ./usr/include/lua.h                                     minix-comp
@@ -3169,6 +3175,7 @@
 ./usr/lib/bc/libbind9.a                                 minix-comp      bitcode
 ./usr/lib/bc/libblacklist.a                             minix-comp      bitcode
 ./usr/lib/bc/libblockdriver.a                           minix-comp      bitcode
+./usr/lib/bc/libbochskpi.a                              minix-comp      bitcode
 ./usr/lib/bc/libbz2.a                                   minix-comp      bitcode
 ./usr/lib/bc/libc++.a                                   minix-comp      bitcode
 ./usr/lib/bc/libc.a                                     minix-comp      bitcode
@@ -3198,7 +3205,6 @@
 ./usr/lib/bc/libfsdriver.a                              minix-comp      bitcode
 ./usr/lib/bc/libgcc_s.a                                 minix-comp      bitcode
 ./usr/lib/bc/libhgfs.a                                  minix-comp      bitcode
-./usr/lib/bc/libbochskpi.a                              minix-comp      bitcode
 ./usr/lib/bc/libi915kpi.a                               minix-comp      bitcode
 ./usr/lib/bc/libiberty.a                                minix-comp      bitcode,binutils
 ./usr/lib/bc/libinputdriver.a                           minix-comp      bitcode
@@ -3312,6 +3318,8 @@
 ./usr/lib/libbind9_pic.a                                minix-comp
 ./usr/lib/libblockdriver.a                              minix-comp
 ./usr/lib/libblockdriver_pic.a                          minix-comp
+./usr/lib/libbochskpi.a                                 minix-comp
+./usr/lib/libbochskpi_pic.a                             minix-comp
 ./usr/lib/libbz2.a                                      minix-comp
 ./usr/lib/libbz2_pic.a                                  minix-comp
 ./usr/lib/libc++.a                                      minix-comp      libcxx
@@ -3372,8 +3380,6 @@
 ./usr/lib/libgcc_s.a                                    minix-comp
 ./usr/lib/libgcc_s_pic.a                                minix-comp      obsolete
 ./usr/lib/libgcov.a                                     minix-comp      gcc=45,!gcccmds
-./usr/lib/libbochskpi.a                                 minix-comp
-./usr/lib/libbochskpi_pic.a                             minix-comp
 ./usr/lib/libi915kpi.a                                  minix-comp
 ./usr/lib/libi915kpi_pic.a                              minix-comp
 ./usr/lib/libinputdriver.a                              minix-comp
@@ -3440,8 +3446,6 @@
 ./usr/lib/librefuse.a                                   minix-comp
 ./usr/lib/librefuse_pic.a                               minix-comp
 ./usr/lib/librmt.a                                      minix-comp
-./usr/lib/librtld_db.a                                  minix-comp
-./usr/lib/librtld_db_pic.a                              minix-comp
 ./usr/lib/libsffs.a                                     minix-comp
 ./usr/lib/libsffs_pic.a                                 minix-comp
 ./usr/lib/libsockdriver.a                               minix-comp

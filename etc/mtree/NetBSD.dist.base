@@ -108,6 +108,7 @@
 ./usr/include/ddekit
 ./usr/include/ddekit/minix
 ./usr/include/dev
+./usr/include/dev/evdev
 ./usr/include/dev/pci
 ./usr/include/event2
 ./usr/include/fbsdkpi
@@ -221,6 +222,7 @@
 ./usr/include/isofs/cd9660
 ./usr/include/kadm5
 ./usr/include/krb5
+./usr/include/linux
 ./usr/include/lutok
 ./usr/include/lzma
 ./usr/include/isofs

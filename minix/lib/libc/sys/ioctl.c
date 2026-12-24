@@ -309,7 +309,7 @@ int     ioctl(int fd, unsigned long request, ...)
 {
   minix_i2c_ioctl_exec_t i2c;
   unsigned long request_save;
-  int r;
+  int r, ival;
   message m;
   vir_bytes addr;
   void *data;
@@ -353,6 +353,13 @@ int     ioctl(int fd, unsigned long request, ...)
 		break;
 
 	default:
+		if (_IOWINT_ISVOID(request)) {
+			/* The argument is an int value: pass its address. */
+			ival = (int)(intptr_t)data;
+			addr = (vir_bytes)&ival;
+			request = _IOWINT_TO_IOW(request);
+			break;
+		}
 		/* Keep original as-is */
 		addr = (vir_bytes)data;
 		break;

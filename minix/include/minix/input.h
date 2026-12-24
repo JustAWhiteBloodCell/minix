@@ -8,6 +8,7 @@
 /* Device type. */
 #define INPUT_DEV_KBD		0x01	/* keyboard device */
 #define INPUT_DEV_MOUSE		0x02	/* mouse device */
+#define INPUT_DEV_TABLET	0x04	/* pointer with absolute X and Y */
 
 /* Known-invalid input device ID. */
 #define INVALID_INPUT_ID	(-1)
@@ -45,6 +46,7 @@ struct input_event {
 /* Event flags. */
 #define INPUT_FLAG_ABS		0x00	/* absolute value (the default) */
 #define INPUT_FLAG_REL		0x04	/* relative value */
+#define INPUT_FLAG_MORE		0x08	/* more events of the report follow */
 
 /*
  * An absolute X or Y value of a pointer goes from 0 to INPUT_ABS_MAX over

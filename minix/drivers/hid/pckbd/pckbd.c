@@ -362,7 +362,7 @@ kbd_process(unsigned char scode)
 	}
 
 	if (page)
-		inputdriver_send_event(FALSE /*mouse*/, page, code, press, 0);
+		inputdriver_send_event(INPUTDRIVER_KBD, page, code, press, 0);
 
 	kbd_state = 0;
 }
@@ -373,8 +373,9 @@ kbd_process(unsigned char scode)
 static void
 kbdaux_process(unsigned char scode)
 {
+	struct { unsigned short page, code; int value, flags; } ev[5];
 	u32_t delta;
-	int i;
+	int i, n;
 
 	if (aux_counter == 0 && !(scode & 0x08))
 		return;	/* resync */
@@ -386,29 +387,45 @@ kbdaux_process(unsigned char scode)
 
 	aux_counter = 0;
 
-	/* Send an event for each button state change. */
+	/* An event for each button state change. */
+	n = 0;
 	for (i = 0; i < 3; i++) {
 		if ((aux_state ^ aux_bytes[0]) & (1 << i)) {
 			aux_state ^= (1 << i);
 
-			inputdriver_send_event(TRUE /*mouse*/,
-			    INPUT_PAGE_BUTTON, INPUT_BUTTON_1 + i,
-			    !!(aux_state & (1 << i)), 0);
+			ev[n].page = INPUT_PAGE_BUTTON;
+			ev[n].code = INPUT_BUTTON_1 + i;
+			ev[n].value = !!(aux_state & (1 << i));
+			ev[n++].flags = 0;
 		}
 	}
 
-	/* Send an event for each relative mouse movement, X and/or Y. */
+	/* An event for each relative mouse movement, X and/or Y. */
 	for (i = 0; i < 2; i++) {
 		delta = aux_bytes[1 + i];
 		if (delta != 0) {
 			if (aux_bytes[0] & (0x10 << i))
 				delta |= 0xFFFFFF00; /* make signed */
 
-			inputdriver_send_event(TRUE /*mouse*/, INPUT_PAGE_GD,
-			    !i ? INPUT_GD_X : INPUT_GD_Y, delta,
-			    INPUT_FLAG_REL);
+			/*
+			 * A PS/2 mouse counts Y up; the events count it down,
+			 * as HID does.
+			 */
+			if (i == 1)
+				delta = -delta;
+
+			ev[n].page = INPUT_PAGE_GD;
+			ev[n].code = !i ? INPUT_GD_X : INPUT_GD_Y;
+			ev[n].value = delta;
+			ev[n++].flags = INPUT_FLAG_REL;
 		}
 	}
+
+	/* The events of one packet are one report. */
+	for (i = 0; i < n; i++)
+		inputdriver_send_event(INPUTDRIVER_MOUSE, ev[i].page,
+		    ev[i].code, ev[i].value,
+		    ev[i].flags | (i < n - 1 ? INPUT_FLAG_MORE : 0));
 }
 
 /*

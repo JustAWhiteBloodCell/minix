@@ -11,6 +11,7 @@ INCSDIR=	/usr/include
 SUBDIR+=	arch
 SUBDIR+=	ddekit
 SUBDIR+=	libdde
+SUBDIR+=	linux
 SUBDIR+=	minix
 SUBDIR+=	net
 SUBDIR+=	sys

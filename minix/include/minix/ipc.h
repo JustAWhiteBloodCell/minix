@@ -216,7 +216,7 @@ _ASSERT_MSG_SIZE(mess_fs_vfs_readwrite);
 typedef struct {
 	int kbd_id;
 	int mouse_id;
-	int rsvd1_id;
+	int tablet_id;
 	int rsvd2_id;
 } mess_input_linputdriver_input_conf;
 _ASSERT_MSG_SIZE(mess_input_linputdriver_input_conf);

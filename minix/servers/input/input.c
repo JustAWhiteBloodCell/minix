@@ -15,11 +15,13 @@ static ssize_t input_read(devminor_t, u64_t, endpoint_t, cp_grant_id_t, size_t,
 	int, cdev_id_t);
 static int input_ioctl(devminor_t, unsigned long, endpoint_t, cp_grant_id_t,
 	int, endpoint_t, cdev_id_t);
+static ssize_t input_write(devminor_t, u64_t, endpoint_t, cp_grant_id_t,
+	size_t, int, cdev_id_t);
 static int input_cancel(devminor_t, endpoint_t, cdev_id_t);
 static int input_select(devminor_t, unsigned int, endpoint_t);
 static void input_other(message *, int);
 
-static struct input_dev devs[INPUT_DEV_MAX];
+struct input_dev devs[INPUT_DEV_MAX];
 
 #define input_dev_active(dev)		((dev)->owner != NONE || \
 					 (dev)->minor == KBDMUX_MINOR || \
@@ -32,6 +34,7 @@ static struct chardriver input_tab = {
 	.cdr_open	= input_open,
 	.cdr_close	= input_close,
 	.cdr_read	= input_read,
+	.cdr_write	= input_write,
 	.cdr_ioctl	= input_ioctl,
 	.cdr_cancel	= input_cancel,
 	.cdr_select	= input_select,
@@ -57,6 +60,9 @@ input_map(devminor_t minor)
 		return &devs[MOUSEMUX_DEV];
 	else if (minor >= MOUSE0_MINOR && minor < MOUSE0_MINOR + MOUSE_MINORS)
 		return &devs[FIRST_MOUSE_DEV + (minor - MOUSE0_MINOR)];
+	else if (minor >= TABLET0_MINOR &&
+	    minor < TABLET0_MINOR + TABLET_MINORS)
+		return &devs[FIRST_TABLET_DEV + (minor - TABLET0_MINOR)];
 	else
 		return NULL;
 }
@@ -75,6 +81,8 @@ input_revmap(int id)
 		return MOUSEMUX_MINOR;
 	else if (id >= FIRST_MOUSE_DEV && id <= LAST_MOUSE_DEV)
 		return MOUSE0_MINOR + (id - FIRST_MOUSE_DEV);
+	else if (id >= FIRST_TABLET_DEV && id <= LAST_TABLET_DEV)
+		return TABLET0_MINOR + (id - FIRST_TABLET_DEV);
 	else
 		panic("reverse-mapping invalid ID %d", id);
 }
@@ -86,6 +94,9 @@ static int
 input_open(devminor_t minor, int UNUSED(access), endpoint_t UNUSED(user_endpt))
 {
 	struct input_dev *input_dev;
+
+	if (evdev_minor(minor))
+		return evdev_open(minor);
 
 	if ((input_dev = input_map(minor)) == NULL)
 		return ENXIO;
@@ -108,6 +119,9 @@ static int
 input_close(devminor_t minor)
 {
 	struct input_dev *input_dev;
+
+	if (evdev_minor(minor))
+		return evdev_close(minor);
 
 	if ((input_dev = input_map(minor)) == NULL)
 		return ENXIO;
@@ -166,6 +180,9 @@ input_read(devminor_t minor, u64_t UNUSED(position), endpoint_t endpt,
 	unsigned int event_count;
 	struct input_dev *input_dev;
 
+	if (evdev_minor(minor))
+		return evdev_read(minor, endpt, grant, size, flags, id);
+
 	if ((input_dev = input_map(minor)) == NULL)
 		return ENXIO;
 
@@ -199,9 +216,23 @@ input_read(devminor_t minor, u64_t UNUSED(position), endpoint_t endpt,
 }
 
 /*
+ * Write to an input device. Only the evdev devices take writes.
+ */
+static ssize_t
+input_write(devminor_t minor, u64_t UNUSED(position), endpoint_t endpt,
+	cp_grant_id_t grant, size_t size, int UNUSED(flags),
+	cdev_id_t UNUSED(id))
+{
+	if (evdev_minor(minor))
+		return evdev_write(minor, endpt, grant, size);
+
+	return EIO;
+}
+
+/*
  * Set keyboard LEDs on one or all keyboards.
  */
-static void
+void
 input_set_leds(devminor_t minor, unsigned int mask)
 {
 	struct input_dev *dev;
@@ -247,6 +278,9 @@ input_ioctl(devminor_t minor, unsigned long request, endpoint_t endpt,
 	unsigned int mask;
 	int r;
 
+	if (evdev_minor(minor))
+		return evdev_ioctl(minor, request, endpt, grant);
+
 	if ((input_dev = input_map(minor)) == NULL)
 		return ENXIO;
 
@@ -284,6 +318,9 @@ input_cancel(devminor_t minor, endpoint_t endpt, cdev_id_t id)
 {
 	struct input_dev *input_dev;
 
+	if (evdev_minor(minor))
+		return evdev_cancel(minor, endpt, id);
+
 	if ((input_dev = input_map(minor)) == NULL)
 		return ENXIO;
 
@@ -305,6 +342,9 @@ input_select(devminor_t minor, unsigned int ops, endpoint_t endpt)
 {
 	struct input_dev *input_dev;
 	int ready_ops;
+
+	if (evdev_minor(minor))
+		return evdev_select(minor, ops, endpt);
 
 	if ((input_dev = input_map(minor)) == NULL)
 		return ENXIO;
@@ -348,7 +388,8 @@ input_process(struct input_dev *input_dev, const message *m)
 	input_dev->eventbuf[next].page = m->m_linputdriver_input_event.page;
 	input_dev->eventbuf[next].code = m->m_linputdriver_input_event.code;
 	input_dev->eventbuf[next].value = m->m_linputdriver_input_event.value;
-	input_dev->eventbuf[next].flags = m->m_linputdriver_input_event.flags;
+	input_dev->eventbuf[next].flags = m->m_linputdriver_input_event.flags &
+	    ~INPUT_FLAG_MORE;
 	input_dev->eventbuf[next].devid = m->m_linputdriver_input_event.id;
 	input_dev->eventbuf[next].rsvd[0] = 0;
 	input_dev->eventbuf[next].rsvd[1] = 0;
@@ -389,6 +430,13 @@ input_event(message *m)
 	if (input_dev->owner != m->m_source)
 		return;
 
+	/* The evdev device of the slot gets each event first. */
+	if (evdev_event(id, m->m_linputdriver_input_event.page,
+	    m->m_linputdriver_input_event.code,
+	    m->m_linputdriver_input_event.value,
+	    m->m_linputdriver_input_event.flags))
+		return;
+
 	/* Input events are also delivered to the respective multiplexer. */
 	if (input_dev->minor >= KBD0_MINOR &&
 	    input_dev->minor < KBD0_MINOR + KBD_MINORS)
@@ -414,7 +462,8 @@ input_event(message *m)
 		tty_event->page = m->m_linputdriver_input_event.page;
 		tty_event->code = m->m_linputdriver_input_event.code;
 		tty_event->value = m->m_linputdriver_input_event.value;
-		tty_event->flags = m->m_linputdriver_input_event.flags;
+		tty_event->flags = m->m_linputdriver_input_event.flags &
+		    ~INPUT_FLAG_MORE;
 
 		if ((r = ipc_send(TTY_PROC_NR, &fwd)) != OK)
 			printf("INPUT: send to TTY failed (%d)\n", r);
@@ -428,16 +477,23 @@ input_event(message *m)
  * INVALID_INPUT_ID.
  */
 static int
-input_alloc_id(int mouse, endpoint_t owner, const char *label)
+input_alloc_id(int type, endpoint_t owner, const char *label)
 {
 	int n, id, start, end;
 
-	if (!mouse) {
+	switch (type) {
+	case INPUT_DEV_KBD:
 		start = FIRST_KBD_DEV;
 		end = LAST_KBD_DEV;
-	} else {
+		break;
+	case INPUT_DEV_MOUSE:
 		start = FIRST_MOUSE_DEV;
 		end = LAST_MOUSE_DEV;
+		break;
+	default:
+		start = FIRST_TABLET_DEV;
+		end = LAST_TABLET_DEV;
+		break;
 	}
 
 	id = INVALID_INPUT_ID;
@@ -463,7 +519,8 @@ input_alloc_id(int mouse, endpoint_t owner, const char *label)
 #endif
 	} else {
 		printf("INPUT: out of %s slots for new driver %d\n",
-		    mouse ? "mouse" : "keyboard", owner);
+		    type == INPUT_DEV_KBD ? "keyboard" :
+		    type == INPUT_DEV_MOUSE ? "mouse" : "tablet", owner);
 	}
 
 	return id;
@@ -477,7 +534,7 @@ input_connect(endpoint_t owner, char *labelp, int typemask)
 {
 	message m;
 	char label[DS_MAX_KEYLEN];
-	int r, kbd_id, mouse_id;
+	int r, kbd_id, mouse_id, tablet_id;
 
 #if INPUT_DEBUG
 	printf("INPUT: connect request from %u (%s) for mask %x\n", owner,
@@ -496,6 +553,7 @@ input_connect(endpoint_t owner, char *labelp, int typemask)
 
 	kbd_id = INVALID_INPUT_ID;
 	mouse_id = INVALID_INPUT_ID;
+	tablet_id = INVALID_INPUT_ID;
 
 	/*
 	 * We ignore allocation failures here, thus possibly sending invalid
@@ -507,16 +565,18 @@ input_connect(endpoint_t owner, char *labelp, int typemask)
 	 * respect to keyboard LEDs, for example.
 	 */
 	if (typemask & INPUT_DEV_KBD)
-		kbd_id = input_alloc_id(FALSE /*mouse*/, owner, label);
+		kbd_id = input_alloc_id(INPUT_DEV_KBD, owner, label);
 	if (typemask & INPUT_DEV_MOUSE)
-		mouse_id = input_alloc_id(TRUE /*mouse*/, owner, label);
+		mouse_id = input_alloc_id(INPUT_DEV_MOUSE, owner, label);
+	if (typemask & INPUT_DEV_TABLET)
+		tablet_id = input_alloc_id(INPUT_DEV_TABLET, owner, label);
 
 	memset(&m, 0, sizeof(m));
 
 	m.m_type = INPUT_CONF;
 	m.m_input_linputdriver_input_conf.kbd_id = kbd_id;
 	m.m_input_linputdriver_input_conf.mouse_id = mouse_id;
-	m.m_input_linputdriver_input_conf.rsvd1_id = INVALID_INPUT_ID;	/* reserved (joystick?) */
+	m.m_input_linputdriver_input_conf.tablet_id = tablet_id;
 	m.m_input_linputdriver_input_conf.rsvd2_id = INVALID_INPUT_ID;	/* reserved for future use */
 
 	if ((r = asynsend3(owner, &m, AMF_NOREPLY)) != OK)
@@ -548,6 +608,8 @@ input_disconnect(struct input_dev *input_dev)
 		    CDEV_OP_RD);
 		input_dev->selector = NONE;
 	}
+
+	evdev_disconnect(input_dev - devs);
 
 	input_dev->owner = NONE;
 }
@@ -660,6 +722,7 @@ input_init(int UNUSED(type), sef_init_info_t *UNUSED(info))
 		devs[i].selector = NONE;
 		devs[i].leds = 0;
 	}
+	evdev_init();
 
 	/* Subscribe to driver registration events for input drivers. */
 	if ((r = ds_subscribe("drv\\.inp\\..*", DSF_INITIAL)) != OK)

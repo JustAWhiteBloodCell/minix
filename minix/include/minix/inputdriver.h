@@ -12,9 +12,18 @@ struct inputdriver {
 	void (*idr_other)(message *m_ptr, int ipc_status);
 };
 
+/*
+ * The device kinds of inputdriver_send_event(). A driver announces the kinds
+ * that it has (INPUT_DEV_KBD, INPUT_DEV_MOUSE, INPUT_DEV_TABLET). A mouse
+ * gives relative X and Y, a tablet absolute X and Y.
+ */
+#define INPUTDRIVER_KBD		0
+#define INPUTDRIVER_MOUSE	1
+#define INPUTDRIVER_TABLET	2
+
 /* Functions defined by libinputdriver. */
 void inputdriver_announce(unsigned int type);
-void inputdriver_send_event(int mouse, unsigned short page,
+void inputdriver_send_event(int kind, unsigned short page,
 	unsigned short code, int value, int flags);
 void inputdriver_process(struct inputdriver *idp, message *m_ptr,
 	int ipc_status);

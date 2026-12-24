@@ -1164,7 +1164,7 @@ sef_cb_init_fresh(int UNUSED(type), sef_init_info_t *UNUSED(info))
 {
 	xhci_probe();
 	xhci_init();
-	inputdriver_announce(INPUT_DEV_KBD | INPUT_DEV_MOUSE);
+	inputdriver_announce(INPUT_DEV_KBD | INPUT_DEV_MOUSE | INPUT_DEV_TABLET);
 	process_events();
 	service_ports();
 	set_alarm();
