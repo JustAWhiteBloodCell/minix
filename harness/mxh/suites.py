@@ -805,6 +805,11 @@ HIMEM_CHECKS = [
 # The checks of harness/guest/regress. Each check shows the root cause of an
 # issue that was found and fixed. The commands run as root.
 REGRESS_CHECKS = [
+    ("reallocarray() is declared in the default name space of <stdlib.h> "
+     "(POSIX.1-2024), not only with _OPENBSD_SOURCE, and gives ENOMEM on an "
+     "overflow of the size",
+     "cc -Werror=implicit-function-declaration -o reallocarray reallocarray.c",
+     "./reallocarray"),
     ("a mount through a link to a block device keeps the name of the "
      "link in the mount table (the lookup of VFS wrote into the name)",
      "true", "sh mount_symlink.sh"),

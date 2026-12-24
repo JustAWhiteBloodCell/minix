@@ -47,6 +47,9 @@ reallocarray(void *optr, size_t nmemb, size_t size)
 
 	if (e == 0)
 		return optr;
-	errno = e;
+	/* POSIX.1-2024 and OpenBSD give ENOMEM also when nmemb * size
+	 * overflows; reallocarr() gives EOVERFLOW for that.
+	 */
+	errno = e == EOVERFLOW ? ENOMEM : e;
 	return NULL;
 }

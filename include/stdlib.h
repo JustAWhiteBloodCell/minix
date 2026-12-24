@@ -125,6 +125,10 @@ unsigned long
 	 strtoul(const char * __restrict, char ** __restrict, int);
 #ifdef _OPENBSD_SOURCE
 long long strtonum(const char *, long long, long long, const char **);
+#endif
+/* reallocarray: POSIX.1-2024, also in the default name space. */
+#if defined(_OPENBSD_SOURCE) || defined(_NETBSD_SOURCE) || \
+    (_POSIX_C_SOURCE - 0) >= 202405L
 void	*reallocarray(void *, size_t, size_t);
 #endif
 int	 system(const char *);
