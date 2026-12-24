@@ -201,6 +201,28 @@ shim_trace_pid(void)
 	return shim_trace_pid_cache;
 }
 
+/* Write a record of the run-time linker (SHIM_TRACE). */
+void
+shim_log_utrace(int event, uint64_t addr, const char *name)
+{
+	char buf[1100];
+	size_t len = 8, n = 0;
+
+	while (n < 1024 && name[n] != '\0')
+		n++;
+
+	memcpy(buf, "[utrace ", 8);
+	len += put_hex(buf + len, (uint64_t) event);
+	buf[len++] = ' ';
+	len += put_hex(buf + len, addr);
+	buf[len++] = ' ';
+	memcpy(buf + len, name, n);
+	len += n;
+	buf[len++] = ']';
+	buf[len++] = '\n';
+	shim_write2(buf, len);
+}
+
 /* Write the path of a path call (SHIM_TRACE). */
 void
 shim_log_path(const char *path)

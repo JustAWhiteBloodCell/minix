@@ -97,6 +97,7 @@ void shim_abort(const char *why) __dead;
 void shim_log_nosys(uint64_t nr);
 void shim_log_call(const struct shim_frame *f);
 void shim_log_path(const char *path);	/* SHIM_TRACE only */
+void shim_log_utrace(int event, uint64_t addr, const char *name); /* SHIM_TRACE only */
 extern int shim_tls_set;	/* SHIM_TRACE only */
 extern pid_t shim_trace_pid_cache;
 pid_t shim_trace_pid(void);
@@ -108,6 +109,7 @@ void shim_sigtramp(uint64_t *start, uint64_t *end);
 /* The handlers of the system calls (sys_*.c). */
 int sys_exit(struct shim_frame *f);
 int sys_getpid(struct shim_frame *f);
+int sys_utrace(struct shim_frame *f);
 int sys_getppid(struct shim_frame *f);
 int sys_getuid(struct shim_frame *f);
 int sys_geteuid(struct shim_frame *f);

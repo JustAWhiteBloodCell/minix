@@ -24,6 +24,33 @@ sys_exit(struct shim_frame *f)
 	shim_abort("exit returned\n");
 }
 
+/* utrace(const void *addr, size_t len): the records go to ktrace(1) on
+ * FreeBSD. The shim has no ktrace and drops them. With SHIM_TRACE it
+ * writes the records of the run-time linker (LD_UTRACE): the event, the
+ * address and the path of the object.
+ */
+int
+sys_utrace(struct shim_frame *f)
+{
+#ifdef SHIM_TRACE
+	const struct {
+		char sig[4];
+		int event;
+		void *handle;
+		void *mapbase;
+		size_t mapsize;
+		int refcnt;
+		char name[1024];
+	} *ut = (const void *) f->rdi;
+
+	if (f->rsi == sizeof(*ut) && ut->sig[0] == 'R' &&
+	    ut->sig[1] == 'T' && ut->sig[2] == 'L' && ut->sig[3] == 'D')
+		shim_log_utrace(ut->event, (uint64_t) ut->mapbase, ut->name);
+#endif
+	f->result = 0;
+	return 0;
+}
+
 int
 sys_getpid(struct shim_frame *f)
 {

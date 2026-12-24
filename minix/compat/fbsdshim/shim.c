@@ -19,6 +19,7 @@ static int sys_nosys_quiet(struct shim_frame *f);
 static const shim_handler_t table[FBSD_SYS_MAXSYSCALL] = {
 	[FBSD_SYS_exit]	= sys_exit,
 	[FBSD_SYS_getpid]	= sys_getpid,
+	[FBSD_SYS_utrace]	= sys_utrace,
 	[FBSD_SYS_getppid]	= sys_getppid,
 	[FBSD_SYS_getuid]	= sys_getuid,
 	[FBSD_SYS_geteuid]	= sys_geteuid,
