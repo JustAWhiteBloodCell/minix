@@ -445,7 +445,7 @@ are done, and the base has `pkg` (step 2).
 | Step | Work | Test |
 |---|---|---|
 | 1 | Equal builds: one source path, the date of the commit | Two worktrees with the same commit give the same files |
-| 2 | libarchive 3.x, zstd, CA certificates, then `pkg` on Linux and on MINIX-CS | `pkg` installs, updates and removes a test package on a node. The tests of `unzip` and `pkg_add` |
+| 2 | libarchive 3.x, zstd, CA certificates, then `pkg` on Linux and on MINIX-CS | `pkg` installs, updates and removes a test package on a node. The tests of `unzip` and `pkg_add`. The `pkg-install` suite: `pkg` of a node installs all packages on an empty disk |
 | 3 | Package rules, `mxh build packages` | Each file is in one package. A system from packages is equal to a system from sets |
 | 4 | Images and `minix-install` with packages | The `install` suite. `pkg check` finds no changed file |
 | 5 | `minix-update`, the interface number, the kernel in `/boot` | Updates between two builds with the same and with a new interface. A power failure during an update |

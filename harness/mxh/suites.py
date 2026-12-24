@@ -3939,6 +3939,125 @@ def _usb_key(node: Node, key: str, down: bool) -> None:
     time.sleep(0.05)
 
 
+
+# The disk of the pkg-install suite: an NVM Express disk (c2d0), because
+# /etc/rc.disks starts a driver for it during the boot.
+PKG_INSTALL_DISK_SIZE = 4 << 30
+PKG_INSTALL_DEVICE = "/dev/nda0"
+
+# Install all packages with pkg(8) of the node into an empty root on the
+# disk, as an installer does. Then check the result. REPO is the copy of the
+# repository on the disk, ROOT the new root.
+PKG_INSTALL = r"""
+set -e
+REPO=/mnt/pkg/repo ROOT=/mnt/pkg/root
+mkdir -p /mnt/pkg/conf $ROOT
+echo "minix: { url: \"file://$REPO\", enabled: yes, signature_type: none }" \
+    >/mnt/pkg/conf/minix.conf
+export ASSUME_ALWAYS_YES=yes
+P="pkg -r $ROOT -o REPOS_DIR=/mnt/pkg/conf -o PKG_CACHEDIR=/mnt/pkg/cache -o RUN_SCRIPTS=no"
+$P update -q
+names=$(cd $REPO && ls minix-*.pkg | sed 's/-[0-9.]*\.pkg$//')
+echo "packages: $(echo $names | wc -w | tr -d ' ')"
+$P install -q $names
+echo "installed: $($P query -a %n | wc -l | tr -d ' ')"
+$P check -q -s -a && echo "check -s: ok"
+$P check -q -d -a -n && echo "check -d: ok"
+echo "files: $($P query -a %Fp | wc -l | tr -d ' ')"
+"""
+
+# Compare the programs and libraries of the new root with the system of the
+# node, which comes from the sets of the same build. Print each file that is
+# different or missing.
+PKG_INSTALL_COMPARE = r"""
+ROOT=/mnt/pkg/root
+n=0 bad=0
+for dir in /bin /sbin /usr/bin /usr/sbin /usr/lib /usr/libexec /service
+do	for f in $(cd $dir && find . -type f | sed 's|^\./||')
+	do	n=$((n + 1))
+		if ! cmp -s "$dir/$f" "$ROOT$dir/$f"
+		then	echo "different: $dir/$f"; bad=$((bad + 1))
+		fi
+	done
+done
+echo "compared: $n, different: $bad"
+[ $bad -eq 0 ]
+"""
+
+
+def _pkg_install(cfg: Config, node: Node, log) -> int:
+    """Install all packages of the last amd64 SMP build with pkg(8) on the node.
+
+    Start the node again with a second, empty disk. Make a UFS file system on
+    it, copy the repository of 'mxh build packages' to it, and install all
+    packages into an empty root with pkg of the node, as an installer does.
+    pkg must find no changed file and no missing dependency, and the programs
+    and libraries must be equal to the system of the node (from the sets of
+    the same build). Last, run programs of the new root in a chroot, and
+    remove all packages. Return the number of failures.
+    """
+    repo = packages.repository(cfg, "amd64", True)
+    if not (repo / "packagesite.pkg").is_file():
+        raise HarnessError(f"no repository in {repo}: run 'mxh build packages' first")
+    disk = node.machine.run_dir / "pkg-install.img"
+    node.machine.stop()
+    with open(disk, "wb") as f:
+        f.truncate(PKG_INSTALL_DISK_SIZE)
+    extra = ["-drive", f"file={disk},if=none,id=pkgdisk,format=raw,cache=unsafe",
+             "-device", "nvme,drive=pkgdisk,serial=mxh-pkgdisk"]
+    try:
+        node.start(extra=extra)
+        fs = node.run(f"newfs -L pkg {PKG_INSTALL_DEVICE} >/dev/null && mkdir -p /mnt/pkg && "
+                      f"mount -t ufs {PKG_INSTALL_DEVICE} /mnt/pkg && df -k /mnt/pkg",
+                      timeout=300)
+        if fs.ok:
+            node.run_checked("rm -rf /mnt/pkg/repo")
+            # push names the directory in the guest by the name on the host.
+            node.push([repo], "/mnt/pkg")
+            node.run_checked(f"mv /mnt/pkg/{repo.name} /mnt/pkg/repo")
+        install = node.run(PKG_INSTALL, timeout=1800)
+        compare = node.run(PKG_INSTALL_COMPARE, timeout=1800)
+        # The new root has no /dev of its own: mount a devfs there for pkg.
+        chroot = node.run("mount -t devfs none /mnt/pkg/root/dev && "
+                          "chroot /mnt/pkg/root /bin/sh -c 'uname -s && "
+                          "echo \"int main(void) { return 0; }\" >/tmp/t.c && "
+                          "cc -o /tmp/t /tmp/t.c && /tmp/t && rm /tmp/t /tmp/t.c && "
+                          "pkg info -q minix-pkg'; s=$?; umount /mnt/pkg/root/dev; exit $s",
+                          timeout=300)
+        remove = node.run("ASSUME_ALWAYS_YES=yes pkg -r /mnt/pkg/root -o RUN_SCRIPTS=no "
+                          "delete -q -a && pkg -r /mnt/pkg/root query -a %n | wc -l && "
+                          "find /mnt/pkg/root -type f | grep -v '^/mnt/pkg/root/var/db/pkg/' | "
+                          "wc -l && find /mnt/pkg/root -type f | "
+                          "grep -v '^/mnt/pkg/root/var/db/pkg/' | head -20", timeout=900)
+        node.run("umount /mnt/pkg", timeout=120)
+    finally:
+        node.machine.stop()
+        disk.unlink(missing_ok=True)
+        node.start()
+
+    for name, result in (("fs", fs), ("install", install), ("compare", compare),
+                         ("chroot", chroot), ("remove", remove)):
+        log("".join(f"      {name}: {line}\n" for line in result.output.splitlines()[-40:]))
+    count = len(list(repo.glob("minix-*.pkg")))
+    left = remove.output.split()
+    checks = [
+        ("a UFS file system on the second disk", fs.ok),
+        (f"pkg of the node installs all {count} packages into an empty root",
+         install.ok and f"installed: {count}" in install.output),
+        ("pkg check finds no changed file", "check -s: ok" in install.output),
+        ("pkg check finds no missing dependency", "check -d: ok" in install.output),
+        ("the programs and libraries are equal to the system from the sets", compare.ok),
+        ("programs of the new root run, and its cc makes a program", chroot.ok),
+        ("pkg removes all packages and their files",
+         remove.ok and left[:2] == ["0", "0"]),
+    ]
+    failures = 0
+    for title, ok in checks:
+        log(f"{'PASS' if ok else 'FAIL'}  {title}\n")
+        failures += not ok
+    return failures
+
+
 def _usb(cfg: Config, node: Node, log) -> int:
     """Check the xhci driver with the USB keyboard, mouse and tablet of QEMU.
 
@@ -4338,6 +4457,9 @@ SUITES = {
            "QEMU user networking.",
     "audio": "Start the node again with the HD Audio controller of QEMU and check the "
              "hdaudio driver.",
+    "pkg-install": "Start the node again with an empty second disk, and install all packages "
+                   "of 'mxh build packages' into it with pkg of the node; then check, compare "
+                   "with the system from the sets, and remove them.",
     "nvme": "Start the node again with an NVM Express disk and check the nvme driver "
             "(blocktest, data, MFS), then boot from NVM Express.",
     "usb": "Start the node again with an xHCI controller, a USB keyboard, mouse and tablet, "
@@ -5270,6 +5392,8 @@ def run_tests(cfg: Config, node: Node, suite: str, only: str | None,
             status = _audio(cfg, node, log)
         elif suite == "nvme":
             status = _nvme(cfg, node, log)
+        elif suite == "pkg-install":
+            status = _pkg_install(cfg, node, log)
         elif suite == "usb":
             status = _usb(cfg, node, log) + _usb_disk(cfg, node, log)
         elif suite == "posix":
