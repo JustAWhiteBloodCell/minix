@@ -127,12 +127,24 @@ installation, no new program can run until the restart. For the same reason,
 the packages of the first group have no shell scripts. `pkg` can run Lua
 scripts in its own process.
 
+The first part of `minix-update` is a shell script (`minix/commands/minix-update`).
+It does the update with the same interface, and stops with no change if the
+repository has a new interface. The `update` suite of the harness tests the
+two cases on a disk image from packages.
+
 ### The kernel
 
-`/boot` is a partition of its own, and is not mounted. The kernel package has
-its files in `/usr/libdata/kernel/VERSION`. A step after the installation
-copies them to `/boot/minix/VERSION` and writes the GRUB menu, with the last
-version as a second entry.
+The kernel package has its files in `/boot/minix/.temp` of the root file
+system. After `pkg upgrade`, `minix-update` copies them to the directory that
+GRUB starts the kernel from, and keeps the earlier files with the suffix
+`.old`:
+
+* An installed system: `/minix` of the `/boot` partition. The partition is
+  not mounted: `minix-update` mounts it for the copy.
+* A disk image: `/boot/minix_default` of the root file system.
+
+Plan: a directory for each version, and the GRUB menu with the last version as
+a second entry.
 
 ### If an update fails
 
@@ -457,7 +469,7 @@ from packages (step 4).
 | 2 | libarchive 3.x, zstd, CA certificates, then `pkg` on Linux and on MINIX-CS | `pkg` installs, updates and removes a test package on a node. The tests of `unzip` and `pkg_add`. The `pkg-install` suite: `pkg` of a node installs all packages on an empty disk |
 | 3 | Package rules, `mxh build packages` | Each file is in one package. A system from packages is equal to a system from sets |
 | 4 | Images and `minix-install` with packages (done for the qcow2 and the USB image) | The `qcow2-boot` and `install-packages` suites. `pkg check` finds no changed file |
-| 5 | `minix-update`, the interface number (done), the kernel in `/boot` | Updates between two builds with the same and with a new interface. A power failure during an update |
+| 5 | `minix-update`, the interface number (done), the kernel in `/boot` (same interface: done) | Updates between two builds with the same and with a new interface. A power failure during an update |
 | 6 | The stages of the packages in Jenkins, then the web server, the signatures and the releases (`mxh publish`, its test, and the files of the publishing in `harness/ci/publish` are done; the setup on the CI computer waits) | A node updates from the published release. It refuses a changed package and a wrong key (the `pkg-publish` suite). The account of the builds cannot read the key. A build of a different branch does not change the release |
 | 7 | `mxh build --prebuilt` | The image is equal to the image of a full build |
 | 8 | The `pkg` format for pkgsrc, then the first packages, then Qt and LXQt | A node installs `git` and clones a repository |

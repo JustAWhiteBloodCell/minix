@@ -1,0 +1,54 @@
+.Dd December 24, 2026
+.Dt MINIX-UPDATE 8
+.Os
+.Sh NAME
+.Nm minix-update
+.Nd update the system with pkg
+.Sh SYNOPSIS
+.Nm
+.Op Fl ny
+.Sh DESCRIPTION
+The
+.Nm
+utility updates a MINIX-CS system that has the database of
+.Xr pkg 8 ,
+for example a system from packages.
+It gets the catalogue of the repository, and compares the interface number
+of the kernel package of the repository with that of the system.
+.Pp
+If the numbers are equal,
+.Nm
+runs
+.Dq pkg upgrade .
+If the kernel package is new, it copies the kernel and the boot modules to
+the directory that GRUB starts them from, and tells you to restart the
+computer.
+The earlier kernel stays in the same directory with the suffix
+.Pa .old .
+.Pp
+If the repository has a new interface number,
+.Nm
+stops and changes nothing: a new C library does not work with the servers
+that run.
+.Pp
+The options are:
+.Bl -tag -width Ds
+.It Fl n
+Show the packages that an update changes, and change nothing.
+.It Fl y
+Do not ask before the update.
+.El
+.Sh FILES
+.Bl -tag -width "/boot/minix_default" -compact
+.It Pa /boot/minix/.temp
+The files of the kernel package.
+.It Pa /boot/minix_default
+The kernel of a disk image.
+.It Pa /minix
+The kernel on the
+.Pa /boot
+partition of an installed system.
+.El
+.Sh SEE ALSO
+.Xr pkg 8 ,
+.Xr minix-install 8

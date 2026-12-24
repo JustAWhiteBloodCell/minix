@@ -4529,6 +4529,7 @@
 ./usr/man/man8/makewhatis.8                             minix-man
 ./usr/man/man8/minix-install.8                          minix-man
 ./usr/man/man8/minix-service.8                          minix-man
+./usr/man/man8/minix-update.8                           minix-man
 ./usr/man/man8/mknod.8                                  minix-man
 ./usr/man/man8/mtree.8                                  minix-man
 ./usr/man/man8/named-checkconf.8                        minix-man

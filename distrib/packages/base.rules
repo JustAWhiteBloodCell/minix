@@ -15,7 +15,11 @@
 # a file has no package: add it here in the same commit.
 
 # Files that no package has: pkg has its own list of the installed files.
+# devfs makes the entries of /dev on a running system, and cannot make a
+# directory: "pkg upgrade" cannot install them there. MAKEDEV makes them in an
+# image.
 ignore
+	dev/**
 	etc/mtree/set.*
 	var/db/obsolete/**
 	usr/lib/debug/**
@@ -171,6 +175,9 @@ package minix-openrc: OpenRC, which starts the daemons
 
 package minix-install: Installer
 	usr/sbin/minix-install
+
+package minix-update: Update of the system
+	usr/sbin/minix-update
 	bin/setup
 	usr/bin/{autopart,repartition}
 

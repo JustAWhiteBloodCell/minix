@@ -6,6 +6,7 @@ Each run writes a log or a JSON result below <state>/results or
 
 import collections
 import datetime
+import dataclasses
 import functools
 import hashlib
 import http.server
@@ -1093,6 +1094,9 @@ HIMEM_CHECKS = [
 # The checks of harness/guest/regress. Each check shows the root cause of an
 # issue that was found and fixed. The commands run as root.
 REGRESS_CHECKS = [
+    ("mkdir and mkfifo give EEXIST on a mount point (devfs, procfs), \".\" "
+     "and \"..\"",
+     "cc -o mkdir_mountpoint mkdir_mountpoint.c", "./mkdir_mountpoint"),
     ("FIONREAD has the NetBSD value and works on a pseudo terminal, a pipe, "
      "a file and a UNIX socket",
      "cc -o fionread fionread.c -lutil", "./fionread"),
@@ -4224,7 +4228,10 @@ def _publish_from_jenkins(cfg: Config, repo: Path, www: Path, key: Path, check) 
     threading.Thread(target=server.serve_forever, daemon=True).start()
     url = f"http://127.0.0.1:{server.server_address[1]}"
     try:
-        release = packages.publish_from_jenkins(cfg, url, "minix-cs", www, "amd64", key)
+        # The first run is with a state directory that is not there, as in
+        # the new checkout of the account mxhsign.
+        fresh = dataclasses.replace(cfg, state=www.parent / "new-state")
+        release = packages.publish_from_jenkins(fresh, url, "minix-cs", www, "amd64", key)
         latest = www / "amd64" / "latest"
         check("publish --jenkins publishes the packages of the last stable build",
               release is not None and latest.resolve() == release and
@@ -4773,13 +4780,15 @@ SUITES = {
                "with minix-install, and boot from each disk (no node).",
     "packages": "Make the packages of the last amd64 SMP build, and install them in an empty "
                 "directory (no node).",
+    "update": "Make the disk image from the packages, and update it with minix-update to "
+              "a release with new versions; refuse a release with a new interface (no node).",
     "makefs": "Make UFS1 and UFS2 images larger than 2 GB with the makefs of the last amd64 "
               "SMP build (no node).",
 }
 
 # Suites that start their own QEMU and do not use a node.
 HOST_SUITES = {"amd64-boot", "amd64-init", "amd64-disk", "usb-boot", "netboot-boot",
-               "qcow2-boot", "install", "install-packages", "packages", "makefs"}
+               "qcow2-boot", "install", "install-packages", "packages", "update", "makefs"}
 
 
 def _amd64_boot(cfg: Config, log) -> int:
@@ -5546,6 +5555,118 @@ def _packages(cfg: Config, log) -> int:
 MAKEFS_FILE_MB = 2300
 
 
+def _status(vm: _SerialQemu, line: str, timeout: float) -> tuple[int | None, str]:
+    """Run a command on the serial console. Return its exit status (None if
+    it did not end) and its output. The echo of the command line does not have
+    "-end": printf writes it after the status."""
+    start = len(vm.text)
+    vm.type(f"{line}; printf 'rc-%s-%s\\n' $? end")
+    vm.wait_for("-end", timeout)
+    match = re.search(r"rc-(\d+)-end", vm.text[start:])
+    return (int(match.group(1)) if match else None), vm.text[start:]
+
+
+def _update(cfg: Config, log) -> int:
+    """Update a system from packages with minix-update.
+
+    Make the disk image from the packages of the last build (release 1).
+    Make release 2: the same files with new versions of all packages. Make
+    release 3: release 2 with the next interface number. A Python HTTP server
+    on the host gives the releases. Boot the image: minix-update must refuse
+    release 3 and change nothing. Then it must update the system to release 2,
+    put the new kernel in /boot/minix_default, and the system must start
+    again with the packages of release 2."""
+    arch, smp = "amd64", True
+    repo = packages.repository(cfg, arch, smp)
+    image = build.qcow2_image(cfg, arch=arch, smp=smp, image_only=True, from_packages=True)
+    number = packages.read_interface(cfg)[0]
+    results: dict[str, bool] = {}
+    with tempfile.TemporaryDirectory(dir=cfg.state) as tmp:
+        tmp = Path(tmp)
+        www = tmp / "www"
+        shutil.copytree(repo, www / "r2")
+        packages.make(cfg, arch, smp, repo=www / "r2", renew=True)
+        shutil.copytree(www / "r2", www / "r3")
+        packages.make(cfg, arch, smp, repo=www / "r3", renew=True, number=number + 1)
+        index = json.loads((www / "r2" / packages.INDEX).read_text())
+        kernel2 = index["minix-kernel"]["version"]
+        old = json.loads((repo / packages.INDEX).read_text())["minix-kernel"]["version"]
+
+        handler = functools.partial(_QuietHTTPHandler, directory=str(www))
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        url = f"http://{HOST_FROM_GUEST}:{server.server_address[1]}"
+        disk, qmp = tmp / "disk.qcow2", tmp / "qmp.sock"
+        subprocess.run(["qemu-img", "create", "-q", "-f", "qcow2", "-F", "qcow2", "-b",
+                        str(image), str(disk)], check=True)
+        cmd = ["qemu-system-x86_64", "-machine", "pc",
+               "-accel", "kvm" if kvm_available() else "tcg",
+               "-cpu", "host" if kvm_available() else "max", "-m", "2048", "-smp", "2",
+               "-display", "none", "-no-reboot", "-nic", "user,model=e1000",
+               "-serial", "stdio", "-qmp", f"unix:{qmp},server=on,wait=off",
+               "-drive", f"file={disk},if=none,id=d0,format=qcow2",
+               "-device", "virtio-blk-pci,drive=d0,disable-legacy=on"]
+
+        def boot(title: str) -> _SerialQemu | None:
+            log(f"# {' '.join(cmd)}\n")
+            vm = _SerialQemu(cmd, qmp, log)
+            ok = vm.wait_for("MINIX-CS amd64", 30)
+            if ok:
+                _select_grub_entry(vm, build.QCOW2_SERIAL_ENTRY)
+                ok = vm.wait_for("login:", 300)
+            results[f"{title}: the system comes to the login prompt"] = ok
+            if not ok:
+                vm.stop()
+                return None
+            vm.type("root")
+            vm.wait_for("# ", 30)
+            return vm
+
+        def repository(release: str) -> str:
+            return ("mkdir -p /etc/pkg && echo 'minix: { url: \"" + url + "/" + release +
+                    "\", enabled: yes, signature_type: none }' >/etc/pkg/MINIX-CS.conf")
+
+        try:
+            vm = boot("first boot")
+            if vm is None:
+                return _report(results, log)
+            try:
+                _command(vm, "route -n get default >/dev/null 2>&1 || "
+                         "dhcpcd -w em0 >/dev/null 2>&1; true", 120)
+                status, out = _status(vm, repository("r3") + " && minix-update -y", 600)
+                results["minix-update refuses a release with a new interface"] = \
+                    status == 1 and f"interface {number + 1}" in out
+                ok, out = _command(vm, "pkg query %v minix-kernel", 60)
+                results["minix-update then changed nothing"] = ok and old in out
+                status, out = _status(vm, repository("r2") + " && minix-update -y", 1800)
+                results["minix-update updates the system with the same interface"] = \
+                    status == 0 and "Restart the computer" in out
+                ok, out = _command(vm, "pkg query '%n=%v' | sort", 60)
+                have = dict(re.findall(r"^(minix-[a-z0-9-]+)=(\S+)\r?$", out, re.M))
+                results["pkg then has the packages of the new release"] = ok and have == {
+                    name: package["version"] for name, package in index.items()}
+                ok, _ = _command(vm, "cmp /boot/minix/.temp/kernel /boot/minix_default/kernel "
+                                 "&& test -d /boot/minix_default.old", 60)
+                results["the new kernel is in /boot/minix_default, the old one in .old"] = ok
+                ok, out = _command(vm, "pkg check -q -s -a", 900)
+                results["pkg check finds no changed file after the update"] = ok
+                vm.type("shutdown -r now")
+                vm.wait_for("MINIX will now be", 120)
+            finally:
+                vm.stop()
+            vm = boot("second boot")
+            if vm is not None:
+                try:
+                    ok, out = _command(vm, "pkg query %v minix-kernel", 60)
+                    results["second boot: pkg has the kernel of the new release"] = \
+                        ok and kernel2 in out
+                finally:
+                    vm.stop()
+        finally:
+            server.shutdown()
+    return _report(results, log)
+
+
 def _makefs(cfg: Config, log) -> int:
     """Make UFS1 and UFS2 images larger than 2 GB with nbmakefs.
 
@@ -5762,6 +5883,8 @@ def run_host_suite(cfg: Config, suite: str) -> int:
             status = _install_packages(cfg, log)
         elif suite == "packages":
             status = _packages(cfg, log)
+        elif suite == "update":
+            status = _update(cfg, log)
         elif suite == "makefs":
             status = _makefs(cfg, log)
         else:

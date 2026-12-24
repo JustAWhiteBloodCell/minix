@@ -38,6 +38,7 @@ INTERFACE_HEADERS = [f"minix/include/minix/{name}.h"
 # the same one.
 INTERFACE_PROVIDER = "minix-kernel"
 INTERFACE_USERS = ("minix-services", "minix-libs", "minix-runtime")
+INTERFACE_ANNOTATION = "minix_interface"
 # pkg gets the system and its version from the ELF note of the programs. This
 # is the name of the same system for packages without programs.
 ABI = {"amd64": "MINIX-CS:3:amd64"}
@@ -74,6 +75,14 @@ class Rules:
             if pattern.fullmatch(path):
                 return name
         raise KeyError(path)
+
+    def ignored(self, path: str) -> bool:
+        """True if an "ignore" rule matches path. Directories have no rule
+        of their own: this is the only rule for them."""
+        try:
+            return self.package_of(path) is None
+        except KeyError:
+            return False
 
 
 def _regex(pattern: str) -> re.Pattern:
@@ -207,7 +216,8 @@ def divide(rules: Rules, entries: dict[str, Entry]) -> dict[str, list[Entry]]:
     # The directories go to the package of most of the system. pkg makes the
     # directories of the other packages when it needs them.
     result.setdefault("minix-runtime", []).extend(
-        entries[path] for path in sorted(entries) if entries[path].kind == "dir")
+        entries[path] for path in sorted(entries)
+        if entries[path].kind == "dir" and not rules.ignored(path))
     return result
 
 
@@ -272,23 +282,28 @@ def interface(cfg: Config) -> int:
 
 
 def capabilities(name: str, number: int) -> dict:
-    """The provides and requires of the manifest of the package name."""
+    """The provides, requires and annotations of the manifest of the package
+    name. "pkg rquery" cannot show provides: minix-update reads the
+    annotation INTERFACE_ANNOTATION."""
+    note = {"annotations": {INTERFACE_ANNOTATION: str(number)}}
     if name == INTERFACE_PROVIDER:
-        return {"provides": [f"minix-interface-{number}"]}
+        return {"provides": [f"minix-interface-{number}"], **note}
     if name in INTERFACE_USERS:
-        return {"requires": [f"minix-interface-{number}"]}
+        return {"requires": [f"minix-interface-{number}"], **note}
     return {}
 
 
 def manifest(package: Package, entries: list[Entry], version: str, abi: str, commit: str,
              content: str, versions: dict[str, str], caps: dict) -> dict:
     """The manifest of a package, for 'pkg create -M'."""
+    caps = dict(caps)
+    notes = caps.pop("annotations", {})
     return {**caps,
         "name": package.name, "version": version, "origin": f"base/{package.name}",
         "comment": package.comment, "desc": package.comment + ".",
         "maintainer": "minix-cs", "www": WWW, "prefix": "/", "abi": abi,
         "categories": ["base"],
-        "annotations": {"commit": commit, "digest": content},
+        "annotations": {"commit": commit, "digest": content, **notes},
         "deps": {need: {"origin": f"base/{need}", "version": versions[need]}
                  for need in package.needs},
         "config": [f"/{e.path}" for e in entries if is_config(e)],
@@ -353,12 +368,16 @@ def last_build(cfg: Config, arch: str, smp: bool) -> tuple[dict, list[Path]]:
     return record, sets
 
 
-def make(cfg: Config, arch: str, smp: bool = False) -> Path:
-    """Make the packages of the last build, and the catalogue."""
+def make(cfg: Config, arch: str, smp: bool = False, repo: Path | None = None,
+         renew: bool = False, number: int | None = None) -> Path:
+    """Make the packages of the last build, and the catalogue, in the
+    repository of the build or in repo. The tests of updates use the other
+    arguments: renew gives all packages a new version, and number is the
+    interface number in place of that of INTERFACE."""
     record, sets = last_build(cfg, arch, smp)
     obj = build.obj_dir(cfg, arch, smp)
     rules = parse_rules((cfg.repo / RULES).read_text())
-    repo = repository(cfg, arch, smp)
+    repo = repo or repository(cfg, arch, smp)
     repo.mkdir(parents=True, exist_ok=True)
     work = obj / "packages"
     shutil.rmtree(work, ignore_errors=True)
@@ -368,7 +387,7 @@ def make(cfg: Config, arch: str, smp: bool = False) -> Path:
     # The date of the commit: a later commit gives a higher version.
     date = int(build.git(cfg, "log", "-1", "--format=%ct", record["revision"]))
     divided = divide(rules, read_sets(sets, stage, date))
-    number = interface(cfg)
+    number = number or interface(cfg)
     caps = {name: capabilities(name, number) for name in divided}
 
     index_file = repo / INDEX
@@ -379,7 +398,7 @@ def make(cfg: Config, arch: str, smp: bool = False) -> Path:
     for name, entries in divided.items():
         content = digest(rules.packages[name], entries, caps[name])
         old = index.get(name)
-        if old and old["digest"] == content and (repo / old["file"]).is_file():
+        if not renew and old and old["digest"] == content and (repo / old["file"]).is_file():
             new_index[name] = old
             continue
         this = version
@@ -646,7 +665,8 @@ def install_root(cfg: Config, arch: str, smp: bool, dest: Path,
     and the packages that they need. The system has the database of pkg.
     Write dest/spec, an mtree(8) specification of all files with the owners
     and the modes that pkg gave them: the image uses it in place of the
-    specifications of the sets. Return dest.
+    specifications of the sets, with the directories of the sets that no
+    package has. Return dest.
     """
     repo = repository(cfg, arch, smp)
     if not (repo / "packagesite.pkg").is_file():
@@ -676,6 +696,18 @@ tar -cf - . | tar -xf - --no-same-owner -C {dest}/system
         if kind == "l":
             line += f" link={mtree_name(link)}"
         lines.append(line + "\n")
+    # The directories that no package has (/dev) come from the sets.
+    rules = parse_rules((cfg.repo / RULES).read_text())
+
+    def ids(name: str) -> dict[str, str]:
+        text = (dest / "system" / "etc" / name).read_text()
+        return {f[0]: f[2] for f in (line.split(":") for line in text.splitlines()) if len(f) > 2}
+    uids, gids = ids("passwd"), ids("group")
+    for path, entry in sorted(read_sets(last_build(cfg, arch, smp)[1]).items()):
+        if entry.kind == "dir" and rules.ignored(path):
+            (dest / "system" / path).mkdir(parents=True, exist_ok=True)
+            lines.append(f"./{mtree_name(path)} type=dir uid={uids[entry.owner]} "
+                         f"gid={gids[entry.group]} mode={entry.mode:04o}\n")
     (dest / "spec").write_text("".join(lines))
     return dest
 

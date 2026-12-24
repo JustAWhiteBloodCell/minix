@@ -15,7 +15,7 @@ SUBDIR=	at backup \
 	intr isoread \
 	loadkeys loadramdisk look lp \
 	lpd lsblk lspci mail MAKEDEV \
-	minix-install minix-service mount mt netconf \
+	minix-install minix-service minix-update mount mt netconf \
 	prep printroot rootprobe \
 	profile progressbar \
 	ramdisk rawspeed readclock \

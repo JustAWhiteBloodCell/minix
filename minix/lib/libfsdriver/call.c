@@ -515,6 +515,33 @@ fsdriver_create(const struct fsdriver * __restrict fdp,
 }
 
 /*
+ * The result of a request to make the entry 'name' in the directory 'dir_nr'
+ * for a file system that cannot make that type of file. The entry can exist:
+ * VFS sends "." for a path that ends in a mount point, for example mkdir of
+ * /dev. Then the result is EEXIST, as on a file system that can make the
+ * file. Programs that make a directory tree (pkg, mtree, mkdir -p) accept
+ * EEXIST, but not ENOSYS.
+ */
+static int
+create_unsupported(const struct fsdriver * __restrict fdp, ino_t dir_nr,
+	char * __restrict name)
+{
+	struct fsdriver_node node;
+	int is_mountpt;
+
+	if (!strcmp(name, ".") || !strcmp(name, ".."))
+		return EEXIST;
+
+	if (fdp->fdr_lookup == NULL ||
+	    fdp->fdr_lookup(dir_nr, name, &node, &is_mountpt) != OK)
+		return ENOSYS;
+
+	if (fdp->fdr_putnode != NULL)
+		fdp->fdr_putnode(node.fn_ino_nr, 1);
+	return EEXIST;
+}
+
+/*
  * Process a MKDIR request from VFS.
  */
 int
@@ -537,12 +564,12 @@ fsdriver_mkdir(const struct fsdriver * __restrict fdp,
 	uid = m_in->m_vfs_fs_mkdir.uid;
 	gid = m_in->m_vfs_fs_mkdir.gid;
 
-	if (fdp->fdr_mkdir == NULL)
-		return ENOSYS;
-
 	if ((r = fsdriver_getname(m_in->m_source, grant, path_len, name,
 	    sizeof(name), TRUE /*not_empty*/)) != OK)
 		return r;
+
+	if (fdp->fdr_mkdir == NULL)
+		return create_unsupported(fdp, dir_nr, name);
 
 	if (!strcmp(name, ".") || !strcmp(name, ".."))
 		return EEXIST;
@@ -575,12 +602,12 @@ fsdriver_mknod(const struct fsdriver * __restrict fdp,
 	gid = m_in->m_vfs_fs_mknod.gid;
 	dev = m_in->m_vfs_fs_mknod.device;
 
-	if (fdp->fdr_mknod == NULL)
-		return ENOSYS;
-
 	if ((r = fsdriver_getname(m_in->m_source, grant, path_len, name,
 	    sizeof(name), TRUE /*not_empty*/)) != OK)
 		return r;
+
+	if (fdp->fdr_mknod == NULL)
+		return create_unsupported(fdp, dir_nr, name);
 
 	if (!strcmp(name, ".") || !strcmp(name, ".."))
 		return EEXIST;
