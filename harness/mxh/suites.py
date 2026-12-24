@@ -4546,6 +4546,11 @@ def _qcow2_boot(cfg: Config, log) -> int:
                 vm.stop()
             for word in CONSOLE_ERRORS:
                 results[f"{boot}: no '{word}' on the console"] = word not in vm.text
+            # All drivers get SIGTERM at the shutdown, before the unmount. A
+            # disk driver must stay until its last device is closed, so that
+            # the file servers can write their data.
+            results[f"{boot}: no disk write error at the shutdown"] = \
+                re.search(r": write at offset \d+, length \d+: error", vm.text) is None
     return _report(results, log)
 
 

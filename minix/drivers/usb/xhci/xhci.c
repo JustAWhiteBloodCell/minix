@@ -85,6 +85,8 @@ static unsigned int led_mask;
 
 static void process_events(void);
 
+static int exiting;		/* a SIGTERM came: stop when idle */
+
 /*
  * Registers.
  */
@@ -953,6 +955,8 @@ xhci_leds(unsigned int mask)
 			set_leds(&hids[i]);
 }
 
+static void xhci_exit_if_idle(void);
+
 static void
 xhci_other(message *m, int ipc_status)
 {
@@ -961,6 +965,7 @@ xhci_other(message *m, int ipc_status)
 	server_message(m);
 	process_events();
 	service_ports();
+	xhci_exit_if_idle();
 }
 
 static struct inputdriver xhci_tab = {
@@ -1166,13 +1171,33 @@ sef_cb_init_fresh(int UNUSED(type), sef_init_info_t *UNUSED(info))
 	return OK;
 }
 
+/*
+ * Stop the driver after a SIGTERM when no class driver (for example
+ * usb_storage) has a device. At a system shutdown all drivers get SIGTERM
+ * before the file systems are unmounted: the controller must stay until
+ * usb_storage has written the data and ended its session (USB_RQ_DEINIT).
+ */
+static void
+xhci_exit_if_idle(void)
+{
+	int i;
+
+	if (!exiting)
+		return;
+	for (i = 0; i < MAX_DEVS; i++)
+		if (devs[i].used && devs[i].driver != NONE)
+			return;
+	xhci_stop();
+	inputdriver_terminate();
+}
+
 static void
 sef_cb_signal_handler(int signo)
 {
 	if (signo != SIGTERM)
 		return;
-	xhci_stop();
-	inputdriver_terminate();
+	exiting = TRUE;
+	xhci_exit_if_idle();
 }
 
 int

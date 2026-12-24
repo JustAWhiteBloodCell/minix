@@ -154,6 +154,22 @@ int usb_init(char *name)
 }
 
 /*****************************************************************************
+ *         usb_deinit                                                        *
+ ****************************************************************************/
+void usb_deinit(void)
+{
+	message msg;
+
+	/* The HCD does not reply. It can then free the device of this driver,
+	 * or stop when it waits for its drivers to go. */
+	if (hcd_ep == 0)
+		return;
+	memset(&msg, 0, sizeof(msg));
+	msg.m_type = USB_RQ_DEINIT;
+	(void)asynsend3(hcd_ep, &msg, AMF_NOREPLY);
+}
+
+/*****************************************************************************
  *      _usb_urb_complete                                                    *
  ****************************************************************************/
 static void _usb_urb_complete(struct usb_driver *ud, unsigned int urb_id)

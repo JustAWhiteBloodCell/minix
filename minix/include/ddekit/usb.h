@@ -103,4 +103,7 @@ long ddekit_usb_info(struct ddekit_usb_dev *, long, long);
 int ddekit_usb_init(struct ddekit_usb_driver *drv, ddekit_usb_malloc_fn
 	*_m, ddekit_usb_free_fn *_f);
 
+/* Ends the session with the host controller driver. */
+void ddekit_usb_deinit(void);
+
 #endif

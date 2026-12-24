@@ -6,9 +6,6 @@
 #include <sys/cdefs.h>			/* __CTASSERT() */
 #include <stdint.h>
 #include <sys/ioc_disk.h>		/* cases for mass_storage_ioctl */
-#ifdef USB_STORAGE_SIGNAL
-#include <sys/signal.h>			/* signal handling */
-#endif
 
 #include <ddekit/minix/msg_queue.h>
 #include <ddekit/thread.h>
@@ -25,6 +22,7 @@
 #include <minix/usb_ch9.h>		/* descriptor structures */
 
 #include <assert.h>
+#include <signal.h>			/* SIGTERM */
 #include <limits.h>			/* ULONG_MAX */
 #include <time.h>			/* nanosleep */
 
@@ -59,6 +57,7 @@ static int mass_storage_send_clear_feature(int, int);
 /* SEF related functions */
 static int mass_storage_sef_hdlr(int, sef_init_info_t *);
 static void mass_storage_signal_handler(int);
+static void mass_storage_exit_if_idle(void);
 
 /* DDEKit IPC related */
 static void ddekit_usb_task(void *);
@@ -124,6 +123,10 @@ static struct ddekit_usb_driver mass_storage_driver = {
 
 /* Instance of global driver information */
 mass_storage_state driver_state;
+
+/* A SIGTERM came while a drive was open. The driver stops when the last
+ * drive closes. */
+static int mass_storage_exiting = 0;
 
 /* Tags used to pair CBW and CSW for bulk communication
  * With this we can check if SCSI reply was meant for SCSI request */
@@ -538,19 +541,41 @@ mass_storage_signal_handler(int this_signal)
 {
 	MASS_DEBUG_DUMP;
 
-#ifdef USB_STORAGE_SIGNAL
 	/* Only check for termination signal, ignore anything else. */
 	if (this_signal != SIGTERM)
 		return;
-#else
+
 	MASS_MSG("Handling signal 0x%X", this_signal);
-#endif
 
-	/* Try graceful DDEKit exit */
+	/* At a system shutdown all drivers get SIGTERM before the file systems
+	 * are unmounted. Stay until the last drive is closed: a file server
+	 * must write its data before the unmount. */
+	mass_storage_exiting = 1;
+	mass_storage_exit_if_idle();
+}
+
+
+/*===========================================================================*
+ *    mass_storage_exit_if_idle                                              *
+ *===========================================================================*/
+static void
+mass_storage_exit_if_idle(void)
+{
+	int p, d;
+
+	if (!mass_storage_exiting)
+		return;
+
+	for (p = 0; p < MAX_PERIPHS; p++)
+		for (d = 0; d < MAX_DRIVES; d++)
+			if (driver_state.periph[p].drives[d].open_ct > 0)
+				return;
+
+	/* Tell the host controller driver that this driver is gone */
+	ddekit_usb_deinit();
+
+	/* Try graceful DDEkit exit */
 	ddekit_shutdown();
-
-	/* Unreachable, when ddekit_shutdown works correctly */
-	panic("Calling ddekit_shutdown failed!");
 }
 
 
@@ -1248,6 +1273,8 @@ static int mass_storage_close(devminor_t minor)
 
 	/* Act accordingly */
 	driver_state.cur_drive->open_ct--;
+
+	mass_storage_exit_if_idle();
 
 	return EXIT_SUCCESS;
 }

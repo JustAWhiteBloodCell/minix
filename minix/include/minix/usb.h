@@ -149,6 +149,9 @@ int usb_get_device_id(int dev_id, struct usb_device_id *usb_device_id);
 /* this initializes a session with the HCD */
 int usb_init(char *name);
 
+/* this ends the session with the HCD */
+void usb_deinit(void);
+
 /** This functions handles a message from the HCD */
 int usb_handle_msg(struct usb_driver *ubd, message *msg);
 
