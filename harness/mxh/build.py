@@ -584,7 +584,6 @@ def usb_image(cfg: Config, arch: str = "i386", smp: bool = False,
     has an EFI system partition after the ISO file system, which is the boot
     image of the CD for UEFI too.
     """
-    pc_dir = grub_pc_dir(cfg)
     usb_dir, log = usb_files(cfg, arch, smp, x11, sets, overlay, from_packages)
     if from_packages:
         install_packages(cfg, arch, smp, usb_dir / "packages")
@@ -593,6 +592,18 @@ def usb_image(cfg: Config, arch: str = "i386", smp: bool = False,
     out_dir = cfg.state / "usb"
     out_dir.mkdir(parents=True, exist_ok=True)
     image = out_dir / f"minix-cs{flavor(arch, smp)}.img"
+    usb_iso(cfg, arch, smp, usb_dir, image, log)
+    print(f"mxh: USB image {image} ({image.stat().st_size >> 20} MB)")
+    return image
+
+
+def usb_iso(cfg: Config, arch: str, smp: bool, tree: Path, image: Path, log: Path) -> None:
+    """Make the hybrid image 'image' of the files in 'tree' with grub-mkrescue.
+
+    A BIOS boots it from a USB stick or from a CD. On amd64 the image also
+    has an EFI system partition after the ISO file system.
+    """
+    pc_dir = grub_pc_dir(cfg)
     efi = []
     if arch == "amd64":
         partition = obj_dir(cfg, arch, smp) / "usb-esp.img"
@@ -603,10 +614,8 @@ def usb_image(cfg: Config, arch: str = "i386", smp: bool = False,
         efi = ["-append_partition", "2", "0xef", str(partition), "-eltorito-alt-boot",
                "-e", "--interval:appended_partition_2:all::", "-no-emul-boot"]
     with open(log, "a") as f:
-        subprocess.run(["grub-mkrescue", "-d", str(pc_dir), "-o", str(image), str(usb_dir), *efi],
+        subprocess.run(["grub-mkrescue", "-d", str(pc_dir), "-o", str(image), str(tree), *efi],
                        check=True, stdout=f, stderr=subprocess.STDOUT)
-    print(f"mxh: USB image {image} ({image.stat().st_size >> 20} MB)")
-    return image
 
 
 # The layout of the writable disk image (qcow2_image()), in MiB. The first
@@ -767,17 +776,23 @@ def qcow2_image(cfg: Config, arch: str = "i386", smp: bool = False,
     return image
 
 
-# The GRUB modules of the second stage of the network boot (grub.pxe).
+# The GRUB modules of the second stage of the network boot with a BIOS
+# (grub.pxe).
 NETBOOT_GRUB_MODULES = ["pxe", "http", "net", "multiboot", "normal", "configfile",
                         "echo", "test"]
+# The size of the EFI system partition of the iPXE loader for UEFI, in MiB:
+# the smallest FAT32 file system that esp.image() makes.
+IPXE_ESP_MB = 64
 
 
-def ipxe_image(cfg: Config, url: str) -> Path:
-    """Build the iPXE loader that runs the boot script at url, and return it.
+def ipxe_image(cfg: Config, url: str, out_dir: Path) -> Path:
+    """Build the iPXE loaders that run the boot script at url, and return the
+    loader for a BIOS.
 
-    The loader is a USB disk image for a BIOS (ipxe.usb). It gets an
-    address with DHCP and runs the boot script. The iPXE source tree is
-    in the state directory (ipxe): a clone of the iPXE repository.
+    The loaders are a USB disk image for a BIOS (ipxe.usb) and an EFI
+    system partition for UEFI (ipxe-efi.img). They get an address with DHCP
+    and run the boot script. The iPXE source tree is in the state directory
+    (ipxe): a clone of the iPXE repository.
     """
     src = cfg.state / "ipxe"
     if not (src / "src" / "Makefile").is_file():
@@ -786,28 +801,45 @@ def ipxe_image(cfg: Config, url: str) -> Path:
             f"(git clone --depth 1 https://github.com/ipxe/ipxe.git {src})")
     work = cfg.state / "netboot-work"
     work.mkdir(parents=True, exist_ok=True)
-    out_dir = cfg.state / "netboot"
     out_dir.mkdir(parents=True, exist_ok=True)
-    image = out_dir / "ipxe.usb"
+    image, program = out_dir / "ipxe.usb", work / "ipxe.efi"
     log = cfg.state / "netboot.log"
     log.unlink(missing_ok=True)
-    print(f"mxh: building the iPXE loader (log: {log})")
+    print(f"mxh: building the iPXE loaders (log: {log})")
     run_in_container(cfg, ["sh", str(cfg.repo / "harness" / "netboot" / "build-ipxe.sh"),
-                           str(src), str(work), url, str(image)],
+                           str(src), str(work), url, str(image), str(program)],
                      {"JOBS": str(cfg.jobs)}, log)
+    # A disk with an MBR and one EFI system partition at 1 MiB, of its full
+    # size: the firmware reads a partition only up to the end of the disk.
+    disk = out_dir / "ipxe-efi.img"
+    partition = esp.image(IPXE_ESP_MB, program.read_bytes())
+    with open(disk, "wb") as f:
+        f.truncate((1 + IPXE_ESP_MB) << 20)
+        f.seek(510)
+        f.write(b"\x55\xaa")
+        f.seek(1 << 20)
+        f.write(partition)
+    set_mbr_entry(disk, 0, 0xef, 2048, IPXE_ESP_MB * 2048)
     return image
 
 
 def netboot(cfg: Config, url: str, arch: str = "i386", smp: bool = False,
             x11: bool = False, sets: str | None = None,
-            overlay: Path | None = None) -> Path:
+            overlay: Path | None = None, out_dir: Path | None = None) -> Path:
     """Make the files of the network boot from the last build, and return their directory.
 
-    The boot has two stages. iPXE (ipxe.usb, from a USB device) gets an
-    address with DHCP and runs the boot script boot.ipxe. The script starts
-    GRUB (grub.pxe), which uses the network of iPXE through PXE. GRUB gets
-    grub.cfg, the menu of the USB image, and loads the kernel and the boot
-    modules over HTTP.
+    The boot has two stages. iPXE (ipxe.usb or ipxe-efi.img, from a USB
+    device) gets an address with DHCP and runs the boot script boot.ipxe.
+    With a BIOS, the script starts GRUB grub.pxe, which uses the network of
+    iPXE through PXE. GRUB gets grub.cfg, the menu of the USB image, and
+    loads the kernel and the boot modules over HTTP.
+
+    With UEFI, iPXE gives the image netboot.img to the firmware as a disk
+    (HTTP SAN boot): it reads each block with an HTTP range request. The
+    image is a USB image (usb_iso()) with the grub.cfg of the network boot;
+    GRUB for UEFI starts from its EFI system partition. GRUB for UEFI cannot
+    use the network of iPXE: it finds no route. The web server must give
+    byte ranges (harness/mxh/httpserve.py).
 
     iPXE alone cannot load a large RAM disk on some computers: it keeps a
     copy of each file in a heap at the top of the largest memory block
@@ -815,9 +847,10 @@ def netboot(cfg: Config, url: str, arch: str = "i386", smp: bool = False,
     the same block. Thus it needs two times the size of the files there.
     GRUB reads each file directly to its address.
 
-    The directory (netboot in the state directory) gets the kernel and the
-    boot modules of usb_files(), grub.cfg, grub.pxe, boot.ipxe, ipxe.usb
-    and the sets for minix-install(8). A web server on the host gives the directory at url.
+    The directory (out_dir, by default netboot in the state directory) gets
+    the kernel and the boot modules of usb_files(), grub.cfg, grub.pxe,
+    netboot.img, boot.ipxe, ipxe.usb, ipxe-efi.img and the sets for
+    minix-install(8). A web server on the host gives the directory at url.
     """
     parts = urllib.parse.urlsplit(url)
     if parts.scheme != "http" or not parts.hostname:
@@ -825,8 +858,8 @@ def netboot(cfg: Config, url: str, arch: str = "i386", smp: bool = False,
     server = f"{parts.hostname}:{parts.port or 80}"
     base = parts.path.rstrip("/")
     pc_dir = grub_pc_dir(cfg)
-    usb_dir, _ = usb_files(cfg, arch, smp, x11, sets, overlay)
-    out_dir = cfg.state / "netboot"
+    usb_dir, usb_log = usb_files(cfg, arch, smp, x11, sets, overlay)
+    out_dir = out_dir or cfg.state / "netboot"
     out_dir.mkdir(parents=True, exist_ok=True)
     for old in out_dir.glob("mod*"):
         old.unlink()
@@ -844,6 +877,20 @@ def netboot(cfg: Config, url: str, arch: str = "i386", smp: bool = False,
                     "-o", str(out_dir / "grub.pxe"), "-c", str(early),
                     "-p", f"(http,{server}){base}/", *NETBOOT_GRUB_MODULES], check=True)
     early.unlink()
+    if arch == "amd64":
+        # The image for UEFI: the files of the USB image, with the sets of
+        # the web server for minix-install.
+        with tempfile.TemporaryDirectory(dir=cfg.state) as tmp:
+            tree = Path(tmp) / "tree"
+            shutil.copytree(usb_dir, tree, copy_function=os.link,
+                            ignore=lambda d, names: [n for n in ("sets", "packages")
+                                                     if d == str(usb_dir) and n in names])
+            menu = tree / "boot" / "grub" / "grub.cfg"
+            text = menu.read_text().replace(
+                "bootramdisk=1", f"bootramdisk=1 sets=http://{server}{base}/sets")
+            menu.unlink()
+            menu.write_text(text)
+            usb_iso(cfg, arch, smp, tree, out_dir / "netboot.img", usb_log)
     # The iPXE shell lets a person start the build of a different checkout
     # with the same loader: chain http://HOST:PORT/boot.ipxe.
     (out_dir / "boot.ipxe").write_text("\n".join([
@@ -854,6 +901,7 @@ def netboot(cfg: Config, url: str, arch: str = "i386", smp: bool = False,
         "choose --default grub --timeout 5000 entry || goto grub",
         "goto ${entry}",
         ":grub",
+        f"iseq ${{platform}} efi && sanboot --no-describe http://{server}{base}/netboot.img ||",
         "chain grub.pxe",
         "goto grub",
         ":shell",
@@ -861,7 +909,7 @@ def netboot(cfg: Config, url: str, arch: str = "i386", smp: bool = False,
         "shell",
         "goto grub",
         ""]))
-    ipxe_image(cfg, f"http://{server}{base}/boot.ipxe")
+    ipxe_image(cfg, f"http://{server}{base}/boot.ipxe", out_dir)
     size = sum(f.stat().st_size for f in out_dir.iterdir() if f.is_file())
     print(f"mxh: network boot files in {out_dir} ({size >> 20} MB)")
     return out_dir

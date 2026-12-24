@@ -579,9 +579,12 @@ host. The computer must have an Ethernet connection to the network of
 the host, with a DHCP server.
 
 The boot has two stages. iPXE gets an address with DHCP and runs the
-boot script `boot.ipxe`. The script starts GRUB (`grub.pxe`), which uses
-the network of iPXE. GRUB shows the menu of the USB image and loads the
-kernel and the boot modules over HTTP. iPXE alone cannot load a large
+boot script `boot.ipxe`. With a BIOS, the script starts GRUB
+(`grub.pxe`), which uses the network of iPXE. With UEFI, iPXE gives the image
+`netboot.img` to the firmware as a disk (HTTP SAN boot), and reads its
+blocks with HTTP range requests. GRUB for UEFI starts from the EFI system
+partition of the image. GRUB shows the menu of the
+USB image and loads the kernel and the boot modules over HTTP. iPXE alone cannot load a large
 RAM disk on some computers ("Requested memory not available"): it keeps
 a copy of each file below 4 GB and then copies it to its multiboot
 address, thus it needs two times the size of the RAM disk below 4 GB.
@@ -593,14 +596,18 @@ GRUB reads each file directly to its address.
    `mxh build netboot --arch amd64 --smp --url http://HOST:8770/`. HOST
    is the address of the host on the network of the computer. The files
    go to `.mxh/netboot`: the kernel, the boot modules, `grub.cfg`,
-   `grub.pxe`, `boot.ipxe` and the loader `ipxe.usb`. The loader and
-   `grub.pxe` have the address of the server in them.
-3. Start a web server on the host: `python3 -m http.server 8770` in
-   `.mxh/netboot`. The firewall of the host must let the computer connect
+   `grub.pxe`, `netboot.img`, `boot.ipxe`, the loader for a BIOS `ipxe.usb`
+   and the loader for UEFI `ipxe-efi.img` (a disk with an EFI system
+   partition). The loaders and GRUB have the address of the server in
+   them.
+3. Start a web server on the host: `python3 harness/mxh/httpserve.py
+   8770 .mxh/netboot`. The boot with UEFI needs byte ranges, which
+   `python3 -m http.server` does not give. The firewall of the host must let the computer connect
    to the port.
-4. Put `ipxe.usb` in the JetKVM storage and mount it as a disk (step 3
-   above). The image is small (approximately 500 KB). Make it again only
-   when the URL changes.
+4. Put `ipxe.usb` (BIOS) or `ipxe-efi.img` (UEFI) in the JetKVM storage
+   and mount it as a disk (step 3 above). `ipxe.usb` is approximately
+   500 KB, `ipxe-efi.img` 65 MB. Make them again only when the URL
+   changes.
 5. Start the computer from the USB device of the JetKVM (steps 4 and 5
    above). If the web server does not answer, iPXE tries again every 5
    seconds.
@@ -608,9 +615,10 @@ GRUB reads each file directly to its address.
 For each new build, do step 2 again, then restart the computer. The
 loader stays in the JetKVM. The RAM disk is the largest file
 (approximately 900 MB with the default sets). GRUB loads it more slowly than iPXE: in QEMU it
-took approximately 2 minutes. The loader is for a BIOS (legacy boot), as
-the USB image is. iPXE needs a driver for the network card of the
-computer: iPXE has drivers for most Intel and Realtek cards.
+took approximately 2 minutes. With a BIOS, iPXE needs a driver for the
+network card of the computer: iPXE has drivers for most Intel and
+Realtek cards. With UEFI, iPXE uses the network driver of the firmware. Disable Secure Boot: iPXE and GRUB are not signed. The
+`netboot-boot` suite boots the files in QEMU with a BIOS and with UEFI.
 
 The iPXE menu also has a shell. To start the build of a different
 checkout with the same loader, start a web server for its files on a
@@ -640,7 +648,7 @@ For each build:
     harness/netboot/hwkit.sh OVERLAY
     harness/bin/mxh build netboot --arch amd64 --smp --sets minix-base \
         --overlay OVERLAY --url http://HOST:8770/
-    (cd .mxh/netboot && python3 -m http.server 8770)
+    python3 harness/mxh/httpserve.py 8770 .mxh/netboot
 
 Then restart the computer. With a network power switch, turn the power
 off, wait 10 seconds, and turn it on (set the firmware of the computer
@@ -937,6 +945,7 @@ Speed on KVM (`mxh bench`, median of 3 runs, 64 MiB with `dd bs=64k`):
 | `amd64-init` | Boot test of the amd64 system servers. It does not use a node. Build first with `mxh build --arch amd64 --checks-only`. The suite boots the real boot modules with the init check as the init module. The init check looks for addresses above 4 GB that a 32-bit field truncates, and runs `fork`, `exec` and `wait`. The suite reads the serial console. See `docs/amd64.md`. | 15 seconds |
 | `amd64-disk` | Boot test of the amd64 system from a disk. It does not use a node. Build first with `mxh build --arch amd64`. The suite boots the latest amd64 snapshot with the disk image on an IDE disk (at_wini), through a copy-on-write overlay. It checks that the root file system is mounted, that at_wini uses DMA, and that the system comes to the login prompt with no panic. | 1 minute |
 | `usb-boot` | Boot test of the USB image (see "USB images"). It does not use a node. The suite makes the image from the last amd64 SMP build, and starts it in QEMU from a USB stick on an xHCI controller with SeaBIOS and with UEFI (OVMF), and from a CD with UEFI. It selects the serial console entry of the GRUB menu. It checks that the RAM disk is the root file system, that no disk driver starts although the machine has a disk, and that the system comes to the login prompt with no panic. With UEFI, it also checks the clock and the text on the screen, and makes the kernel panic to check that the screen shows the message. | 3 minutes |
+| `netboot-boot` | Boot test of the network boot (see "Network boot"). It does not use a node. The suite makes the network boot files of the last amd64 SMP build with the sets of minix-base, gives them with a web server on the host, and starts iPXE in QEMU from a USB stick with SeaBIOS (`ipxe.usb`) and with UEFI (`ipxe-efi.img`, OVMF). It checks that GRUB gets `grub.cfg` over HTTP, and that the system comes to the login prompt with the RAM disk as the root file system and with no panic. | 10 minutes |
 | `qcow2-boot` | Boot test of the writable disk image (see "Writable disk images"). It does not use a node. Make the image first with `mxh build qcow2 --arch amd64 --smp`. The suite starts the image in QEMU with SeaBIOS and GRUB, from an IDE disk, a virtio disk and a SATA disk, with UEFI (OVMF) from a virtio disk and an NVMe disk, and from a USB stick (xHCI) on a computer whose SATA disk has ext4, on a copy-on-write overlay. In the USB boot, the root file system, `/usr` and `/home` must be on the stick (`da0`), and the SATA disk must also be there (`ada0`). It selects the serial console entry of the GRUB menu and logs in as root. In the first boot it writes a file; in the other boots the file must be there. It also checks that `lsblk` shows the EFI system partition, that an empty CD drive is not a disk, that a disc in it has the correct size, and that there is no panic. | 3 minutes |
 | `install-packages` | Installation of a system from packages (see "Images from packages"). It does not use a node. Run `mxh build packages` first. The suite makes a USB image from the packages, and does the test of the `install` suite on a virtio disk. `minix-install` adds the packages of the compiler and of X11 with `pkg`. On the installed system, `pkg` must know these packages and find no changed file. | 5 minutes |
 | `install` | Installation on a disk (see "Installation on a disk"). It does not use a node. The suite makes the USB image from the last amd64 SMP build. For an IDE, a SATA (AHCI), an NVMe and a virtio disk, it starts the image in QEMU from a USB stick, runs `minix-install`, and starts the computer two times from the disk without the stick. The SATA test uses UEFI (OVMF); the NVMe disk starts with a BIOS and then with UEFI. It checks that `minix-install -n` and a wrong disk name change nothing, and that the root file system has no errors. It cuts the power immediately after the installation. It also checks the host name, the time zone, the mount points and `/boot`, and that the files of the first boot are there in the second boot. | 15 minutes |

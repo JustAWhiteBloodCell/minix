@@ -28,6 +28,7 @@ import urllib.parse
 from pathlib import Path
 
 from . import agent, amd64, build, freebsd, packages, ports, qemu
+from . import httpserve as netboot_serve
 from .channel import Qmp
 from .config import Config, HarnessError
 from .node import FB_DISPLAY_ID, SHARE_MOUNTPOINT, Node, kvm_available
@@ -4686,6 +4687,8 @@ SUITES = {
     "amd64-disk": "Boot the latest amd64 snapshot from an IDE disk to the login prompt (no node).",
     "usb-boot": "Make the USB image of the last amd64 SMP build and boot it from a USB stick "
                 "with a BIOS and with UEFI (no node).",
+    "netboot-boot": "Make the network boot files of the last amd64 SMP build and boot them "
+                    "with iPXE and GRUB over HTTP, with a BIOS and with UEFI (no node).",
     "qcow2-boot": "Boot the writable disk image of the last 'mxh build qcow2 --arch amd64 --smp' "
                   "from an IDE disk, write a file, and boot again from other disks, with "
                   "UEFI, and from a USB stick beside a SATA disk with ext4 (no node).",
@@ -4701,8 +4704,8 @@ SUITES = {
 }
 
 # Suites that start their own QEMU and do not use a node.
-HOST_SUITES = {"amd64-boot", "amd64-init", "amd64-disk", "usb-boot", "qcow2-boot", "install",
-               "install-packages", "packages", "makefs"}
+HOST_SUITES = {"amd64-boot", "amd64-init", "amd64-disk", "usb-boot", "netboot-boot",
+               "qcow2-boot", "install", "install-packages", "packages", "makefs"}
 
 
 def _amd64_boot(cfg: Config, log) -> int:
@@ -5060,6 +5063,99 @@ def _usb_boot(cfg: Config, log) -> int:
                 results[f"{boot}: {title}"] = text in vm.text
             for word in CONSOLE_ERRORS:
                 results[f"{boot}: no '{word}' on the console"] = word not in vm.text
+    return _report(results, log)
+
+
+def _netboot_boot(cfg: Config, log) -> int:
+    """Make the network boot files of the last amd64 SMP build (mxh build
+    netboot) with the sets of minix-base, and boot them in QEMU: iPXE from a
+    USB stick, with a BIOS (ipxe.usb) and with UEFI (ipxe-efi.img). A web
+    server on the host gives the files; the guest gets them at the address of
+    the host in QEMU user networking (10.0.2.2). iPXE runs the boot script,
+    and GRUB loads the kernel and the RAM disk over HTTP."""
+    results: dict[str, bool] = {}
+    with tempfile.TemporaryDirectory(dir=cfg.state) as name:
+        tmp = Path(name)
+        www = tmp / "www"
+        requests: list[str] = []
+
+        class Handler(netboot_serve.RangeHandler):
+            def do_GET(self) -> None:
+                requests.append(self.path)
+                super().do_GET()
+
+            def log_message(self, *args) -> None:
+                pass
+
+        handler = functools.partial(Handler, directory=str(www))
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            build.netboot(cfg, f"http://10.0.2.2:{server.server_address[1]}/", arch="amd64",
+                          smp=True, sets="minix-base", out_dir=www)
+            for boot, machine, uefi, loader in [
+                    ("BIOS", "pc", False, www / "ipxe.usb"),
+                    ("UEFI", "q35", True, www / "ipxe-efi.img")]:
+                stick, qmp = tmp / "stick.qcow2", tmp / "qmp.sock"
+                subprocess.run(["qemu-img", "create", "-q", "-f", "qcow2", "-F", "raw", "-b",
+                                str(loader), str(stick)], check=True)
+                cmd = ["qemu-system-x86_64", "-machine", machine,
+                       "-accel", "kvm" if kvm_available() else "tcg",
+                       "-cpu", "host" if kvm_available() else "max", "-m", "3072",
+                       "-smp", "2", "-display", "none", "-no-reboot", "-serial", "stdio",
+                       "-qmp", f"unix:{qmp},server=on,wait=off",
+                       "-netdev", "user,id=net0", "-device", "e1000,netdev=net0",
+                       "-drive", f"if=none,id=stick,file={stick},format=qcow2",
+                       "-device", "qemu-xhci",
+                       "-device", "usb-storage,drive=stick,bootindex=1"]
+                if uefi:
+                    cmd += _uefi_options(tmp)
+                log(f"# {' '.join(cmd)}\n")
+                requests.clear()
+                vm = _SerialQemu(cmd, qmp, log)
+                try:
+                    if uefi:
+                        # GRUB for UEFI starts from the image that iPXE
+                        # reads over HTTP, and shows its menu on the serial
+                        # port.
+                        results[f"{boot}: iPXE starts GRUB from netboot.img"] = \
+                            vm.wait_for("GNU GRUB", 300)
+                        time.sleep(1)
+                    else:
+                        # GRUB shows its menu after it got grub.cfg, only on
+                        # the screen.
+                        deadline = time.time() + 180
+                        while "/grub.cfg" not in requests and time.time() < deadline:
+                            time.sleep(1)
+                        results[f"{boot}: iPXE starts GRUB, and GRUB gets grub.cfg"] = \
+                            "/grub.cfg" in requests
+                        # GRUB then reads the files of the menu entries; the
+                        # menu comes after that. A key before it is lost.
+                        deadline = time.time() + 60
+                        while _screen(vm.qmp, tmp / "screen.ppm")[2] < 0.02 and \
+                                time.time() < deadline:
+                            time.sleep(1)
+                        time.sleep(1)
+                    _select_grub_entry(vm, USB_SERIAL_ENTRY)
+                    results[f"{boot}: the system comes to the login prompt"] = \
+                        vm.wait_for("login:", 600)
+                    vm.wait_for("no such text", 2)
+                    log(f"\n# {boot}: requests: {' '.join(sorted(set(requests)))}\n")
+                    if not results[f"{boot}: the system comes to the login prompt"]:
+                        _screen(vm.qmp, tmp / "screen.ppm")
+                        log(f"\n# screen:\n{_screen_text(cfg, tmp / 'screen.ppm')}\n")
+                finally:
+                    vm.stop()
+                    stick.unlink(missing_ok=True)
+                for title, text in [
+                        ("GRUB starts the kernel", "MINIX 3"),
+                        ("the boot ramdisk is the root file system",
+                         "Root device name is imgrd")]:
+                    results[f"{boot}: {title}"] = text in vm.text
+                for word in CONSOLE_ERRORS:
+                    results[f"{boot}: no '{word}' on the console"] = word not in vm.text
+        finally:
+            server.shutdown()
     return _report(results, log)
 
 
@@ -5582,6 +5678,8 @@ def run_host_suite(cfg: Config, suite: str) -> int:
             status = _amd64_disk(cfg, log)
         elif suite == "usb-boot":
             status = _usb_boot(cfg, log)
+        elif suite == "netboot-boot":
+            status = _netboot_boot(cfg, log)
         elif suite == "qcow2-boot":
             status = _qcow2_boot(cfg, log)
         elif suite == "install":

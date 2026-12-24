@@ -99,13 +99,13 @@ fi
 # stops early (head -1) gives SIGPIPE to the command before it.
 pid=$(ss -ltnpH "sport = :$port" | sed -n 's/.*pid=\([0-9]*\).*/\1/p' | sed -n 1p)
 if [ -n "$pid" ] && [ "$(readlink /proc/$pid/cwd)" != "$dir" ]
-then	if tr '\0' ' ' < /proc/$pid/cmdline | grep -q 'http.server'
+then	if tr '\0' ' ' < /proc/$pid/cmdline | grep -q 'http.server\|httpserve.py'
 	then	kill "$pid"; sleep 1; pid=
 	else	echo "hwloop: port $port has a different server (pid $pid)" >&2; exit 1
 	fi
 fi
 if [ -z "$pid" ]
-then	(cd "$dir" && setsid nohup python3 -m http.server "$port" \
+then	(cd "$dir" && setsid nohup python3 "$top/harness/mxh/httpserve.py" "$port" \
 	    > "$state/netboot-http.log" 2>&1 &)
 	sleep 1
 fi
