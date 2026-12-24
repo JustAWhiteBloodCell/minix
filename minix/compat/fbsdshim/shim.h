@@ -66,6 +66,7 @@ typedef int (*shim_handler_t)(struct shim_frame *f);
 #define FBSD_EDEADLK	11
 #define FBSD_EBUSY	16
 #define FBSD_ENOTDIR	20
+#define FBSD_EISDIR	21
 #define FBSD_EINVAL	22
 #define FBSD_ERANGE	34
 #define FBSD_ELOOP	62

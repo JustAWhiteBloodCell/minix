@@ -177,6 +177,8 @@ sys_poll(struct shim_frame *f)
 	int timeout = (int) f->rdx;
 	struct timeval tv;
 
+	if (timeout < -1)
+		return FBSD_EINVAL;
 	if (timeout >= 0) {
 		tv.tv_sec = timeout / 1000;
 		tv.tv_usec = (timeout % 1000) * 1000;
@@ -207,13 +209,13 @@ clock_ns(uint64_t id, int64_t *ns)
 
 /* Sleep 'ns' nanoseconds with select, as in the MINIX libc. If a signal
  * interrupts the sleep, 'rm' (if it is not NULL) gets the remaining time,
- * from CLOCK_MONOTONIC. Otherwise it gets 0.
+ * from CLOCK_MONOTONIC. As on FreeBSD, 'rm' does not change otherwise.
  */
 static int
 sleep_ns(int64_t ns, int64_t *rm)
 {
 	struct timeval tv;
-	int64_t start = 0, now, left = 0;
+	int64_t start = 0, now, left;
 	uint64_t res;
 	int r;
 
@@ -222,13 +224,11 @@ sleep_ns(int64_t ns, int64_t *rm)
 	tv.tv_sec = ns / NSEC;
 	tv.tv_usec = (suseconds_t) ((ns % NSEC + 999) / 1000);
 	r = vfs_select(0, NULL, NULL, NULL, &tv, NULL, &res);
-	if (r == FBSD_EINTR && rm != NULL &&
-	    clock_ns(FBSD_CLOCK_MONOTONIC, &now) == 0) {
-		left = ns - (now - start);
-		if (left < 0)
+	if (r == FBSD_EINTR && rm != NULL) {
+		left = 0;
+		if (clock_ns(FBSD_CLOCK_MONOTONIC, &now) == 0 &&
+		    (left = ns - (now - start)) < 0)
 			left = 0;
-	}
-	if (rm != NULL) {
 		rm[0] = left / NSEC;
 		rm[1] = left % NSEC;
 	}
@@ -247,9 +247,12 @@ sys_nanosleep(struct shim_frame *f)
 {
 	const int64_t *ts = (const int64_t *) f->rdi;
 
-	if (bad_timespec(ts))
+	if (ts[1] < 0 || ts[1] >= NSEC)
 		return FBSD_EINVAL;
 	f->result = 0;
+	/* As on FreeBSD, a time before 0 ends at once. */
+	if (ts[0] < 0)
+		return 0;
 	return sleep_ns(ts[0] * NSEC + ts[1], (int64_t *) f->rsi);
 }
 

@@ -109,6 +109,11 @@ sys_socketpair(struct shim_frame *f)
 	message m;
 	int r;
 
+	/* FreeBSD has socket pairs only for AF_UNIX. */
+	if ((int) f->rdi != AF_UNIX)
+		return FBSD_EOPNOTSUPP;
+	/* A bad sv gives EFAULT here, before the sockets exist. */
+	sv[0] = sv[1] = -1;
 	memset(&m, 0, sizeof(m));
 	m.m_lc_vfs_socket.domain = family_in((int) f->rdi);
 	m.m_lc_vfs_socket.type = (int) f->rsi;

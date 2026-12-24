@@ -540,7 +540,14 @@ sys_readlinkat(struct shim_frame *f)
 #define FBSD_F_GETLK		11
 #define FBSD_F_SETLK		12
 #define FBSD_F_SETLKW		13
+#define FBSD_F_DUP2FD		10
 #define FBSD_F_DUPFD_CLOEXEC	17
+#define FBSD_F_DUP2FD_CLOEXEC	18
+#define FBSD_F_DUP3FD		24	/* the descriptor flags are above bit 16 */
+#define FBSD_F_DUP3FD_SHIFT	16
+#define FBSD_FD_CLOEXEC		1
+
+static int dup_to(uint64_t, uint64_t, int, uint64_t *);
 #define FBSD_F_ISUNIONSTACK	21
 
 /* fcntl in VFS, with the MINIX command and flags */
@@ -565,7 +572,19 @@ sys_fcntl(struct shim_frame *f)
 {
 	int fd = (int) f->rdi, arg = (int) f->rdx, flags, r;
 
+	/* dup3(2) of the FreeBSD C library */
+	if ((f->rsi & ((1U << FBSD_F_DUP3FD_SHIFT) - 1)) == FBSD_F_DUP3FD) {
+		flags = (int) (f->rsi >> FBSD_F_DUP3FD_SHIFT);
+		if (flags & ~FBSD_FD_CLOEXEC)
+			return FBSD_EINVAL;
+		return dup_to(f->rdi, f->rdx, flags & FBSD_FD_CLOEXEC,
+		    &f->result);
+	}
 	switch (f->rsi) {
+	case FBSD_F_DUP2FD:
+		return dup_to(f->rdi, f->rdx, 0, &f->result);
+	case FBSD_F_DUP2FD_CLOEXEC:
+		return dup_to(f->rdi, f->rdx, 1, &f->result);
 	case FBSD_F_DUPFD:
 		return vfs_fcntl(fd, F_DUPFD, arg, 0, &f->result);
 	case FBSD_F_DUPFD_CLOEXEC:
@@ -611,31 +630,42 @@ sys_dup(struct shim_frame *f)
 	return vfs_fcntl((int) f->rdi, F_DUPFD, 0, 0, &f->result);
 }
 
+/* Make TO a copy of the descriptor FROM, as dup2(2) does: TO closes first
+ * if it is open, but only if FROM is open. With CLOEXEC, TO gets
+ * FD_CLOEXEC; a copy to the same descriptor sets it on FROM.
+ */
+static int
+dup_to(uint64_t from64, uint64_t to64, int cloexec, uint64_t *result)
+{
+	message m;
+	uint64_t res;
+	int from = (int) from64, to = (int) to64, r;
+
+	if (to < 0 || (uint64_t) to != to64 ||
+	    (r = vfs_fcntl(from, F_GETFD, 0, 0, &res)) != 0)
+		return FBSD_EBADF;
+	if (from != to) {
+		shim_procdesc_close(to);
+		memset(&m, 0, sizeof(m));
+		m.m_lc_vfs_close.fd = to;
+		(void) shim_call(VFS_PROC_NR, VFS_CLOSE, &m, &res);
+		if ((r = vfs_fcntl(from, cloexec ? F_DUPFD_CLOEXEC : F_DUPFD,
+		    to, 0, &res)) != 0)
+			return r == FBSD_EINVAL ? FBSD_EBADF : r;
+		if ((int) res != to)
+			return FBSD_EBADF;
+	} else if (cloexec &&
+	    (r = vfs_fcntl(to, F_SETFD, FD_CLOEXEC, 0, &res)) != 0)
+		return r;
+	*result = (uint64_t) to;
+	return 0;
+}
+
 /* dup2(int from, int to) */
 int
 sys_dup2(struct shim_frame *f)
 {
-	message m;
-	uint64_t res;
-	int from = (int) f->rdi, to = (int) f->rsi, r;
-
-	if (to < 0 || (uint64_t) to != f->rsi)
-		return FBSD_EBADF;
-	if (from == to) {
-		if ((r = vfs_fcntl(from, F_GETFD, 0, 0, &res)) != 0)
-			return r;
-		f->result = (uint64_t) to;
-		return 0;
-	}
-	shim_procdesc_close(to);
-	memset(&m, 0, sizeof(m));
-	m.m_lc_vfs_close.fd = to;
-	(void) shim_call(VFS_PROC_NR, VFS_CLOSE, &m, &res);
-	if ((r = vfs_fcntl(from, F_DUPFD, to, 0, &f->result)) != 0)
-		return r == FBSD_EINVAL ? FBSD_EBADF : r;
-	if ((int) f->result != to)
-		return FBSD_EBADF;
-	return 0;
+	return dup_to(f->rdi, f->rsi, 0, &f->result);
 }
 
 /* pipe2(int fildes[2], int flags) */
@@ -1138,13 +1168,20 @@ int
 sys_truncate(struct shim_frame *f)
 {
 	const char *path = (const char *) f->rdi;
+	struct stat st;
 	message m;
+	int r;
 
 	memset(&m, 0, sizeof(m));
 	m.m_lc_vfs_truncate.name = (vir_bytes) path;
 	m.m_lc_vfs_truncate.len = strlen(path) + 1;
 	m.m_lc_vfs_truncate.offset = (off_t) f->rsi;
-	return shim_call(VFS_PROC_NR, VFS_TRUNCATE, &m, &f->result);
+	r = shim_call(VFS_PROC_NR, VFS_TRUNCATE, &m, &f->result);
+	/* FreeBSD gives EISDIR for a directory, MINIX EINVAL. */
+	if (r == FBSD_EINVAL && shim_stat(path, &st) == 0 &&
+	    S_ISDIR(st.st_mode))
+		return FBSD_EISDIR;
+	return r;
 }
 
 /* ftruncate(int fd, off_t length) */
@@ -1152,19 +1189,33 @@ int
 sys_ftruncate(struct shim_frame *f)
 {
 	message m;
+	uint64_t res;
+	int r;
 
 	memset(&m, 0, sizeof(m));
 	m.m_lc_vfs_truncate.fd = (int) f->rdi;
 	m.m_lc_vfs_truncate.offset = (off_t) f->rsi;
-	return shim_call(VFS_PROC_NR, VFS_FTRUNCATE, &m, &f->result);
+	r = shim_call(VFS_PROC_NR, VFS_FTRUNCATE, &m, &f->result);
+	/* FreeBSD gives EINVAL for a descriptor that is open only for
+	 * reading, MINIX EBADF.
+	 */
+	if (r == FBSD_EBADF && vfs_fcntl((int) f->rdi, F_GETFD, 0, 0,
+	    &res) == 0)
+		return FBSD_EINVAL;
+	return r;
 }
 
 /* fsync(int fd) and fdatasync(int fd) */
 int
 sys_fsync(struct shim_frame *f)
 {
+	struct stat st;
 	message m;
 
+	/* FreeBSD gives EINVAL for a pipe or a socket. */
+	if (shim_fstat((int) f->rdi, &st) == 0 &&
+	    (S_ISFIFO(st.st_mode) || S_ISSOCK(st.st_mode)))
+		return FBSD_EINVAL;
 	memset(&m, 0, sizeof(m));
 	m.m_lc_vfs_fsync.fd = (int) f->rdi;
 	return shim_call(VFS_PROC_NR, VFS_FSYNC, &m, &f->result);

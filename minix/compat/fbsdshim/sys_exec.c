@@ -389,9 +389,13 @@ int
 sys_getgroups(struct shim_frame *f)
 {
 	message m;
+	int n = (int) f->rdi;
 
+	/* The NGROUPS_MAX of FreeBSD is larger: PM refuses a larger count. */
+	if (n > NGROUPS_MAX)
+		n = NGROUPS_MAX;
 	memset(&m, 0, sizeof(m));
-	m.m_lc_pm_groups.num = (int) f->rdi;
+	m.m_lc_pm_groups.num = n;
 	m.m_lc_pm_groups.ptr = (vir_bytes) f->rsi;
 	return shim_call(PM_PROC_NR, PM_GETGROUPS, &m, &f->result);
 }

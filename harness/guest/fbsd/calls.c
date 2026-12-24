@@ -22,7 +22,10 @@
  * SIGSEGV handler of the program, and the default action of SIGSEGV;
  * getfsstat(2) and getmntinfo(3); getdomainname and setdomainname
  * (kern.domainname); sendfile(2) with headers and trailers, and ENOTCONN;
- * the UTF-8 locales in /compat/freebsd (setlocale and mbtowc).
+ * the UTF-8 locales in /compat/freebsd (setlocale and mbtowc); the errors
+ * of dup2, dup3, truncate, ftruncate, fsync, poll and socketpair, a
+ * negative nanosleep, getgroups with the FreeBSD NGROUPS_MAX, and the
+ * remaining time of a sleep that a signal does not interrupt.
  *
  * Root cause that it shows if it fails: the call in the shim
  * (minix/compat/fbsdshim).
@@ -654,6 +657,56 @@ locales(void)
 }
 
 static void
+errors(void)
+{
+	struct timespec ts = { -1, 0 }, rm = { -1, -1 };
+	struct pollfd pfd;
+	gid_t groups[1023];
+	int fd, p[2], sv[2];
+
+	fd = open("/etc/passwd", O_RDONLY);
+	errno = 0;
+	CHECK(dup2(-1, fd) == -1 && errno == EBADF && fcntl(fd, F_GETFD) == 0,
+	    "dup2 of a bad descriptor keeps the target open");
+	errno = 0;
+	CHECK(dup3(fd, -1, O_CLOEXEC) == -1 && errno == EBADF, "dup3 EBADF");
+	CHECK(dup3(fd, 100, O_CLOEXEC) == 100 &&
+	    fcntl(100, F_GETFD) == FD_CLOEXEC, "dup3 with O_CLOEXEC");
+	close(100);
+	errno = 0;
+	CHECK(ftruncate(fd, 1) == -1 && errno == EINVAL,
+	    "ftruncate of a read-only descriptor: errno %d", errno);
+	close(fd);
+	errno = 0;
+	CHECK(truncate("/etc", 1) == -1 && errno == EISDIR,
+	    "truncate of a directory: errno %d", errno);
+	pipe(p);
+	errno = 0;
+	CHECK(fsync(p[0]) == -1 && errno == EINVAL, "fsync of a pipe");
+	pfd.fd = p[0];
+	pfd.events = POLLIN;
+	errno = 0;
+	CHECK(poll(&pfd, 1, -2) == -1 && errno == EINVAL, "poll with -2");
+	close(p[0]);
+	close(p[1]);
+	errno = 0;
+	CHECK(socketpair(AF_INET, SOCK_STREAM, 0, sv) == -1 &&
+	    errno == EOPNOTSUPP, "socketpair(AF_INET): errno %d", errno);
+	fd = open("/", O_RDONLY);
+	close(fd);
+	errno = 0;
+	CHECK(socketpair(AF_UNIX, SOCK_DGRAM, 0, NULL) == -1 &&
+	    errno == EFAULT && (p[0] = open("/", O_RDONLY)) == fd,
+	    "socketpair with a NULL array makes no sockets");
+	close(p[0]);
+	CHECK(nanosleep(&ts, NULL) == 0, "nanosleep with a negative time");
+	ts.tv_sec = 0;
+	CHECK(nanosleep(&ts, &rm) == 0 && rm.tv_sec == -1 && rm.tv_nsec == -1,
+	    "nanosleep writes the remaining time only after a signal");
+	CHECK(getgroups(1023, groups) >= 0, "getgroups(1023)");
+}
+
+static void
 reaper(void)
 {
 	struct procctl_reaper_status rs;
@@ -752,6 +805,7 @@ main(int argc, char **argv)
 	mounts();
 	send_file();
 	locales();
+	errors();
 	reaper();
 	printf("%s: %s\n", argv[0], fail ? "FAIL" : "PASS");
 	return fail;
