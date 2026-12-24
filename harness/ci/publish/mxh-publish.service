@@ -1,7 +1,8 @@
 # Publishes the packages of the last stable build of master of the Jenkins
 # job minix-cs as a signed release in /mnt/ci/pkg ("mxh publish --jenkins").
 # It runs as mxhsign, the only account that can read the signing key and
-# write to /mnt/ci/pkg. mxhsign uses its own checkout of master.
+# write to /mnt/ci/pkg. mxhsign uses its own checkout of master in
+# /mnt/ci/mxhsign.
 [Unit]
 Description=Publish the MINIX-CS packages of the last stable build
 After=network-online.target jenkins.service
@@ -11,6 +12,6 @@ Wants=network-online.target
 Type=oneshot
 User=mxhsign
 Group=mxhsign
-WorkingDirectory=/home/mxhsign/minix
+WorkingDirectory=/mnt/ci/mxhsign/minix
 ExecStartPre=/usr/bin/git pull --ff-only -q
-ExecStart=/home/mxhsign/minix/harness/bin/mxh publish --jenkins http://127.0.0.1:8080 --to /mnt/ci/pkg --key /home/mxhsign/keys/daily.key
+ExecStart=/mnt/ci/mxhsign/minix/harness/bin/mxh publish --jenkins http://127.0.0.1:8080 --to /mnt/ci/pkg --key /home/mxhsign/keys/daily.key

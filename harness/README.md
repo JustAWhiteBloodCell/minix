@@ -1320,7 +1320,8 @@ The CI computer publishes the packages of the last stable build of `master`
 as signed releases (`docs/packaging.md`, "Hosting" and "Signatures").
 `harness/ci/publish/setup.sh` makes this, run as root one time:
 
-* The account `mxhsign` has its own checkout of `master` and the daily key
+* The account `mxhsign` has its own checkout of `master`
+  (`/mnt/ci/mxhsign/minix`) and the daily key
   (`/home/mxhsign/keys/daily.key`). Only `mxhsign` can read the key and
   write to `/mnt/ci/pkg`. Jenkins has no access to the key.
 * `mxh-publish.timer` starts `mxh publish --jenkins` each hour. It takes the
