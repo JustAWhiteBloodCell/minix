@@ -383,7 +383,7 @@ void kqueue_ready(struct kqueue *kq)
 	    rfp->fp_blocked_on != FP_BLOCKED_ON_KEVENT ||
 	    (rfp->fp_flags & FP_REVIVED))
 		continue;
-	f = rfp->fp_fdt->fd_filp[rfp->fp_kevent.fd];
+	f = fdt_filp(rfp->fp_fdt, rfp->fp_kevent.fd);
 	if (f != NULL && f->filp_kqueue == kq)
 		revive(rfp->fp_endpoint, 0);
   }
@@ -435,7 +435,7 @@ static int knote_attach(struct kqueue *kq, const struct kevent *kev)
 	break;
   case EVFILT_EMPTY:
 	/* The send buffer of a socket: the socket driver tests it. */
-	f = kq->kq_fdt->fd_filp[kev->ident];
+	f = fdt_filp(kq->kq_fdt, kev->ident);
 	vp = f->filp_vno;
 	if (vp == NULL || !S_ISSOCK(vp->v_mode))
 		return(EINVAL);
@@ -445,7 +445,7 @@ static int knote_attach(struct kqueue *kq, const struct kevent *kev)
 	/* A file of a file system. Pipes, sockets and kqueues are PFS
 	 * nodes; they have no names, so the filter does not apply.
 	 */
-	f = kq->kq_fdt->fd_filp[kev->ident];
+	f = fdt_filp(kq->kq_fdt, kev->ident);
 	vp = f->filp_vno;
 	if (f->filp_kqueue != NULL || vp == NULL ||
 	    vp->v_fs_e == PFS_PROC_NR)
@@ -564,8 +564,8 @@ static int kevent_change(struct kqueue *kq, const struct kevent *kev)
   /* An event on a file descriptor needs an open descriptor. */
   if ((kev->filter == EVFILT_READ || kev->filter == EVFILT_WRITE ||
       kev->filter == EVFILT_EMPTY || kev->filter == EVFILT_VNODE) &&
-      (kev->ident >= (uintptr_t)kq->kq_fdt->fd_size ||
-      kq->kq_fdt->fd_filp[kev->ident] == NULL))
+      (kev->ident >= (uintptr_t)FD_TABLE_MAX ||
+      fdt_filp(kq->kq_fdt, kev->ident) == NULL))
 	return(EBADF);
 
   kn = knote_find(kq, kev->ident, kev->filter);
@@ -643,7 +643,7 @@ static int knote_report(struct knote *kn, struct kevent *kev)
 	select_kq_clear(kn->kn_kq->kq_slot, (int) kn->kn_ident,
 	    ops | SEL_ERR);
 
-	f = kn->kn_kq->kq_fdt->fd_filp[kn->kn_ident];
+	f = fdt_filp(kn->kn_kq->kq_fdt, kn->kn_ident);
 	vp = (f != NULL) ? f->filp_vno : NULL;
 	if ((kn->kn_flags & EV_CLEAR) && (ops & (SEL_WR | SEL_EMPTY)) &&
 	    vp != NULL && S_ISSOCK(vp->v_mode) && !(ready & SEL_ERR)) {
@@ -721,7 +721,7 @@ static void kevent_rearm(struct kqueue *kq)
 
   LIST_FOREACH(kn, &kq->kq_knotes, kn_next) {
 	if (kn->kn_disabled || knote_ops(kn) == 0) continue;
-	f = kq->kq_fdt->fd_filp[kn->kn_ident];
+	f = fdt_filp(kq->kq_fdt, kn->kn_ident);
 	if (f != NULL && f->filp_vno != NULL &&
 	    (S_ISFIFO(f->filp_vno->v_mode) || S_ISREG(f->filp_vno->v_mode)))
 		kn->kn_rearm = TRUE;
@@ -846,7 +846,7 @@ void kqueue_sock_sent(dev_t dev)
   for (kn = &knotes[0]; kn < &knotes[NR_KNOTES]; kn++) {
 	if (!kn->kn_in_use || !knote_watches_send(kn))
 		continue;
-	f = kn->kn_kq->kq_fdt->fd_filp[kn->kn_ident];
+	f = fdt_filp(kn->kn_kq->kq_fdt, kn->kn_ident);
 	if (f == NULL || f->filp_vno == NULL ||
 	    !S_ISSOCK(f->filp_vno->v_mode) || f->filp_vno->v_sdev != dev)
 		continue;

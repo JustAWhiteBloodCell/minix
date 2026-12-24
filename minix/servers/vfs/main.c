@@ -295,7 +295,7 @@ static void do_pending_pipe(void)
    * revive and before this worker runs (pipe_fd_close() ends the calls that
    * still wait). Then the call ends as a call on a closed descriptor.
    */
-  f = fp->fp_fdt->fd_filp[fd];
+  f = fdt_filp(fp->fp_fdt, fd);
   if (f == NULL || f->filp_mode == FILP_CLOSED ||
       !S_ISFIFO(f->filp_vno->v_mode)) {
 	replycode(fp->fp_endpoint, cum_io > 0 ? (int)cum_io : EBADF);

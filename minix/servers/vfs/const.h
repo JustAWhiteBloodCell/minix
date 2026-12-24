@@ -31,6 +31,17 @@
 #define LOCKS_MIN	64
 #define LOCKS_MAX	(1 << 20)
 
+/* RLIMIT_NOFILE: the descriptors of a process. The boot parameters
+ * vfs_nofile and vfs_nofile_max set the soft limit and the hard limit of
+ * init. FD_TABLE_MAX is the largest table; VM, which keeps one descriptor
+ * for each file that a process maps (fdref.c of VM), has a table of that size.
+ */
+#define FD_TABLE_MAX	65536
+#define NOFILE_PARAM	"vfs_nofile"
+#define NOFILE_DEFAULT	OPEN_MAX
+#define NOFILE_MAX_PARAM "vfs_nofile_max"
+#define NOFILE_MAX_DEFAULT FD_TABLE_MAX
+
 /* Miscellaneous constants */
 #define SU_UID 	 ((uid_t) 0)	/* super_user's uid_t */
 #define SYS_UID  ((uid_t) 0)	/* uid_t for system processes and INIT */

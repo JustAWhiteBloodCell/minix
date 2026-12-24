@@ -7,6 +7,9 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* The descriptors that a process can have: below FD_TABLE_MAX of VFS. */
+#define FDESC_MAX	65536
+
 static int
 is_dir(const struct inode *node)
 {
@@ -249,7 +252,7 @@ node_lookup(struct inode *parent, char *name, cbdata_t __unused cbdata)
 	if (name[0] < '0' || name[0] > '9' || (name[0] == '0' && name[1]))
 		return OK;
 	n = strtoul(name, &end, 10);
-	if (*end != '\0' || n >= OPEN_MAX)
+	if (*end != '\0' || n >= FDESC_MAX)
 		return OK;
 
 	snprintf(path, sizeof(path), "fd/%lu", n);

@@ -87,6 +87,10 @@ struct filp *find_filp(struct vnode *vp, mode_t bits);
 struct filp *find_filp_by_sock_dev(dev_t dev);
 int check_fds(struct fproc *rfp, int nfds);
 void fdt_init(struct fdtable *fdt, int slot);
+int fdt_alloc(struct fdtable *fdt, int fd);
+int fdt_copy(struct fdtable *dst, struct fdtable *src);
+int fdt_next(struct fdtable *fdt, int fd);
+int fdt_max(struct fdtable *fdt);
 int get_fd(struct fproc *rfp, int start, mode_t bits, int *k,
 	struct filp **fpt);
 int get_free_filp(mode_t bits, struct filp **fpt);

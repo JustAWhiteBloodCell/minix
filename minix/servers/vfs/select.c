@@ -40,6 +40,14 @@
  * of the slot becomes ready, event.c gets kqueue_ready().
  */
 #define MAXSELECTS (NR_PROCS + NR_KQUEUES)
+
+/* A slot has arrays for SELECT_FDS descriptors. A select(2) call or a kqueue
+ * with a larger descriptor gets larger arrays (select_size()) until the slot
+ * is used again.
+ */
+#define SELECT_FDS	256
+#define SELECT_WORDS	howmany(SELECT_FDS, __NFDBITS)
+#define SELECT_NSETS	8	/* the descriptor sets of a slot */
 #define FROM_PROC 0
 #define TO_PROC   1
 
@@ -51,12 +59,19 @@ static struct selectentry {
   struct fproc *requestor;	/* slot is free iff this is NULL */
   struct kqueue *kq;		/* if not NULL, the slot of a kqueue */
   endpoint_t req_endpt;
-  fd_set readfds, writefds, errorfds;
-  fd_set ready_readfds, ready_writefds, ready_errorfds;
-  fd_set emptyfds, ready_emptyfds;	/* SEL_EMPTY: the slot of a kqueue */
+  fd_set *readfds, *writefds, *errorfds;
+  fd_set *ready_readfds, *ready_writefds, *ready_errorfds;
+  fd_set *emptyfds, *ready_emptyfds;	/* SEL_EMPTY: the slot of a kqueue */
   ixfer_fd_set_ptr vir_readfds, vir_writefds, vir_errorfds;
-  struct filp *filps[OPEN_MAX];
-  int type[OPEN_MAX];
+  struct filp **filps;		/* the filp of each descriptor, or NULL */
+  int *type;			/* the index in fdtypes of each descriptor */
+  int cap;			/* the number of descriptors of the arrays */
+  void *buf;			/* the allocated arrays; NULL: 'inl' */
+  struct {			/* the arrays for SELECT_FDS descriptors */
+	__fd_mask sets[SELECT_NSETS][SELECT_WORDS];
+	struct filp *filps[SELECT_FDS];
+	int type[SELECT_FDS];
+  } inl;
   int nfds, nreadyfds;
   int error;
   char block;
@@ -99,6 +114,7 @@ static void select_return(struct selectentry *);
 static void select_restart_filps(void);
 static int tab2ops(int fd, struct selectentry *e);
 static void wipe_select(struct selectentry *s);
+static int select_size(struct selectentry *se, int nfds);
 void select_timeout_check(int s);
 
 static struct fdtype {
@@ -147,7 +163,7 @@ int do_select(void)
 	return(EINTR);
 
   /* Sane amount of file descriptors? */
-  if (nfds < 0 || nfds > OPEN_MAX) return(EINVAL);
+  if (nfds < 0 || nfds > FD_TABLE_MAX) return(EINVAL);
 
   /* Find a slot to store this select request */
   for (s = 0; s < MAXSELECTS; s++)
@@ -164,7 +180,8 @@ int do_select(void)
   se->vir_errorfds = job_m_in.m_lc_vfs_select.errorfds;
 
   /* Copy fdsets from the process */
-  if ((r = copy_fdsets(se, nfds, FROM_PROC, TRUE)) != OK) {
+  if ((r = select_size(se, nfds)) != OK ||
+      (r = copy_fdsets(se, nfds, FROM_PROC, TRUE)) != OK) {
 	se->requestor = NULL;
 	return(r);
   }
@@ -709,10 +726,10 @@ static int select_request_inotify(struct filp *f, int *ops, int UNUSED(block),
 static int tab2ops(int fd, struct selectentry *e)
 {
   int ops = 0;
-  if (FD_ISSET(fd, &e->readfds))  ops |= SEL_RD;
-  if (FD_ISSET(fd, &e->writefds)) ops |= SEL_WR;
-  if (FD_ISSET(fd, &e->errorfds)) ops |= SEL_ERR;
-  if (e->kq != NULL && FD_ISSET(fd, &e->emptyfds)) ops |= SEL_EMPTY;
+  if (FD_ISSET(fd, e->readfds))  ops |= SEL_RD;
+  if (FD_ISSET(fd, e->writefds)) ops |= SEL_WR;
+  if (FD_ISSET(fd, e->errorfds)) ops |= SEL_ERR;
+  if (e->kq != NULL && FD_ISSET(fd, e->emptyfds)) ops |= SEL_EMPTY;
 
   return(ops);
 }
@@ -723,27 +740,27 @@ static int tab2ops(int fd, struct selectentry *e)
  *===========================================================================*/
 static void ops2tab(int ops, int fd, struct selectentry *e)
 {
-  if ((ops & SEL_RD) && e->vir_readfds && FD_ISSET(fd, &e->readfds) &&
-      !FD_ISSET(fd, &e->ready_readfds)) {
-	FD_SET(fd, &e->ready_readfds);
+  if ((ops & SEL_RD) && e->vir_readfds && FD_ISSET(fd, e->readfds) &&
+      !FD_ISSET(fd, e->ready_readfds)) {
+	FD_SET(fd, e->ready_readfds);
 	e->nreadyfds++;
   }
 
-  if ((ops & SEL_WR) && e->vir_writefds && FD_ISSET(fd, &e->writefds) &&
-      !FD_ISSET(fd, &e->ready_writefds)) {
-	FD_SET(fd, &e->ready_writefds);
+  if ((ops & SEL_WR) && e->vir_writefds && FD_ISSET(fd, e->writefds) &&
+      !FD_ISSET(fd, e->ready_writefds)) {
+	FD_SET(fd, e->ready_writefds);
 	e->nreadyfds++;
   }
 
-  if ((ops & SEL_ERR) && e->vir_errorfds && FD_ISSET(fd, &e->errorfds) &&
-      !FD_ISSET(fd, &e->ready_errorfds)) {
-	FD_SET(fd, &e->ready_errorfds);
+  if ((ops & SEL_ERR) && e->vir_errorfds && FD_ISSET(fd, e->errorfds) &&
+      !FD_ISSET(fd, e->ready_errorfds)) {
+	FD_SET(fd, e->ready_errorfds);
 	e->nreadyfds++;
   }
 
-  if ((ops & SEL_EMPTY) && e->kq != NULL && FD_ISSET(fd, &e->emptyfds) &&
-      !FD_ISSET(fd, &e->ready_emptyfds)) {
-	FD_SET(fd, &e->ready_emptyfds);
+  if ((ops & SEL_EMPTY) && e->kq != NULL && FD_ISSET(fd, e->emptyfds) &&
+      !FD_ISSET(fd, e->ready_emptyfds)) {
+	FD_SET(fd, e->ready_emptyfds);
 	e->nreadyfds++;
   }
 }
@@ -769,12 +786,12 @@ static int copy_fdsets(struct selectentry *se, int nfds, int direction,
 	ixfer_fd_set_ptr user;
 	fd_set *in, *out;
   } sets[] = {
-	{ se->vir_readfds, &se->readfds, &se->ready_readfds },
-	{ se->vir_writefds, &se->writefds, &se->ready_writefds },
-	{ se->vir_errorfds, &se->errorfds, &se->ready_errorfds },
+	{ se->vir_readfds, se->readfds, se->ready_readfds },
+	{ se->vir_writefds, se->writefds, se->ready_writefds },
+	{ se->vir_errorfds, se->errorfds, se->ready_errorfds },
   };
 
-  if (nfds < 0 || nfds > OPEN_MAX)
+  if (nfds < 0 || nfds > se->cap)
 	panic("select copy_fdsets: nfds wrong: %d", nfds);
 
   /* Only copy back as many bits as the user expects. */
@@ -1017,8 +1034,10 @@ void init_select(void)
 {
   int s;
 
-  for (s = 0; s < MAXSELECTS; s++)
+  for (s = 0; s < MAXSELECTS; s++) {
 	init_timer(&selecttab[s].timer);
+	wipe_select(&selecttab[s]);
+  }
 }
 
 
@@ -1533,21 +1552,91 @@ restart_proc(struct selectentry *se)
  *===========================================================================*/
 static void wipe_select(struct selectentry *se)
 {
+/* Clear the slot, and give it its arrays for SELECT_FDS descriptors. */
   se->kq = NULL;
   se->nfds = 0;
   se->nreadyfds = 0;
   se->error = OK;
   se->block = 0;
-  memset(se->filps, 0, sizeof(se->filps));
 
-  FD_ZERO(&se->readfds);
-  FD_ZERO(&se->writefds);
-  FD_ZERO(&se->errorfds);
-  FD_ZERO(&se->ready_readfds);
-  FD_ZERO(&se->ready_writefds);
-  FD_ZERO(&se->ready_errorfds);
-  FD_ZERO(&se->emptyfds);
-  FD_ZERO(&se->ready_emptyfds);
+  free(se->buf);
+  se->buf = NULL;
+  memset(&se->inl, 0, sizeof(se->inl));
+  se->readfds = (fd_set *) se->inl.sets[0];
+  se->writefds = (fd_set *) se->inl.sets[1];
+  se->errorfds = (fd_set *) se->inl.sets[2];
+  se->ready_readfds = (fd_set *) se->inl.sets[3];
+  se->ready_writefds = (fd_set *) se->inl.sets[4];
+  se->ready_errorfds = (fd_set *) se->inl.sets[5];
+  se->emptyfds = (fd_set *) se->inl.sets[6];
+  se->ready_emptyfds = (fd_set *) se->inl.sets[7];
+  se->filps = se->inl.filps;
+  se->type = se->inl.type;
+  se->cap = SELECT_FDS;
+}
+
+/*===========================================================================*
+ *				select_size				     *
+ *===========================================================================*/
+static int select_size(struct selectentry *se, int nfds)
+{
+/* Make the arrays of slot 'se' large enough for 'nfds' descriptors. Keep the
+ * contents. The caller is in exclusive mode (malloc()).
+ */
+  size_t setsize, nsetsize;
+  char *buf;
+  fd_set *sets[SELECT_NSETS];
+  int i, cap;
+
+  if (nfds <= se->cap)
+	return(OK);
+
+  /* The new size is a multiple of SELECT_FDS: a kqueue that grows one
+   * descriptor at a time does not copy its arrays each time.
+   */
+  cap = roundup(nfds, SELECT_FDS);
+  setsize = howmany(se->cap, __NFDBITS) * sizeof(__fd_mask);
+  nsetsize = howmany(cap, __NFDBITS) * sizeof(__fd_mask);
+  if ((buf = calloc(1, SELECT_NSETS * nsetsize + cap * (sizeof(se->filps[0]) +
+      sizeof(se->type[0])))) == NULL)
+	return(ENOMEM);
+
+  sets[0] = se->readfds;
+  sets[1] = se->writefds;
+  sets[2] = se->errorfds;
+  sets[3] = se->ready_readfds;
+  sets[4] = se->ready_writefds;
+  sets[5] = se->ready_errorfds;
+  sets[6] = se->emptyfds;
+  sets[7] = se->ready_emptyfds;
+  for (i = 0; i < SELECT_NSETS; i++)
+	memcpy(buf + i * nsetsize, sets[i], setsize);
+  memcpy(buf + SELECT_NSETS * nsetsize, se->filps, se->cap * sizeof(se->filps[0]));
+  memcpy(buf + SELECT_NSETS * nsetsize + cap * sizeof(se->filps[0]), se->type,
+	se->cap * sizeof(se->type[0]));
+
+  /* A kqueue keeps its own sets as the sets of the process. */
+  if (se->vir_readfds == se->readfds)
+	se->vir_readfds = (fd_set *) buf;
+  if (se->vir_writefds == se->writefds)
+	se->vir_writefds = (fd_set *) (buf + nsetsize);
+  if (se->vir_errorfds == se->errorfds)
+	se->vir_errorfds = (fd_set *) (buf + 2 * nsetsize);
+
+  free(se->buf);
+  se->buf = buf;
+  se->readfds = (fd_set *) buf;
+  se->writefds = (fd_set *) (buf + nsetsize);
+  se->errorfds = (fd_set *) (buf + 2 * nsetsize);
+  se->ready_readfds = (fd_set *) (buf + 3 * nsetsize);
+  se->ready_writefds = (fd_set *) (buf + 4 * nsetsize);
+  se->ready_errorfds = (fd_set *) (buf + 5 * nsetsize);
+  se->emptyfds = (fd_set *) (buf + 6 * nsetsize);
+  se->ready_emptyfds = (fd_set *) (buf + 7 * nsetsize);
+  se->filps = (struct filp **) (buf + SELECT_NSETS * nsetsize);
+  se->type = (int *) (buf + SELECT_NSETS * nsetsize + cap * sizeof(se->filps[0]));
+  se->cap = cap;
+  return(OK);
 }
 
 /*===========================================================================*
@@ -1594,9 +1683,9 @@ int select_kq_open(struct kqueue *kq, struct fproc *rfp)
   se->starting = FALSE;
   se->expiry = 0;
   /* ops2tab() sets a ready bit only if the set has an address. */
-  se->vir_readfds = &se->readfds;
-  se->vir_writefds = &se->writefds;
-  se->vir_errorfds = &se->errorfds;
+  se->vir_readfds = se->readfds;
+  se->vir_writefds = se->writefds;
+  se->vir_errorfds = se->errorfds;
   return(s);
 }
 
@@ -1628,7 +1717,7 @@ int select_kq_arm(int s, int fd, int ops)
   struct filp *f;
   int r, type, wantops;
 
-  if ((f = se->filps[fd]) == NULL) return(EBADF);
+  if (fd < 0 || fd >= se->cap || (f = se->filps[fd]) == NULL) return(EBADF);
   ops &= tab2ops(fd, se);
   if (ops == 0) return(OK);
 
@@ -1670,7 +1759,8 @@ int select_kq_add(int s, int fd, int ops)
   struct filp *f;
   int type;
 
-  if (fd < 0 || fd >= OPEN_MAX) return(EBADF);
+  if (fd < 0 || fd >= FD_TABLE_MAX) return(EBADF);
+  if (select_size(se, fd + 1) != OK) return(ENOMEM);
 
   if (se->filps[fd] == NULL) {
 	if ((f = get_filp2(se->requestor, fd, VNODE_READ)) == NULL)
@@ -1691,10 +1781,10 @@ int select_kq_add(int s, int fd, int ops)
 	if (fd >= se->nfds) se->nfds = fd + 1;
   }
 
-  if (ops & SEL_RD) FD_SET(fd, &se->readfds);
-  if (ops & SEL_WR) FD_SET(fd, &se->writefds);
-  if (ops & SEL_ERR) FD_SET(fd, &se->errorfds);
-  if (ops & SEL_EMPTY) FD_SET(fd, &se->emptyfds);
+  if (ops & SEL_RD) FD_SET(fd, se->readfds);
+  if (ops & SEL_WR) FD_SET(fd, se->writefds);
+  if (ops & SEL_ERR) FD_SET(fd, se->errorfds);
+  if (ops & SEL_EMPTY) FD_SET(fd, se->emptyfds);
 
   return select_kq_arm(s, fd, ops);
 }
@@ -1709,20 +1799,21 @@ void select_kq_clear(int s, int fd, int ops)
  */
   struct selectentry *se = &selecttab[s];
 
-  if ((ops & SEL_RD) && FD_ISSET(fd, &se->ready_readfds)) {
-	FD_CLR(fd, &se->ready_readfds);
+  if (fd < 0 || fd >= se->cap) return;
+  if ((ops & SEL_RD) && FD_ISSET(fd, se->ready_readfds)) {
+	FD_CLR(fd, se->ready_readfds);
 	se->nreadyfds--;
   }
-  if ((ops & SEL_WR) && FD_ISSET(fd, &se->ready_writefds)) {
-	FD_CLR(fd, &se->ready_writefds);
+  if ((ops & SEL_WR) && FD_ISSET(fd, se->ready_writefds)) {
+	FD_CLR(fd, se->ready_writefds);
 	se->nreadyfds--;
   }
-  if ((ops & SEL_ERR) && FD_ISSET(fd, &se->ready_errorfds)) {
-	FD_CLR(fd, &se->ready_errorfds);
+  if ((ops & SEL_ERR) && FD_ISSET(fd, se->ready_errorfds)) {
+	FD_CLR(fd, se->ready_errorfds);
 	se->nreadyfds--;
   }
-  if ((ops & SEL_EMPTY) && FD_ISSET(fd, &se->ready_emptyfds)) {
-	FD_CLR(fd, &se->ready_emptyfds);
+  if ((ops & SEL_EMPTY) && FD_ISSET(fd, se->ready_emptyfds)) {
+	FD_CLR(fd, se->ready_emptyfds);
 	se->nreadyfds--;
   }
 }
@@ -1739,13 +1830,13 @@ void select_kq_del(int s, int fd, int ops)
   struct selectentry *se = &selecttab[s];
   struct filp *f;
 
-  if (fd < 0 || fd >= OPEN_MAX || (f = se->filps[fd]) == NULL) return;
+  if (fd < 0 || fd >= se->cap || (f = se->filps[fd]) == NULL) return;
 
   select_kq_clear(s, fd, ops);
-  if (ops & SEL_RD) FD_CLR(fd, &se->readfds);
-  if (ops & SEL_WR) FD_CLR(fd, &se->writefds);
-  if (ops & SEL_ERR) FD_CLR(fd, &se->errorfds);
-  if (ops & SEL_EMPTY) FD_CLR(fd, &se->emptyfds);
+  if (ops & SEL_RD) FD_CLR(fd, se->readfds);
+  if (ops & SEL_WR) FD_CLR(fd, se->writefds);
+  if (ops & SEL_ERR) FD_CLR(fd, se->errorfds);
+  if (ops & SEL_EMPTY) FD_CLR(fd, se->emptyfds);
 
   if (tab2ops(fd, se) == 0) {
 	se->filps[fd] = NULL;
@@ -1764,10 +1855,11 @@ int select_kq_ready(int s, int fd)
   struct selectentry *se = &selecttab[s];
   int ops = 0;
 
-  if (FD_ISSET(fd, &se->ready_readfds)) ops |= SEL_RD;
-  if (FD_ISSET(fd, &se->ready_writefds)) ops |= SEL_WR;
-  if (FD_ISSET(fd, &se->ready_errorfds)) ops |= SEL_ERR;
-  if (FD_ISSET(fd, &se->ready_emptyfds)) ops |= SEL_EMPTY;
+  if (fd < 0 || fd >= se->cap) return(0);
+  if (FD_ISSET(fd, se->ready_readfds)) ops |= SEL_RD;
+  if (FD_ISSET(fd, se->ready_writefds)) ops |= SEL_WR;
+  if (FD_ISSET(fd, se->ready_errorfds)) ops |= SEL_ERR;
+  if (FD_ISSET(fd, se->ready_emptyfds)) ops |= SEL_EMPTY;
   return(ops);
 }
 

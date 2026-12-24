@@ -86,7 +86,7 @@ int lock_op(int fd, int req, vir_bytes arg, int any_mode)
 
   assert(req == F_GETLK || req == F_SETLK || req == F_SETLKW);
 
-  f = fp->fp_fdt->fd_filp[fd];
+  f = fdt_filp(fp->fp_fdt, fd);
   assert(f != NULL);
   vp = f->filp_vno;
 

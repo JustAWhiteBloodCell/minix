@@ -157,7 +157,7 @@ make_sock_fd(dev_t dev, int flags)
 	filp->filp_flags = O_RDWR | flags;
 	filp->filp_count = 1;
 
-	fp->fp_fdt->fd_filp[fd] = filp;
+	FDT_FILP(fp->fp_fdt, fd) = filp;
 	if (flags & O_CLOEXEC)
 		FDT_CLOEXEC_SET(fp->fp_fdt, fd);
 

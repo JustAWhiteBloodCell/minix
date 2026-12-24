@@ -6,6 +6,7 @@
 #include <sys/select.h>
 #include <minix/safecopies.h>
 #include <minix/sef.h>
+#include <minix/bitmap.h>
 
 /* This is the per-process information.  A slot is reserved for each potential
  * process. Thus NR_PROCS must be the same as in the kernel. It is not
@@ -22,16 +23,22 @@
  * because a path lookup uses these fields while it blocks. A slot takes the
  * new values at the start of its next call (proc_dirs_sync()).
  */
-/* VM keeps one descriptor for each file that a process maps (fdref.c of
- * VM), thus its table is larger than the table of a process.
+/* The descriptors of a table are in chunks of FD_CHUNK descriptors. Chunk 0
+ * of each table is static. VFS allocates the other chunks when a process
+ * needs them (fdt_alloc()), and frees them when the slot is used again
+ * (fdt_init_child()). A chunk does not move while it is allocated. Thus a
+ * thread can read a descriptor of a table that another thread makes larger.
  */
-#define VM_OPEN_MAX	4096
+#define FD_CHUNK	256		/* descriptors in a chunk */
+#define FD_CHUNKS	(FD_TABLE_MAX / FD_CHUNK)
+
+struct fdchunk {
+  struct filp *fc_filp[FD_CHUNK];	/* the descriptors (free if NULL) */
+  bitchunk_t fc_cloexec[BITMAP_CHUNKS(FD_CHUNK)]; /* FD_CLOEXEC */
+};
 
 EXTERN struct fdtable {
-  struct filp **fd_filp;	/* the file descriptors (free if NULL) */
-  int fd_size;			/* number of entries of fd_filp */
-  fd_set fd_cloexec_set;	/* bit map for POSIX Table 6-2 FD_CLOEXEC; only
-				 * the descriptors below FD_SETSIZE */
+  struct fdchunk *fd_chunk[FD_CHUNKS];	/* NULL: all descriptors free */
   mutex_t fd_lock;		/* one VFS call at a time changes the table */
   struct vnode *fd_wd;		/* working directory; NULL if not set */
   struct vnode *fd_rd;		/* root directory; NULL if not set */
@@ -41,17 +48,32 @@ EXTERN struct fdtable {
   int fd_nofile_max;		/* the hard limit of fd_nofile_cur */
 } fdtable[NR_PROCS];
 
-/* FD_CLOEXEC of descriptor 'fd' of the table 'fdt'. A descriptor at or
- * above FD_SETSIZE (only in the table of VM) does not have it.
+#define FDT_CHUNK(fdt, fd)	((fdt)->fd_chunk[(unsigned) (fd) / FD_CHUNK])
+
+/* The filp of descriptor 'fd' (0 to FD_TABLE_MAX - 1) of table 'fdt'. NULL
+ * if the descriptor is free.
+ */
+static inline struct filp *fdt_filp(struct fdtable *fdt, int fd)
+{
+  struct fdchunk *c = FDT_CHUNK(fdt, fd);
+
+  return(c != NULL ? c->fc_filp[fd % FD_CHUNK] : NULL);
+}
+
+/* The entry of descriptor 'fd' of table 'fdt', to change it. The chunk of the
+ * descriptor must be allocated: get_fd() and fdt_alloc() allocate it.
+ */
+#define FDT_FILP(fdt, fd)	(FDT_CHUNK(fdt, fd)->fc_filp[(fd) % FD_CHUNK])
+
+/* FD_CLOEXEC of descriptor 'fd' of table 'fdt'. The descriptor must be open.
  */
 #define FDT_CLOEXEC_SET(fdt, fd) \
-	do { if ((fd) < FD_SETSIZE) FD_SET((fd), &(fdt)->fd_cloexec_set); } \
-	while (0)
+	SET_BIT(FDT_CHUNK(fdt, fd)->fc_cloexec, (fd) % FD_CHUNK)
 #define FDT_CLOEXEC_CLR(fdt, fd) \
-	do { if ((fd) < FD_SETSIZE) FD_CLR((fd), &(fdt)->fd_cloexec_set); } \
-	while (0)
+	UNSET_BIT(FDT_CHUNK(fdt, fd)->fc_cloexec, (fd) % FD_CHUNK)
 #define FDT_CLOEXEC_ISSET(fdt, fd) \
-	((fd) < FD_SETSIZE && FD_ISSET((fd), &(fdt)->fd_cloexec_set))
+	(FDT_CHUNK(fdt, fd) != NULL && \
+	 GET_BIT(FDT_CHUNK(fdt, fd)->fc_cloexec, (fd) % FD_CHUNK))
 
 EXTERN struct fproc {
   unsigned fp_flags;

@@ -105,8 +105,8 @@ cdev_clone(int fd, dev_t dev, devminor_t new_minor)
 	int r;
 
 	assert(fd != -1);
-	assert(fp->fp_fdt->fd_filp[fd] != NULL);
-	opened = fp->fp_fdt->fd_filp[fd]->filp_vno;
+	assert(fdt_filp(fp->fp_fdt, fd) != NULL);
+	opened = fdt_filp(fp->fp_fdt, fd)->filp_vno;
 
 	/* Create a new file system node on PFS for the cloned device. */
 	r = req_newnode(PFS_PROC_NR, opened->v_uid, opened->v_gid,
@@ -137,7 +137,7 @@ cdev_clone(int fd, dev_t dev, devminor_t new_minor)
 	vp->v_sdev = dev;
 	vp->v_fs_count = 1;
 	vp->v_ref_count = 1;
-	fp->fp_fdt->fd_filp[fd]->filp_vno = vp;
+	fdt_filp(fp->fp_fdt, fd)->filp_vno = vp;
 
 	return OK;
 }

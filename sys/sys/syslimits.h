@@ -35,7 +35,11 @@
 #define _SYS_SYSLIMITS_H_
 
 #if defined(__minix)
-#define OPEN_MAX 255
+/* The default soft limit of descriptors of a process (RLIMIT_NOFILE). The
+ * boot parameter vfs_nofile can change it, and setrlimit(2) can raise it up to
+ * the hard limit: sysconf(_SC_OPEN_MAX) gives the limit of a process.
+ */
+#define OPEN_MAX 1024
 #endif /* !defined(__minix) */
 
 #include <sys/featuretest.h>

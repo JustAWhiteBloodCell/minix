@@ -123,9 +123,8 @@ static int closem(int fd)
 
   if (fd < 0)
 	return(EBADF);
-  for (i = fd; i < fp->fp_fdt->fd_size; i++)
-	if (fp->fp_fdt->fd_filp[i] != NULL)
-		(void) close_fd(fp, i, FALSE /*may_suspend*/);
+  for (i = fdt_next(fp->fp_fdt, fd); i >= 0; i = fdt_next(fp->fp_fdt, i + 1))
+	(void) close_fd(fp, i, FALSE /*may_suspend*/);
   return(OK);
 }
 
@@ -166,7 +165,7 @@ static int limit_access(int fd, struct filp *f, int keep)
 	nf->filp_count = 1;
 	(void) mutex_unlock(&nf->filp_lock);
 	f->filp_count--;
-	fp->fp_fdt->fd_filp[fd] = nf;
+	FDT_FILP(fp->fp_fdt, fd) = nf;
 	f = nf;
   } else
 	f->filp_mode = mode;
@@ -182,12 +181,8 @@ static int limit_access(int fd, struct filp *f, int keep)
 static int maxfd(void)
 {
 /* Return the highest open file descriptor, or -1 (fcntl F_MAXFD). */
-  int i;
 
-  for (i = fp->fp_fdt->fd_size - 1; i >= 0; i--)
-	if (fp->fp_fdt->fd_filp[i] != NULL)
-		break;
-  return(i);
+  return(fdt_max(fp->fp_fdt));
 }
 
 /*===========================================================================*
@@ -210,6 +205,7 @@ int do_fcntl(void)
    * need exclusive mode.
    */
   switch (fcntl_req) {
+    case F_MAXFD:
     case F_DUPFD:
     case F_DUPFD_CLOEXEC:
     case F_GETFD:
@@ -242,7 +238,7 @@ int do_fcntl(void)
 		r = EINVAL;
 	else if ((r = get_fd(fp, fcntl_argx, 0, &new_fd, NULL)) == OK) {
 		f->filp_count++;
-		fp->fp_fdt->fd_filp[new_fd] = f;
+		FDT_FILP(fp->fp_fdt, new_fd) = f;
 		assert(!FDT_CLOEXEC_ISSET(fp->fp_fdt, new_fd));
 		if (fcntl_req == F_DUPFD_CLOEXEC)
 			FDT_CLOEXEC_SET(fp->fp_fdt, new_fd);
@@ -513,7 +509,7 @@ int dupvm(struct fproc *rfp, int pfd, int *vmfd, struct filp **newfilp)
 	 * descriptor of VM keeps the filp open: make it before the wait.
 	 */
 	f->filp_count++;
-	vmf->fp_fdt->fd_filp[procfd] = f;
+	FDT_FILP(vmf->fp_fdt, procfd) = f;
 	lock_filp(f, VNODE_READ);
 
 	assert(f->filp_vno);
@@ -833,6 +829,10 @@ void pm_fork(endpoint_t pproc, endpoint_t cproc, pid_t cpid)
   if (fproc[childno].fp_pid != PID_FREE)
 	panic("VFS: forking on top of in-use child: %d", childno);
 
+  /* The child gets its own copy of the file descriptor table. */
+  if (fdt_copy(&fdtable[childno], fproc[parentno].fp_fdt) != OK)
+	panic("VFS: no memory for the descriptor table of a child");
+
   /* The child gets the directories and umask of the process, also if
    * another thread of the parent changed them.
    */
@@ -844,15 +844,8 @@ void pm_fork(endpoint_t pproc, endpoint_t cproc, pid_t cpid)
   fproc[childno] = fproc[parentno];
   fproc[childno].fp_lock = c_fp_lock;
 
-  /* The child gets its own copy of the file descriptor table. */
   cp = &fproc[childno];
   cp->fp_fdt = &fdtable[childno];
-  assert(cp->fp_fdt->fd_size == fproc[parentno].fp_fdt->fd_size);
-  memcpy(cp->fp_fdt->fd_filp, fproc[parentno].fp_fdt->fd_filp,
-	cp->fp_fdt->fd_size * sizeof(cp->fp_fdt->fd_filp[0]));
-  cp->fp_fdt->fd_cloexec_set = fproc[parentno].fp_fdt->fd_cloexec_set;
-  cp->fp_fdt->fd_nofile_cur = fproc[parentno].fp_fdt->fd_nofile_cur;
-  cp->fp_fdt->fd_nofile_max = fproc[parentno].fp_fdt->fd_nofile_max;
   assert(cp->fp_fdt->fd_wd == NULL && cp->fp_fdt->fd_rd == NULL);
   cp->fp_fdt->fd_dirgen = 0;
   cp->fp_dirgen = 0;
@@ -862,17 +855,16 @@ void pm_fork(endpoint_t pproc, endpoint_t cproc, pid_t cpid)
   pp = &fproc[parentno];
 #endif /* !defined(NDEBUG) */
 
-  for (i = 0; i < cp->fp_fdt->fd_size; i++) {
-	if (cp->fp_fdt->fd_filp[i] == NULL) continue;
+  for (i = fdt_next(cp->fp_fdt, 0); i >= 0; i = fdt_next(cp->fp_fdt, i + 1)) {
 	/* The child does not get the kqueues: their events use the file
 	 * descriptors of the parent.
 	 */
-	if (cp->fp_fdt->fd_filp[i]->filp_kqueue != NULL) {
-		cp->fp_fdt->fd_filp[i] = NULL;
+	if (fdt_filp(cp->fp_fdt, i)->filp_kqueue != NULL) {
+		FDT_FILP(cp->fp_fdt, i) = NULL;
 		FDT_CLOEXEC_CLR(cp->fp_fdt, i);
 		continue;
 	}
-	cp->fp_fdt->fd_filp[i]->filp_count++;
+	fdt_filp(cp->fp_fdt, i)->filp_count++;
   }
 
   /* Fill in new process and endpoint id. */
@@ -1034,7 +1026,8 @@ static void free_proc(int flags)
    * descriptors of a thread belong to its process.
    */
   if (!(fp->fp_flags & FP_THREAD)) {
-	for (i = 0; i < fp->fp_fdt->fd_size; i++)
+	for (i = fdt_next(fp->fp_fdt, 0); i >= 0;
+	    i = fdt_next(fp->fp_fdt, i + 1))
 		(void) close_fd(fp, i, FALSE /*may_suspend*/);
   }
 
@@ -1071,8 +1064,9 @@ static void free_proc(int flags)
 	  if(rfp->fp_pid == PID_FREE) continue;
           if (rfp->fp_tty == dev) rfp->fp_tty = 0;
 
-          for (i = 0; i < rfp->fp_fdt->fd_size; i++) {
-		if ((rfilp = rfp->fp_fdt->fd_filp[i]) == NULL) continue;
+          for (i = fdt_next(rfp->fp_fdt, 0); i >= 0;
+	      i = fdt_next(rfp->fp_fdt, i + 1)) {
+		rfilp = fdt_filp(rfp->fp_fdt, i);
 		if (rfilp->filp_mode == FILP_CLOSED) continue;
 		vp = rfilp->filp_vno;
 		if (!S_ISCHR(vp->v_mode)) continue;
@@ -1446,8 +1440,8 @@ int do_rlimit(void)
 	max = job_m_in.m_lc_vfs_rlimit.max;
 	if (cur > max)
 		return(EINVAL);
-	cur = MIN(cur, (uint64_t)fdt->fd_size);
-	max = MIN(max, (uint64_t)fdt->fd_size);
+	cur = MIN(cur, (uint64_t)FD_TABLE_MAX);
+	max = MIN(max, (uint64_t)FD_TABLE_MAX);
 	/* Only the superuser can make the hard limit larger. */
 	if (max > (uint64_t)fdt->fd_nofile_max && fp->fp_effuid != SU_UID)
 		return(EPERM);

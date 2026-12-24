@@ -118,7 +118,7 @@ static void inotify_wake(struct inotify *in)
 	    rfp->fp_blocked_on != FP_BLOCKED_ON_INOTIFY ||
 	    (rfp->fp_flags & FP_REVIVED))
 		continue;
-	f = rfp->fp_fdt->fd_filp[rfp->fp_inotify.fd];
+	f = fdt_filp(rfp->fp_fdt, rfp->fp_inotify.fd);
 	if (f == NULL || f == in->in_filp)
 		revive(rfp->fp_endpoint, 0);
   }

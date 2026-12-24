@@ -706,14 +706,14 @@ static void vm_fd_open(struct vfs_exec_info *execi)
 	return;
   if (get_fd(vmfp, 0, R_BIT, &fd, &fil) != OK)
 	return;
-  assert(fd >= 0 && fd < vmfp->fp_fdt->fd_size);
-  assert(!vmfp->fp_fdt->fd_filp[fd]);
+  assert(fd >= 0 && fd < FD_TABLE_MAX);
+  assert(!fdt_filp(vmfp->fp_fdt, fd));
 
   /* The filp takes the reference of 'execi' to the vnode. */
   fil->filp_count = 1;
   fil->filp_vno = vp;
   fil->filp_flags = O_RDONLY;
-  vmfp->fp_fdt->fd_filp[fd] = fil;
+  FDT_FILP(vmfp->fp_fdt, fd) = fil;
   execi->vmfd = fd;
   execi->vmfilp = fil;
   execi->args.memmap = vfs_memmap;
@@ -1138,12 +1138,10 @@ static int read_seg(struct exec_info *execi, off_t off, vir_bytes seg_addr, size
  *===========================================================================*/
 static void clo_exec(struct fproc *rfp)
 {
-/* Files can be marked with the FD_CLOEXEC bit (in fp->fp_fdt->fd_cloexec_set).
- */
+/* Close the descriptors that have FD_CLOEXEC. */
   int i;
 
-  /* Check the file desriptors one by one for presence of FD_CLOEXEC. */
-  for (i = 0; i < FD_SETSIZE && i < rfp->fp_fdt->fd_size; i++)
+  for (i = fdt_next(rfp->fp_fdt, 0); i >= 0; i = fdt_next(rfp->fp_fdt, i + 1))
 	if (FDT_CLOEXEC_ISSET(rfp->fp_fdt, i))
 		(void) close_fd(rfp, i, FALSE /*may_suspend*/);
 }

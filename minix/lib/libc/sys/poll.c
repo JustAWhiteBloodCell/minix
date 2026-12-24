@@ -33,12 +33,15 @@
 #include "namespace.h"
 #include <lib.h>
 
+#include <sys/param.h>
 #include <sys/types.h>
 #include <sys/time.h>
 #include <unistd.h>
 #include <sys/poll.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <stdlib.h>
+#include <string.h>
 
 #include <signal.h>
 
@@ -68,27 +71,40 @@ poll_select(struct pollfd *p, nfds_t nfds, const struct timeval *tv,
 	const sigset_t *mask, int check_open)
 {
 	static const struct timeval zero = { 0, 0 };
-	fd_set rd, wr, except;
+	fd_set sets[3], *rd, *wr, *except;
 	nfds_t i;
+	size_t setsize;
 	int highfd, rval, nval = 0;
+
+	/*
+	 * The sets have a bit for each descriptor up to the highest one.  For
+	 * a descriptor at or above FD_SETSIZE, the sets come from malloc.
+	 */
+	highfd = -1;
+	for (i = 0; i < nfds; i++)
+		if (p[i].fd > highfd)
+			highfd = p[i].fd;
+	if (highfd < FD_SETSIZE) {
+		rd = &sets[0];
+		setsize = sizeof(fd_set);
+	} else {
+		setsize = howmany(highfd + 1, __NFDBITS) * sizeof(__fd_mask);
+		if ((rd = malloc(3 * setsize)) == NULL)
+			return -1;
+	}
+	wr = (fd_set *)((char *)rd + setsize);
+	except = (fd_set *)((char *)rd + 2 * setsize);
+	memset(rd, 0, 3 * setsize);
 
 	/*
 	 * select cannot tell us much wrt POLL*BAND, POLLPRI, POLLHUP or
 	 * POLLNVAL.
 	 */
-	FD_ZERO(&rd);
-	FD_ZERO(&wr);
-	FD_ZERO(&except);
-
 	highfd = -1;
 	for (i = 0; i < nfds; i++) {
 		p[i].revents = 0;
 		if (p[i].fd < 0)
 			continue;
-		if (p[i].fd >= FD_SETSIZE) {
-			errno = EINVAL;
-			return -1;
-		}
 		if (check_open && fcntl(p[i].fd, F_GETFD) == -1 &&
 		    errno == EBADF) {
 			p[i].revents = POLLNVAL;
@@ -99,38 +115,44 @@ poll_select(struct pollfd *p, nfds_t nfds, const struct timeval *tv,
 			highfd = p[i].fd;
 
 		if (p[i].events & (POLLIN|POLLRDNORM))
-			FD_SET(p[i].fd, &rd);
+			FD_SET(p[i].fd, rd);
 		if (p[i].events & (POLLOUT|POLLWRNORM|POLLWRBAND))
-			FD_SET(p[i].fd, &wr);
+			FD_SET(p[i].fd, wr);
 		if (p[i].events & (POLLRDBAND|POLLPRI))
-			FD_SET(p[i].fd, &except);
+			FD_SET(p[i].fd, except);
 	}
 
 	if (nval > 0)
 		tv = &zero;
-	rval = __minix_pselect(highfd + 1, &rd, &wr, &except, tv, mask);
-	if (rval < 0 && errno == EBADF && !check_open)
+	rval = __minix_pselect(highfd + 1, rd, wr, except, tv, mask);
+	if (rval < 0 && errno == EBADF && !check_open) {
+		if (rd != &sets[0])
+			free(rd);
 		return poll_select(p, nfds, tv, mask, 1);
-	if (rval < 0)
-		return rval;
-	if (rval == 0)
-		return nval;
+	}
+	if (rval <= 0) {
+		if (rd != &sets[0])
+			free(rd);
+		return rval < 0 ? rval : nval;
+	}
 
 	rval = nval;
 	for (i = 0; i < nfds; i++) {
 		if (p[i].fd < 0 || p[i].revents == POLLNVAL)
 			continue;
-		if (FD_ISSET(p[i].fd, &rd))
+		if (FD_ISSET(p[i].fd, rd))
 			p[i].revents |= p[i].events & (POLLIN|POLLRDNORM);
-		if (FD_ISSET(p[i].fd, &wr))
+		if (FD_ISSET(p[i].fd, wr))
 			p[i].revents |=
 			    p[i].events & (POLLOUT|POLLWRNORM|POLLWRBAND);
-		if (FD_ISSET(p[i].fd, &except))
+		if (FD_ISSET(p[i].fd, except))
 			p[i].revents |= p[i].events & (POLLRDBAND|POLLPRI);
 		/* XXX: POLLERR/POLLHUP/POLLNVAL? */
 		if (p[i].revents != 0)
 			rval++;
 	}
+	if (rd != &sets[0])
+		free(rd);
 	return rval;
 }
 

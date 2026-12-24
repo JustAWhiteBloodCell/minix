@@ -171,7 +171,7 @@ int common_open(char path[PATH_MAX], int oflags, mode_t omode, int for_exec)
   }
 
   /* Claim the file descriptor and filp slot and fill them in. */
-  fp->fp_fdt->fd_filp[fd] = filp;
+  FDT_FILP(fp->fp_fdt, fd) = filp;
   filp->filp_count = 1;
   filp->filp_vno = vp;
   filp->filp_flags = oflags;
@@ -285,7 +285,7 @@ int common_open(char path[PATH_MAX], int oflags, mode_t omode, int for_exec)
 				filp->filp_count = 0; /* don't find self */
 				if ((filp2 = find_filp(vp, b)) != NULL) {
 				    /* Co-reader or writer found. Use it.*/
-				    fp->fp_fdt->fd_filp[fd] = filp2;
+				    FDT_FILP(fp->fp_fdt, fd) = filp2;
 				    filp2->filp_count++;
 				    filp2->filp_vno = vp;
 				    filp2->filp_flags = oflags;
@@ -321,7 +321,7 @@ int common_open(char path[PATH_MAX], int oflags, mode_t omode, int for_exec)
   /* If error, release inode. */
   if (r != OK) {
 	if (r != SUSPEND) {
-		fp->fp_fdt->fd_filp[fd] = NULL;
+		FDT_FILP(fp->fp_fdt, fd) = NULL;
 		filp->filp_vno = NULL;
 		__sync_synchronize();
 		filp->filp_count = 0;	/* another open can use the filp */
@@ -329,7 +329,7 @@ int common_open(char path[PATH_MAX], int oflags, mode_t omode, int for_exec)
 	}
   } else {
 	if (in_path[0] != '\0')
-		inotify_open(fp->fp_fdt->fd_filp[fd], in_path);
+		inotify_open(fdt_filp(fp->fp_fdt, fd), in_path);
 	r = fd;
   }
 
@@ -348,8 +348,6 @@ static int open_fdesc(int nfd, mode_t bits, int oflags)
   struct filp *f;
   int r, fd;
 
-  if (nfd < 0 || nfd >= fp->fp_fdt->fd_size)
-	return(EBADF);
   if ((f = get_filp2(fp, nfd, VNODE_READ)) == NULL)
 	return(err_code);
 
@@ -357,7 +355,7 @@ static int open_fdesc(int nfd, mode_t bits, int oflags)
 	r = EACCES;
   } else if ((r = get_fd(fp, 0, 0, &fd, NULL)) == OK) {
 	f->filp_count++;
-	fp->fp_fdt->fd_filp[fd] = f;
+	FDT_FILP(fp->fp_fdt, fd) = f;
 	if (oflags & O_CLOEXEC)
 		FDT_CLOEXEC_SET(fp->fp_fdt, fd);
 	r = fd;
@@ -796,7 +794,7 @@ close_fd(struct fproc * rfp, int fd_nr, int may_suspend)
   /* first, make all future get_filp2()'s fail; otherwise
    * we might try to close the same fd in different threads
    */
-  rfp->fp_fdt->fd_filp[fd_nr] = NULL;
+  FDT_FILP(rfp->fp_fdt, fd_nr) = NULL;
 
   /* Other threads that wait in a read or write of the pipe end. */
   if (S_ISFIFO(vp->v_mode))

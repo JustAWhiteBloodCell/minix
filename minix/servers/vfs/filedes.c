@@ -95,12 +95,13 @@ int check_fds(struct fproc *rfp, int nfds)
 /* Check whether at least 'nfds' file descriptors can be created in the process
  * 'rfp'.  Return OK on success, or otherwise an appropriate error code.
  */
+  struct fdtable *fdt = rfp->fp_fdt;
   int i;
 
   assert(nfds >= 1);
 
-  for (i = 0; i < rfp->fp_fdt->fd_size; i++) {
-	if (rfp->fp_fdt->fd_filp[i] == NULL) {
+  for (i = 0; i < fdt->fd_nofile_cur; i++) {
+	if (fdt_filp(fdt, i) == NULL) {
 		if (--nfds == 0)
 			return OK;
 	}
@@ -109,28 +110,132 @@ int check_fds(struct fproc *rfp, int nfds)
   return EMFILE;
 }
 
-/* The descriptors of the tables: OPEN_MAX for each process slot, and
- * VM_OPEN_MAX for VM.
- */
-static struct filp *fd_slots[NR_PROCS][OPEN_MAX];
-static struct filp *vm_fd_slots[VM_OPEN_MAX];
+/* Chunk 0 of the table of each process slot. */
+static struct fdchunk fd_chunk0[NR_PROCS];
 
 /*===========================================================================*
  *				fdt_init				     *
  *===========================================================================*/
 void fdt_init(struct fdtable *fdt, int slot)
 {
-/* Give the table of process slot 'slot' its descriptors, all free. */
-  if (slot == _ENDPOINT_P(VM_PROC_NR)) {
-	fdt->fd_filp = vm_fd_slots;
-	fdt->fd_size = VM_OPEN_MAX;
-  } else {
-	fdt->fd_filp = fd_slots[slot];
-	fdt->fd_size = OPEN_MAX;
+/* Give the table of process slot 'slot' its first chunk, with all
+ * descriptors free, and the limits of the boot parameters.
+ */
+  static int nofile_cur = -1, nofile_max;
+
+  if (nofile_cur < 0) {
+	nofile_max = table_size(NOFILE_MAX_PARAM, NOFILE_MAX_DEFAULT,
+		FD_CHUNK, FD_TABLE_MAX);
+	nofile_cur = table_size(NOFILE_PARAM, NOFILE_DEFAULT, 64,
+		nofile_max);
   }
-  memset(fdt->fd_filp, 0, fdt->fd_size * sizeof(fdt->fd_filp[0]));
-  fdt->fd_nofile_cur = fdt->fd_size;
-  fdt->fd_nofile_max = fdt->fd_size;
+
+  memset(fdt->fd_chunk, 0, sizeof(fdt->fd_chunk));
+  memset(&fd_chunk0[slot], 0, sizeof(fd_chunk0[slot]));
+  fdt->fd_chunk[0] = &fd_chunk0[slot];
+  if (slot == _ENDPOINT_P(VM_PROC_NR)) {
+	fdt->fd_nofile_cur = FD_TABLE_MAX;
+	fdt->fd_nofile_max = FD_TABLE_MAX;
+  } else {
+	fdt->fd_nofile_cur = nofile_cur;
+	fdt->fd_nofile_max = nofile_max;
+  }
+}
+
+/*===========================================================================*
+ *				fdt_alloc				     *
+ *===========================================================================*/
+int fdt_alloc(struct fdtable *fdt, int fd)
+{
+/* Allocate the chunk of descriptor 'fd' of table 'fdt', if it is not
+ * allocated. The new chunk has all descriptors free. A thread that reads the
+ * table without its lock sees NULL or the full chunk.
+ */
+  struct fdchunk *c;
+
+  assert(fd >= 0 && fd < FD_TABLE_MAX);
+  if (FDT_CHUNK(fdt, fd) != NULL)
+	return(OK);
+  /* malloc() is not for threads in shared mode. Another call of the process
+   * cannot change the table meanwhile: the caller has the lock of the table.
+   */
+  (void) thread_exclusive();
+  if ((c = calloc(1, sizeof(*c))) == NULL)
+	return(ENOMEM);
+  __sync_synchronize();
+  FDT_CHUNK(fdt, fd) = c;
+  return(OK);
+}
+
+/*===========================================================================*
+ *				fdt_copy				     *
+ *===========================================================================*/
+int fdt_copy(struct fdtable *dst, struct fdtable *src)
+{
+/* Give table 'dst' (of a new process) the descriptors and the FD_CLOEXEC
+ * flags of table 'src', and free the other chunks of 'dst'. The table of
+ * the new process is not in use.
+ */
+  int i;
+
+  for (i = 0; i < FD_CHUNKS; i++) {
+	if (src->fd_chunk[i] != NULL) {
+		if (fdt_alloc(dst, i * FD_CHUNK) != OK)
+			return(ENOMEM);
+		*dst->fd_chunk[i] = *src->fd_chunk[i];
+	} else if (dst->fd_chunk[i] != NULL) {
+		if (i == 0)
+			memset(dst->fd_chunk[0], 0, sizeof(*dst->fd_chunk[0]));
+		else {
+			free(dst->fd_chunk[i]);
+			dst->fd_chunk[i] = NULL;
+		}
+	}
+  }
+  dst->fd_nofile_cur = src->fd_nofile_cur;
+  dst->fd_nofile_max = src->fd_nofile_max;
+  return(OK);
+}
+
+/*===========================================================================*
+ *				fdt_max					     *
+ *===========================================================================*/
+int fdt_max(struct fdtable *fdt)
+{
+/* Give the highest open descriptor of table 'fdt', or -1 if there is none. */
+  struct fdchunk *c;
+  int i, fd;
+
+  for (i = FD_CHUNKS - 1; i >= 0; i--) {
+	if ((c = fdt->fd_chunk[i]) == NULL)
+		continue;
+	for (fd = FD_CHUNK - 1; fd >= 0; fd--)
+		if (c->fc_filp[fd] != NULL)
+			return(i * FD_CHUNK + fd);
+  }
+  return(-1);
+}
+
+/*===========================================================================*
+ *				fdt_next				     *
+ *===========================================================================*/
+int fdt_next(struct fdtable *fdt, int fd)
+{
+/* Give the first open descriptor of table 'fdt' at or above 'fd', or -1 if
+ * there is none. A loop over the open descriptors skips the chunks that are
+ * not allocated.
+ */
+  struct fdchunk *c;
+
+  for (; fd >= 0 && fd < FD_TABLE_MAX; fd++) {
+	if ((c = FDT_CHUNK(fdt, fd)) == NULL) {
+		fd = (fd / FD_CHUNK + 1) * FD_CHUNK - 1;
+		continue;
+	}
+	if (c->fc_filp[fd % FD_CHUNK] != NULL)
+		return(fd);
+  }
+  return(-1);
 }
 
 /*===========================================================================*
@@ -149,7 +254,7 @@ int get_fd(struct fproc *rfp, int start, mode_t bits, int *k, struct filp **fpt)
    * limit of the process (RLIMIT_NOFILE).
    */
   for (i = start; i < limit; i++) {
-	if (rfp->fp_fdt->fd_filp[i] == NULL) {
+	if (fdt_filp(rfp->fp_fdt, i) == NULL) {
 		/* A file descriptor has been located. */
 		*k = i;
 		break;
@@ -158,6 +263,7 @@ int get_fd(struct fproc *rfp, int start, mode_t bits, int *k, struct filp **fpt)
 
   /* Check to see if a file descriptor has been found. */
   if (i >= limit) return(EMFILE);
+  if (fdt_alloc(rfp->fp_fdt, i) != OK) return(ENOMEM);
 
   /* If we don't care about a filp, return now */
   if (fpt == NULL) return(OK);
@@ -240,12 +346,12 @@ get_filp2(
   struct filp *filp;
 
   filp = NULL;
-  if (fild < 0 || fild >= rfp->fp_fdt->fd_size)
+  if (fild < 0 || fild >= FD_TABLE_MAX)
 	err_code = EBADF;
-  else if (locktype != VNODE_OPCL && rfp->fp_fdt->fd_filp[fild] != NULL &&
-		rfp->fp_fdt->fd_filp[fild]->filp_mode == FILP_CLOSED)
+  else if (locktype != VNODE_OPCL && fdt_filp(rfp->fp_fdt, fild) != NULL &&
+		fdt_filp(rfp->fp_fdt, fild)->filp_mode == FILP_CLOSED)
 	err_code = EIO; /* disallow all use except close(2) */
-  else if ((filp = rfp->fp_fdt->fd_filp[fild]) == NULL)
+  else if ((filp = fdt_filp(rfp->fp_fdt, fild)) == NULL)
 	err_code = EBADF;
   else if (locktype != VNODE_NONE)	/* Only lock the filp if requested */
 	lock_filp(filp, locktype);	/* All is fine */
@@ -681,7 +787,7 @@ static int copyfd_newcdev(struct fproc *rfp, devmajor_t major,
   filp->filp_flags = O_RDWR;
   filp->filp_count = 1;
 
-  rfp->fp_fdt->fd_filp[fd] = filp;
+  FDT_FILP(rfp->fp_fdt, fd) = filp;
   if (flags & COPYFD_CLOEXEC)
 	FDT_CLOEXEC_SET(rfp->fp_fdt, fd);
 
@@ -781,8 +887,9 @@ static int own_sockets(const struct fproc *rfp)
 {
   int fd, n = 0;
 
-  for (fd = 0; fd < rfp->fp_fdt->fd_nofile_cur; fd++)
-	n += own_socket(rfp->fp_fdt->fd_filp[fd], rfp->fp_endpoint);
+  for (fd = fdt_next(rfp->fp_fdt, 0); fd >= 0;
+      fd = fdt_next(rfp->fp_fdt, fd + 1))
+	n += own_socket(fdt_filp(rfp->fp_fdt, fd), rfp->fp_endpoint);
   return(n);
 }
 
@@ -870,19 +977,13 @@ int do_copyfd(void)
 	/* FALLTHROUGH */
   case COPYFD_TO:
 	/* Find a free file descriptor slot in the local or remote process. */
-	for (fd = 0; fd < rfp->fp_fdt->fd_nofile_cur; fd++)
-		if (rfp->fp_fdt->fd_filp[fd] == NULL)
-			break;
-
-	/* If found, fill the slot and return the slot number. */
-	if (fd < rfp->fp_fdt->fd_nofile_cur) {
-		rfp->fp_fdt->fd_filp[fd] = rfilp;
+	if ((r = get_fd(rfp, 0, 0, &fd, NULL)) == OK) {
+		FDT_FILP(rfp->fp_fdt, fd) = rfilp;
 		if (flags & COPYFD_CLOEXEC)
 			FDT_CLOEXEC_SET(rfp->fp_fdt, fd);
 		rfilp->filp_count++;
 		r = fd;
-	} else
-		r = EMFILE;
+	}
 
 	break;
 
@@ -892,7 +993,7 @@ int do_copyfd(void)
 	 */
 	if (rfilp->filp_count > 1) {
 		rfilp->filp_count--;
-		rfp->fp_fdt->fd_filp[fd] = NULL;
+		FDT_FILP(rfp->fp_fdt, fd) = NULL;
 		r = OK;
 	} else
 		r = EBADF;
@@ -964,7 +1065,7 @@ get_pfs_fd(int flags, int *fdp, struct filp **filpp)
   filp->filp_flags = O_RDWR | (flags & ~O_CLOEXEC);
   filp->filp_count = 1;
 
-  fp->fp_fdt->fd_filp[fd] = filp;
+  FDT_FILP(fp->fp_fdt, fd) = filp;
   if (flags & O_CLOEXEC)
 	FDT_CLOEXEC_SET(fp->fp_fdt, fd);
 

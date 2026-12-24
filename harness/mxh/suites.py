@@ -1540,6 +1540,10 @@ REGRESS_CHECKS = [
      "8 fcntl locks, PFS 512 pipes, PTY 32, UDS 256, SHMFS 256, IPC 10 "
      "semaphore sets)",
      "cc -o system_tables system_tables.c -lpthread", "./system_tables"),
+    ("a process has thousands of descriptors, and poll, select, kqueue, "
+     "FD_CLOEXEC, fork and closefrom work for them (the table had OPEN_MAX "
+     "entries and poll used an fd_set of 255 bits)",
+     "cc -o fd_many fd_many.c", "./fd_many"),
     ("flock(2) gives an exclusive lock on a descriptor open only for reading "
      "(flock made a POSIX write lock, which needs write access)",
      "cc -o flock_rdonly flock_rdonly.c", "./flock_rdonly"),
