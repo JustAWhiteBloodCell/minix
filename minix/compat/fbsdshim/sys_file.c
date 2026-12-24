@@ -1,0 +1,1301 @@
+/*
+ * File calls of the FreeBSD shim. The shim translates the flags and the
+ * structures of FreeBSD (struct stat, struct dirent, open flags) to those
+ * of MINIX.
+ *
+ * A FreeBSD program sees the files of FreeBSD in FBSD_ROOT first: the
+ * lookup of an absolute path that does not make a file tries
+ * FBSD_ROOT/path, and then path.
+ */
+#include "shim.h"
+
+#include <sys/stat.h>
+#include <sys/dirent.h>
+#include <sys/statvfs.h>
+#include <fcntl.h>
+#include <limits.h>
+#include <minix/callnr.h>
+#include <minix/com.h>
+
+/* The size of the buffer of readv, writev and copy_file_range. */
+#define RWV_BUF		4096
+
+#define FBSD_AT_FDCWD		(-100)	/* the same as AT_FDCWD of MINIX */
+
+/* The open flags of FreeBSD that differ from those of MINIX. The flags in
+ * FBSD_O_SAME have the same values.
+ */
+#define FBSD_O_SAME	(O_ACCMODE | O_NONBLOCK | O_APPEND | O_SHLOCK | \
+	O_EXLOCK | O_ASYNC | O_SYNC | O_NOFOLLOW | O_CREAT | O_TRUNC | O_EXCL | \
+	O_NOCTTY)
+#define FBSD_O_DIRECT		0x00010000
+#define FBSD_O_DIRECTORY	0x00020000
+#define FBSD_O_EXEC		0x00040000
+#define FBSD_O_TTY_INIT		0x00080000
+#define FBSD_O_CLOEXEC		0x00100000
+#define FBSD_O_VERIFY		0x00200000
+#define FBSD_O_PATH		0x00400000
+#define FBSD_O_RESOLVE_BENEATH	0x00800000
+#define FBSD_O_DSYNC		0x01000000
+#define FBSD_O_EMPTY_PATH	0x02000000
+
+static int
+open_flags(uint64_t ff, int *flags)
+{
+	int f = (int) (ff & FBSD_O_SAME);
+
+	if (ff & (FBSD_O_PATH | FBSD_O_RESOLVE_BENEATH | FBSD_O_EMPTY_PATH))
+		return FBSD_EINVAL;
+	if (ff & FBSD_O_DIRECT)
+		f |= O_DIRECT;
+	if (ff & FBSD_O_DIRECTORY)
+		f |= O_DIRECTORY;
+	if (ff & FBSD_O_EXEC)
+		f |= O_SEARCH;
+	if (ff & FBSD_O_CLOEXEC)
+		f |= O_CLOEXEC;
+	if (ff & FBSD_O_DSYNC)
+		f |= O_DSYNC;
+	*flags = f;
+	return 0;
+}
+
+static uint64_t
+fbsd_open_flags(int f)
+{
+	uint64_t ff = (uint64_t) (f & FBSD_O_SAME);
+
+	if (f & O_DIRECT)
+		ff |= FBSD_O_DIRECT;
+	if (f & O_DIRECTORY)
+		ff |= FBSD_O_DIRECTORY;
+	if (f & O_CLOEXEC)
+		ff |= FBSD_O_CLOEXEC;
+	if (f & O_DSYNC)
+		ff |= FBSD_O_DSYNC;
+	return ff;
+}
+
+static size_t
+str_len(const char *s)
+{
+	size_t n = 0;
+
+	while (s[n] != '\0')
+		n++;
+	return n;
+}
+
+/* Send the VFS request 'm' of the path call 'call'. The first path starts
+ * in the directory 'dirfd1', the second path (of VFS_LINK and VFS_RENAME)
+ * in 'dirfd2'. An absolute path does not use its directory.
+ */
+static int
+vfs_at2(int call, message *m, int dirfd1, int dirfd2, int flags,
+	uint64_t *result)
+{
+	message am;
+
+	if (dirfd1 == FBSD_AT_FDCWD && dirfd2 == FBSD_AT_FDCWD && flags == 0 &&
+	    call != VFS_LINK)
+		return shim_call(VFS_PROC_NR, call, m, result);
+	m->m_type = call;
+	memset(&am, 0, sizeof(am));
+	am.m_lc_vfs_at.call = call;
+	am.m_lc_vfs_at.dirfd1 = dirfd1;
+	am.m_lc_vfs_at.dirfd2 = dirfd2;
+	am.m_lc_vfs_at.flags = flags;
+	am.m_lc_vfs_at.msg = (vir_bytes) m;
+	return shim_call(VFS_PROC_NR, VFS_AT, &am, result);
+}
+
+static int
+vfs_at(int call, message *m, int dirfd, int flags, uint64_t *result)
+{
+	return vfs_at2(call, m, dirfd, FBSD_AT_FDCWD, flags, result);
+}
+
+/* A path call. 'fill' puts the path 'path' into the message. The lookup
+ * of an absolute path tries FBSD_ROOT/path first, if 'compat' is set.
+ */
+typedef void (*fill_t)(message *m, const char *path, void *arg);
+
+static int
+path_call(int call, const char *path, int dirfd, int flags, int compat,
+	fill_t fill, void *arg, message *m, uint64_t *result)
+{
+	char buf[PATH_MAX];
+	size_t rlen, plen;
+	message save;
+	int r;
+
+	if (dirfd != FBSD_AT_FDCWD && path[0] == '/')
+		dirfd = FBSD_AT_FDCWD;
+	if (compat && path[0] == '/' && path[1] != '\0') {
+		rlen = sizeof(FBSD_ROOT) - 1;
+		plen = str_len(path);
+		if (rlen + plen < sizeof(buf)) {
+			memcpy(buf, FBSD_ROOT, rlen);
+			memcpy(buf + rlen, path, plen + 1);
+			save = *m;
+			fill(m, buf, arg);
+			r = vfs_at(call, m, dirfd, flags, result);
+			if (r != FBSD_ENOENT && r != FBSD_ENOTDIR)
+				return r;
+			*m = save;
+		}
+	}
+	fill(m, path, arg);
+	return vfs_at(call, m, dirfd, flags, result);
+}
+
+static void
+fill_path(message *m, const char *path, void *arg)
+{
+	size_t len = str_len(path) + 1;
+
+	(void) arg;
+	m->m_lc_vfs_path.len = len;
+	m->m_lc_vfs_path.name = (vir_bytes) path;
+	if (len <= M_PATH_STRING_MAX)
+		memcpy(m->m_lc_vfs_path.buf, path, len);
+}
+
+static void
+fill_creat(message *m, const char *path, void *arg)
+{
+	(void) arg;
+	m->m_lc_vfs_creat.len = str_len(path) + 1;
+	m->m_lc_vfs_creat.name = (vir_bytes) path;
+}
+
+static void
+fill_stat(message *m, const char *path, void *arg)
+{
+	m->m_lc_vfs_stat.len = str_len(path) + 1;
+	m->m_lc_vfs_stat.name = (vir_bytes) path;
+	m->m_lc_vfs_stat.buf = (vir_bytes) arg;
+}
+
+static void
+fill_readlink(message *m, const char *path, void *arg)
+{
+	(void) arg;
+	m->m_lc_vfs_readlink.namelen = str_len(path) + 1;
+	m->m_lc_vfs_readlink.name = (vir_bytes) path;
+}
+
+static int
+do_open(struct shim_frame *f, int dirfd, const char *path, uint64_t fflags,
+	int mode)
+{
+	message m;
+	int flags, r;
+
+	if ((r = open_flags(fflags, &flags)) != 0)
+		return r;
+	memset(&m, 0, sizeof(m));
+	if (flags & O_CREAT) {
+		m.m_lc_vfs_creat.flags = flags;
+		m.m_lc_vfs_creat.mode = mode;
+		return path_call(VFS_CREAT, path, dirfd, 0, 0, fill_creat,
+		    NULL, &m, &f->result);
+	}
+	m.m_lc_vfs_path.flags = flags;
+	return path_call(VFS_OPEN, path, dirfd, 0, 1, fill_path, NULL, &m,
+	    &f->result);
+}
+
+/* open(const char *path, int flags, mode_t mode) */
+int
+sys_open(struct shim_frame *f)
+{
+	return do_open(f, FBSD_AT_FDCWD, (const char *) f->rdi, f->rsi,
+	    (int) f->rdx);
+}
+
+/* openat(int fd, const char *path, int flags, mode_t mode) */
+int
+sys_openat(struct shim_frame *f)
+{
+	return do_open(f, (int) f->rdi, (const char *) f->rsi, f->rdx,
+	    (int) f->r10);
+}
+
+/* close(int fd) */
+int
+sys_close(struct shim_frame *f)
+{
+	message m;
+
+	memset(&m, 0, sizeof(m));
+	m.m_lc_vfs_close.fd = (int) f->rdi;
+	return shim_call(VFS_PROC_NR, VFS_CLOSE, &m, &f->result);
+}
+
+static int
+rw(struct shim_frame *f, int type, int pos)
+{
+	message m;
+
+	memset(&m, 0, sizeof(m));
+	m.m_lc_vfs_readwrite.fd = (int) f->rdi;
+	m.m_lc_vfs_readwrite.buf = (vir_bytes) f->rsi;
+	m.m_lc_vfs_readwrite.len = (size_t) f->rdx;
+	if (pos) {
+		m.m_lc_vfs_readwrite.pos = (off_t) f->r10;
+		m.m_lc_vfs_readwrite.flags = VFS_RW_POS;
+	}
+	return shim_call(VFS_PROC_NR, type, &m, &f->result);
+}
+
+int sys_read(struct shim_frame *f) { return rw(f, VFS_READ, 0); }
+int sys_write(struct shim_frame *f) { return rw(f, VFS_WRITE, 0); }
+int sys_pread(struct shim_frame *f) { return rw(f, VFS_READ, 1); }
+int sys_pwrite(struct shim_frame *f) { return rw(f, VFS_WRITE, 1); }
+
+/* readv() and writev(). A transfer of at most RWV_BUF bytes is one call
+ * through a buffer: a write to a pipe then is atomic, as on FreeBSD. A
+ * larger transfer is one call for each part, and a short transfer ends
+ * it.
+ */
+static int
+rwv(struct shim_frame *f, int type)
+{
+	const uint64_t *iov = (const uint64_t *) f->rsi;
+	int n = (int) f->rdx;
+	struct shim_frame one;
+	char buf[RWV_BUF];
+	uint64_t total = 0, len, done;
+	int i, r;
+
+	if (n < 0 || n > 1024)
+		return FBSD_EINVAL;
+	for (i = 0; i < n; i++) {
+		if ((len = total + iov[2 * i + 1]) < total)
+			return FBSD_EINVAL;
+		total = len;
+	}
+	if (total <= RWV_BUF) {
+		if (type == VFS_WRITE)
+			for (i = 0, len = 0; i < n; i++) {
+				memcpy(buf + len, (void *) iov[2 * i],
+				    iov[2 * i + 1]);
+				len += iov[2 * i + 1];
+			}
+		one = *f;
+		one.rsi = (uint64_t) buf;
+		one.rdx = total;
+		if ((r = rw(&one, type, 0)) != 0)
+			return r;
+		if (type == VFS_READ)
+			for (i = 0, done = 0; i < n && done < one.result; i++) {
+				len = iov[2 * i + 1];
+				if (len > one.result - done)
+					len = one.result - done;
+				memcpy((void *) iov[2 * i], buf + done, len);
+				done += len;
+			}
+		f->result = one.result;
+		return 0;
+	}
+	total = 0;
+	for (i = 0; i < n; i++) {
+		if (iov[2 * i + 1] == 0)
+			continue;
+		one = *f;
+		one.rsi = iov[2 * i];
+		one.rdx = iov[2 * i + 1];
+		if ((r = rw(&one, type, 0)) != 0) {
+			if (total > 0)
+				break;
+			return r;
+		}
+		total += one.result;
+		if (one.result < iov[2 * i + 1])
+			break;
+	}
+	f->result = total;
+	return 0;
+}
+
+int sys_readv(struct shim_frame *f) { return rwv(f, VFS_READ); }
+int sys_writev(struct shim_frame *f) { return rwv(f, VFS_WRITE); }
+
+/* lseek(int fd, off_t offset, int whence) */
+int
+sys_lseek(struct shim_frame *f)
+{
+	message m;
+	int r;
+
+	memset(&m, 0, sizeof(m));
+	m.m_lc_vfs_lseek.fd = (int) f->rdi;
+	m.m_lc_vfs_lseek.offset = (off_t) f->rsi;
+	m.m_lc_vfs_lseek.whence = (int) f->rdx;
+	if ((r = shim_call(VFS_PROC_NR, VFS_LSEEK, &m, &f->result)) != 0)
+		return r;
+	f->result = (uint64_t) m.m_vfs_lc_lseek.offset;
+	return 0;
+}
+
+/* The struct stat of FreeBSD 12 and later. */
+struct fbsd_stat {
+	uint64_t st_dev;
+	uint64_t st_ino;
+	uint64_t st_nlink;
+	uint16_t st_mode;
+	int16_t st_bsdflags;
+	uint32_t st_uid;
+	uint32_t st_gid;
+	int32_t st_padding1;
+	uint64_t st_rdev;
+	int64_t st_atim[2];
+	int64_t st_mtim[2];
+	int64_t st_ctim[2];
+	int64_t st_birthtim[2];
+	int64_t st_size;
+	int64_t st_blocks;
+	int32_t st_blksize;
+	uint32_t st_flags;
+	uint64_t st_gen;
+	uint64_t st_filerev;
+	uint64_t st_spare[9];
+};
+
+static void
+stat_out(const struct stat *st, struct fbsd_stat *fs)
+{
+	memset(fs, 0, sizeof(*fs));
+	fs->st_dev = st->st_dev;
+	fs->st_ino = st->st_ino;
+	fs->st_nlink = st->st_nlink;
+	fs->st_mode = st->st_mode;
+	fs->st_uid = st->st_uid;
+	fs->st_gid = st->st_gid;
+	fs->st_rdev = st->st_rdev;
+	fs->st_atim[0] = st->st_atim.tv_sec;
+	fs->st_atim[1] = st->st_atim.tv_nsec;
+	fs->st_mtim[0] = st->st_mtim.tv_sec;
+	fs->st_mtim[1] = st->st_mtim.tv_nsec;
+	fs->st_ctim[0] = st->st_ctim.tv_sec;
+	fs->st_ctim[1] = st->st_ctim.tv_nsec;
+	fs->st_birthtim[0] = st->st_birthtim.tv_sec;
+	fs->st_birthtim[1] = st->st_birthtim.tv_nsec;
+	fs->st_size = st->st_size;
+	fs->st_blocks = st->st_blocks;
+	fs->st_blksize = st->st_blksize;
+	fs->st_flags = st->st_flags;
+	fs->st_gen = st->st_gen;
+}
+
+/* fstat(int fd, struct stat *sb) */
+int
+sys_fstat(struct shim_frame *f)
+{
+	struct stat st;
+	message m;
+	int r;
+
+	memset(&m, 0, sizeof(m));
+	m.m_lc_vfs_fstat.fd = (int) f->rdi;
+	m.m_lc_vfs_fstat.buf = (vir_bytes) &st;
+	if ((r = shim_call(VFS_PROC_NR, VFS_FSTAT, &m, &f->result)) != 0)
+		return r;
+	stat_out(&st, (struct fbsd_stat *) f->rsi);
+	f->result = 0;
+	return 0;
+}
+
+#define FBSD_AT_SYMLINK_NOFOLLOW	0x200
+#define FBSD_AT_EACCESS			0x100
+
+/* fstatat(int fd, const char *path, struct stat *buf, int flag) */
+int
+sys_fstatat(struct shim_frame *f)
+{
+	struct stat st;
+	message m;
+	int r;
+
+	if (f->r10 & ~(uint64_t) FBSD_AT_SYMLINK_NOFOLLOW)
+		return FBSD_EINVAL;
+	memset(&m, 0, sizeof(m));
+	if ((r = path_call((f->r10 & FBSD_AT_SYMLINK_NOFOLLOW) ? VFS_LSTAT :
+	    VFS_STAT, (const char *) f->rsi, (int) f->rdi, 0, 1, fill_stat,
+	    &st, &m, &f->result)) != 0)
+		return r;
+	stat_out(&st, (struct fbsd_stat *) f->rdx);
+	f->result = 0;
+	return 0;
+}
+
+static int
+do_access(struct shim_frame *f, int dirfd, const char *path, int mode,
+	int flags)
+{
+	message m;
+
+	if (flags & ~FBSD_AT_EACCESS)
+		return FBSD_EINVAL;
+	memset(&m, 0, sizeof(m));
+	m.m_lc_vfs_path.mode = mode;
+	return path_call(VFS_ACCESS, path, dirfd, flags, 1, fill_path, NULL,
+	    &m, &f->result);
+}
+
+/* access(const char *path, int amode) */
+int
+sys_access(struct shim_frame *f)
+{
+	return do_access(f, FBSD_AT_FDCWD, (const char *) f->rdi,
+	    (int) f->rsi, 0);
+}
+
+/* faccessat(int fd, const char *path, int mode, int flag) */
+int
+sys_faccessat(struct shim_frame *f)
+{
+	return do_access(f, (int) f->rdi, (const char *) f->rsi, (int) f->rdx,
+	    (int) f->r10);
+}
+
+static int
+do_readlink(struct shim_frame *f, int dirfd, const char *path, char *buf,
+	size_t size)
+{
+	message m;
+
+	memset(&m, 0, sizeof(m));
+	m.m_lc_vfs_readlink.buf = (vir_bytes) buf;
+	m.m_lc_vfs_readlink.bufsize = size;
+	return path_call(VFS_READLINK, path, dirfd, 0, 1, fill_readlink, NULL,
+	    &m, &f->result);
+}
+
+/* readlink(const char *path, char *buf, size_t count) */
+int
+sys_readlink(struct shim_frame *f)
+{
+	return do_readlink(f, FBSD_AT_FDCWD, (const char *) f->rdi,
+	    (char *) f->rsi, f->rdx);
+}
+
+/* readlinkat(int fd, const char *path, char *buf, size_t bufsize) */
+int
+sys_readlinkat(struct shim_frame *f)
+{
+	return do_readlink(f, (int) f->rdi, (const char *) f->rsi,
+	    (char *) f->rdx, f->r10);
+}
+
+/* The ioctl requests of FreeBSD for terminals have the same numbers and
+ * structures as those of MINIX (both come from 4.4BSD): TIOCGETA,
+ * TIOCSETA, TIOCGWINSZ and others.
+ */
+int
+sys_ioctl(struct shim_frame *f)
+{
+	message m;
+
+	memset(&m, 0, sizeof(m));
+	m.m_lc_vfs_ioctl.fd = (int) f->rdi;
+	m.m_lc_vfs_ioctl.req = (unsigned long) f->rsi;
+	m.m_lc_vfs_ioctl.arg = (vir_bytes) f->rdx;
+	return shim_call(VFS_PROC_NR, VFS_IOCTL, &m, &f->result);
+}
+
+#define FBSD_F_DUPFD		0
+#define FBSD_F_GETFD		1
+#define FBSD_F_SETFD		2
+#define FBSD_F_GETFL		3
+#define FBSD_F_SETFL		4
+#define FBSD_F_GETOWN		5
+#define FBSD_F_SETOWN		6
+#define FBSD_F_GETLK		11
+#define FBSD_F_SETLK		12
+#define FBSD_F_SETLKW		13
+#define FBSD_F_DUPFD_CLOEXEC	17
+
+static int
+vfs_fcntl(int fd, int cmd, int arg_int, vir_bytes arg_ptr, uint64_t *result)
+{
+	message m;
+
+	memset(&m, 0, sizeof(m));
+	m.m_lc_vfs_fcntl.fd = fd;
+	m.m_lc_vfs_fcntl.cmd = cmd;
+	m.m_lc_vfs_fcntl.arg_int = arg_int;
+	m.m_lc_vfs_fcntl.arg_ptr = arg_ptr;
+	return shim_call(VFS_PROC_NR, VFS_FCNTL, &m, result);
+}
+
+/* fcntl(int fd, int cmd, long arg). The struct flock of FreeBSD starts with
+ * the struct flock of MINIX.
+ */
+int
+sys_fcntl(struct shim_frame *f)
+{
+	int fd = (int) f->rdi, arg = (int) f->rdx, flags, r;
+
+	switch (f->rsi) {
+	case FBSD_F_DUPFD:
+		return vfs_fcntl(fd, F_DUPFD, arg, 0, &f->result);
+	case FBSD_F_DUPFD_CLOEXEC:
+		return vfs_fcntl(fd, F_DUPFD_CLOEXEC, arg, 0, &f->result);
+	case FBSD_F_GETFD:
+		return vfs_fcntl(fd, F_GETFD, 0, 0, &f->result);
+	case FBSD_F_SETFD:
+		return vfs_fcntl(fd, F_SETFD, arg, 0, &f->result);
+	case FBSD_F_GETFL:
+		if ((r = vfs_fcntl(fd, F_GETFL, 0, 0, &f->result)) != 0)
+			return r;
+		f->result = fbsd_open_flags((int) f->result);
+		return 0;
+	case FBSD_F_SETFL:
+		if ((r = open_flags((uint64_t) (unsigned int) arg, &flags)) != 0)
+			return r;
+		return vfs_fcntl(fd, F_SETFL, flags, 0, &f->result);
+	case FBSD_F_GETOWN:
+		return vfs_fcntl(fd, F_GETOWN, 0, 0, &f->result);
+	case FBSD_F_SETOWN:
+		return vfs_fcntl(fd, F_SETOWN, arg, 0, &f->result);
+	case FBSD_F_GETLK:
+		return vfs_fcntl(fd, F_GETLK, 0, f->rdx, &f->result);
+	case FBSD_F_SETLK:
+		return vfs_fcntl(fd, F_SETLK, 0, f->rdx, &f->result);
+	case FBSD_F_SETLKW:
+		return vfs_fcntl(fd, F_SETLKW, 0, f->rdx, &f->result);
+	default:
+		return FBSD_EINVAL;
+	}
+}
+
+/* dup(int fd) */
+int
+sys_dup(struct shim_frame *f)
+{
+	return vfs_fcntl((int) f->rdi, F_DUPFD, 0, 0, &f->result);
+}
+
+/* dup2(int from, int to) */
+int
+sys_dup2(struct shim_frame *f)
+{
+	message m;
+	uint64_t res;
+	int from = (int) f->rdi, to = (int) f->rsi, r;
+
+	if (from == to) {
+		if ((r = vfs_fcntl(from, F_GETFD, 0, 0, &res)) != 0)
+			return r;
+		f->result = (uint64_t) to;
+		return 0;
+	}
+	memset(&m, 0, sizeof(m));
+	m.m_lc_vfs_close.fd = to;
+	(void) shim_call(VFS_PROC_NR, VFS_CLOSE, &m, &res);
+	if ((r = vfs_fcntl(from, F_DUPFD, to, 0, &f->result)) != 0)
+		return r;
+	if ((int) f->result != to)
+		return FBSD_EBADF;
+	return 0;
+}
+
+/* pipe2(int fildes[2], int flags) */
+int
+sys_pipe2(struct shim_frame *f)
+{
+	int *fds = (int *) f->rdi;
+	message m;
+	int flags, r;
+
+	if ((r = open_flags(f->rsi, &flags)) != 0)
+		return r;
+	memset(&m, 0, sizeof(m));
+	m.m_lc_vfs_pipe2.flags = flags;
+	m.m_lc_vfs_pipe2.oflags = flags;
+	if ((r = shim_call(VFS_PROC_NR, VFS_PIPE2, &m, &f->result)) != 0)
+		return r;
+	fds[0] = m.m_vfs_lc_fdpair.fd0;
+	fds[1] = m.m_vfs_lc_fdpair.fd1;
+	f->result = 0;
+	return 0;
+}
+
+/* The struct dirent of FreeBSD 12 and later. */
+struct fbsd_dirent {
+	uint64_t d_fileno;
+	int64_t d_off;
+	uint16_t d_reclen;
+	uint8_t d_type;
+	uint8_t d_pad0;
+	uint16_t d_namlen;
+	uint16_t d_pad1;
+	char d_name[256];
+};
+
+#define FBSD_DIRENT_HDR		24	/* offsetof(struct fbsd_dirent, d_name) */
+
+/* getdirentries(int fd, char *buf, size_t nbytes, off_t *basep). A FreeBSD
+ * entry is at most twice as long as the MINIX entry for the same name (16
+ * bytes more, and a MINIX entry has 16 bytes or more). Thus the shim reads
+ * at most nbytes / 2 bytes of MINIX entries into a buffer on the stack, and
+ * all of them fit into 'buf'. *basep gets the position of the directory
+ * before the call.
+ */
+int
+sys_getdirentries(struct shim_frame *f)
+{
+	char mbuf[2048];
+	char *out = (char *) f->rsi;
+	size_t nbytes = f->rdx, used = 0, len, off, want;
+	int64_t *basep = (int64_t *) f->r10;
+	struct dirent *d;
+	struct fbsd_dirent *fd;
+	message m;
+	uint64_t res, got;
+	int r;
+
+	if (basep != NULL) {
+		memset(&m, 0, sizeof(m));
+		m.m_lc_vfs_lseek.fd = (int) f->rdi;
+		m.m_lc_vfs_lseek.whence = SEEK_CUR;
+		if ((r = shim_call(VFS_PROC_NR, VFS_LSEEK, &m, &res)) != 0)
+			return r;
+		*basep = (int64_t) m.m_vfs_lc_lseek.offset;
+	}
+
+	want = nbytes / 2;
+	if (want > sizeof(mbuf))
+		want = sizeof(mbuf);
+	memset(&m, 0, sizeof(m));
+	m.m_lc_vfs_readwrite.fd = (int) f->rdi;
+	m.m_lc_vfs_readwrite.buf = (vir_bytes) mbuf;
+	m.m_lc_vfs_readwrite.len = want;
+	if ((r = shim_call(VFS_PROC_NR, VFS_GETDENTS, &m, &got)) != 0)
+		return r;
+
+	for (off = 0; off < got && off < want; off += d->d_reclen) {
+		d = (struct dirent *) (mbuf + off);
+		if (d->d_reclen == 0 || d->d_namlen > 255)
+			break;
+		len = (FBSD_DIRENT_HDR + d->d_namlen + 1 + 7) & ~(size_t) 7;
+		if (used + len > nbytes)
+			break;
+		fd = (struct fbsd_dirent *) (out + used);
+		memset(fd, 0, len);
+		fd->d_fileno = d->d_fileno;
+		fd->d_reclen = (uint16_t) len;
+		fd->d_type = d->d_type;
+		fd->d_namlen = d->d_namlen;
+		memcpy(fd->d_name, d->d_name, d->d_namlen);
+		used += len;
+	}
+	f->result = used;
+	return 0;
+}
+
+static int
+path_only(struct shim_frame *f, int call, const char *path, int dirfd,
+	int flags, int mode)
+{
+	message m;
+
+	memset(&m, 0, sizeof(m));
+	m.m_lc_vfs_path.mode = mode;
+	return path_call(call, path, dirfd, flags, 0, fill_path, NULL, &m,
+	    &f->result);
+}
+
+/* chdir(const char *path) */
+int
+sys_chdir(struct shim_frame *f)
+{
+	message m;
+
+	memset(&m, 0, sizeof(m));
+	return path_call(VFS_CHDIR, (const char *) f->rdi, FBSD_AT_FDCWD, 0,
+	    0, fill_path, NULL, &m, &f->result);
+}
+
+/* fchdir(int fd) */
+int
+sys_fchdir(struct shim_frame *f)
+{
+	message m;
+
+	memset(&m, 0, sizeof(m));
+	m.m_lc_vfs_fchdir.fd = (int) f->rdi;
+	return shim_call(VFS_PROC_NR, VFS_FCHDIR, &m, &f->result);
+}
+
+/* unlink(const char *path) */
+int
+sys_unlink(struct shim_frame *f)
+{
+	return path_only(f, VFS_UNLINK, (const char *) f->rdi, FBSD_AT_FDCWD,
+	    0, 0);
+}
+
+#define FBSD_AT_REMOVEDIR	0x800
+
+/* unlinkat(int fd, const char *path, int flag) */
+int
+sys_unlinkat(struct shim_frame *f)
+{
+	if (f->rdx & ~(uint64_t) FBSD_AT_REMOVEDIR)
+		return FBSD_EINVAL;
+	return path_only(f, (f->rdx & FBSD_AT_REMOVEDIR) ? VFS_RMDIR :
+	    VFS_UNLINK, (const char *) f->rsi, (int) f->rdi, 0, 0);
+}
+
+/* mkdir(const char *path, mode_t mode) */
+int
+sys_mkdir(struct shim_frame *f)
+{
+	return path_only(f, VFS_MKDIR, (const char *) f->rdi, FBSD_AT_FDCWD,
+	    0, (int) f->rsi);
+}
+
+/* mkdirat(int fd, const char *path, mode_t mode) */
+int
+sys_mkdirat(struct shim_frame *f)
+{
+	return path_only(f, VFS_MKDIR, (const char *) f->rsi, (int) f->rdi,
+	    0, (int) f->rdx);
+}
+
+/* umask(mode_t numask) */
+int
+sys_umask(struct shim_frame *f)
+{
+	message m;
+
+	memset(&m, 0, sizeof(m));
+	m.m_lc_vfs_umask.mask = (mode_t) f->rdi;
+	return shim_call(VFS_PROC_NR, VFS_UMASK, &m, &f->result);
+}
+
+static int
+at_dir(int dirfd, const char *path)
+{
+	return path[0] == '/' ? FBSD_AT_FDCWD : dirfd;
+}
+
+#define FBSD_AT_SYMLINK_FOLLOW	0x400
+
+/* The calls with two paths: link, symlink and rename. VFS looks up only
+ * the second path of symlink.
+ */
+static int
+two_paths(struct shim_frame *f, int call, const char *p1, int fd1,
+	const char *p2, int fd2, int flags)
+{
+	message m;
+
+	memset(&m, 0, sizeof(m));
+	m.m_lc_vfs_link.len1 = str_len(p1) + 1;
+	m.m_lc_vfs_link.len2 = str_len(p2) + 1;
+	m.m_lc_vfs_link.name1 = (vir_bytes) p1;
+	m.m_lc_vfs_link.name2 = (vir_bytes) p2;
+	return vfs_at2(call, &m, call == VFS_SYMLINK ? at_dir(fd2, p2) :
+	    at_dir(fd1, p1), call == VFS_SYMLINK ? FBSD_AT_FDCWD :
+	    at_dir(fd2, p2), flags, &f->result);
+}
+
+/* link(const char *path, const char *to) */
+int
+sys_link(struct shim_frame *f)
+{
+	return two_paths(f, VFS_LINK, (const char *) f->rdi, FBSD_AT_FDCWD,
+	    (const char *) f->rsi, FBSD_AT_FDCWD, 0);
+}
+
+/* linkat(int fd1, const char *path1, int fd2, const char *path2, int flag) */
+int
+sys_linkat(struct shim_frame *f)
+{
+	if (f->r8 & ~(uint64_t) FBSD_AT_SYMLINK_FOLLOW)
+		return FBSD_EINVAL;
+	return two_paths(f, VFS_LINK, (const char *) f->rsi, (int) f->rdi,
+	    (const char *) f->r10, (int) f->rdx, (int) f->r8);
+}
+
+/* symlink(const char *path, const char *link) */
+int
+sys_symlink(struct shim_frame *f)
+{
+	return two_paths(f, VFS_SYMLINK, (const char *) f->rdi, FBSD_AT_FDCWD,
+	    (const char *) f->rsi, FBSD_AT_FDCWD, 0);
+}
+
+/* symlinkat(const char *path1, int fd, const char *path2) */
+int
+sys_symlinkat(struct shim_frame *f)
+{
+	return two_paths(f, VFS_SYMLINK, (const char *) f->rdi, FBSD_AT_FDCWD,
+	    (const char *) f->rdx, (int) f->rsi, 0);
+}
+
+/* rename(const char *from, const char *to) */
+int
+sys_rename(struct shim_frame *f)
+{
+	return two_paths(f, VFS_RENAME, (const char *) f->rdi, FBSD_AT_FDCWD,
+	    (const char *) f->rsi, FBSD_AT_FDCWD, 0);
+}
+
+/* renameat(int fromfd, const char *from, int tofd, const char *to) */
+int
+sys_renameat(struct shim_frame *f)
+{
+	return two_paths(f, VFS_RENAME, (const char *) f->rsi, (int) f->rdi,
+	    (const char *) f->r10, (int) f->rdx, 0);
+}
+
+/* rmdir(const char *path) */
+int
+sys_rmdir(struct shim_frame *f)
+{
+	return path_only(f, VFS_RMDIR, (const char *) f->rdi, FBSD_AT_FDCWD,
+	    0, 0);
+}
+
+/* fchmodat(int fd, const char *path, mode_t mode, int flag). VFS follows
+ * symbolic links; with AT_SYMLINK_NOFOLLOW the mode of a link cannot
+ * change (EOPNOTSUPP), as on FreeBSD file systems without lchmod.
+ */
+static int
+chmod_at(struct shim_frame *f, int dirfd, const char *path, int mode,
+	int flags)
+{
+	struct shim_frame sf;
+	struct fbsd_stat st;
+	int r;
+
+	if (flags & ~FBSD_AT_SYMLINK_NOFOLLOW)
+		return FBSD_EINVAL;
+	if (flags & FBSD_AT_SYMLINK_NOFOLLOW) {
+		sf = *f;
+		sf.rdi = (uint64_t) dirfd;
+		sf.rsi = (uint64_t) path;
+		sf.rdx = (uint64_t) &st;
+		sf.r10 = FBSD_AT_SYMLINK_NOFOLLOW;
+		if ((r = sys_fstatat(&sf)) != 0)
+			return r;
+		if ((st.st_mode & 0170000) == 0120000)
+			return FBSD_EOPNOTSUPP;
+	}
+	return path_only(f, VFS_CHMOD, path, at_dir(dirfd, path), 0, mode);
+}
+
+/* chmod(const char *path, mode_t mode) */
+int
+sys_chmod(struct shim_frame *f)
+{
+	return chmod_at(f, FBSD_AT_FDCWD, (const char *) f->rdi, (int) f->rsi,
+	    0);
+}
+
+int
+sys_fchmodat(struct shim_frame *f)
+{
+	return chmod_at(f, (int) f->rdi, (const char *) f->rsi, (int) f->rdx,
+	    (int) f->r10);
+}
+
+/* fchmod(int fd, mode_t mode) */
+int
+sys_fchmod(struct shim_frame *f)
+{
+	message m;
+
+	memset(&m, 0, sizeof(m));
+	m.m_lc_vfs_fchmod.fd = (int) f->rdi;
+	m.m_lc_vfs_fchmod.mode = (mode_t) f->rsi;
+	return shim_call(VFS_PROC_NR, VFS_FCHMOD, &m, &f->result);
+}
+
+/* fchownat(int fd, const char *path, uid_t owner, gid_t group, int flag).
+ * VFS follows symbolic links: lchown of a link changes nothing.
+ */
+static int
+chown_at(struct shim_frame *f, int dirfd, const char *path, uint32_t owner,
+	uint32_t group, int flags)
+{
+	message m;
+
+	if (flags & ~FBSD_AT_SYMLINK_NOFOLLOW)
+		return FBSD_EINVAL;
+	memset(&m, 0, sizeof(m));
+	m.m_lc_vfs_chown.len = str_len(path) + 1;
+	m.m_lc_vfs_chown.owner = owner;
+	m.m_lc_vfs_chown.group = group;
+	m.m_lc_vfs_chown.name = (vir_bytes) path;
+	return vfs_at(VFS_CHOWN, &m, at_dir(dirfd, path), 0, &f->result);
+}
+
+int
+sys_chown(struct shim_frame *f)
+{
+	return chown_at(f, FBSD_AT_FDCWD, (const char *) f->rdi,
+	    (uint32_t) f->rsi, (uint32_t) f->rdx, 0);
+}
+
+int
+sys_lchown(struct shim_frame *f)
+{
+	struct shim_frame sf;
+	struct fbsd_stat st;
+	int r;
+
+	sf = *f;
+	sf.rdi = (uint64_t) FBSD_AT_FDCWD;
+	sf.rsi = f->rdi;
+	sf.rdx = (uint64_t) &st;
+	sf.r10 = FBSD_AT_SYMLINK_NOFOLLOW;
+	if ((r = sys_fstatat(&sf)) != 0)
+		return r;
+	if ((st.st_mode & 0170000) == 0120000) {
+		f->result = 0;
+		return 0;
+	}
+	return sys_chown(f);
+}
+
+int
+sys_fchownat(struct shim_frame *f)
+{
+	return chown_at(f, (int) f->rdi, (const char *) f->rsi,
+	    (uint32_t) f->rdx, (uint32_t) f->r10, (int) f->r8);
+}
+
+/* fchown(int fd, uid_t owner, gid_t group) */
+int
+sys_fchown(struct shim_frame *f)
+{
+	message m;
+
+	memset(&m, 0, sizeof(m));
+	m.m_lc_vfs_chown.fd = (int) f->rdi;
+	m.m_lc_vfs_chown.owner = (uint32_t) f->rsi;
+	m.m_lc_vfs_chown.group = (uint32_t) f->rdx;
+	return shim_call(VFS_PROC_NR, VFS_FCHOWN, &m, &f->result);
+}
+
+/* truncate(const char *path, off_t length) */
+int
+sys_truncate(struct shim_frame *f)
+{
+	const char *path = (const char *) f->rdi;
+	message m;
+
+	memset(&m, 0, sizeof(m));
+	m.m_lc_vfs_truncate.name = (vir_bytes) path;
+	m.m_lc_vfs_truncate.len = str_len(path) + 1;
+	m.m_lc_vfs_truncate.offset = (off_t) f->rsi;
+	return shim_call(VFS_PROC_NR, VFS_TRUNCATE, &m, &f->result);
+}
+
+/* ftruncate(int fd, off_t length) */
+int
+sys_ftruncate(struct shim_frame *f)
+{
+	message m;
+
+	memset(&m, 0, sizeof(m));
+	m.m_lc_vfs_truncate.fd = (int) f->rdi;
+	m.m_lc_vfs_truncate.offset = (off_t) f->rsi;
+	return shim_call(VFS_PROC_NR, VFS_FTRUNCATE, &m, &f->result);
+}
+
+/* fsync(int fd) and fdatasync(int fd) */
+int
+sys_fsync(struct shim_frame *f)
+{
+	message m;
+
+	memset(&m, 0, sizeof(m));
+	m.m_lc_vfs_fsync.fd = (int) f->rdi;
+	return shim_call(VFS_PROC_NR, VFS_FSYNC, &m, &f->result);
+}
+
+/* sync(void) */
+int
+sys_sync(struct shim_frame *f)
+{
+	message m;
+
+	memset(&m, 0, sizeof(m));
+	return shim_call(VFS_PROC_NR, VFS_SYNC, &m, &f->result);
+}
+
+/* The times of utimensat and futimens. UTIME_NOW and UTIME_OMIT have other
+ * values on FreeBSD.
+ */
+#define FBSD_UTIME_NOW	(-1L)
+#define FBSD_UTIME_OMIT	(-2L)
+
+static long
+utime_nsec(long nsec)
+{
+	if (nsec == FBSD_UTIME_NOW)
+		return UTIME_NOW;
+	if (nsec == FBSD_UTIME_OMIT)
+		return UTIME_OMIT;
+	return nsec;
+}
+
+static int
+set_times(struct shim_frame *f, int fd, int dirfd, const char *path,
+	const int64_t *tv, int flags)
+{
+	message m;
+
+	if (flags & ~FBSD_AT_SYMLINK_NOFOLLOW)
+		return FBSD_EINVAL;
+	memset(&m, 0, sizeof(m));
+	if (tv == NULL) {
+		m.m_vfs_utimens.ansec = UTIME_NOW;
+		m.m_vfs_utimens.mnsec = UTIME_NOW;
+	} else {
+		m.m_vfs_utimens.atime = tv[0];
+		m.m_vfs_utimens.ansec = utime_nsec(tv[1]);
+		m.m_vfs_utimens.mtime = tv[2];
+		m.m_vfs_utimens.mnsec = utime_nsec(tv[3]);
+	}
+	m.m_vfs_utimens.flags = flags;
+	if (path == NULL) {
+		m.m_vfs_utimens.fd = fd;
+		return shim_call(VFS_PROC_NR, VFS_UTIMENS, &m, &f->result);
+	}
+	if (path[0] == '\0')
+		return FBSD_ENOENT;
+	m.m_vfs_utimens.len = str_len(path) + 1;
+	m.m_vfs_utimens.name = (char *) path;
+	return vfs_at(VFS_UTIMENS, &m, at_dir(dirfd, path), 0, &f->result);
+}
+
+/* futimens(int fd, const struct timespec times[2]) */
+int
+sys_futimens(struct shim_frame *f)
+{
+	return set_times(f, (int) f->rdi, FBSD_AT_FDCWD, NULL,
+	    (const int64_t *) f->rsi, 0);
+}
+
+/* utimensat(int fd, const char *path, const struct timespec times[2],
+ * int flag)
+ */
+int
+sys_utimensat(struct shim_frame *f)
+{
+	return set_times(f, -1, (int) f->rdi, (const char *) f->rsi,
+	    (const int64_t *) f->rdx, (int) f->r10);
+}
+
+/* utimes(const char *path, const struct timeval *tv), and lutimes and
+ * futimes: microseconds to nanoseconds.
+ */
+static int
+utimes_tv(struct shim_frame *f, int fd, const char *path,
+	const int64_t *tv, int flags)
+{
+	int64_t ts[4];
+
+	if (tv == NULL)
+		return set_times(f, fd, FBSD_AT_FDCWD, path, NULL, flags);
+	ts[0] = tv[0];
+	ts[1] = tv[1] * 1000;
+	ts[2] = tv[2];
+	ts[3] = tv[3] * 1000;
+	return set_times(f, fd, FBSD_AT_FDCWD, path, ts, flags);
+}
+
+int
+sys_utimes(struct shim_frame *f)
+{
+	return utimes_tv(f, -1, (const char *) f->rdi,
+	    (const int64_t *) f->rsi, 0);
+}
+
+int
+sys_lutimes(struct shim_frame *f)
+{
+	return utimes_tv(f, -1, (const char *) f->rdi,
+	    (const int64_t *) f->rsi, FBSD_AT_SYMLINK_NOFOLLOW);
+}
+
+int
+sys_futimes(struct shim_frame *f)
+{
+	return utimes_tv(f, (int) f->rdi, NULL, (const int64_t *) f->rsi, 0);
+}
+
+/* struct statfs of FreeBSD 12 and later. */
+struct fbsd_statfs {
+	uint32_t f_version;
+	uint32_t f_type;
+	uint64_t f_flags;
+	uint64_t f_bsize;
+	uint64_t f_iosize;
+	uint64_t f_blocks;
+	uint64_t f_bfree;
+	int64_t f_bavail;
+	uint64_t f_files;
+	int64_t f_ffree;
+	uint64_t f_syncwrites;
+	uint64_t f_asyncwrites;
+	uint64_t f_syncreads;
+	uint64_t f_asyncreads;
+	uint32_t f_nvnodelistsize;
+	uint32_t f_spare0;
+	uint64_t f_spare[9];
+	uint32_t f_namemax;
+	uint32_t f_owner;
+	int32_t f_fsid[2];
+	char f_charspare[80];
+	char f_fstypename[16];
+	char f_mntfromname[1024];
+	char f_mntonname[1024];
+};
+
+typedef char check_statfs[sizeof(struct fbsd_statfs) == 2344 ? 1 : -1];
+
+#define FBSD_STATFS_VERSION	0x20140518
+/* The mount flags with the same values on MINIX and FreeBSD: RDONLY,
+ * SYNCHRONOUS, NOEXEC, NOSUID, NODEV, ASYNC.
+ */
+#define FBSD_MNT_SAME		0x5f
+
+static void
+copy_name(char *to, size_t size, const char *from)
+{
+	size_t i;
+
+	for (i = 0; i + 1 < size && from[i] != '\0'; i++)
+		to[i] = from[i];
+	memset(to + i, 0, size - i);
+}
+
+static void
+statfs_out(const struct statvfs *sv, struct fbsd_statfs *sf)
+{
+	memset(sf, 0, sizeof(*sf));
+	sf->f_version = FBSD_STATFS_VERSION;
+	sf->f_flags = sv->f_flag & FBSD_MNT_SAME;
+	sf->f_bsize = sv->f_frsize;
+	sf->f_iosize = sv->f_iosize;
+	sf->f_blocks = sv->f_blocks;
+	sf->f_bfree = sv->f_bfree;
+	sf->f_bavail = (int64_t) sv->f_bavail;
+	sf->f_files = sv->f_files;
+	sf->f_ffree = (int64_t) sv->f_favail;
+	sf->f_syncwrites = sv->f_syncwrites;
+	sf->f_asyncwrites = sv->f_asyncwrites;
+	sf->f_syncreads = sv->f_syncreads;
+	sf->f_asyncreads = sv->f_asyncreads;
+	sf->f_namemax = (uint32_t) sv->f_namemax;
+	sf->f_owner = sv->f_owner;
+	sf->f_fsid[0] = sv->f_fsidx.__fsid_val[0];
+	sf->f_fsid[1] = sv->f_fsidx.__fsid_val[1];
+	copy_name(sf->f_fstypename, sizeof(sf->f_fstypename),
+	    sv->f_fstypename);
+	copy_name(sf->f_mntfromname, sizeof(sf->f_mntfromname),
+	    sv->f_mntfromname);
+	copy_name(sf->f_mntonname, sizeof(sf->f_mntonname), sv->f_mntonname);
+}
+
+static int
+statfs_call(struct shim_frame *f, int fd, const char *path,
+	struct fbsd_statfs *sf)
+{
+	struct statvfs sv;
+	message m;
+	int r;
+
+	memset(&m, 0, sizeof(m));
+	m.m_lc_vfs_statvfs1.buf = (vir_bytes) &sv;
+	m.m_lc_vfs_statvfs1.flags = ST_WAIT;
+	if (path != NULL) {
+		m.m_lc_vfs_statvfs1.len = str_len(path) + 1;
+		m.m_lc_vfs_statvfs1.name = (vir_bytes) path;
+		r = shim_call(VFS_PROC_NR, VFS_STATVFS1, &m, &f->result);
+	} else {
+		m.m_lc_vfs_statvfs1.fd = fd;
+		r = shim_call(VFS_PROC_NR, VFS_FSTATVFS1, &m, &f->result);
+	}
+	if (r != 0)
+		return r;
+	statfs_out(&sv, sf);
+	f->result = 0;
+	return 0;
+}
+
+/* statfs(const char *path, struct statfs *buf) */
+int
+sys_statfs(struct shim_frame *f)
+{
+	return statfs_call(f, -1, (const char *) f->rdi,
+	    (struct fbsd_statfs *) f->rsi);
+}
+
+/* fstatfs(int fd, struct statfs *buf) */
+int
+sys_fstatfs(struct shim_frame *f)
+{
+	return statfs_call(f, (int) f->rdi, NULL,
+	    (struct fbsd_statfs *) f->rsi);
+}
+
+/* copy_file_range(int infd, off_t *inoffp, int outfd, off_t *outoffp,
+ * size_t len, unsigned int flags): read and write through a buffer. A
+ * NULL offset pointer uses and moves the file offset.
+ */
+int
+sys_copy_file_range(struct shim_frame *f)
+{
+	int64_t *inoff = (int64_t *) f->rsi, *outoff = (int64_t *) f->r10;
+	uint64_t len = f->r8, total = 0, want;
+	struct shim_frame rf, wf;
+	char buf[RWV_BUF];
+	int r;
+
+	if (f->r9 != 0)
+		return FBSD_EINVAL;
+	while (total < len) {
+		want = len - total < sizeof(buf) ? len - total : sizeof(buf);
+		rf = *f;
+		rf.rdi = f->rdi;
+		rf.rsi = (uint64_t) buf;
+		rf.rdx = want;
+		rf.r10 = inoff != NULL ? (uint64_t) *inoff : 0;
+		if ((r = rw(&rf, VFS_READ, inoff != NULL)) != 0) {
+			if (total > 0)
+				break;
+			return r;
+		}
+		if (rf.result == 0)
+			break;
+		wf = *f;
+		wf.rdi = f->rdx;
+		wf.rsi = (uint64_t) buf;
+		wf.rdx = rf.result;
+		wf.r10 = outoff != NULL ? (uint64_t) *outoff : 0;
+		if ((r = rw(&wf, VFS_WRITE, outoff != NULL)) != 0) {
+			if (total > 0)
+				break;
+			return r;
+		}
+		if (inoff != NULL)
+			*inoff += (int64_t) wf.result;
+		if (outoff != NULL)
+			*outoff += (int64_t) wf.result;
+		total += wf.result;
+		if (wf.result < rf.result)
+			break;
+	}
+	f->result = total;
+	return 0;
+}

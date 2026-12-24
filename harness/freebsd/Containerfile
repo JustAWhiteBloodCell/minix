@@ -1,0 +1,9 @@
+# Clang and lld for the build host. They compile the FreeBSD test programs
+# of harness/guest/fbsd against the FreeBSD files of base.txz
+# (harness/mxh/freebsd.py, docs/freebsd-compat.md).
+FROM docker.io/library/debian:13
+
+RUN apt-get update \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+      clang lld \
+ && rm -rf /var/lib/apt/lists/*

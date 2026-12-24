@@ -26,7 +26,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import agent, amd64, build, packages, ports, qemu
+from . import agent, amd64, build, freebsd, packages, ports, qemu
 from .channel import Qmp
 from .config import Config, HarnessError
 from .node import FB_DISPLAY_ID, SHARE_MOUNTPOINT, Node, kvm_available
@@ -945,6 +945,74 @@ def _fbsdkpi(cfg: Config, node: Node, log) -> int:
         node.machine.stop()
         node.start()
 
+# The FreeBSD programs of harness/guest/fbsd (docs/freebsd-compat.md). The
+# host compiles each one static and dynamic against FreeBSD 15 (freebsd.py).
+FBSD_PROGRAMS = ["hello", "misc", "proc", "signal", "thread"]
+# More compiler flags of some FBSD_PROGRAMS. Only "thread" uses libthr: it
+# puts its own function between the signal trampoline and a handler.
+FBSD_FLAGS = {"thread": ["-pthread"]}
+
+# More checks of the fbsd suite: a title and a command. The FreeBSD files
+# are in /compat/freebsd.
+FBSD_COMMANDS = [
+    ("the FreeBSD dynamic linker started as a program runs a dynamic program",
+     "/compat/freebsd/libexec/ld-elf.so.1 /tmp/fbsd/hello_dyn"),
+    ("the FreeBSD sh runs FreeBSD programs from /compat/freebsd",
+     "/compat/freebsd/bin/sh -c 'echo one; /bin/echo two; ls -d /compat/freebsd/bin'"
+     " > /tmp/fbsd/sh.out && cat /tmp/fbsd/sh.out && "
+     "printf 'one\\ntwo\\n/compat/freebsd/bin\\n' | cmp - /tmp/fbsd/sh.out"),
+    # In a FreeBSD program, /usr/bin/tar and the other names find the
+    # FreeBSD programs in /compat/freebsd first.
+    ("FreeBSD tar and find copy a directory tree; grep, sed, awk, sort and "
+     "xargs work on the result",
+     "/compat/freebsd/bin/sh -c '"
+     "set -e; cd /tmp/fbsd; rm -rf a b t.tgz; mkdir -p a/x/y b; "
+     "for i in 1 2 3 4 5; do echo file $i > a/x/y/f$i; done; "
+     "ln -s y/f1 a/x/l; tar -czf t.tgz a; tar -xzf t.tgz -C b; "
+     "(cd a && find . | sort) > l1; (cd b/a && find . | sort) > l2; cmp l1 l2; "
+     "test $(find b -type f | grep -c f) -eq 5; "
+     "test \"$(readlink b/a/x/l)\" = y/f1; "
+     "test \"$(find b -name f3 | xargs cat | sed s/file/F/)\" = \"F 3\"; "
+     "test $(cat b/a/x/y/f* | awk \"{ s += \\$2 } END { print s }\") -eq 15; "
+     "echo tree ok'"),
+]
+
+
+def _fbsd(cfg: Config, node: Node, log) -> int:
+    """Compile FBSD_PROGRAMS on the host, put the FreeBSD files on the node,
+    and run each program with arguments of different lengths (the stack
+    of the program then has each alignment). Then run FBSD_COMMANDS."""
+    out = cfg.state / "fbsd"
+    shutil.rmtree(out, ignore_errors=True)
+    out.mkdir(parents=True)
+    failures = 0
+    built = []
+    for name in FBSD_PROGRAMS:
+        source = cfg.guest_dir / "fbsd" / f"{name}.c"
+        for suffix, flags in (("_static", ["-static"]), ("_dyn", [])):
+            try:
+                freebsd.compile(cfg, [source], out / f"{name}{suffix}",
+                                flags + FBSD_FLAGS.get(name, []))
+                built.append(out / f"{name}{suffix}")
+            except HarnessError as e:
+                log(f"FAIL  compile {name}{suffix}\n{e}\n")
+                failures += 1
+    freebsd.install(cfg, node)
+    node.run_checked("rm -rf /tmp/fbsd && mkdir /tmp/fbsd")
+    node.push(built, "/tmp/fbsd")
+    for path in built:
+        result = _run_guest_check(node, "/tmp/fbsd",
+                                  f"./{path.name} && ./{path.name} a && ./{path.name} ab")
+        failures += not result.ok
+        log(f"{'PASS' if result.ok else 'FAIL'}  FreeBSD program {path.name}\n"
+            f"{result.output}\n")
+    for title, command in FBSD_COMMANDS:
+        result = _run_guest_check(node, "/tmp/fbsd", command)
+        failures += not result.ok
+        log(f"{'PASS' if result.ok else 'FAIL'}  {title}\n{result.output}\n")
+    return failures
+
+
 # Checks of the libraries for LXQt in harness/guest/libs.
 LIBS_CHECKS = [
     ("libffi: calls, structures, variadic calls and closures",
@@ -981,7 +1049,7 @@ REGRESS_CHECKS = [
      "errors with the carry flag, ENOSYS, the indirect call, and all "
      "registers kept through the kernel redirect",
      "cc -nostdlib -static -o fbsd_start fbsd_start.S",
-     "./fbsd_start"),
+     "./fbsd_start && ./fbsd_start a && ./fbsd_start ab && ./fbsd_start abcdefghi"),
     ("the input server gives evdev devices (/dev/input/eventN): the ioctls of "
      "libevdev, EVIOCGRAB with an int value (_IOWINT), one open at a time",
      "cc -o evdev evdev.c", "./evdev"),
@@ -4237,6 +4305,9 @@ SUITES = {
     "bash": "Run the checks of GNU bash in harness/guest/bash.",
     "libs": "Run the checks of the libraries for LXQt in harness/guest/libs (amd64).",
     "fbsdkpi": "Run the checks of the FreeBSD driver shim in harness/guest/fbsdkpi (amd64).",
+    "fbsd": "Run FreeBSD programs (harness/guest/fbsd, compiled on the host against "
+            "FreeBSD 15) with the FreeBSD binary shim; downloads base.txz of FreeBSD "
+            "once (amd64).",
     "xorg": "Check the graphics ports (libdrm, the X server, Mesa) on the Bochs display "
             "with the bochs KMS driver; installs .mxh/ports/ports.tgz (amd64).",
     "clock": "Boot the node under host load, and check the TSC frequency of the kernel.",
@@ -5165,6 +5236,8 @@ def run_tests(cfg: Config, node: Node, suite: str, only: str | None,
             status = _guest_checks(cfg, node, log, "libs", LIBS_CHECKS)
         elif suite == "fbsdkpi":
             status = _fbsdkpi(cfg, node, log)
+        elif suite == "fbsd":
+            status = _fbsd(cfg, node, log)
         elif suite == "xorg":
             status = _xorg(cfg, node, log)
         elif suite == "vmthreads":

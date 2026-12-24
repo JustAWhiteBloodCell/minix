@@ -1,0 +1,578 @@
+/*
+ * Signal handlers of FreeBSD programs (docs/freebsd-compat.md).
+ *
+ * For a signal that the program catches, the shim gives PM its own
+ * handler, shim_sighandler(), with SA_SIGINFO. PM starts it with the
+ * signal frame of MINIX: the signal number, the MINIX siginfo and the
+ * MINIX sigcontext. shim_sighandler() makes the FreeBSD siginfo and
+ * ucontext below it on the same stack and calls the handler of the
+ * program. The handler returns, or calls sigreturn(2) with the ucontext
+ * (as libthr does). Then the shim copies the registers of the ucontext
+ * back into the MINIX sigcontext and gives it to PM_SIGRETURN.
+ *
+ * A ucontext that the shim makes has the address of the MINIX sigcontext
+ * and a magic value in mc_spare. sigreturn(2) needs them.
+ */
+#include "shim.h"
+
+#include <signal.h>
+#include <sys/mman.h>
+#include <minix/callnr.h>
+#include <minix/com.h>
+
+/* FreeBSD signals 1 to 31 have the same numbers as MINIX signals; their
+ * bits in a sigset_t are the same too.
+ */
+#define FBSD_SIG_LAST_SAME	31
+#define SIGSET_SAME		0x7fffffffU
+#define FBSD_NSIG		128
+
+/* struct sigaction of FreeBSD. */
+struct fbsd_sigaction {
+	uint64_t handler;
+	int32_t flags;
+	uint32_t mask[4];
+};
+
+#define FBSD_SIG_DFL		0
+#define FBSD_SIG_IGN		1
+
+/* The sigaction flags have the same values on FreeBSD and MINIX. */
+#define FBSD_SA_ONSTACK		0x0001
+#define FBSD_SA_RESTART		0x0002
+#define FBSD_SA_RESETHAND	0x0004
+#define FBSD_SA_NOCLDSTOP	0x0008
+#define FBSD_SA_NODEFER		0x0010
+#define FBSD_SA_NOCLDWAIT	0x0020
+#define FBSD_SA_SIGINFO		0x0040
+#define FBSD_SA_KNOWN		0x007f
+
+/* siginfo_t of FreeBSD (80 bytes). The names of the fields are not the
+ * names of FreeBSD, which are macros for the MINIX siginfo_t.
+ */
+struct fbsd_siginfo {
+	int32_t signo;
+	int32_t err;
+	int32_t code;
+	int32_t pid;
+	uint32_t uid;
+	int32_t status;
+	uint64_t addr;
+	uint64_t value;
+	uint64_t reason[5];
+};
+
+#define FBSD_SI_USER		0x10001
+#define FBSD_SI_QUEUE		0x10002
+#define FBSD_SI_TIMER		0x10003
+#define FBSD_SI_ASYNCIO		0x10004
+#define FBSD_SI_MESGQ		0x10005
+#define FBSD_SI_KERNEL		0x10006
+#define FBSD_SI_LWP		0x10007
+#define FBSD_FPE_INTOVF		1
+#define FBSD_FPE_INTDIV		2
+
+/* mcontext_t of FreeBSD (800 bytes). */
+struct fbsd_mcontext {
+	uint64_t mc_onstack;
+	uint64_t mc_rdi, mc_rsi, mc_rdx, mc_rcx, mc_r8, mc_r9, mc_rax, mc_rbx;
+	uint64_t mc_rbp, mc_r10, mc_r11, mc_r12, mc_r13, mc_r14, mc_r15;
+	uint32_t mc_trapno;
+	uint16_t mc_fs, mc_gs;
+	uint64_t mc_addr;
+	uint32_t mc_flags;
+	uint16_t mc_es, mc_ds;
+	uint64_t mc_err, mc_rip, mc_cs, mc_rflags, mc_rsp, mc_ss;
+	int64_t mc_len;
+	int64_t mc_fpformat;
+	int64_t mc_ownedfp;
+	uint8_t mc_fpstate[512] __aligned(16);
+	uint64_t mc_fsbase, mc_gsbase;
+	uint64_t mc_xfpustate, mc_xfpustate_len;
+	uint64_t mc_spare[4];
+};
+
+#define FBSD_MC_HASFPXSTATE	0x4
+#define FBSD_MC_FPFMT_NODEV	0x10000
+#define FBSD_MC_FPFMT_XMM	0x10002
+#define FBSD_MC_FPOWNED_NONE	0x20002
+#define FBSD_MC_FPOWNED_FPU	0x20001
+
+/* ucontext_t of FreeBSD (880 bytes). */
+struct fbsd_ucontext {
+	uint32_t uc_sigmask[4];
+	struct fbsd_mcontext uc_mcontext;
+	uint64_t uc_link;
+	uint64_t uc_stack[3];
+	int32_t uc_flags;
+	int32_t uc_spare[4];
+};
+
+/* struct sigframe of FreeBSD: the trampoline finds the handler at 0 and
+ * the ucontext at 16.
+ */
+struct fbsd_sigframe {
+	uint64_t sf_ahu;
+	uint64_t sf_pad;
+	struct fbsd_ucontext sf_uc __aligned(16);
+	struct fbsd_siginfo sf_si;
+};
+
+/* The page with the signal trampoline: just below the region of the
+ * shim.
+ */
+#define SIGPAGE		(FBSD_SHIM_BASE - 0x1000)
+
+extern const char shim_sigcode[], shim_sigcode_end[];
+void shim_sigjump(void *sf, int sig, void *si, void *uc, void *sigcode)
+	__dead;
+
+/* The magic value in mc_spare[1] of a ucontext of the shim. */
+#define UC_MAGIC		0x6662736473686d55ULL
+
+typedef char check_si[sizeof(struct fbsd_siginfo) == 80 ? 1 : -1];
+typedef char check_mc[sizeof(struct fbsd_mcontext) == 800 ? 1 : -1];
+typedef char check_uc[sizeof(struct fbsd_ucontext) == 880 ? 1 : -1];
+typedef char check_sf[__builtin_offsetof(struct fbsd_sigframe, sf_uc) == 16 ?
+    1 : -1];
+typedef char check_fp[sizeof(((struct sigcontext *) 0)->sc_fpu_state) == 512 ?
+    1 : -1];
+
+/* The actions of the program. MINIX has actions only for the signals 1 to
+ * 31; the others (for example SIGTHR, 32) are kept here only.
+ */
+static struct fbsd_sigaction actions[FBSD_NSIG];
+
+void shim_sighandler(int sig, siginfo_t *msi, struct sigcontext *scp);
+void shim_sigret(void);
+
+static int sigpage_ready;
+
+/* Map the signal page and copy the trampoline into it. */
+static int
+sigpage_map(void)
+{
+	struct shim_frame mf;
+	int r;
+
+	if (sigpage_ready)
+		return 0;
+	memset(&mf, 0, sizeof(mf));
+	mf.rdi = SIGPAGE;
+	mf.rsi = 0x1000;
+	mf.rdx = PROT_READ | PROT_WRITE;
+	mf.r10 = 0x1000 | 0x0002 | 0x0010 | 0x4000; /* ANON PRIVATE FIXED EXCL */
+	mf.r8 = (uint64_t) -1;
+	if ((r = sys_mmap(&mf)) != 0)
+		return r;
+	memcpy((void *) SIGPAGE, shim_sigcode, shim_sigcode_end - shim_sigcode);
+	mf.rdi = SIGPAGE;
+	mf.rsi = 0x1000;
+	mf.rdx = PROT_READ | PROT_EXEC;
+	if ((r = sys_mprotect(&mf)) != 0)
+		return r;
+	sigpage_ready = 1;
+	return 0;
+}
+
+/* The start and the end of the trampoline, for kern.proc.sigtramp. */
+void
+shim_sigtramp(uint64_t *start, uint64_t *end)
+{
+	*start = SIGPAGE;
+	*end = SIGPAGE + (shim_sigcode_end - shim_sigcode);
+}
+
+static void
+sigset_in(const uint32_t *fset, sigset_t *mset)
+{
+	memset(mset, 0, sizeof(*mset));
+	mset->__bits[0] = fset[0] & SIGSET_SAME;
+}
+
+static void
+sigset_out(const sigset_t *mset, uint32_t *fset)
+{
+	memset(fset, 0, 4 * sizeof(uint32_t));
+	fset[0] = mset->__bits[0] & SIGSET_SAME;
+}
+
+/* sigaction(int sig, const struct sigaction *act, struct sigaction *oact) */
+int
+sys_sigaction(struct shim_frame *f)
+{
+	const struct fbsd_sigaction *act = (const void *) f->rsi;
+	struct fbsd_sigaction *oact = (void *) f->rdx;
+	struct sigaction ma, moa;
+	message m;
+	uint64_t sig = f->rdi;
+	int r;
+
+	if (sig == 0 || sig >= FBSD_NSIG)
+		return FBSD_EINVAL;
+	if (act != NULL && (act->flags & ~FBSD_SA_KNOWN))
+		return FBSD_EINVAL;
+	if (oact != NULL)
+		*oact = actions[sig];
+	if (act == NULL)
+		return 0;
+	if (sig <= FBSD_SIG_LAST_SAME) {
+		memset(&ma, 0, sizeof(ma));
+		sigset_in(act->mask, &ma.sa_mask);
+		ma.sa_flags = act->flags;
+		if (act->handler == FBSD_SIG_DFL)
+			ma.sa_handler = SIG_DFL;
+		else if (act->handler == FBSD_SIG_IGN)
+			ma.sa_handler = SIG_IGN;
+		else {
+			if ((r = sigpage_map()) != 0)
+				return r;
+			ma.sa_sigaction = (void (*)(int, siginfo_t *, void *))
+			    shim_sighandler;
+			ma.sa_flags |= SA_SIGINFO;
+		}
+		memset(&m, 0, sizeof(m));
+		m.m_lc_pm_sig.nr = (int) sig;
+		m.m_lc_pm_sig.act = (vir_bytes) &ma;
+		m.m_lc_pm_sig.oact = (vir_bytes) &moa;
+		m.m_lc_pm_sig.ret = (vir_bytes) shim_sigret;
+		if ((r = shim_call(PM_PROC_NR, PM_SIGACTION, &m,
+		    &f->result)) != 0)
+			return r;
+	}
+	actions[sig] = *act;
+	f->result = 0;
+	return 0;
+}
+
+static int
+fbsd_si_code(int sig, int code)
+{
+	switch (code) {
+	case SI_USER:		return FBSD_SI_USER;
+	case SI_QUEUE:		return FBSD_SI_QUEUE;
+	case SI_TIMER:		return FBSD_SI_TIMER;
+	case SI_ASYNCIO:	return FBSD_SI_ASYNCIO;
+	case SI_MESGQ:		return FBSD_SI_MESGQ;
+	case SI_LWP:		return FBSD_SI_LWP;
+	case SI_NOINFO:		return FBSD_SI_KERNEL;
+	}
+	if (sig == SIGFPE && code == FPE_INTDIV)
+		return FBSD_FPE_INTDIV;
+	if (sig == SIGFPE && code == FPE_INTOVF)
+		return FBSD_FPE_INTOVF;
+	return code;
+}
+
+static void
+siginfo_out(int sig, const siginfo_t *msi, struct fbsd_siginfo *fsi)
+{
+	memset(fsi, 0, sizeof(*fsi));
+	fsi->signo = sig;
+	fsi->err = msi->si_errno;
+	fsi->code = fbsd_si_code(sig, msi->si_code);
+	switch (sig) {
+	case SIGSEGV:
+	case SIGBUS:
+	case SIGILL:
+	case SIGFPE:
+	case SIGTRAP:
+		fsi->addr = (uint64_t) msi->si_addr;
+		break;
+	case SIGCHLD:
+		fsi->pid = msi->si_pid;
+		fsi->uid = msi->si_uid;
+		fsi->status = msi->si_status;
+		break;
+	default:
+		if (msi->si_code <= 0) {
+			fsi->pid = msi->si_pid;
+			fsi->uid = msi->si_uid;
+			fsi->value = (uint64_t) msi->si_value.sival_ptr;
+		}
+		break;
+	}
+}
+
+static void
+context_out(const struct sigcontext *sc, struct fbsd_ucontext *uc)
+{
+	struct fbsd_mcontext *mc = &uc->uc_mcontext;
+
+	memset(uc, 0, sizeof(*uc));
+	sigset_out(&sc->sc_mask, uc->uc_sigmask);
+	mc->mc_onstack = sc->sc_onstack;
+	mc->mc_rdi = sc->sc_rdi;
+	mc->mc_rsi = sc->sc_rsi;
+	mc->mc_rdx = sc->sc_rdx;
+	mc->mc_rcx = sc->sc_rcx;
+	mc->mc_r8 = sc->sc_r8;
+	mc->mc_r9 = sc->sc_r9;
+	mc->mc_rax = sc->sc_rax;
+	mc->mc_rbx = sc->sc_rbx;
+	mc->mc_rbp = sc->sc_rbp;
+	mc->mc_r10 = sc->sc_r10;
+	mc->mc_r11 = sc->sc_r11;
+	mc->mc_r12 = sc->sc_r12;
+	mc->mc_r13 = sc->sc_r13;
+	mc->mc_r14 = sc->sc_r14;
+	mc->mc_r15 = sc->sc_r15;
+	mc->mc_trapno = sc->sc_trapno;
+	mc->mc_err = sc->sc_err;
+	mc->mc_rip = sc->sc_rip;
+	mc->mc_cs = sc->sc_cs;
+	mc->mc_rflags = sc->sc_rflags;
+	mc->mc_rsp = sc->sc_rsp;
+	mc->mc_ss = sc->sc_ss;
+	mc->mc_len = sizeof(*mc);
+	mc->mc_fpformat = FBSD_MC_FPFMT_XMM;
+	mc->mc_ownedfp = FBSD_MC_FPOWNED_FPU;
+	memcpy(mc->mc_fpstate, &sc->sc_fpu_state, sizeof(mc->mc_fpstate));
+	mc->mc_spare[0] = (uint64_t) sc;
+	mc->mc_spare[1] = UC_MAGIC;
+}
+
+/* Copy the registers that a program can change from the FreeBSD ucontext
+ * into the MINIX sigcontext. The segment registers stay.
+ */
+static void
+context_in(const struct fbsd_ucontext *uc, struct sigcontext *sc)
+{
+	const struct fbsd_mcontext *mc = &uc->uc_mcontext;
+
+	sigset_in(uc->uc_sigmask, &sc->sc_mask);
+	sc->sc_rdi = mc->mc_rdi;
+	sc->sc_rsi = mc->mc_rsi;
+	sc->sc_rdx = mc->mc_rdx;
+	sc->sc_rcx = mc->mc_rcx;
+	sc->sc_r8 = mc->mc_r8;
+	sc->sc_r9 = mc->mc_r9;
+	sc->sc_rax = mc->mc_rax;
+	sc->sc_rbx = mc->mc_rbx;
+	sc->sc_rbp = mc->mc_rbp;
+	sc->sc_r10 = mc->mc_r10;
+	sc->sc_r11 = mc->mc_r11;
+	sc->sc_r12 = mc->mc_r12;
+	sc->sc_r13 = mc->mc_r13;
+	sc->sc_r14 = mc->mc_r14;
+	sc->sc_r15 = mc->mc_r15;
+	sc->sc_rip = mc->mc_rip;
+	sc->sc_rsp = mc->mc_rsp;
+	/* Only the arithmetic flags, the direction flag and the trap flag. */
+	sc->sc_rflags = (sc->sc_rflags & ~0xcd5UL) | (mc->mc_rflags & 0xcd5UL);
+	if (mc->mc_fpformat == FBSD_MC_FPFMT_XMM)
+		memcpy(&sc->sc_fpu_state, mc->mc_fpstate,
+		    sizeof(sc->sc_fpu_state));
+}
+
+static void __dead
+minix_sigreturn(struct sigcontext *sc)
+{
+	static message m;	/* not on the stack: see sigreturn.c of libc */
+	sigset_t all;
+	message mm;
+	uint64_t res;
+
+	memset(&all, 0xff, sizeof(all));
+	memset(&mm, 0, sizeof(mm));
+	mm.m_lc_pm_sigset.how = SIG_SETMASK;
+	mm.m_lc_pm_sigset.set = all;
+	(void) shim_call(PM_PROC_NR, PM_SIGPROCMASK, &mm, &res);
+
+	memset(&m, 0, sizeof(m));
+	m.m_lc_pm_sigset.set = sc->sc_mask;
+	m.m_lc_pm_sigset.ctx = (vir_bytes) sc;
+	(void) shim_call(PM_PROC_NR, PM_SIGRETURN, &m, &res);
+	shim_abort("sigreturn returned\n");
+}
+
+/* The MINIX handler of all signals that a FreeBSD program catches. It
+ * makes the FreeBSD struct sigframe in its own stack frame and starts the
+ * trampoline with %rsp there: the stack of the shim below it is not used
+ * again. The trampoline calls the handler, and then sigreturn(2).
+ */
+void
+shim_sighandler(int sig, siginfo_t *msi, struct sigcontext *scp)
+{
+	struct fbsd_sigframe sf __aligned(16);
+	struct fbsd_sigaction act;
+
+	act = actions[sig];
+	if (act.flags & FBSD_SA_RESETHAND) {
+		actions[sig].handler = FBSD_SIG_DFL;
+		actions[sig].flags &= ~FBSD_SA_SIGINFO;
+	}
+	siginfo_out(sig, msi, &sf.sf_si);
+	context_out(scp, &sf.sf_uc);
+	if (act.handler <= FBSD_SIG_IGN) {
+		/* The action changed after the signal came. */
+		minix_sigreturn(scp);
+	}
+	sf.sf_ahu = act.handler;
+	sf.sf_pad = 0;
+	shim_sigjump(&sf, sig, (act.flags & FBSD_SA_SIGINFO) ? (void *) &sf.sf_si :
+	    (void *) (uint64_t) sf.sf_si.code, &sf.sf_uc, (void *) SIGPAGE);
+}
+
+/* Set the signal mask of the thread: SIG_SETMASK, SIG_BLOCK or
+ * SIG_UNBLOCK with 'set', or only get it with set NULL. Return the old
+ * mask in 'old' if it is not NULL.
+ */
+static int
+mask_call(int how, const uint32_t *set, uint32_t *old)
+{
+	struct shim_frame mf;
+
+	memset(&mf, 0, sizeof(mf));
+	mf.rdi = (uint64_t) how;
+	mf.rsi = (uint64_t) set;
+	mf.rdx = (uint64_t) old;
+	return sys_sigprocmask(&mf);
+}
+
+/* Make a FreeBSD ucontext from the frame of the call: the program goes on
+ * after the call, with 0 in %rax.
+ */
+static int
+frame_out(const struct shim_frame *f, struct fbsd_ucontext *uc)
+{
+	struct fbsd_mcontext *mc = &uc->uc_mcontext;
+	int r;
+
+	memset(uc, 0, sizeof(*uc));
+	if ((r = mask_call(SIG_BLOCK, NULL, uc->uc_sigmask)) != 0)
+		return r;
+	mc->mc_rdi = f->rdi;
+	mc->mc_rsi = f->rsi;
+	mc->mc_rdx = f->rdx;
+	mc->mc_r8 = f->r8;
+	mc->mc_r9 = f->r9;
+	mc->mc_r10 = f->r10;
+	mc->mc_rax = 0;
+	mc->mc_rbx = f->rbx;
+	mc->mc_rbp = f->rbp;
+	mc->mc_r12 = f->r12;
+	mc->mc_r13 = f->r13;
+	mc->mc_r14 = f->r14;
+	mc->mc_r15 = f->r15;
+	mc->mc_rip = f->rip;
+	mc->mc_rcx = f->rip;
+	mc->mc_r11 = f->rflags;
+	mc->mc_rflags = f->rflags & ~(uint64_t) SHIM_RFLAGS_CF;
+	mc->mc_rsp = f->usp;
+	mc->mc_len = sizeof(*mc);
+	mc->mc_fpformat = FBSD_MC_FPFMT_XMM;
+	mc->mc_ownedfp = FBSD_MC_FPOWNED_FPU;
+	__asm__ volatile("fxsave64 %0" : "=m" (mc->mc_fpstate));
+	return 0;
+}
+
+/* Load the FreeBSD ucontext 'uc' into the frame: the shim returns into
+ * it. %rcx and %r11 do not come back (the return uses them).
+ */
+static int
+frame_in(struct shim_frame *f, const struct fbsd_ucontext *uc)
+{
+	const struct fbsd_mcontext *mc = &uc->uc_mcontext;
+	int r;
+
+	if (mc->mc_len != sizeof(*mc))
+		return FBSD_EINVAL;
+	if ((r = mask_call(SIG_SETMASK, uc->uc_sigmask, NULL)) != 0)
+		return r;
+	f->rdi = mc->mc_rdi;
+	f->rsi = mc->mc_rsi;
+	f->r8 = mc->mc_r8;
+	f->r9 = mc->mc_r9;
+	f->r10 = mc->mc_r10;
+	f->rbx = mc->mc_rbx;
+	f->rbp = mc->mc_rbp;
+	f->r12 = mc->mc_r12;
+	f->r13 = mc->mc_r13;
+	f->r14 = mc->mc_r14;
+	f->r15 = mc->mc_r15;
+	f->rip = mc->mc_rip;
+	f->usp = mc->mc_rsp;
+	f->rflags = (f->rflags & ~0xcd5UL) | (mc->mc_rflags & 0xcd5UL);
+	if (mc->mc_fpformat == FBSD_MC_FPFMT_XMM)
+		__asm__ volatile("fxrstor64 %0" : : "m" (mc->mc_fpstate));
+	/* The result registers: shim_syscall() keeps rdx (result2) and
+	 * returns %rax (result) without the carry flag.
+	 */
+	f->result = mc->mc_rax;
+	f->result2 = mc->mc_rdx;
+	return 0;
+}
+
+/* sigreturn(const ucontext_t *scp). A ucontext of the shim handler goes
+ * back to the MINIX signal frame; another one (from getcontext) is loaded
+ * into the frame of the call.
+ */
+int
+sys_sigreturn(struct shim_frame *f)
+{
+	const struct fbsd_ucontext *uc = (const void *) f->rdi;
+	struct sigcontext *sc;
+
+	if (uc->uc_mcontext.mc_spare[1] != UC_MAGIC)
+		return frame_in(f, uc);
+	sc = (struct sigcontext *) uc->uc_mcontext.mc_spare[0];
+	context_in(uc, sc);
+	minix_sigreturn(sc);
+}
+
+/* getcontext(ucontext_t *ucp) */
+int
+sys_getcontext(struct shim_frame *f)
+{
+	return frame_out(f, (struct fbsd_ucontext *) f->rdi);
+}
+
+/* setcontext(const ucontext_t *ucp) */
+int
+sys_setcontext(struct shim_frame *f)
+{
+	return frame_in(f, (const struct fbsd_ucontext *) f->rdi);
+}
+
+/* swapcontext(ucontext_t *oucp, const ucontext_t *ucp) */
+int
+sys_swapcontext(struct shim_frame *f)
+{
+	const struct fbsd_ucontext *ucp = (const void *) f->rsi;
+	int r;
+
+	if ((r = frame_out(f, (struct fbsd_ucontext *) f->rdi)) != 0)
+		return r;
+	return frame_in(f, ucp);
+}
+
+/* sigaltstack(const stack_t *ss, stack_t *oss). stack_t and the flags
+ * have the same layout and values on FreeBSD and MINIX.
+ */
+int
+sys_sigaltstack(struct shim_frame *f)
+{
+	const stack_t *ss = (const stack_t *) f->rdi;
+	stack_t *oss = (stack_t *) f->rsi;
+	message m;
+	int here, r;
+
+	memset(&m, 0, sizeof(m));
+	if (ss != NULL) {
+		m.m_lc_pm_sigaltstack.set = 1;
+		m.m_lc_pm_sigaltstack.sp = (vir_bytes) ss->ss_sp;
+		m.m_lc_pm_sigaltstack.size = ss->ss_size;
+		m.m_lc_pm_sigaltstack.flags = ss->ss_flags;
+	}
+	m.m_lc_pm_sigaltstack.cursp = (vir_bytes) &here;
+	if ((r = shim_call(PM_PROC_NR, PM_SIGALTSTACK, &m, &f->result)) != 0)
+		return r;
+	if (oss != NULL) {
+		oss->ss_sp = (void *) m.m_lc_pm_sigaltstack.sp;
+		oss->ss_size = m.m_lc_pm_sigaltstack.size;
+		oss->ss_flags = m.m_lc_pm_sigaltstack.flags;
+	}
+	f->result = 0;
+	return 0;
+}

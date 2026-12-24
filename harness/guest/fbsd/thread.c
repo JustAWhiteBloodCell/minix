@@ -1,0 +1,211 @@
+/*
+ * thread: threads of a FreeBSD program (docs/freebsd-compat.md, step 1).
+ * It checks pthread_create(3) and pthread_join(3) (thr_new, thr_exit),
+ * a mutex that 4 threads use at the same time, a condition variable, a
+ * rwlock, a semaphore, pthread_cond_timedwait(3) with a time-out, and
+ * pthread_kill(3) (thr_kill), and the join of many threads that end at
+ * once.
+ *
+ * Root causes that it shows if it fails: the thread calls and _umtx_op of
+ * the shim (minix/compat/fbsdshim/sys_thr.c). The join stops if the shim
+ * writes the thread ID to child_tid after thr_new: a thread that ended
+ * before thr_new returned has written TID_TERMINATED there already.
+ *
+ * It writes a FAIL: line for each failure and exits with status 1 if a
+ * check fails.
+ */
+#include <errno.h>
+#include <pthread.h>
+#include <semaphore.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <unistd.h>
+
+#define NTHREADS	4
+#define NLOOPS		20000
+
+static int fail;
+
+#define CHECK(cond, ...) do {						\
+	if (!(cond)) {							\
+		printf("FAIL: " __VA_ARGS__);				\
+		printf("\n");						\
+		fail = 1;						\
+	}								\
+} while (0)
+
+/* With THREAD_VERBOSE in the environment, tell each stage on stderr: it
+ * shows where the program stops.
+ */
+static void
+stage(const char *name)
+{
+	if (getenv("THREAD_VERBOSE") != NULL)
+		fprintf(stderr, "stage: %s\n", name);
+}
+
+static long counter, rcounter;
+
+/* SIGALRM: the program did not end in time. Tell the counters, which
+ * show which lock stopped, and exit.
+ */
+static void
+on_alarm(int sig)
+{
+	char msg[128];
+
+	(void) sig;
+	snprintf(msg, sizeof(msg), "FAIL: time-out: counter %ld rcounter %ld\n",
+	    counter, rcounter);
+	write(1, msg, strlen(msg));
+	_exit(2);
+}
+
+static pthread_mutex_t mtx = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t cond = PTHREAD_COND_INITIALIZER;
+static pthread_rwlock_t rw = PTHREAD_RWLOCK_INITIALIZER;
+static sem_t sem;
+static int ready, go;
+static volatile sig_atomic_t usr1;
+
+static void *
+adder(void *arg)
+{
+	int i;
+
+	for (i = 0; i < NLOOPS; i++) {
+		pthread_mutex_lock(&mtx);
+		counter++;
+		pthread_mutex_unlock(&mtx);
+		pthread_rwlock_wrlock(&rw);
+		rcounter++;
+		pthread_rwlock_unlock(&rw);
+		if (i % 1000 == 0) {
+			pthread_rwlock_rdlock(&rw);
+			(void) rcounter;
+			pthread_rwlock_unlock(&rw);
+		}
+	}
+	return arg;
+}
+
+static void *
+waiter(void *arg)
+{
+	pthread_mutex_lock(&mtx);
+	ready++;
+	pthread_cond_signal(&cond);
+	while (!go)
+		pthread_cond_wait(&cond, &mtx);
+	pthread_mutex_unlock(&mtx);
+	sem_post(&sem);
+	return arg;
+}
+
+static void *
+nothing(void *arg)
+{
+	return arg;
+}
+
+static void
+on_usr1(int sig)
+{
+	(void) sig;
+	usr1 = 1;
+}
+
+static void *
+sleeper(void *arg)
+{
+	int i;
+
+	for (i = 0; i < 200 && !usr1; i++)
+		usleep(10000);
+	return (void *) (long) usr1;
+}
+
+int
+main(int argc, char **argv)
+{
+	pthread_t t[NTHREADS];
+	struct timespec ts, a, b;
+	void *res;
+	long ms;
+	int i, r;
+
+	(void) argc;
+	signal(SIGALRM, on_alarm);
+	alarm(60);
+	stage("mutex");
+	for (i = 0; i < NTHREADS; i++)
+		CHECK(pthread_create(&t[i], NULL, adder, (void *) (long) i) == 0,
+		    "pthread_create %d", i);
+	stage("join");
+	for (i = 0; i < NTHREADS; i++) {
+		res = NULL;
+		CHECK(pthread_join(t[i], &res) == 0 && res == (void *) (long) i,
+		    "pthread_join %d: %p", i, res);
+	}
+	CHECK(counter == NTHREADS * NLOOPS, "mutex counter %ld", counter);
+	CHECK(rcounter == NTHREADS * NLOOPS, "rwlock counter %ld", rcounter);
+
+	stage("short threads");
+	for (i = 0; i < 300; i++) {
+		CHECK(pthread_create(&t[0], NULL, nothing, NULL) == 0,
+		    "pthread_create of short thread %d", i);
+		pthread_join(t[0], NULL);
+	}
+
+	stage("cond");
+	sem_init(&sem, 0, 0);
+	for (i = 0; i < NTHREADS; i++)
+		pthread_create(&t[i], NULL, waiter, NULL);
+	pthread_mutex_lock(&mtx);
+	while (ready < NTHREADS)
+		pthread_cond_wait(&cond, &mtx);
+	go = 1;
+	pthread_cond_broadcast(&cond);
+	pthread_mutex_unlock(&mtx);
+	for (i = 0; i < NTHREADS; i++) {
+		clock_gettime(CLOCK_REALTIME, &ts);
+		ts.tv_sec += 5;
+		CHECK(sem_timedwait(&sem, &ts) == 0, "sem_timedwait %d: errno %d",
+		    i, errno);
+	}
+	for (i = 0; i < NTHREADS; i++)
+		pthread_join(t[i], NULL);
+
+	stage("timedwait");
+	pthread_mutex_lock(&mtx);
+	clock_gettime(CLOCK_MONOTONIC, &a);
+	clock_gettime(CLOCK_REALTIME, &ts);
+	ts.tv_nsec += 100000000;
+	if (ts.tv_nsec >= 1000000000) {
+		ts.tv_sec++;
+		ts.tv_nsec -= 1000000000;
+	}
+	do
+		r = pthread_cond_timedwait(&cond, &mtx, &ts);
+	while (r == 0);
+	clock_gettime(CLOCK_MONOTONIC, &b);
+	pthread_mutex_unlock(&mtx);
+	ms = (b.tv_sec - a.tv_sec) * 1000 + (b.tv_nsec - a.tv_nsec) / 1000000;
+	CHECK(r == ETIMEDOUT && ms >= 80 && ms < 2000,
+	    "pthread_cond_timedwait: %d after %ld ms", r, ms);
+
+	stage("kill");
+	signal(SIGUSR1, on_usr1);
+	pthread_create(&t[0], NULL, sleeper, NULL);
+	usleep(20000);
+	CHECK(pthread_kill(t[0], SIGUSR1) == 0, "pthread_kill");
+	res = NULL;
+	pthread_join(t[0], &res);
+	CHECK(res == (void *) 1L, "SIGUSR1 to a thread");
+
+	printf("%s: %s\n", argv[0], fail ? "FAIL" : "PASS");
+	return fail;
+}

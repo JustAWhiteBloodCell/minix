@@ -168,12 +168,21 @@ On entry, the shim:
 
 1. Moves the stack pointer down by 128 bytes, below the red zone of the
    program.
-2. Saves the registers that it changes.
+2. Saves all registers of the program in `struct shim_frame` (`shim.h`).
 3. Calls the handler of the call in `%rax`.
 4. Writes the result to `%rax` and `%rdx`, and sets or clears the carry
    flag.
-5. Restores the registers and jumps to the address in `%rcx` with `popfq`
-   and `ret`. The return needs no kernel entry.
+5. Restores the registers from the frame, also the stack pointer, and
+   jumps to the return address with `popfq`. The return needs no kernel
+   entry. Because the return takes all registers from the frame,
+   `setcontext`, `swapcontext` and `sigreturn` change the frame, and the
+   program continues in the new context.
+
+Only the entry and the signal trampoline are in assembly (`entry.S`). The
+kernel calls of the shim are C functions with a short `asm` statement
+(`ipc.c`). The shim cannot use the IPC functions of the kernel page: the
+kernel sends a `SYSCALL` back to the shim when its return address is
+outside the region of the shim.
 
 **Data of each thread.** The shim needs a small area for each thread, for
 example to record a signal that came during a call. FreeBSD programs on
@@ -313,6 +322,19 @@ FreeBSD view:
    The shim reads the FreeBSD context and returns to the program with
    those registers.
 
+The first version (step 1) has no shared page from VFS. The shim maps
+its own signal page, just below its region, at the first `sigaction`
+with a handler, and copies the FreeBSD `sigcode` into it.
+`shim_sighandler()` (`sys_signal.c` of `minix/compat/fbsdshim`) is the
+MINIX handler. It makes the FreeBSD `struct sigframe` (with `siginfo_t`
+and `ucontext_t`) below the MINIX signal frame, and starts the `sigcode`
+with `%rsp` at that frame. The `sigcode` calls the handler of the program
+and then `sigreturn`. A `ucontext_t` of the shim has the address of the
+MINIX `sigcontext` in `mc_spare`: `sigreturn` copies the registers back
+into it and calls `PM_SIGRETURN`. `kern.proc.sigtramp` gives the place of
+the `sigcode`. The `xsave` area and the state of `sigaltstack` in the
+`ucontext_t` come later.
+
 The `sigcode` must have the same bytes as on FreeBSD. The unwinder of
 `libgcc` and of LLVM finds signal frames from these bytes, or with
 `sysctl kern.proc.sigtramp`. The shim gives that `sysctl` too. Without
@@ -408,6 +430,14 @@ files go in `/compat/linux` on FreeBSD. VFS gives a FreeBSD process an
 locks of a normal lookup. The shim does not change paths, because it does
 not see symbolic links.
 
+The first version (step 1) does the lookup in the shim
+(`path_call()` in `sys_file.c`): for an absolute path, the shim sends the
+request with `/compat/freebsd` before the path, and then, after `ENOENT`
+or `ENOTDIR`, with the path. Calls that make a file use the path only.
+`execve` of the shim and the interpreter lookup of VFS do the same. This
+is not correct for an absolute symbolic link in `/compat/freebsd`: its
+target is a MINIX path. The lookup in VFS replaces it.
+
 A lookup that fails in `/compat/freebsd` costs a second lookup. The
 alternative root has few files (the FreeBSD base libraries and the
 packages), thus most failed lookups end in the first directory.
@@ -462,9 +492,15 @@ on it, or change it:
 
 ## Tests
 
-* A harness suite `fbsdcompat`. The harness downloads the FreeBSD base
-  packages once to the host cache, checks their signature, and installs
-  them in `/compat/freebsd` of the node.
+* The harness suite `fbsd` (`harness/mxh/freebsd.py`). The harness
+  downloads `base.txz` of FreeBSD 15.2 once to the build cache, and checks
+  its SHA-256 sum (from the `MANIFEST` of the release). It compiles the
+  programs of `harness/guest/fbsd` on the host with clang and lld in a
+  container, static and dynamic, against the files of `base.txz`. It puts
+  the dynamic linker, some libraries and some programs of `/bin` in
+  `/compat/freebsd` of the node (a link to `/usr/compat/freebsd`). The
+  package server of the project with the FreeBSD signature replaces the
+  download from FreeBSD later (decision 5).
 * Tests for each table: a FreeBSD program (built on the host with the
   FreeBSD sysroot and clang `--target=x86_64-unknown-freebsd15.0`) writes
   the FreeBSD values. A MINIX-CS program does the same operation, and the
@@ -491,6 +527,16 @@ It does not include the prerequisites.
 | 4 | `ptrace`, more real-time signals, priority inheritance, `aio` | Debuggers, more programs | Later |
 
 Total for steps 0 to 3: approximately 16 to 19 weeks.
+
+**State of step 1.** FreeBSD 15.2 `ld-elf.so.1`, `libc.so.7`, `sh`, `ls`,
+`tar`, `find`, `grep`, `sed`, `awk`, `sort` and `xargs` run (the `fbsd`
+suite). The private operations of `_umtx_op` and the thread calls of
+group 2 are in step 1 also, because `libc.so.7` needs `libthr` for some
+programs. Not done: the libc ATF tests, the shared page of VFS (the shim
+maps its own signal page), the lookup of `/compat/freebsd` in VFS (the
+shim does it), the `xsave` area in `ucontext_t`. FreeBSD `wc`, `head`
+and `tail` stop at `cap_init()`: Casper needs `socketpair` and `pdfork`
+(group 2).
 
 Prerequisites:
 

@@ -70,3 +70,84 @@ shim_abort(const char *why)
 		(void) shim_call(PM_PROC_NR, PM_EXIT, &m, &res);
 	}
 }
+
+static void
+shim_write2(const char *buf, size_t len)
+{
+	message m;
+	uint64_t res;
+
+	memset(&m, 0, sizeof(m));
+	m.m_lc_vfs_readwrite.fd = 2;
+	m.m_lc_vfs_readwrite.buf = (vir_bytes) buf;
+	m.m_lc_vfs_readwrite.len = len;
+	(void) shim_call(VFS_PROC_NR, VFS_WRITE, &m, &res);
+}
+
+/* Tell on the standard error output that the program made the system call
+ * 'nr', which has no handler. Each number is told once.
+ */
+void
+shim_log_nosys(uint64_t nr)
+{
+	static uint8_t told[1024 / 8];
+	char buf[48] = "fbsdshim: no system call ";
+	size_t len = 25;
+	char digits[20];
+	int n = 0;
+
+	if (nr < 1024) {
+		if (told[nr / 8] & (1 << (nr % 8)))
+			return;
+		told[nr / 8] |= 1 << (nr % 8);
+	}
+	do {
+		digits[n++] = '0' + nr % 10;
+		nr /= 10;
+	} while (nr != 0 && n < (int) sizeof(digits));
+	while (n > 0)
+		buf[len++] = digits[--n];
+	buf[len++] = '\n';
+	shim_write2(buf, len);
+}
+
+#ifdef SHIM_TRACE
+int shim_tls_set;
+static size_t
+put_hex(char *buf, uint64_t v)
+{
+	static const char hex[] = "0123456789abcdef";
+	size_t n = 0;
+	int shift;
+
+	for (shift = 60; shift > 0 && ((v >> shift) & 0xf) == 0; shift -= 4)
+		;
+	for (; shift >= 0; shift -= 4)
+		buf[n++] = hex[(v >> shift) & 0xf];
+	return n;
+}
+
+/* With SHIM_TRACE: write each system call and its first arguments. */
+void
+shim_log_call(const struct shim_frame *f)
+{
+	char buf[128];
+	size_t len = 0;
+	uint64_t self = 0;
+	unsigned int i;
+
+	/* The thread: the TCB address at %fs:0, after the TLS is set. */
+	if (shim_tls_set)
+		__asm__ volatile("movq %%fs:0, %0" : "=r"(self));
+	const uint64_t args[] = { self, f->nr, f->rdi, f->rsi, f->rdx };
+
+	memcpy(buf, "[shim ", 6);
+	len = 6;
+	for (i = 0; i < 5; i++) {
+		len += put_hex(buf + len, args[i]);
+		buf[len++] = i == 4 ? ']' : ' ';
+	}
+	buf[len++] = '\n';
+	shim_write2(buf, len);
+}
+#endif

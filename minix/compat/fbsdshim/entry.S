@@ -1,5 +1,5 @@
 /*
- * The entry of the FreeBSD shim and its MINIX IPC call.
+ * The entry of the FreeBSD shim and its signal trampoline.
  *
  * A FreeBSD program makes a system call with SYSCALL: %rax the number, the
  * arguments in %rdi, %rsi, %rdx, %r10, %r8 and %r9, more on the stack. The
@@ -42,10 +42,9 @@ ENTRY(shim_entry)
 	movq	%rsp, %rbp
 	andq	$-16, %rsp
 	cld
-	call	_C_LABEL(shim_syscall)	/* the FreeBSD errno, or 0 */
+	call	_C_LABEL(shim_syscall)
 	movq	%rbp, %rsp
 
-	movl	%eax, %ecx
 	popq	%rax			/* the result */
 	addq	$8, %rsp		/* the call number */
 	popq	%rdi
@@ -54,48 +53,64 @@ ENTRY(shim_entry)
 	popq	%r10
 	popq	%r8
 	popq	%r9
-	addq	$16, %rsp		/* the stack pointer, the second result */
+	popq	%r11			/* the stack pointer of the program */
+	addq	$8, %rsp		/* the second result */
 	popq	%r15
 	popq	%r14
 	popq	%r13
 	popq	%r12
 	popq	%rbp
 	popq	%rbx
-	popq	%r11			/* the flags */
-	andq	$~1, %r11		/* the carry flag tells an error */
-	testl	%ecx, %ecx
-	jz	1f
-	orq	$1, %r11
-1:	popq	%rcx			/* the return address */
-	pushq	%r11
+
+	/* Now %rsp points to the flags and the return address. Go to the
+	 * stack of the program (which a call can change), below its red
+	 * zone, and put the flags there for popfq. Read the return address
+	 * first: the push can write over it.
+	 */
+	leaq	-128(%r11), %r11
+	xchgq	%r11, %rsp
+	movq	8(%r11), %rcx		/* the return address */
+	pushq	(%r11)			/* the flags */
 	popfq
 	leaq	128(%rsp), %rsp		/* does not change the flags */
 	jmp	*%rcx
 
 /*
- * int shim_ipc_sendrec(endpoint_t endpoint, message *msg)
- * The SYSCALL entry of MINIX IPC, as in usermapped_glo_ipc.S of the kernel.
- * The kernel takes it as a MINIX call because it comes from the shim.
+ * The signal trampoline of FreeBSD (sys/amd64/amd64/sigtramp.S of FreeBSD),
+ * with the same bytes: unwinders find signal frames by these bytes. The
+ * shim copies it to the signal page (sys_signal.c), which is outside the
+ * region of the shim: the kernel then sends its sigreturn call to the shim
+ * as a FreeBSD call. %rsp points to struct sigframe of FreeBSD.
  */
-ENTRY(shim_ipc_sendrec)
-	pushq	%rbp
-	movq	%rsp, %rbp
-	pushq	%rbx
-	pushq	%r12
-	pushq	%r13
-	pushq	%r14
-	pushq	%r15
-	movl	%edi, %eax		/* the endpoint */
-	movq	%rsi, %rbx		/* the message */
-	movl	$SENDREC, %esi
-	movl	$IPCVEC_UM, %edi
+	.globl	shim_sigcode, shim_sigcode_end
+shim_sigcode:
+	call	*0(%rsp)		/* sf_ahu: the handler */
+	lea	16(%rsp), %rdi		/* sf_uc */
+	pushq	$0			/* a return address that is not used */
+	movq	$417, %rax		/* SYS_sigreturn */
 	syscall
-	popq	%r15
-	popq	%r14
-	popq	%r13
-	popq	%r12
-	popq	%rbx
-	popq	%rbp
-	ret
+0:	hlt
+	jmp	0b
+shim_sigcode_end:
+
+/*
+ * void shim_sigjump(void *sf, int sig, void *si, void *uc, void *sigcode)
+ * Start the trampoline at 'sigcode' with %rsp at 'sf' and the arguments of
+ * the handler in %rdi, %rsi and %rdx. It does not return.
+ */
+ENTRY(shim_sigjump)
+	movq	%rdi, %rsp
+	movl	%esi, %edi
+	movq	%rdx, %rsi
+	movq	%rcx, %rdx
+	jmp	*%r8
+
+/*
+ * void shim_sigret(void)
+ * The return address of the MINIX signal handler of the shim, which does
+ * not return: it ends with PM_SIGRETURN.
+ */
+ENTRY(shim_sigret)
+	ud2
 
 	.section .note.GNU-stack,"",%progbits

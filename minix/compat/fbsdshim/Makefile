@@ -9,7 +9,7 @@ USE_SSP=	no
 .include <bsd.own.mk>
 
 PROG=		fbsdshim
-SRCS=		entry.S shim.c errno.c lib.c
+SRCS=		entry.S ipc.c shim.c errno.c lib.c sys_exec.c sys_file.c sys_proc.c sys_signal.c sys_sysctl.c sys_thr.c sys_vm.c sys_wait.c
 BINDIR=		/usr/libexec
 BINMODE=	444
 

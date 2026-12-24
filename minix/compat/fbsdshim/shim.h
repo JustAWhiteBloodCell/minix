@@ -17,15 +17,43 @@ struct shim_frame {
 	uint64_t rdi, rsi, rdx, r10, r8, r9;	/* the arguments */
 	uint64_t usp;		/* the stack pointer of the program */
 	uint64_t result2;	/* the second result */
+	/* The other registers of the program. The shim returns with all of
+	 * them, thus a call can change the context of the program
+	 * (setcontext, sigreturn).
+	 */
+	uint64_t r15, r14, r13, r12, rbp, rbx;
+	uint64_t rflags;
+	uint64_t rip;		/* the return address */
 };
+
+#define SHIM_RFLAGS_CF	0x1	/* the carry flag tells an error */
 
 typedef int (*shim_handler_t)(struct shim_frame *f);
 
 /* FreeBSD errno values that the shim itself returns. */
+#define FBSD_EPERM	1
+#define FBSD_EINTR	4
+#define FBSD_E2BIG	7
+#define FBSD_ENOENT	2
+#define FBSD_ESRCH	3
+#define FBSD_EBADF	9
+#define FBSD_ENOMEM	12
+#define FBSD_EDEADLK	11
+#define FBSD_EBUSY	16
+#define FBSD_ENOTDIR	20
+#define FBSD_EINVAL	22
+#define FBSD_ERANGE	34
+#define FBSD_EAGAIN	35
+#define FBSD_ETIMEDOUT	60
 #define FBSD_ENOSYS	78
+#define FBSD_EOPNOTSUPP	45
 
 /* entry.S */
 int shim_ipc_sendrec(endpoint_t endpoint, message *msg);
+struct minix_kerninfo *shim_kerninfo(void);
+struct minix_park;
+int shim_ipc_park(endpoint_t unpark, struct minix_park *mp);
+int shim_ipc_unpark(endpoint_t lwp, const endpoint_t *lwps);
 
 /* errno.c */
 int fbsd_errno(int minix_errno);
@@ -35,5 +63,123 @@ void *memset(void *s, int c, size_t n);
 void *memcpy(void *dst, const void *src, size_t n);
 int shim_call(endpoint_t who, int type, message *m, uint64_t *result);
 void shim_abort(const char *why) __dead;
+void shim_log_nosys(uint64_t nr);
+void shim_log_call(const struct shim_frame *f);
+extern int shim_tls_set;	/* SHIM_TRACE only */
+
+/* sys_signal.c */
+void shim_sigtramp(uint64_t *start, uint64_t *end);
+
+/* The handlers of the system calls (sys_*.c). */
+int sys_exit(struct shim_frame *f);
+int sys_getpid(struct shim_frame *f);
+int sys_getppid(struct shim_frame *f);
+int sys_getuid(struct shim_frame *f);
+int sys_geteuid(struct shim_frame *f);
+int sys_getgid(struct shim_frame *f);
+int sys_getegid(struct shim_frame *f);
+int sys_issetugid(struct shim_frame *f);
+int sys_thr_self(struct shim_frame *f);
+int sys_thr_kill(struct shim_frame *f);
+int sys_kill(struct shim_frame *f);
+int sys_sigprocmask(struct shim_frame *f);
+int sys_sigaction(struct shim_frame *f);
+int sys_clock_gettime(struct shim_frame *f);
+int sys_gettimeofday(struct shim_frame *f);
+int sys_getrlimit(struct shim_frame *f);
+int sys_sysarch(struct shim_frame *f);
+int sys_thr_new(struct shim_frame *f);
+int sys_thr_exit(struct shim_frame *f);
+int sys_thr_set_name(struct shim_frame *f);
+int sys_umtx_op(struct shim_frame *f);
+int sys_thr_suspend(struct shim_frame *f);
+int sys_thr_wake(struct shim_frame *f);
+int sys_rtprio_thread(struct shim_frame *f);
+int sys_sigreturn(struct shim_frame *f);
+int sys_sigaltstack(struct shim_frame *f);
+int sys_getcontext(struct shim_frame *f);
+int sys_setcontext(struct shim_frame *f);
+int sys_swapcontext(struct shim_frame *f);
+int sys_cpuset_getaffinity(struct shim_frame *f);
+int sys_mmap(struct shim_frame *f);
+int sys_munmap(struct shim_frame *f);
+int sys_mprotect(struct shim_frame *f);
+int sys_advice(struct shim_frame *f);
+int sys_open(struct shim_frame *f);
+int sys_openat(struct shim_frame *f);
+int sys_close(struct shim_frame *f);
+int sys_read(struct shim_frame *f);
+int sys_write(struct shim_frame *f);
+int sys_pread(struct shim_frame *f);
+int sys_pwrite(struct shim_frame *f);
+int sys_readv(struct shim_frame *f);
+int sys_writev(struct shim_frame *f);
+int sys_lseek(struct shim_frame *f);
+int sys_fstat(struct shim_frame *f);
+int sys_fstatat(struct shim_frame *f);
+int sys_access(struct shim_frame *f);
+int sys_faccessat(struct shim_frame *f);
+int sys_readlink(struct shim_frame *f);
+int sys_readlinkat(struct shim_frame *f);
+int sys_ioctl(struct shim_frame *f);
+int sys_fcntl(struct shim_frame *f);
+int sys_dup(struct shim_frame *f);
+int sys_dup2(struct shim_frame *f);
+int sys_pipe2(struct shim_frame *f);
+int sys_getdirentries(struct shim_frame *f);
+int sys_chdir(struct shim_frame *f);
+int sys_fchdir(struct shim_frame *f);
+int sys_unlink(struct shim_frame *f);
+int sys_unlinkat(struct shim_frame *f);
+int sys_mkdir(struct shim_frame *f);
+int sys_mkdirat(struct shim_frame *f);
+int sys_umask(struct shim_frame *f);
+int sys_statfs(struct shim_frame *f);
+int sys_fstatfs(struct shim_frame *f);
+int sys_copy_file_range(struct shim_frame *f);
+int sys_link(struct shim_frame *f);
+int sys_linkat(struct shim_frame *f);
+int sys_symlink(struct shim_frame *f);
+int sys_symlinkat(struct shim_frame *f);
+int sys_rename(struct shim_frame *f);
+int sys_renameat(struct shim_frame *f);
+int sys_rmdir(struct shim_frame *f);
+int sys_chmod(struct shim_frame *f);
+int sys_fchmodat(struct shim_frame *f);
+int sys_fchmod(struct shim_frame *f);
+int sys_chown(struct shim_frame *f);
+int sys_lchown(struct shim_frame *f);
+int sys_fchownat(struct shim_frame *f);
+int sys_fchown(struct shim_frame *f);
+int sys_truncate(struct shim_frame *f);
+int sys_ftruncate(struct shim_frame *f);
+int sys_fsync(struct shim_frame *f);
+int sys_sync(struct shim_frame *f);
+int sys_futimens(struct shim_frame *f);
+int sys_utimensat(struct shim_frame *f);
+int sys_utimes(struct shim_frame *f);
+int sys_lutimes(struct shim_frame *f);
+int sys_futimes(struct shim_frame *f);
+int sys_sysctl(struct shim_frame *f);
+int sys_sysctlbyname(struct shim_frame *f);
+int sys_getrandom(struct shim_frame *f);
+int sys_fork(struct shim_frame *f);
+int sys_execve(struct shim_frame *f);
+int sys_wait4(struct shim_frame *f);
+int sys_setsid(struct shim_frame *f);
+int sys_setpgid(struct shim_frame *f);
+int sys_getpgrp(struct shim_frame *f);
+int sys_getgroups(struct shim_frame *f);
+int sys_select(struct shim_frame *f);
+int sys_poll(struct shim_frame *f);
+int sys_nanosleep(struct shim_frame *f);
+int sys_clock_nanosleep(struct shim_frame *f);
+int sys_sigsuspend(struct shim_frame *f);
+int sys_sigpending(struct shim_frame *f);
+int sys_setitimer(struct shim_frame *f);
+int sys_getitimer(struct shim_frame *f);
+int sys_getpgid(struct shim_frame *f);
+int sys_getsid(struct shim_frame *f);
+int sys_sched_yield(struct shim_frame *f);
 
 #endif /* !FBSDSHIM_H */
