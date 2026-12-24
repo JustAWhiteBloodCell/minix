@@ -132,8 +132,8 @@ static int create_pipe(int fil_des[2], int flags)
   fil_ptr0->filp_flags = O_RDONLY | (flags & ~O_ACCMODE);
   fil_ptr1->filp_flags = O_WRONLY | (flags & ~O_ACCMODE);
   if (flags & O_CLOEXEC) {
-	FD_SET(fil_des[0], &rfp->fp_fdt->fd_cloexec_set);
-	FD_SET(fil_des[1], &rfp->fp_fdt->fd_cloexec_set);
+	FDT_CLOEXEC_SET(rfp->fp_fdt, fil_des[0]);
+	FDT_CLOEXEC_SET(rfp->fp_fdt, fil_des[1]);
   }
 
   unlock_filps(fil_ptr0, fil_ptr1);

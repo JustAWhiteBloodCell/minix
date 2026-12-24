@@ -160,9 +160,9 @@ int do_fcntl(void)
 	else if ((r = get_fd(fp, fcntl_argx, 0, &new_fd, NULL)) == OK) {
 		f->filp_count++;
 		fp->fp_fdt->fd_filp[new_fd] = f;
-		assert(!FD_ISSET(new_fd, &fp->fp_fdt->fd_cloexec_set));
+		assert(!FDT_CLOEXEC_ISSET(fp->fp_fdt, new_fd));
 		if (fcntl_req == F_DUPFD_CLOEXEC)
-			FD_SET(new_fd, &fp->fp_fdt->fd_cloexec_set);
+			FDT_CLOEXEC_SET(fp->fp_fdt, new_fd);
 		r = new_fd;
 	}
 	break;
@@ -170,16 +170,16 @@ int do_fcntl(void)
     case F_GETFD:
 	/* Get close-on-exec flag (FD_CLOEXEC in POSIX Table 6-2). */
 	r = 0;
-	if (FD_ISSET(fd, &fp->fp_fdt->fd_cloexec_set))
+	if (FDT_CLOEXEC_ISSET(fp->fp_fdt, fd))
 		r = FD_CLOEXEC;
 	break;
 
     case F_SETFD:
 	/* Set close-on-exec flag (FD_CLOEXEC in POSIX Table 6-2). */
 	if (fcntl_argx & FD_CLOEXEC)
-		FD_SET(fd, &fp->fp_fdt->fd_cloexec_set);
+		FDT_CLOEXEC_SET(fp->fp_fdt, fd);
 	else
-		FD_CLR(fd, &fp->fp_fdt->fd_cloexec_set);
+		FDT_CLOEXEC_CLR(fp->fp_fdt, fd);
 	break;
 
     case F_GETFL:
@@ -751,8 +751,9 @@ void pm_fork(endpoint_t pproc, endpoint_t cproc, pid_t cpid)
   /* The child gets its own copy of the file descriptor table. */
   cp = &fproc[childno];
   cp->fp_fdt = &fdtable[childno];
+  assert(cp->fp_fdt->fd_size == fproc[parentno].fp_fdt->fd_size);
   memcpy(cp->fp_fdt->fd_filp, fproc[parentno].fp_fdt->fd_filp,
-	sizeof(cp->fp_fdt->fd_filp));
+	cp->fp_fdt->fd_size * sizeof(cp->fp_fdt->fd_filp[0]));
   cp->fp_fdt->fd_cloexec_set = fproc[parentno].fp_fdt->fd_cloexec_set;
   cp->fp_fdt->fd_nofile_cur = fproc[parentno].fp_fdt->fd_nofile_cur;
   cp->fp_fdt->fd_nofile_max = fproc[parentno].fp_fdt->fd_nofile_max;
@@ -765,14 +766,14 @@ void pm_fork(endpoint_t pproc, endpoint_t cproc, pid_t cpid)
   pp = &fproc[parentno];
 #endif /* !defined(NDEBUG) */
 
-  for (i = 0; i < OPEN_MAX; i++) {
+  for (i = 0; i < cp->fp_fdt->fd_size; i++) {
 	if (cp->fp_fdt->fd_filp[i] == NULL) continue;
 	/* The child does not get the kqueues: their events use the file
 	 * descriptors of the parent.
 	 */
 	if (cp->fp_fdt->fd_filp[i]->filp_kqueue != NULL) {
 		cp->fp_fdt->fd_filp[i] = NULL;
-		FD_CLR(i, &cp->fp_fdt->fd_cloexec_set);
+		FDT_CLOEXEC_CLR(cp->fp_fdt, i);
 		continue;
 	}
 	cp->fp_fdt->fd_filp[i]->filp_count++;
@@ -937,7 +938,7 @@ static void free_proc(int flags)
    * descriptors of a thread belong to its process.
    */
   if (!(fp->fp_flags & FP_THREAD)) {
-	for (i = 0; i < OPEN_MAX; i++)
+	for (i = 0; i < fp->fp_fdt->fd_size; i++)
 		(void) close_fd(fp, i, FALSE /*may_suspend*/);
   }
 
@@ -974,7 +975,7 @@ static void free_proc(int flags)
 	  if(rfp->fp_pid == PID_FREE) continue;
           if (rfp->fp_tty == dev) rfp->fp_tty = 0;
 
-          for (i = 0; i < OPEN_MAX; i++) {
+          for (i = 0; i < rfp->fp_fdt->fd_size; i++) {
 		if ((rfilp = rfp->fp_fdt->fd_filp[i]) == NULL) continue;
 		if (rfilp->filp_mode == FILP_CLOSED) continue;
 		vp = rfilp->filp_vno;
@@ -1332,8 +1333,8 @@ int do_rlimit(void)
 {
 /* getrlimit(2) and setrlimit(2) for RLIMIT_NOFILE. New file descriptors are
  * below the soft limit; the descriptors above it stay open. A limit above
- * OPEN_MAX (for example RLIM_INFINITY) is OPEN_MAX. The reply has the old
- * limits.
+ * the size of the table (for example RLIM_INFINITY) is that size. The reply
+ * has the old limits.
  */
   struct fdtable *fdt = fp->fp_fdt;
   uint64_t cur, max;
@@ -1349,8 +1350,8 @@ int do_rlimit(void)
 	max = job_m_in.m_lc_vfs_rlimit.max;
 	if (cur > max)
 		return(EINVAL);
-	cur = MIN(cur, OPEN_MAX);
-	max = MIN(max, OPEN_MAX);
+	cur = MIN(cur, (uint64_t)fdt->fd_size);
+	max = MIN(max, (uint64_t)fdt->fd_size);
 	/* Only the superuser can make the hard limit larger. */
 	if (max > (uint64_t)fdt->fd_nofile_max && fp->fp_effuid != SU_UID)
 		return(EPERM);

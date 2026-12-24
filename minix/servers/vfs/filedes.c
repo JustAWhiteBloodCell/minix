@@ -94,7 +94,7 @@ int check_fds(struct fproc *rfp, int nfds)
 
   assert(nfds >= 1);
 
-  for (i = 0; i < OPEN_MAX; i++) {
+  for (i = 0; i < rfp->fp_fdt->fd_size; i++) {
 	if (rfp->fp_fdt->fd_filp[i] == NULL) {
 		if (--nfds == 0)
 			return OK;
@@ -102,6 +102,30 @@ int check_fds(struct fproc *rfp, int nfds)
   }
 
   return EMFILE;
+}
+
+/* The descriptors of the tables: OPEN_MAX for each process slot, and
+ * VM_OPEN_MAX for VM.
+ */
+static struct filp *fd_slots[NR_PROCS][OPEN_MAX];
+static struct filp *vm_fd_slots[VM_OPEN_MAX];
+
+/*===========================================================================*
+ *				fdt_init				     *
+ *===========================================================================*/
+void fdt_init(struct fdtable *fdt, int slot)
+{
+/* Give the table of process slot 'slot' its descriptors, all free. */
+  if (slot == _ENDPOINT_P(VM_PROC_NR)) {
+	fdt->fd_filp = vm_fd_slots;
+	fdt->fd_size = VM_OPEN_MAX;
+  } else {
+	fdt->fd_filp = fd_slots[slot];
+	fdt->fd_size = OPEN_MAX;
+  }
+  memset(fdt->fd_filp, 0, fdt->fd_size * sizeof(fdt->fd_filp[0]));
+  fdt->fd_nofile_cur = fdt->fd_size;
+  fdt->fd_nofile_max = fdt->fd_size;
 }
 
 /*===========================================================================*
@@ -193,7 +217,7 @@ get_filp2(
   struct filp *filp;
 
   filp = NULL;
-  if (fild < 0 || fild >= OPEN_MAX)
+  if (fild < 0 || fild >= rfp->fp_fdt->fd_size)
 	err_code = EBADF;
   else if (locktype != VNODE_OPCL && rfp->fp_fdt->fd_filp[fild] != NULL &&
 		rfp->fp_fdt->fd_filp[fild]->filp_mode == FILP_CLOSED)
@@ -629,7 +653,7 @@ static int copyfd_newcdev(struct fproc *rfp, devmajor_t major,
 
   rfp->fp_fdt->fd_filp[fd] = filp;
   if (flags & COPYFD_CLOEXEC)
-	FD_SET(fd, &rfp->fp_fdt->fd_cloexec_set);
+	FDT_CLOEXEC_SET(rfp->fp_fdt, fd);
 
   unlock_filp(filp);	/* this also unlocks the vnode */
   unlock_vmnt(vmp);
@@ -824,7 +848,7 @@ int do_copyfd(void)
 	if (fd < rfp->fp_fdt->fd_nofile_cur) {
 		rfp->fp_fdt->fd_filp[fd] = rfilp;
 		if (flags & COPYFD_CLOEXEC)
-			FD_SET(fd, &rfp->fp_fdt->fd_cloexec_set);
+			FDT_CLOEXEC_SET(rfp->fp_fdt, fd);
 		rfilp->filp_count++;
 		r = fd;
 	} else

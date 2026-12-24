@@ -2,7 +2,7 @@
 #define __VFS_CONST_H__
 
 /* Tables sizes */
-#define NR_FILPS        1024	/* # slots in filp table */
+#define NR_FILPS        4096	/* # slots in filp table */
 #define NR_KQUEUES	64	/* # kqueues */
 #define NR_KNOTES	1024	/* # events in all kqueues */
 #define NR_LOCKS           8	/* # slots in the file locking table */

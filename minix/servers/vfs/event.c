@@ -202,7 +202,7 @@ int do_kqueue(void)
 
   fp->fp_fdt->fd_filp[fd] = filp;
   if (flags & O_CLOEXEC)
-	FD_SET(fd, &fp->fp_fdt->fd_cloexec_set);
+	FDT_CLOEXEC_SET(fp->fp_fdt, fd);
 
   unlock_filp(filp);	/* this also unlocks the vnode */
   unlock_vmnt(vmp);
@@ -588,7 +588,8 @@ static int kevent_change(struct kqueue *kq, const struct kevent *kev)
 
   /* An event on a file descriptor needs an open descriptor. */
   if ((kev->filter == EVFILT_READ || kev->filter == EVFILT_WRITE ||
-      kev->filter == EVFILT_VNODE) && (kev->ident >= OPEN_MAX || kq->kq_fdt->fd_filp[kev->ident] == NULL))
+      kev->filter == EVFILT_VNODE) && (kev->ident >= (uintptr_t)kq->kq_fdt->fd_size ||
+      kq->kq_fdt->fd_filp[kev->ident] == NULL))
 	return(EBADF);
 
   kn = knote_find(kq, kev->ident, kev->filter);

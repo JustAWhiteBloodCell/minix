@@ -159,7 +159,7 @@ make_sock_fd(dev_t dev, int flags)
 
 	fp->fp_fdt->fd_filp[fd] = filp;
 	if (flags & O_CLOEXEC)
-		FD_SET(fd, &fp->fp_fdt->fd_cloexec_set);
+		FDT_CLOEXEC_SET(fp->fp_fdt, fd);
 
 	/* Release locks, and return the new file descriptor. */
 	unlock_filp(filp); /* this also unlocks the vnode now! */

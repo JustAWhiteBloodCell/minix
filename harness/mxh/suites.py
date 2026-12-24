@@ -1440,6 +1440,9 @@ REGRESS_CHECKS = [
      "cc -o uds_inflight uds_inflight.c", "./uds_inflight"),
     ("mmap(2) of a file checks the access mode; a fixed address is aligned",
      "cc -o mmap_access mmap_access.c", "./mmap_access"),
+    ("a process maps more distinct files than OPEN_MAX (the descriptor "
+     "table of VM in VFS had OPEN_MAX entries)",
+     "cc -o mmap_many_files mmap_many_files.c", "./mmap_many_files"),
     ("flock(2) gives an exclusive lock on a descriptor open only for reading "
      "(flock made a POSIX write lock, which needs write access)",
      "cc -o flock_rdonly flock_rdonly.c", "./flock_rdonly"),

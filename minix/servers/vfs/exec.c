@@ -373,7 +373,7 @@ int pm_exec(vir_bytes path, size_t path_len, vir_bytes frame, size_t frame_len,
 			major(vp->v_dev) != MEMORY_MAJOR) {
 		int newfd = -1;
 		if(get_fd(vmfp, 0, R_BIT, &newfd, &newfilp) == OK) {
-			assert(newfd >= 0 && newfd < OPEN_MAX);
+			assert(newfd >= 0 && newfd < vmfp->fp_fdt->fd_size);
 			assert(!vmfp->fp_fdt->fd_filp[newfd]);
 			newfilp->filp_count = 1;
 			newfilp->filp_vno = vp;
@@ -1014,8 +1014,8 @@ static void clo_exec(struct fproc *rfp)
   int i;
 
   /* Check the file desriptors one by one for presence of FD_CLOEXEC. */
-  for (i = 0; i < OPEN_MAX; i++)
-	if ( FD_ISSET(i, &rfp->fp_fdt->fd_cloexec_set))
+  for (i = 0; i < FD_SETSIZE && i < rfp->fp_fdt->fd_size; i++)
+	if (FDT_CLOEXEC_ISSET(rfp->fp_fdt, i))
 		(void) close_fd(rfp, i, FALSE /*may_suspend*/);
 }
 

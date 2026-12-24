@@ -22,9 +22,16 @@
  * because a path lookup uses these fields while it blocks. A slot takes the
  * new values at the start of its next call (proc_dirs_sync()).
  */
+/* VM keeps one descriptor for each file that a process maps (fdref.c of
+ * VM), thus its table is larger than the table of a process.
+ */
+#define VM_OPEN_MAX	4096
+
 EXTERN struct fdtable {
-  struct filp *fd_filp[OPEN_MAX];/* the file descriptors (free if NULL) */
-  fd_set fd_cloexec_set;	/* bit map for POSIX Table 6-2 FD_CLOEXEC */
+  struct filp **fd_filp;	/* the file descriptors (free if NULL) */
+  int fd_size;			/* number of entries of fd_filp */
+  fd_set fd_cloexec_set;	/* bit map for POSIX Table 6-2 FD_CLOEXEC; only
+				 * the descriptors below FD_SETSIZE */
   mutex_t fd_lock;		/* one VFS call at a time changes the table */
   struct vnode *fd_wd;		/* working directory; NULL if not set */
   struct vnode *fd_rd;		/* root directory; NULL if not set */
@@ -33,6 +40,18 @@ EXTERN struct fdtable {
   int fd_nofile_cur;		/* RLIMIT_NOFILE: new descriptors are below */
   int fd_nofile_max;		/* the hard limit of fd_nofile_cur */
 } fdtable[NR_PROCS];
+
+/* FD_CLOEXEC of descriptor 'fd' of the table 'fdt'. A descriptor at or
+ * above FD_SETSIZE (only in the table of VM) does not have it.
+ */
+#define FDT_CLOEXEC_SET(fdt, fd) \
+	do { if ((fd) < FD_SETSIZE) FD_SET((fd), &(fdt)->fd_cloexec_set); } \
+	while (0)
+#define FDT_CLOEXEC_CLR(fdt, fd) \
+	do { if ((fd) < FD_SETSIZE) FD_CLR((fd), &(fdt)->fd_cloexec_set); } \
+	while (0)
+#define FDT_CLOEXEC_ISSET(fdt, fd) \
+	((fd) < FD_SETSIZE && FD_ISSET((fd), &(fdt)->fd_cloexec_set))
 
 EXTERN struct fproc {
   unsigned fp_flags;

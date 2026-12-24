@@ -169,7 +169,7 @@ int common_open(char path[PATH_MAX], int oflags, mode_t omode, int for_exec)
   filp->filp_vno = vp;
   filp->filp_flags = oflags;
   if (oflags & O_CLOEXEC)
-	FD_SET(fd, &fp->fp_fdt->fd_cloexec_set);
+	FDT_CLOEXEC_SET(fp->fp_fdt, fd);
 
   /* Only do the normal open code if we didn't just create the file. */
   if (exist) {
@@ -339,7 +339,7 @@ static int open_fdesc(int nfd, mode_t bits, int oflags)
   struct filp *f;
   int r, fd;
 
-  if (nfd < 0 || nfd >= OPEN_MAX)
+  if (nfd < 0 || nfd >= fp->fp_fdt->fd_size)
 	return(EBADF);
   if ((f = get_filp2(fp, nfd, VNODE_READ)) == NULL)
 	return(err_code);
@@ -350,7 +350,7 @@ static int open_fdesc(int nfd, mode_t bits, int oflags)
 	f->filp_count++;
 	fp->fp_fdt->fd_filp[fd] = f;
 	if (oflags & O_CLOEXEC)
-		FD_SET(fd, &fp->fp_fdt->fd_cloexec_set);
+		FDT_CLOEXEC_SET(fp->fp_fdt, fd);
 	r = fd;
   }
 
@@ -794,7 +794,7 @@ close_fd(struct fproc * rfp, int fd_nr, int may_suspend)
 
   r = close_filp(rfilp, may_suspend);
 
-  FD_CLR(fd_nr, &rfp->fp_fdt->fd_cloexec_set);
+  FDT_CLOEXEC_CLR(rfp->fp_fdt, fd_nr);
 
   /* Check to see if the file is locked.  If so, release all locks. */
   if (nr_locks > 0) {

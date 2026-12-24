@@ -489,6 +489,7 @@ static int sef_cb_init_fresh(int UNUSED(type), sef_init_info_t *info)
 	rfp->fp_endpoint = NONE;
 	rfp->fp_pid = PID_FREE;
 	rfp->fp_fdt = &fdtable[rfp - fproc];
+	fdt_init(rfp->fp_fdt, rfp - fproc);
   }
 
   /* Initialize the process table with help of the process manager messages.
@@ -556,8 +557,6 @@ static int sef_cb_init_fresh(int UNUSED(type), sef_init_info_t *info)
 		panic("unable to initialize fproc lock");
 	if (mutex_init(&fdtable[rfp - fproc].fd_lock, NULL) != 0)
 		panic("unable to initialize file descriptor table lock");
-	fdtable[rfp - fproc].fd_nofile_cur = OPEN_MAX;
-	fdtable[rfp - fproc].fd_nofile_max = OPEN_MAX;
 	rfp->fp_worker = NULL;
 #if LOCK_DEBUG
 	rfp->fp_vp_rdlocks = 0;
@@ -567,8 +566,6 @@ static int sef_cb_init_fresh(int UNUSED(type), sef_init_info_t *info)
 	/* Initialize process directories. mount_fs will set them to the
 	 * correct values.
 	 */
-	for (i = 0; i < OPEN_MAX; i++)
-		rfp->fp_fdt->fd_filp[i] = NULL;
 	rfp->fp_rd = NULL;
 	rfp->fp_wd = NULL;
   }

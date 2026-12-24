@@ -13,6 +13,7 @@
 
 /* Structs used in prototypes must be declared as such first. */
 struct filp;
+struct fdtable;
 struct fproc;
 struct timespec;
 struct vmnt;
@@ -85,6 +86,7 @@ void init_filps(void);
 struct filp *find_filp(struct vnode *vp, mode_t bits);
 struct filp *find_filp_by_sock_dev(dev_t dev);
 int check_fds(struct fproc *rfp, int nfds);
+void fdt_init(struct fdtable *fdt, int slot);
 int get_fd(struct fproc *rfp, int start, mode_t bits, int *k,
 	struct filp **fpt);
 struct filp *get_filp(int fild, tll_access_t locktype);
