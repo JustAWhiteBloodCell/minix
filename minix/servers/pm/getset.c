@@ -94,6 +94,21 @@ do_get(void)
 }
 
 /*===========================================================================*
+ *				get_ids					     *
+ *===========================================================================*/
+static void
+get_ids(const struct mproc *rmp, uid_t ids[6])
+{
+/* The user and group IDs of slot 'rmp'. A gid_t is a uid_t. */
+  ids[0] = rmp->mp_realuid;
+  ids[1] = rmp->mp_effuid;
+  ids[2] = rmp->mp_svuid;
+  ids[3] = rmp->mp_realgid;
+  ids[4] = rmp->mp_effgid;
+  ids[5] = rmp->mp_svgid;
+}
+
+/*===========================================================================*
  *				do_set					     *
  *===========================================================================*/
 int
@@ -110,8 +125,13 @@ do_set(void)
   uid_t uid;
   gid_t gid;
   gid_t groups[NGROUPS_MAX];
+  uid_t ids[6];
+  int old_ngroups = rmp->mp_ngroups;
+  gid_t old_groups[NGROUPS_MAX];
 
   memset(&m, 0, sizeof(m));
+  get_ids(rmp, ids);
+  memcpy(old_groups, rmp->mp_sgroups, sizeof(old_groups));
 
   switch(call_nr) {
 	case PM_SETUID:
@@ -226,6 +246,19 @@ do_set(void)
 		return(EINVAL);
   }
 
+  /* As on NetBSD, a change of a user or group ID marks the process for
+   * issetugid(2) until its next exec.
+   */
+  {
+	uid_t now[6];
+
+	get_ids(rmp, now);
+	if (memcmp(ids, now, sizeof(ids)) != 0 ||
+	    rmp->mp_ngroups != old_ngroups ||
+	    memcmp(rmp->mp_sgroups, old_groups, sizeof(old_groups)) != 0)
+		rmp->mp_flags |= TAINTED;
+  }
+
   share_ids(rmp);
 
   /* Send the request to VFS. VFS applies the change to all slots of the
@@ -265,8 +298,8 @@ set_procgrp(struct mproc *leader, pid_t session, pid_t procgrp)
 static void
 share_ids(struct mproc *rmp)
 {
-/* Slot 'rmp' changed the user and group IDs. The IDs belong to the process:
- * copy them to all slots of the process.
+/* Slot 'rmp' changed the user and group IDs. The IDs and the TAINTED flag
+ * belong to the process: copy them to all slots of the process.
  */
   struct mproc *leader, *tmp;
 
@@ -285,6 +318,7 @@ share_ids(struct mproc *rmp)
 	tmp->mp_svgid = rmp->mp_svgid;
 	tmp->mp_ngroups = rmp->mp_ngroups;
 	memcpy(tmp->mp_sgroups, rmp->mp_sgroups, sizeof(tmp->mp_sgroups));
+	tmp->mp_flags |= rmp->mp_flags & TAINTED;
   }
 }
 

@@ -1363,6 +1363,8 @@ REGRESS_CHECKS = [
      "cc -o kqueue_user kqueue_user.c -lpthread", "./kqueue_user"),
     ("socketpair(2) of AF_UNIX datagram sockets",
      "cc -o socketpair_dgram socketpair_dgram.c", "./socketpair_dgram"),
+    ("issetugid(2) after a change of a user or group ID",
+     "cc -o issetugid issetugid.c", "./issetugid"),
     ("a signal directly after EV_ADD of EVFILT_SIGNAL counts (the kill "
      "overtook the message of VFS to PM)",
      "cc -o kqueue_sigorder kqueue_sigorder.c", "./kqueue_sigorder"),
