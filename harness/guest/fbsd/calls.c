@@ -16,7 +16,9 @@
  * tv_usec); nanosleep gives the remaining time after a signal;
  * clock_nanosleep with TIMER_ABSTIME; the errors of dup2 to -1 and of
  * pipe2 with O_ASYNC; socketpair of AF_UNIX datagram sockets;
- * getpriority and setpriority, also with a value out of the range.
+ * getpriority and setpriority, also with a value out of the range;
+ * EFAULT for a bad address that the shim reads or writes itself, a
+ * SIGSEGV handler of the program, and the default action of SIGSEGV.
  *
  * Root cause that it shows if it fails: the call in the shim
  * (minix/compat/fbsdshim).
@@ -41,6 +43,7 @@
 
 #include <dirent.h>
 #include <errno.h>
+#include <setjmp.h>
 #include <fcntl.h>
 #include <ifaddrs.h>
 #include <poll.h>
@@ -478,6 +481,55 @@ timers(void)
 	    "setpriority out of the range: %d", getpriority(PRIO_PROCESS, 0));
 }
 
+static sigjmp_buf segv_jump;
+
+static void
+on_segv(int sig)
+{
+	(void) sig;
+	siglongjmp(segv_jump, 1);
+}
+
+static void
+faults(void)
+{
+	char *bad = (char *) -1;
+	pid_t pid;
+	int status;
+
+	errno = 0;
+	CHECK(mkdir(bad, 0755) == -1 && errno == EFAULT, "mkdir of a bad path");
+	errno = 0;
+	CHECK(getitimer(ITIMER_REAL, (void *) bad) == -1 && errno == EFAULT,
+	    "getitimer to a bad address");
+	errno = 0;
+	CHECK(gettimeofday((void *) 16, NULL) == -1 && errno == EFAULT,
+	    "gettimeofday to a bad address");
+
+	signal(SIGSEGV, on_segv);
+	if (sigsetjmp(segv_jump, 1) == 0) {
+		*(volatile int *) 16 = 1;
+		CHECK(0, "no SIGSEGV for a write to address 16");
+	}
+	errno = 0;
+	CHECK(mkdir(bad, 0755) == -1 && errno == EFAULT,
+	    "mkdir of a bad path with a SIGSEGV handler");
+	signal(SIGSEGV, SIG_IGN);
+	kill(getpid(), SIGSEGV);
+	signal(SIGSEGV, SIG_DFL);
+
+	if ((pid = fork()) == 0) {
+		struct rlimit rl = { 0, 0 };
+
+		setrlimit(RLIMIT_CORE, &rl);
+		*(volatile int *) 16 = 1;
+		_exit(0);
+	}
+	CHECK(waitpid(pid, &status, 0) == pid && WIFSIGNALED(status) &&
+	    WTERMSIG(status) == SIGSEGV,
+	    "the default action of SIGSEGV: status %#x", status);
+}
+
 static void
 reaper(void)
 {
@@ -573,6 +625,7 @@ main(int argc, char **argv)
 	dirs();
 	queued();
 	timers();
+	faults();
 	reaper();
 	printf("%s: %s\n", argv[0], fail ? "FAIL" : "PASS");
 	return fail;

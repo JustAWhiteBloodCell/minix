@@ -12,6 +12,13 @@
  *
  * A ucontext that the shim makes has the address of the MINIX sigcontext
  * and a magic value in mc_spare. sigreturn(2) needs them.
+ *
+ * The shim reads and writes the memory of the program for some calls. If
+ * the program gives a bad address, the shim gets SIGSEGV or SIGBUS, as
+ * the program would. FreeBSD gives EFAULT for that. Thus the MINIX action
+ * of SIGSEGV and SIGBUS is always shim_sighandler(). After a fault in the
+ * text of the shim, it ends the call with EFAULT. After a different fault,
+ * it starts the handler of the program, or does the default action.
  */
 #include "shim.h"
 
@@ -141,6 +148,10 @@ static struct fbsd_sigaction actions[FBSD_NSIG];
 
 void shim_sighandler(int sig, siginfo_t *msi, struct sigcontext *scp);
 void shim_sigret(void);
+extern const char shim_fault_return[];
+extern const char etext[];		/* the end of the text (ld) */
+
+static int fault_ready;
 
 static int sigpage_ready;
 
@@ -219,7 +230,12 @@ sys_sigaction(struct shim_frame *f)
 		/* SIGTHR is ignored by default; MINIX SIGPWR ends the
 		 * process.
 		 */
-		if (act->handler == FBSD_SIG_DFL)
+		if ((sig == SIGSEGV || sig == SIGBUS) &&
+		    act->handler <= FBSD_SIG_IGN) {
+			ma.sa_sigaction = (void (*)(int, siginfo_t *, void *))
+			    shim_sighandler;
+			ma.sa_flags = SA_SIGINFO;
+		} else if (act->handler == FBSD_SIG_DFL)
 			ma.sa_handler = sig == FBSD_SIGTHR ? SIG_IGN : SIG_DFL;
 		else if (act->handler == FBSD_SIG_IGN)
 			ma.sa_handler = SIG_IGN;
@@ -385,6 +401,100 @@ minix_sigreturn(struct sigcontext *sc)
 	shim_abort("sigreturn returned\n");
 }
 
+/* Set the MINIX action of 'sig' to 'handler' with 'flags', and the mask
+ * of the handler to 'mask'.
+ */
+static int
+minix_action(int sig, void *handler, int flags, const sigset_t *mask)
+{
+	struct sigaction ma, moa;
+	message m;
+	uint64_t res;
+
+	memset(&ma, 0, sizeof(ma));
+	ma.sa_sigaction = (void (*)(int, siginfo_t *, void *)) handler;
+	ma.sa_flags = flags;
+	if (mask != NULL)
+		ma.sa_mask = *mask;
+	memset(&m, 0, sizeof(m));
+	m.m_lc_pm_sig.nr = sig;
+	m.m_lc_pm_sig.act = (vir_bytes) &ma;
+	m.m_lc_pm_sig.oact = (vir_bytes) &moa;
+	m.m_lc_pm_sig.ret = (vir_bytes) shim_sigret;
+	return shim_call(PM_PROC_NR, PM_SIGACTION, &m, &res);
+}
+
+/* Give SIGSEGV and SIGBUS to shim_sighandler(), once in each program. The
+ * first call of the program does it: before it, the shim did not touch the
+ * memory of the program.
+ */
+void
+shim_fault_init(void)
+{
+	if (fault_ready)
+		return;
+	fault_ready = 1;
+	(void) minix_action(SIGSEGV, shim_sighandler, SA_SIGINFO, NULL);
+	(void) minix_action(SIGBUS, shim_sighandler, SA_SIGINFO, NULL);
+}
+
+/* Find the struct shim_frame of the innermost call above the stack pointer
+ * 'sp': the mark of entry.S is below it. The stack of the shim is at most
+ * some pages.
+ */
+#define FRAME_SEARCH	(64 * 1024)
+
+static struct shim_frame *
+fault_frame(uint64_t sp)
+{
+	const uint64_t *p, *end;
+
+	p = (const uint64_t *) (sp & ~(uint64_t) 7);
+	for (end = p + FRAME_SEARCH / 8; p < end; p++)
+		if (p[0] == SHIM_FRAME_MARK && p[1] == (uint64_t) (p + 2))
+			return (struct shim_frame *) (p + 2);
+	return NULL;
+}
+
+/* SIGSEGV or SIGBUS. After a fault in the text of the shim, end the call
+ * with EFAULT: continue at shim_fault_return of entry.S with the frame of
+ * the call. If the program has no handler, do the default action: the
+ * fault comes again with the MINIX action SIG_DFL, or the shim sends the
+ * signal again. A signal from kill(2) to a program that ignores it has no
+ * effect. Return only to start the handler of the program.
+ */
+static void
+fault(int sig, const siginfo_t *msi, struct sigcontext *scp)
+{
+	struct shim_frame *f;
+	struct shim_frame kf;
+	uint64_t handler = actions[sig].handler;
+
+	if (msi->si_code > 0 && (uint64_t) scp->sc_rip >= FBSD_SHIM_BASE &&
+	    (uint64_t) scp->sc_rip < (uint64_t) etext &&
+	    (f = fault_frame(scp->sc_rsp)) != NULL) {
+		f->result = FBSD_EFAULT;
+		f->rflags |= SHIM_RFLAGS_CF;
+		scp->sc_rbp = (uint64_t) f;
+		scp->sc_rsp = (uint64_t) f - 16;
+		scp->sc_rip = (uint64_t) shim_fault_return;
+		minix_sigreturn(scp);
+	}
+	if (handler > FBSD_SIG_IGN)
+		return;
+	if (handler == FBSD_SIG_IGN && msi->si_code <= 0)
+		minix_sigreturn(scp);
+	(void) minix_action(sig, SIG_DFL, 0, NULL);
+	if (msi->si_code <= 0) {
+		memset(&kf, 0, sizeof(kf));
+		(void) sys_getpid(&kf);
+		kf.rdi = kf.result;
+		kf.rsi = (uint64_t) sig;
+		(void) sys_kill(&kf);
+	}
+	minix_sigreturn(scp);
+}
+
 /* The MINIX handler of all signals that a FreeBSD program catches. It
  * makes the FreeBSD struct sigframe in its own stack frame and starts the
  * trampoline with %rsp there: the stack of the shim below it is not used
@@ -396,6 +506,8 @@ shim_sighandler(int sig, siginfo_t *msi, struct sigcontext *scp)
 	struct fbsd_sigframe sf __aligned(16);
 	struct fbsd_sigaction act;
 
+	if (sig == SIGSEGV || sig == SIGBUS)
+		fault(sig, msi, scp);
 	act = actions[sig];
 	if (act.flags & FBSD_SA_RESETHAND) {
 		actions[sig].handler = FBSD_SIG_DFL;

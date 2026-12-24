@@ -12,6 +12,8 @@
  * returns 0, or returns a FreeBSD errno value. As on FreeBSD, %rdx keeps its
  * value if the call has no second result.
  */
+#include "shim_asm.h"
+
 struct shim_frame {
 	uint64_t result;	/* %rax at the return */
 	uint64_t nr;		/* the call number */
@@ -115,6 +117,7 @@ int sys_thr_kill(struct shim_frame *f);
 int sys_kill(struct shim_frame *f);
 int sys_sigprocmask(struct shim_frame *f);
 int sys_sigaction(struct shim_frame *f);
+void shim_fault_init(void);
 int sys_clock_gettime(struct shim_frame *f);
 int sys_gettimeofday(struct shim_frame *f);
 int sys_getrlimit(struct shim_frame *f);

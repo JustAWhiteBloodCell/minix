@@ -12,6 +12,8 @@
 #include <minix/ipcconst.h>
 #include <machine/asm.h>
 
+#include "shim_asm.h"
+
 /* The frame is struct shim_frame (shim.h). */
 
 ENTRY(shim_entry)
@@ -38,11 +40,26 @@ ENTRY(shim_entry)
 	pushq	%rax			/* the call number */
 	pushq	%rax			/* the result */
 
+	/* Below the frame: a mark (SHIM_FRAME_MARK, then the address of the
+	 * frame), with which the signal handler of the shim finds the frame
+	 * after a fault in the shim (sys_signal.c).
+	 */
 	movq	%rsp, %rdi
 	movq	%rsp, %rbp
+	pushq	%rdi
+	movabsq	$SHIM_FRAME_MARK, %rax
+	pushq	%rax
 	andq	$-16, %rsp
 	cld
 	call	_C_LABEL(shim_syscall)
+
+	/* After a fault in the shim, the signal handler of the shim continues
+	 * here with %rbp at the frame. Remove the mark: a later call that
+	 * uses more stack must not find it in memory that it did not set.
+	 */
+	.globl	shim_fault_return
+shim_fault_return:
+	movq	$0, -16(%rbp)
 	movq	%rbp, %rsp
 
 	popq	%rax			/* the result */

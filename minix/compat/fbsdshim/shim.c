@@ -300,6 +300,7 @@ shim_syscall(struct shim_frame *f)
 	f->result = 0;
 	f->result2 = f->rdx;
 	f->rflags &= ~(uint64_t) SHIM_RFLAGS_CF;
+	shim_fault_init();
 	if ((r = syscall_frame(f)) != 0) {
 		f->result = r;
 		f->rflags |= SHIM_RFLAGS_CF;
