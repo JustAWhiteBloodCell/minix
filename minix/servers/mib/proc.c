@@ -1053,8 +1053,8 @@ mib_kern_proc_args(struct mib_call * call, struct mib_node * node __unused,
 	 *
 	 * We limit the number of page copy-ins because otherwise a rogue
 	 * process could create an argument vector consisting of only two-byte
-	 * strings that all span two pages, causing us to copy up to 1GB of
-	 * data with the current ARG_MAX value of 256K.  No reasonable vector
+	 * strings that all span two pages, causing us to copy up to 8GB of
+	 * data with an ARG_MAX value of 2MB.  No reasonable vector
 	 * should cause more than (ARG_MAX / PAGE_SIZE) page copies for
 	 * strings; we are nice enough to allow twice that.  Vector copies do
 	 * not count, as they are linear anyway.

@@ -1544,6 +1544,9 @@ REGRESS_CHECKS = [
      "FD_CLOEXEC, fork and closefrom work for them (the table had OPEN_MAX "
      "entries and poll used an fd_set of 255 bits)",
      "cc -o fd_many fd_many.c", "./fd_many"),
+    ("exec takes 1.5 MB of arguments and the main thread has a stack of "
+     "8 MB (ARG_MAX was 256 KB and the stack 4 MB)",
+     "cc -o exec_args exec_args.c", "./exec_args"),
     ("flock(2) gives an exclusive lock on a descriptor open only for reading "
      "(flock made a POSIX write lock, which needs write access)",
      "cc -o flock_rdonly flock_rdonly.c", "./flock_rdonly"),

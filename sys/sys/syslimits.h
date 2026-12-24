@@ -50,7 +50,7 @@
 
 #if defined(_POSIX_C_SOURCE) || defined(_XOPEN_SOURCE) || \
     defined(_NETBSD_SOURCE)
-#define	ARG_MAX		 (256 * 1024)	/* max bytes for an exec function */
+#define	ARG_MAX		 (2048 * 1024)	/* max bytes for an exec function */
 #ifndef CHILD_MAX
 #define	CHILD_MAX		  800	/* max simultaneous processes */
 #endif
