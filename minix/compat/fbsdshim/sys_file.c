@@ -469,6 +469,14 @@ sys_access(struct shim_frame *f)
 	    (int) f->rsi, 0);
 }
 
+/* eaccess(const char *path, int amode): access with the effective ids */
+int
+sys_eaccess(struct shim_frame *f)
+{
+	return do_access(f, FBSD_AT_FDCWD, (const char *) f->rdi,
+	    (int) f->rsi, FBSD_AT_EACCESS);
+}
+
 /* faccessat(int fd, const char *path, int mode, int flag) */
 int
 sys_faccessat(struct shim_frame *f)
@@ -518,7 +526,8 @@ sys_readlinkat(struct shim_frame *f)
 #define FBSD_F_SETLKW		13
 #define FBSD_F_DUPFD_CLOEXEC	17
 
-static int
+/* fcntl in VFS, with the MINIX command and flags */
+int
 vfs_fcntl(int fd, int cmd, int arg_int, vir_bytes arg_ptr, uint64_t *result)
 {
 	message m;
@@ -1300,4 +1309,337 @@ sys_copy_file_range(struct shim_frame *f)
 	}
 	f->result = total;
 	return 0;
+}
+
+static void
+fill_mknod(message *m, const char *path, void *arg)
+{
+	(void) arg;
+	m->m_lc_vfs_mknod.len = strlen(path) + 1;
+	m->m_lc_vfs_mknod.name = (vir_bytes) path;
+}
+
+/* mknodat(int fd, const char *path, mode_t mode, dev_t dev). The mode bits
+ * of the file types are the same.
+ */
+int
+sys_mknodat(struct shim_frame *f)
+{
+	message m;
+
+	memset(&m, 0, sizeof(m));
+	m.m_lc_vfs_mknod.mode = (mode_t) f->rdx;
+	m.m_lc_vfs_mknod.device = (dev_t) f->r10;
+	return path_call(VFS_MKNOD, (const char *) f->rsi, (int) f->rdi, 0, 0,
+	    fill_mknod, NULL, &m, &f->result);
+}
+
+/* mkfifoat(int fd, const char *path, mode_t mode) */
+int
+sys_mkfifoat(struct shim_frame *f)
+{
+	message m;
+
+	memset(&m, 0, sizeof(m));
+	m.m_lc_vfs_mknod.mode = (mode_t) ((f->rdx & ~(uint64_t) S_IFMT) |
+	    S_IFIFO);
+	return path_call(VFS_MKNOD, (const char *) f->rsi, (int) f->rdi, 0, 0,
+	    fill_mknod, NULL, &m, &f->result);
+}
+
+/* mkfifo(const char *path, mode_t mode) */
+int
+sys_mkfifo(struct shim_frame *f)
+{
+	f->rdx = f->rsi;
+	f->rsi = f->rdi;
+	f->rdi = (uint64_t) FBSD_AT_FDCWD;
+	return sys_mkfifoat(f);
+}
+
+/* chroot(const char *path) */
+int
+sys_chroot(struct shim_frame *f)
+{
+	return path_only(f, VFS_CHROOT, (const char *) f->rdi, FBSD_AT_FDCWD,
+	    0, 0);
+}
+
+/* funlinkat(int dfd, const char *path, int fd, int flag): unlinkat. The
+ * check that 'path' is the file of 'fd' is not done.
+ */
+int
+sys_funlinkat(struct shim_frame *f)
+{
+	f->rdx = f->r10;
+	return sys_unlinkat(f);
+}
+
+#define FBSD_LOCK_SH		0x01
+#define FBSD_LOCK_EX		0x02
+#define FBSD_LOCK_NB		0x04
+#define FBSD_LOCK_UN		0x08
+
+/* flock(int fd, int how), with a lock of the whole file, as in the MINIX
+ * libc.
+ */
+int
+sys_flock(struct shim_frame *f)
+{
+	struct flock lck;
+	uint64_t how = f->rsi;
+
+	memset(&lck, 0, sizeof(lck));
+	switch (how & ~(uint64_t) FBSD_LOCK_NB) {
+	case FBSD_LOCK_SH:	lck.l_type = F_RDLCK; break;
+	case FBSD_LOCK_EX:	lck.l_type = F_WRLCK; break;
+	case FBSD_LOCK_UN:	lck.l_type = F_UNLCK; break;
+	default:		return FBSD_EINVAL;
+	}
+	lck.l_whence = SEEK_SET;
+	return vfs_fcntl((int) f->rdi, (how & FBSD_LOCK_NB) ? F_SETLK :
+	    F_SETLKW, 0, (uint64_t) &lck, &f->result);
+}
+
+#define FBSD_CLOSE_RANGE_CLOEXEC	(1 << 2)
+
+/* close_range(u_int lowfd, u_int highfd, int flags) */
+int
+sys_close_range(struct shim_frame *f)
+{
+	struct shim_frame cf;
+	uint64_t res;
+	unsigned int fd, high = (unsigned int) f->rsi;
+
+	if (f->rdx & ~(uint64_t) FBSD_CLOSE_RANGE_CLOEXEC ||
+	    (unsigned int) f->rdi > high)
+		return FBSD_EINVAL;
+	if (high >= OPEN_MAX)
+		high = OPEN_MAX - 1;
+	for (fd = (unsigned int) f->rdi; fd <= high; fd++) {
+		if (f->rdx & FBSD_CLOSE_RANGE_CLOEXEC) {
+			(void) vfs_fcntl((int) fd, F_SETFD, FD_CLOEXEC, 0,
+			    &res);
+		} else {
+			memset(&cf, 0, sizeof(cf));
+			cf.rdi = fd;
+			(void) sys_close(&cf);
+		}
+	}
+	f->result = 0;
+	return 0;
+}
+
+/* posix_fallocate(int fd, off_t offset, off_t len): the file grows to
+ * offset + len, without a reservation of blocks. The call returns the error
+ * as its value.
+ */
+int
+sys_posix_fallocate(struct shim_frame *f)
+{
+	struct shim_frame tf;
+	struct stat st;
+	int64_t off = (int64_t) f->rsi, len = (int64_t) f->rdx;
+	uint64_t fl;
+	int r = 0;
+
+	if (off < 0 || len <= 0)
+		r = FBSD_EINVAL;
+	else if (off + len < off)
+		r = 27;				/* EFBIG */
+	else if (vfs_fcntl((int) f->rdi, F_GETFL, 0, 0, &fl) != 0 ||
+	    shim_fstat((int) f->rdi, &st) != 0 || (fl & O_ACCMODE) == O_RDONLY)
+		r = FBSD_EBADF;
+	else if (S_ISFIFO(st.st_mode) || S_ISSOCK(st.st_mode))
+		r = 29;				/* ESPIPE */
+	else if (!S_ISREG(st.st_mode))
+		r = 19;				/* ENODEV */
+	else if (off + len > st.st_size) {
+		memset(&tf, 0, sizeof(tf));
+		tf.rdi = f->rdi;
+		tf.rsi = (uint64_t) (off + len);
+		r = sys_ftruncate(&tf);
+	}
+	f->result = (uint64_t) r;
+	return 0;
+}
+
+/* Shared memory objects of shm_open2 are files in /dev/shm, as in the MINIX
+ * libc. SHM_ANON makes a file with a unique name and removes the name.
+ */
+#define FBSD_SHM_ANON		((const char *) 1)
+#define FBSD_SHM_ALLOW_SEALING	0x01
+#define FBSD_SHM_GROW_ON_WRITE	0x02
+#define FBSD_O_EXCL		0x0800
+#define FBSD_O_CREAT		0x0200
+#define FBSD_O_NOFOLLOW		0x0100
+#define FBSD_O_RDWR		0x0002
+#define SHM_DIR			"/dev/shm/"
+
+static int
+shm_path(const char *name, char *path, size_t size)
+{
+	size_t len;
+
+	if (name[0] != '/' || name[1] == '\0')
+		return FBSD_EINVAL;
+	len = strlen(name + 1);
+	if (len > NAME_MAX || sizeof(SHM_DIR) + len > size)
+		return 63;			/* ENAMETOOLONG */
+	memcpy(path, SHM_DIR, sizeof(SHM_DIR) - 1);
+	memcpy(path + sizeof(SHM_DIR) - 1, name + 1, len + 1);
+	for (len = sizeof(SHM_DIR) - 1; path[len] != '\0'; len++)
+		if (path[len] == '/')
+			return FBSD_EINVAL;
+	return 0;
+}
+
+static size_t
+put_dec(char *buf, uint64_t v)
+{
+	char tmp[20];
+	size_t n = 0, i;
+
+	do {
+		tmp[n++] = (char) ('0' + v % 10);
+		v /= 10;
+	} while (v != 0);
+	for (i = 0; i < n; i++)
+		buf[i] = tmp[n - 1 - i];
+	return n;
+}
+
+/* shm_open2(const char *path, int flags, mode_t mode, int shmflags,
+ * const char *name)
+ */
+int
+sys_shm_open2(struct shim_frame *f)
+{
+	static unsigned int counter;
+	const char *name = (const char *) f->rdi;
+	char path[PATH_MAX];
+	struct shim_frame of, uf;
+	size_t len;
+	uint64_t pid;
+	message m;
+	int r, tries;
+
+	if (f->r10 & ~(uint64_t) (FBSD_SHM_ALLOW_SEALING |
+	    FBSD_SHM_GROW_ON_WRITE))
+		return FBSD_EINVAL;
+	memset(&of, 0, sizeof(of));
+	of.rdi = (uint64_t) path;
+	of.rdx = f->rdx;
+	if (name != FBSD_SHM_ANON) {
+		if ((r = shm_path(name, path, sizeof(path))) != 0)
+			return r;
+		of.rsi = f->rsi | FBSD_O_NOFOLLOW;
+		if ((r = sys_open(&of)) != 0)
+			return r;
+		f->result = of.result;
+		return 0;
+	}
+	memset(&m, 0, sizeof(m));
+	if ((r = shim_call(PM_PROC_NR, PM_GETPID, &m, &pid)) != 0)
+		return r;
+	for (tries = 0; tries < 100; tries++) {
+		len = sizeof(SHM_DIR) - 1;
+		memcpy(path, SHM_DIR ".anon.", len + 6);
+		len += 6;
+		len += put_dec(path + len, pid);
+		path[len++] = '.';
+		len += put_dec(path + len, counter++);
+		path[len] = '\0';
+		of.rsi = (f->rsi & FBSD_O_CLOEXEC) | FBSD_O_RDWR |
+		    FBSD_O_CREAT | FBSD_O_EXCL | FBSD_O_NOFOLLOW;
+		of.rdx = 0600;
+		if ((r = sys_open(&of)) == 0) {
+			(void) path_only(&uf, VFS_UNLINK, path, FBSD_AT_FDCWD,
+			    0, 0);
+			f->result = of.result;
+			return 0;
+		}
+		if (r != 17)			/* EEXIST */
+			return r;
+	}
+	return 17;
+}
+
+/* shm_unlink(const char *path) */
+int
+sys_shm_unlink(struct shim_frame *f)
+{
+	char path[PATH_MAX];
+	int r;
+
+	if ((r = shm_path((const char *) f->rdi, path, sizeof(path))) != 0)
+		return r;
+	return path_only(f, VFS_UNLINK, path, FBSD_AT_FDCWD, 0, 0);
+}
+
+/* The value of a pathconf variable for a file with the mode 'mode'. The
+ * values are the fixed limits of <limits.h>, as in fpathconf(2) of the
+ * MINIX libc. The FreeBSD names 1 to 9 are the POSIX names.
+ */
+static int
+pathconf_value(uint64_t name, mode_t mode, uint64_t *result)
+{
+	int64_t v;
+
+	switch (name) {
+	case 1:  v = S_ISDIR(mode) ? 1 : LINK_MAX; break;	/* LINK_MAX */
+	case 2:  v = MAX_CANON; break;
+	case 3:  v = MAX_INPUT; break;
+	case 4:  v = NAME_MAX; break;
+	case 5:  v = PATH_MAX; break;
+	case 6:  v = PIPE_BUF; break;
+	case 7:  v = 1; break;				/* CHOWN_RESTRICTED */
+	case 8:  v = 1; break;				/* NO_TRUNC */
+	case 9:  v = 0xff; break;			/* _POSIX_VDISABLE */
+	case 12: v = 64; break;				/* FILESIZEBITS */
+	case 18: v = PATH_MAX; break;			/* SYMLINK_MAX */
+	case 53: case 54: case 55:			/* ASYNC, PRIO, SYNC_IO */
+	case 59: case 60: case 61: case 62: case 63: case 64: case 65:
+	case 66: case 67: case 68: case 70:
+		v = 0;		/* not supported: ACLs, attributes and more */
+		break;
+	default:
+		return FBSD_EINVAL;
+	}
+	*result = (uint64_t) v;
+	return 0;
+}
+
+/* pathconf(const char *path, int name) and lpathconf */
+int
+sys_pathconf(struct shim_frame *f)
+{
+	struct stat st;
+	int r;
+
+	if ((r = shim_stat((const char *) f->rdi, &st)) != 0)
+		return r;
+	return pathconf_value(f->rsi, st.st_mode, &f->result);
+}
+
+/* fpathconf(int fd, int name) */
+int
+sys_fpathconf(struct shim_frame *f)
+{
+	struct stat st;
+	int r;
+
+	if ((r = shim_fstat((int) f->rdi, &st)) != 0)
+		return r;
+	return pathconf_value(f->rsi, st.st_mode, &f->result);
+}
+
+/* __realpathat(int fd, const char *path, char *buf, size_t size,
+ * int flags): ENOSYS makes the FreeBSD libc find the path itself.
+ */
+int
+sys___realpathat(struct shim_frame *f)
+{
+	(void) f;
+	return FBSD_ENOSYS;
 }

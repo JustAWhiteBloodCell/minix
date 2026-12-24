@@ -335,3 +335,80 @@ shim_procdesc_close(int fd)
 	if (fd >= 0 && (pd = procdesc_find(fd)) != NULL)
 		pd->fd = -1;
 }
+
+/* wait6(idtype_t idtype, id_t id, int *status, int options,
+ * struct __wrusage *wrusage, siginfo_t *info), with wait4. P_PID, P_PGID
+ * and P_ALL are possible. The usage is 0.
+ */
+#define FBSD_P_PID		0
+#define FBSD_P_PGID		2
+#define FBSD_P_ALL		7
+#define FBSD_WSTOPPED		FBSD_WUNTRACED
+#define FBSD_WTRAPPED		32
+#define FBSD_CLD_EXITED		1
+#define FBSD_CLD_KILLED		2
+#define FBSD_CLD_DUMPED		3
+#define FBSD_CLD_STOPPED	5
+#define FBSD_CLD_CONTINUED	6
+#define FBSD_SIGCHLD		20
+#define WRUSAGE_SIZE		(2 * 144)
+#define SIGINFO_SIZE		80
+
+int
+sys_wait6(struct shim_frame *f)
+{
+	struct shim_frame wf;
+	int32_t *info = (int32_t *) f->r9;
+	int status = 0, r;
+	int64_t id = (int64_t) f->rsi;
+
+	memset(&wf, 0, sizeof(wf));
+	switch (f->rdi) {
+	case FBSD_P_PID:
+		if (id <= 0)
+			return FBSD_EINVAL;
+		wf.rdi = (uint64_t) id;
+		break;
+	case FBSD_P_PGID:
+		wf.rdi = (uint64_t) (id == 0 ? 0 : -id);
+		break;
+	case FBSD_P_ALL:
+		wf.rdi = (uint64_t) -1;
+		break;
+	default:
+		return FBSD_EINVAL;
+	}
+	if (!(f->r10 & (FBSD_WEXITED | FBSD_WSTOPPED | FBSD_WCONTINUED)))
+		return FBSD_EINVAL;
+	wf.rsi = (uint64_t) &status;
+	wf.rdx = f->r10 & ~(uint64_t) (FBSD_WEXITED | FBSD_WTRAPPED);
+	if ((r = sys_wait4(&wf)) != 0)
+		return r;
+	if (f->rdx != 0)
+		*(int *) f->rdx = status;
+	if (f->r8 != 0)
+		memset((void *) f->r8, 0, WRUSAGE_SIZE);
+	if (info != NULL) {
+		memset(info, 0, SIGINFO_SIZE);
+		if (wf.result != 0) {
+			info[0] = FBSD_SIGCHLD;		/* si_signo */
+			info[3] = (int32_t) wf.result;	/* si_pid */
+			if (WIFEXITED(status)) {
+				info[2] = FBSD_CLD_EXITED;
+				info[5] = WEXITSTATUS(status);
+			} else if (WIFSIGNALED(status)) {
+				info[2] = WCOREDUMP(status) ? FBSD_CLD_DUMPED :
+				    FBSD_CLD_KILLED;
+				info[5] = WTERMSIG(status);
+			} else if (WIFSTOPPED(status)) {
+				info[2] = FBSD_CLD_STOPPED;
+				info[5] = WSTOPSIG(status);
+			} else {
+				info[2] = FBSD_CLD_CONTINUED;
+				info[5] = FBSD_SIGCHLD;
+			}
+		}
+	}
+	f->result = wf.result;
+	return 0;
+}

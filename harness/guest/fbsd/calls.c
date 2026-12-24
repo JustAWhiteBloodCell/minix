@@ -1,0 +1,304 @@
+/*
+ * calls: more calls of group 2 of a FreeBSD program
+ * (docs/freebsd-compat.md). It checks pselect and ppoll with a time-out and
+ * a mask; sigtimedwait, sigwaitinfo and sigwait; wait6 with siginfo;
+ * setrlimit and getrlimit of RLIMIT_NOFILE; getrusage; clock_getres; flock
+ * between two processes; mkfifo; closefrom and close_range;
+ * posix_fallocate; shm_open with SHM_ANON and with a name, shm_unlink and
+ * memfd_create; msync and mlock; FIONBIO, FIOASYNC, FIOCLEX and FIONCLEX
+ * on a socket; a semaphore that two processes share.
+ *
+ * Root cause that it shows if it fails: the call in the shim
+ * (minix/compat/fbsdshim).
+ *
+ * It writes a FAIL: line for each failure and exits with status 1 if a
+ * check fails.
+ */
+#include <sys/types.h>
+#include <sys/file.h>
+#include <sys/filio.h>
+#include <sys/ioctl.h>
+#include <sys/socket.h>
+#include <sys/mman.h>
+#include <sys/resource.h>
+#include <sys/select.h>
+#include <sys/stat.h>
+#include <sys/time.h>
+#include <sys/wait.h>
+
+#include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <semaphore.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <unistd.h>
+
+static int fail;
+
+#define CHECK(cond, ...) do {						\
+	if (!(cond)) {							\
+		printf("FAIL: " __VA_ARGS__);				\
+		printf(" (errno %d)\n", errno);				\
+		fail = 1;						\
+	}								\
+} while (0)
+
+static volatile sig_atomic_t got_usr1;
+
+static void
+on_usr1(int sig)
+{
+	(void) sig;
+	got_usr1++;
+}
+
+static long
+ms_since(const struct timespec *t0)
+{
+	struct timespec t1;
+
+	clock_gettime(CLOCK_MONOTONIC, &t1);
+	return (t1.tv_sec - t0->tv_sec) * 1000 +
+	    (t1.tv_nsec - t0->tv_nsec) / 1000000;
+}
+
+static void
+waits(void)
+{
+	struct timespec ts = { 0, 200000000 }, t0, zero = { 0, 0 };
+	struct pollfd pfd;
+	sigset_t set, empty;
+	siginfo_t si;
+	int p[2], sig, status;
+	long ms;
+	pid_t pid;
+
+	pipe(p);
+	clock_gettime(CLOCK_MONOTONIC, &t0);
+	pfd.fd = p[0];
+	pfd.events = POLLIN;
+	CHECK(ppoll(&pfd, 1, &ts, NULL) == 0, "ppoll time-out");
+	ms = ms_since(&t0);
+	CHECK(ms >= 150 && ms < 2000, "ppoll waited %ld ms", ms);
+	write(p[1], "x", 1);
+	CHECK(ppoll(&pfd, 1, &ts, NULL) == 1 && (pfd.revents & POLLIN),
+	    "ppoll ready");
+
+	/* SIGUSR1 is blocked; pselect with an empty mask takes it. */
+	signal(SIGUSR1, on_usr1);
+	sigemptyset(&set);
+	sigaddset(&set, SIGUSR1);
+	sigprocmask(SIG_BLOCK, &set, NULL);
+	kill(getpid(), SIGUSR1);
+	CHECK(got_usr1 == 0, "SIGUSR1 came while blocked");
+	sigemptyset(&empty);
+	ts.tv_sec = 2;
+	CHECK(pselect(0, NULL, NULL, NULL, &ts, &empty) == -1 &&
+	    errno == EINTR && got_usr1 == 1, "pselect with a mask: got %d",
+	    (int) got_usr1);
+
+	/* sigtimedwait: a time-out, then a pending signal. */
+	ts.tv_sec = 0;
+	ts.tv_nsec = 100000000;
+	CHECK(sigtimedwait(&set, &si, &ts) == -1 && errno == EAGAIN,
+	    "sigtimedwait time-out");
+	kill(getpid(), SIGUSR1);
+	CHECK(sigtimedwait(&set, &si, &zero) == SIGUSR1 &&
+	    si.si_signo == SIGUSR1, "sigtimedwait");
+	kill(getpid(), SIGUSR1);
+	CHECK(sigwaitinfo(&set, &si) == SIGUSR1, "sigwaitinfo");
+	kill(getpid(), SIGUSR1);
+	sig = 0;
+	CHECK(sigwait(&set, &sig) == 0 && sig == SIGUSR1, "sigwait %d", sig);
+	sigprocmask(SIG_UNBLOCK, &set, NULL);
+
+	if ((pid = fork()) == 0)
+		_exit(5);
+	memset(&si, 0, sizeof(si));
+	CHECK(wait6(P_PID, pid, &status, WEXITED, NULL, &si) == pid &&
+	    WIFEXITED(status) && WEXITSTATUS(status) == 5 &&
+	    si.si_signo == SIGCHLD && si.si_pid == pid &&
+	    si.si_code == CLD_EXITED && si.si_status == 5, "wait6");
+	if ((pid = fork()) == 0)
+		_exit(6);
+	CHECK(waitid(P_ALL, 0, &si, WEXITED) == 0 && si.si_pid == pid &&
+	    si.si_status == 6, "waitid");
+	close(p[0]);
+	close(p[1]);
+}
+
+static void
+limits(void)
+{
+	struct rlimit rl, rl2;
+	struct rusage ru;
+	struct timespec res;
+	volatile unsigned long i, x = 0;
+
+	CHECK(getrlimit(RLIMIT_NOFILE, &rl) == 0, "getrlimit");
+	rl2 = rl;
+	rl2.rlim_cur = 64;
+	CHECK(setrlimit(RLIMIT_NOFILE, &rl2) == 0, "setrlimit");
+	CHECK(getrlimit(RLIMIT_NOFILE, &rl2) == 0 && rl2.rlim_cur == 64,
+	    "RLIMIT_NOFILE %jd", (intmax_t) rl2.rlim_cur);
+	CHECK(setrlimit(RLIMIT_NOFILE, &rl) == 0, "setrlimit back");
+
+	for (i = 0; i < 20000000; i++)
+		x += i;
+	CHECK(getrusage(RUSAGE_SELF, &ru) == 0 &&
+	    ru.ru_utime.tv_sec + ru.ru_utime.tv_usec > 0, "getrusage");
+	CHECK(clock_getres(CLOCK_MONOTONIC, &res) == 0 && res.tv_sec == 0 &&
+	    res.tv_nsec > 0, "clock_getres");
+}
+
+static void
+files(void)
+{
+	struct stat st;
+	char buf[8], name[32];
+	int fd, fd2, status;
+	pid_t pid;
+	void *p;
+
+	fd = open("/tmp/calls.lock", O_RDWR | O_CREAT | O_TRUNC, 0600);
+	CHECK(flock(fd, LOCK_EX) == 0, "flock");
+	if ((pid = fork()) == 0) {
+		fd2 = open("/tmp/calls.lock", O_RDWR);
+		_exit(flock(fd2, LOCK_EX | LOCK_NB) == -1 &&
+		    errno == EWOULDBLOCK ? 0 : 1);
+	}
+	waitpid(pid, &status, 0);
+	CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0,
+	    "flock LOCK_NB of a locked file");
+	CHECK(flock(fd, LOCK_UN) == 0, "flock LOCK_UN");
+
+	CHECK(posix_fallocate(fd, 0, 10000) == 0 && fstat(fd, &st) == 0 &&
+	    st.st_size == 10000, "posix_fallocate");
+	close(fd);
+	unlink("/tmp/calls.lock");
+
+	unlink("/tmp/calls.fifo");
+	CHECK(mkfifo("/tmp/calls.fifo", 0600) == 0 &&
+	    stat("/tmp/calls.fifo", &st) == 0 && S_ISFIFO(st.st_mode),
+	    "mkfifo");
+	unlink("/tmp/calls.fifo");
+
+	fd = dup2(0, 40);
+	dup2(0, 41);
+	dup2(0, 50);
+	CHECK(close_range(41, 50, CLOSE_RANGE_CLOEXEC) == 0 &&
+	    fcntl(41, F_GETFD) == FD_CLOEXEC, "close_range CLOEXEC");
+	closefrom(40);
+	CHECK(fcntl(40, F_GETFD) == -1 && fcntl(50, F_GETFD) == -1,
+	    "closefrom");
+
+	fd = shm_open(SHM_ANON, O_RDWR, 0600);
+	CHECK(fd >= 0 && ftruncate(fd, 8192) == 0, "shm_open SHM_ANON");
+	p = mmap(NULL, 8192, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+	CHECK(p != MAP_FAILED, "mmap of the shm object");
+	if (p != MAP_FAILED) {
+		memcpy(p, "shm", 3);
+		CHECK(pread(fd, buf, 3, 0) == 3 && memcmp(buf, "shm", 3) == 0,
+		    "data of the shm object");
+		CHECK(msync(p, 8192, MS_SYNC) == 0, "msync");
+		CHECK(mlock(p, 8192) == 0 && munlock(p, 8192) == 0, "mlock");
+		munmap(p, 8192);
+	}
+	close(fd);
+
+	snprintf(name, sizeof(name), "/calls.%d", (int) getpid());
+	fd = shm_open(name, O_RDWR | O_CREAT | O_EXCL, 0600);
+	CHECK(fd >= 0, "shm_open %s", name);
+	fd2 = shm_open(name, O_RDWR, 0);
+	CHECK(fd2 >= 0, "shm_open again");
+	CHECK(shm_unlink(name) == 0 && shm_open(name, O_RDWR, 0) == -1 &&
+	    errno == ENOENT, "shm_unlink");
+	close(fd);
+	close(fd2);
+
+	fd = memfd_create("calls", MFD_CLOEXEC);
+	CHECK(fd >= 0 && fcntl(fd, F_GETFD) == FD_CLOEXEC &&
+	    write(fd, "abc", 3) == 3, "memfd_create");
+	close(fd);
+}
+
+static void
+fdflags(void)
+{
+	char c;
+	int sv[2], on = 1, off = 0;
+
+	socketpair(AF_UNIX, SOCK_STREAM, 0, sv);
+	CHECK(ioctl(sv[0], FIONBIO, &on) == 0 &&
+	    (fcntl(sv[0], F_GETFL) & O_NONBLOCK), "FIONBIO on");
+	CHECK(read(sv[0], &c, 1) == -1 && errno == EAGAIN,
+	    "read of a FIONBIO socket");
+	CHECK(ioctl(sv[0], FIONBIO, &off) == 0 &&
+	    !(fcntl(sv[0], F_GETFL) & O_NONBLOCK), "FIONBIO off");
+	CHECK(ioctl(sv[0], FIOASYNC, &off) == 0, "FIOASYNC off");
+	CHECK(ioctl(sv[0], FIOCLEX) == 0 && fcntl(sv[0], F_GETFD) == FD_CLOEXEC,
+	    "FIOCLEX");
+	CHECK(ioctl(sv[0], FIONCLEX) == 0 && fcntl(sv[0], F_GETFD) == 0,
+	    "FIONCLEX");
+	close(sv[0]);
+	close(sv[1]);
+}
+
+/* A wait in one process that a different process ends: the shim gives
+ * the waits on shared objects a time slice (sys_thr.c). A process-shared
+ * mutex of libthr needs UMTX_OP_SHM, which waits for the shared kernel
+ * wait (docs/freebsd-compat.md).
+ */
+static void
+pshared(void)
+{
+	struct shm {
+		sem_t sem;
+		volatile int value;
+	} *p;
+	struct timespec t0;
+	int status;
+	pid_t pid;
+
+	p = mmap(NULL, sizeof(*p), PROT_READ | PROT_WRITE,
+	    MAP_SHARED | MAP_ANON, -1, 0);
+	CHECK(p != MAP_FAILED, "mmap MAP_SHARED|MAP_ANON");
+	if (p == MAP_FAILED)
+		return;
+	CHECK(sem_init(&p->sem, 1, 0) == 0, "sem_init pshared");
+	if ((pid = fork()) == 0) {
+		alarm(10);
+		if (sem_wait(&p->sem) != 0)
+			_exit(1);
+		_exit(p->value == 1 ? 0 : 2);
+	}
+	clock_gettime(CLOCK_MONOTONIC, &t0);
+	usleep(100000);
+	p->value = 1;
+	sem_post(&p->sem);
+	waitpid(pid, &status, 0);
+	CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0,
+	    "the child got the shared semaphore (status %#x)", status);
+	CHECK(ms_since(&t0) < 2000, "the shared wait took %ld ms",
+	    ms_since(&t0));
+	sem_destroy(&p->sem);
+	munmap(p, sizeof(*p));
+}
+
+int
+main(int argc, char **argv)
+{
+	(void) argc;
+	alarm(60);
+	waits();
+	limits();
+	files();
+	fdflags();
+	pshared();
+	printf("%s: %s\n", argv[0], fail ? "FAIL" : "PASS");
+	return fail;
+}

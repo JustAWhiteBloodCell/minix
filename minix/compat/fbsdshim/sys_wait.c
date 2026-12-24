@@ -23,19 +23,49 @@ timeval_in(const int64_t *ftv, struct timeval *tv)
 	tv->tv_usec = (suseconds_t) ftv[1];
 }
 
+/* select in VFS. With 'mask', the signal mask is *mask while the call
+ * waits, as in pselect(2) of the MINIX libc: PM sets the mask and gives
+ * the count of caught signals, and VFS returns EINTR at once if a caught
+ * signal came after that. Thus a signal that the mask lets through cannot
+ * come in the gap before the select waits.
+ */
 static int
 vfs_select(int nfds, void *rd, void *wr, void *ex, struct timeval *tv,
-	uint64_t *result)
+	const uint32_t *mask, uint64_t *result)
 {
 	message m;
+	sigset_t old;
+	uint64_t res;
+	unsigned int sigcount = 0;
+	int r;
 
+	if (mask != NULL) {
+		memset(&m, 0, sizeof(m));
+		m.m_lc_pm_sigset.how = SIG_SETMASK;
+		m.m_lc_pm_sigset.set.__bits[0] = mask[0] & SIGSET_SAME;
+		if ((r = shim_call(PM_PROC_NR, PM_SIGPROCMASK, &m, &res)) != 0)
+			return r;
+		old = m.m_pm_lc_sigset.set;
+		sigcount = m.m_pm_lc_sigset.sigcount;
+	}
 	memset(&m, 0, sizeof(m));
 	m.m_lc_vfs_select.nfds = nfds;
 	m.m_lc_vfs_select.readfds = rd;
 	m.m_lc_vfs_select.writefds = wr;
 	m.m_lc_vfs_select.errorfds = ex;
 	m.m_lc_vfs_select.timeout = (vir_bytes) tv;
-	return shim_call(VFS_PROC_NR, VFS_SELECT, &m, result);
+	if (mask != NULL) {
+		m.m_lc_vfs_select.flags = VFS_SELECT_SIGCOUNT;
+		m.m_lc_vfs_select.sigcount = sigcount;
+	}
+	r = shim_call(VFS_PROC_NR, VFS_SELECT, &m, result);
+	if (mask != NULL) {
+		memset(&m, 0, sizeof(m));
+		m.m_lc_pm_sigset.how = SIG_SETMASK;
+		m.m_lc_pm_sigset.set = old;
+		(void) shim_call(PM_PROC_NR, PM_SIGPROCMASK, &m, &res);
+	}
+	return r;
 }
 
 /* select(int nd, fd_set *in, fd_set *ou, fd_set *ex, struct timeval *tv).
@@ -53,7 +83,7 @@ sys_select(struct shim_frame *f)
 	if (f->r8 != 0)
 		timeval_in((const int64_t *) f->r8, &tv);
 	return vfs_select((int) f->rdi, (void *) f->rsi, (void *) f->rdx,
-	    (void *) f->r10, f->r8 != 0 ? &tv : NULL, &f->result);
+	    (void *) f->r10, f->r8 != 0 ? &tv : NULL, NULL, &f->result);
 }
 
 /* struct pollfd has the same layout on FreeBSD and MINIX. */
@@ -76,13 +106,15 @@ struct fbsd_pollfd {
 #define POLL_WRITE	(FBSD_POLLOUT | FBSD_POLLWRNORM)
 #define POLL_EXCEPT	(FBSD_POLLPRI | FBSD_POLLRDBAND | FBSD_POLLWRBAND)
 
-/* poll(struct pollfd *fds, u_int nfds, int timeout), with select. */
-int
-sys_poll(struct shim_frame *f)
+/* poll with select. 'tv' is the time-out, or NULL; 'mask' as in
+ * vfs_select().
+ */
+static int
+poll_select(struct fbsd_pollfd *fds, unsigned int n, struct timeval *tvp,
+	const uint32_t *mask, uint64_t *result)
 {
-	struct fbsd_pollfd *fds = (struct fbsd_pollfd *) f->rdi;
-	unsigned int n = (unsigned int) f->rsi, i;
-	int timeout = (int) f->rdx, nfds = 0, r;
+	unsigned int i;
+	int nfds = 0, r;
 	fd_set rd, wr, ex;
 	struct timeval tv;
 	uint64_t count = 0, res;
@@ -104,11 +136,7 @@ sys_poll(struct shim_frame *f)
 		if (fds[i].fd >= nfds)
 			nfds = fds[i].fd + 1;
 	}
-	if (timeout >= 0) {
-		tv.tv_sec = timeout / 1000;
-		tv.tv_usec = (timeout % 1000) * 1000;
-	}
-	r = vfs_select(nfds, &rd, &wr, &ex, timeout >= 0 ? &tv : NULL, &res);
+	r = vfs_select(nfds, &rd, &wr, &ex, tvp, mask, &res);
 	if (r == FBSD_EBADF) {
 		/* Find the bad descriptors one by one. */
 		for (i = 0; i < n; i++) {
@@ -118,12 +146,12 @@ sys_poll(struct shim_frame *f)
 			FD_SET(fds[i].fd, &rd);
 			tv.tv_sec = tv.tv_usec = 0;
 			if (vfs_select(fds[i].fd + 1, &rd, NULL, NULL, &tv,
-			    &res) == FBSD_EBADF) {
+			    NULL, &res) == FBSD_EBADF) {
 				fds[i].revents = FBSD_POLLNVAL;
 				count++;
 			}
 		}
-		f->result = count;
+		*result = count;
 		return 0;
 	}
 	if (r != 0)
@@ -140,8 +168,24 @@ sys_poll(struct shim_frame *f)
 		if (fds[i].revents != 0)
 			count++;
 	}
-	f->result = count;
+	*result = count;
 	return 0;
+}
+
+/* poll(struct pollfd *fds, u_int nfds, int timeout) */
+int
+sys_poll(struct shim_frame *f)
+{
+	int timeout = (int) f->rdx;
+	struct timeval tv;
+
+	if (timeout >= 0) {
+		tv.tv_sec = timeout / 1000;
+		tv.tv_usec = (timeout % 1000) * 1000;
+	}
+	return poll_select((struct fbsd_pollfd *) f->rdi,
+	    (unsigned int) f->rsi, timeout >= 0 ? &tv : NULL, NULL,
+	    &f->result);
 }
 
 /* nanosleep(const struct timespec *rqtp, struct timespec *rmtp), with
@@ -159,7 +203,7 @@ sys_nanosleep(struct shim_frame *f)
 		return FBSD_EINVAL;
 	tv.tv_sec = ts[0];
 	tv.tv_usec = (suseconds_t) ((ts[1] + 999) / 1000);
-	r = vfs_select(0, NULL, NULL, NULL, &tv, &res);
+	r = vfs_select(0, NULL, NULL, NULL, &tv, NULL, &res);
 	if (f->rsi != 0)
 		memset((void *) f->rsi, 0, 2 * sizeof(int64_t));
 	f->result = 0;
@@ -271,6 +315,133 @@ sys_sched_yield(struct shim_frame *f)
 	uint64_t res;
 
 	f->result = 0;
-	(void) vfs_select(0, NULL, NULL, NULL, &tv, &res);
+	(void) vfs_select(0, NULL, NULL, NULL, &tv, NULL, &res);
+	return 0;
+}
+
+/* A FreeBSD struct timespec as a struct timeval, rounded up: the call
+ * must not return before the time-out.
+ */
+static int
+timespec_tv(const int64_t *ts, struct timeval *tv)
+{
+	if (ts[0] < 0 || ts[1] < 0 || ts[1] >= 1000000000)
+		return FBSD_EINVAL;
+	tv->tv_sec = ts[0];
+	tv->tv_usec = (suseconds_t) ((ts[1] + 999) / 1000);
+	if (tv->tv_usec == 1000000) {
+		tv->tv_sec++;
+		tv->tv_usec = 0;
+	}
+	return 0;
+}
+
+/* pselect(int nd, fd_set *in, fd_set *ou, fd_set *ex,
+ * const struct timespec *ts, const sigset_t *sm)
+ */
+int
+sys_pselect(struct shim_frame *f)
+{
+	struct timeval tv;
+	int r;
+
+	if ((int) f->rdi < 0 || (int) f->rdi > FD_SETSIZE)
+		return FBSD_EINVAL;
+	if (f->r8 != 0 && (r = timespec_tv((const int64_t *) f->r8, &tv)) != 0)
+		return r;
+	return vfs_select((int) f->rdi, (void *) f->rsi, (void *) f->rdx,
+	    (void *) f->r10, f->r8 != 0 ? &tv : NULL, (const uint32_t *) f->r9,
+	    &f->result);
+}
+
+/* ppoll(struct pollfd *fds, u_int nfds, const struct timespec *ts,
+ * const sigset_t *set)
+ */
+int
+sys_ppoll(struct shim_frame *f)
+{
+	struct timeval tv;
+	int r;
+
+	if (f->rdx != 0 &&
+	    (r = timespec_tv((const int64_t *) f->rdx, &tv)) != 0)
+		return r;
+	return poll_select((struct fbsd_pollfd *) f->rdi,
+	    (unsigned int) f->rsi, f->rdx != 0 ? &tv : NULL,
+	    (const uint32_t *) f->r10, &f->result);
+}
+
+/* FreeBSD siginfo_t (80 bytes): si_signo, si_errno, si_code, si_pid,
+ * si_uid, si_status, si_addr, si_value and a union.
+ */
+struct fbsd_siginfo {
+	int32_t signo;
+	int32_t err;
+	int32_t code;
+	int32_t pid;
+	uint32_t uid;
+	int32_t status;
+	void *addr;
+	uint64_t value;
+	uint64_t rest[5];
+};
+
+static int
+sigwait_call(const uint32_t *set, const int64_t *ts, uint64_t *signo)
+{
+	message m;
+
+	memset(&m, 0, sizeof(m));
+	m.m_lc_pm_sigwait.set.__bits[0] = set[0] & SIGSET_SAME;
+	if (ts != NULL) {
+		if (ts[0] < 0 || ts[1] < 0 || ts[1] >= 1000000000)
+			return FBSD_EINVAL;
+		m.m_lc_pm_sigwait.flags = PM_SIGWAIT_TIMEOUT;
+		m.m_lc_pm_sigwait.sec = ts[0];
+		m.m_lc_pm_sigwait.nsec = (long) ts[1];
+	}
+	return shim_call(PM_PROC_NR, PM_SIGTIMEDWAIT, &m, signo);
+}
+
+/* sigtimedwait(const sigset_t *set, siginfo_t *info,
+ * const struct timespec *timeout). The signal numbers 1 to 31 are the
+ * same. PM gives only the number of the signal.
+ */
+int
+sys_sigtimedwait(struct shim_frame *f)
+{
+	struct fbsd_siginfo *info = (struct fbsd_siginfo *) f->rsi;
+	int r;
+
+	if ((r = sigwait_call((const uint32_t *) f->rdi,
+	    (const int64_t *) f->rdx, &f->result)) != 0)
+		return r;
+	if (info != NULL) {
+		memset(info, 0, sizeof(*info));
+		info->signo = (int32_t) f->result;
+	}
+	return 0;
+}
+
+/* sigwaitinfo(const sigset_t *set, siginfo_t *info) */
+int
+sys_sigwaitinfo(struct shim_frame *f)
+{
+	f->rdx = 0;
+	return sys_sigtimedwait(f);
+}
+
+/* sigwait(const sigset_t *set, int *sig): the call returns the error as
+ * its value.
+ */
+int
+sys_sigwait(struct shim_frame *f)
+{
+	uint64_t signo;
+	int r;
+
+	if ((r = sigwait_call((const uint32_t *) f->rdi, NULL, &signo)) == 0)
+		*(int *) f->rsi = (int) signo;
+	f->result = (uint64_t) r;
 	return 0;
 }

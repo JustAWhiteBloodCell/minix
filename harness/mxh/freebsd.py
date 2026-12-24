@@ -53,7 +53,8 @@ RUNTIME = ("libexec/ld-elf.so.1",
            "usr/bin/sort", "usr/bin/grep", "usr/bin/awk",
            "lib/libcasper.so.1", "lib/libnv.so.1", "lib/libcap_fileargs.so.1",
            "usr/bin/wc", "usr/bin/head", "usr/bin/tail", "usr/bin/cut",
-           "usr/bin/tr", "usr/bin/uniq", "usr/bin/diff", "usr/bin/cmp")
+           "usr/bin/tr", "usr/bin/uniq", "usr/bin/diff", "usr/bin/cmp",
+           "usr/lib/libdl.so.1", "sbin/ldconfig")
 
 
 def release_dir(cfg: Config) -> Path:
@@ -145,7 +146,8 @@ def compile(cfg: Config, sources: list[Path], output: Path, flags: list[str]) ->
 
 def install(cfg: Config, node) -> None:
     """Put the RUNTIME files in /compat/freebsd of NODE, if it does not have
-    them."""
+    them. The FreeBSD ldconfig then makes the hints file of ld-elf.so.1, so
+    that programs from packages find the libraries in /usr/local/lib."""
     tgz = runtime_tgz(cfg)
     digest = hashlib.sha256(tgz.read_bytes()).hexdigest()
     stamp = "/compat/freebsd/.mxh-runtime"
@@ -156,4 +158,6 @@ def install(cfg: Config, node) -> None:
                      f"mkdir -p /compat /usr/compat/freebsd && "
                      f"ln -s /usr/compat/freebsd /compat/freebsd && cd /compat/freebsd && "
                      f"gzip -dc /tmp/{tgz.name} | tar -xf - && rm /tmp/{tgz.name} && "
-                     f"echo {digest} > {stamp}", timeout=600)
+                     f"echo {digest} > {stamp} && "
+                     f"/compat/freebsd/sbin/ldconfig -elf /lib /usr/lib /usr/local/lib",
+                     timeout=600)

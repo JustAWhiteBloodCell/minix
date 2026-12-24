@@ -8,6 +8,7 @@
 #include <minix/callnr.h>
 #include <minix/com.h>
 #include <minix/vm.h>
+#include <machine/vmparam.h>
 
 /* The mmap flags of FreeBSD that differ from those of MINIX. */
 #define FBSD_MAP_SHARED		0x0001
@@ -161,6 +162,63 @@ sys_mprotect(struct shim_frame *f)
 /* madvise(), minherit() and posix_fadvise() give advice only. */
 int
 sys_advice(struct shim_frame *f)
+{
+	f->result = 0;
+	return 0;
+}
+
+#define FBSD_MS_ASYNC		0x0001
+#define FBSD_MS_INVALIDATE	0x0002
+
+/* msync(void *addr, size_t len, int flags). MS_SYNC is 0 on FreeBSD and
+ * 4 on MINIX.
+ */
+int
+sys_msync(struct shim_frame *f)
+{
+	message m;
+	int flags = 0;
+
+	if (f->rdx & ~(uint64_t) (FBSD_MS_ASYNC | FBSD_MS_INVALIDATE) ||
+	    (f->rdi & (PAGE_SIZE - 1)) != 0)
+		return FBSD_EINVAL;
+	flags |= (f->rdx & FBSD_MS_ASYNC) ? MS_ASYNC : MS_SYNC;
+	if (f->rdx & FBSD_MS_INVALIDATE)
+		flags |= MS_INVALIDATE;
+	memset(&m, 0, sizeof(m));
+	m.m_mmap.addr = (void *) f->rdi;
+	m.m_mmap.len = (size_t) f->rsi;
+	m.m_mmap.flags = flags;
+	return shim_call(VM_PROC_NR, VM_MSYNC, &m, &f->result);
+}
+
+/* mlock, munlock, mlockall and munlockall: MINIX-CS does not page out
+ * memory, thus memory is always locked.
+ */
+int
+sys_mlock(struct shim_frame *f)
+{
+	if (f->rdi + f->rsi < f->rdi)
+		return FBSD_EINVAL;
+	f->result = 0;
+	return 0;
+}
+
+#define FBSD_MCL_CURRENT	0x0001
+#define FBSD_MCL_FUTURE		0x0002
+
+int
+sys_mlockall(struct shim_frame *f)
+{
+	if (f->rdi == 0 ||
+	    (f->rdi & ~(uint64_t) (FBSD_MCL_CURRENT | FBSD_MCL_FUTURE)))
+		return FBSD_EINVAL;
+	f->result = 0;
+	return 0;
+}
+
+int
+sys_munlockall(struct shim_frame *f)
 {
 	f->result = 0;
 	return 0;

@@ -548,7 +548,30 @@ shim does it), the `xsave` area in `ucontext_t`.
 VFS lets a UNIX socket go over a UNIX socket in `SCM_RIGHTS`, and
 `FIONREAD` has the NetBSD value and works on terminals, pipes and files.
 Not done: `SCM_CREDS`, `EVFILT_USER` and `EVFILT_PROCDESC`, `NOTE_ABSTIME`
-timers, the programs from FreeBSD packages.
+timers.
+
+More calls of group 2 are done (the program `calls` in the `fbsd`
+suite): `pselect` and `ppoll` with a signal mask, `wait6`, `sigtimedwait`,
+`sigwaitinfo` and `sigwait`, `setrlimit`, `getrusage`, `clock_getres`,
+`flock`, `mknodat` and `mkfifo`, `chroot`, `close_range`,
+`posix_fallocate`, `shm_open2` and `shm_unlink` (files in `/dev/shm`),
+`msync`, `mlock` (a no-op), `pathconf`, `eaccess`, `getresuid` and
+`getresgid`, and `FIONBIO`, `FIOASYNC`, `FIOCLEX` and `FIONCLEX` with
+`fcntl`. Programs from the FreeBSD 15 packages run without a change:
+`bash` 5.3, `jq` and `python3.11` (threads, `subprocess`, sockets,
+`asyncio` with `kqueue`, `http.server`, `ctypes` and `multiprocessing`).
+They need `libdl.so.1` of the base system, and the hints file of
+`ld-elf.so.1` to find `/usr/local/lib`. The FreeBSD `ldconfig` runs on
+the shim and makes the hints file:
+`/compat/freebsd/sbin/ldconfig -elf /lib /usr/lib /usr/local/lib`.
+
+The wait table of `_umtx_op` is in the process. Thus a wake-up from a
+different process does not come to a thread that waits on an object in
+shared memory. Until prerequisite 4 is done, such a wait (a semaphore
+with `USYNC_PROCESS_SHARED`, `UMTX_OP_WAIT_UINT`, and `UMTX_OP_MUTEX_WAIT`
+on a shared mutex) ends after 10 ms at the latest, and the FreeBSD libc
+examines the object again. A process-shared mutex of `libthr` also needs
+`UMTX_OP_SHM`, which is not done: `pthread_mutex_init` gives `EINVAL`.
 
 A process descriptor of the shim is a descriptor of `/dev/null` and an
 entry in a table of the process. A process that gets the descriptor in

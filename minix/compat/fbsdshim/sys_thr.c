@@ -643,6 +643,49 @@ sem2_wake(struct fbsd_usem2 *sem)
 	return 0;
 }
 
+/* A wait on an object in memory that other processes share. The wait
+ * table of the shim is in the process, thus a wake-up of a different
+ * process does not come. The thread wakes up after SHARED_SLICE_MS at
+ * the latest, and the call returns 0: the FreeBSD libc and libthr then
+ * examine the object again. A wake-up in the process comes at once.
+ * Return 1 if the call uses the slice: then a time-out is a return with 0.
+ */
+#define SHARED_SLICE_MS		10
+
+static int
+shared_slice(struct minix_park **mpp, struct minix_park *slice)
+{
+	struct minix_park *mp = *mpp;
+	message m;
+	uint64_t res;
+	int64_t sec;
+	long nsec;
+
+	if (mp != NULL && !(mp->mp_flags & TIMER_ABSTIME) && mp->mp_sec == 0 &&
+	    mp->mp_nsec <= SHARED_SLICE_MS * 1000000L)
+		return 0;	/* a short relative time-out */
+	memset(slice, 0, sizeof(*slice));
+	slice->mp_clock = mp != NULL ? mp->mp_clock : CLOCK_MONOTONIC;
+	slice->mp_flags = TIMER_ABSTIME;
+	memset(&m, 0, sizeof(m));
+	m.m_lc_pm_time.clk_id = slice->mp_clock;
+	if (shim_call(PM_PROC_NR, PM_CLOCK_GETTIME, &m, &res) != 0)
+		return 0;
+	sec = m.m_pm_lc_time.sec;
+	nsec = m.m_pm_lc_time.nsec + SHARED_SLICE_MS * 1000000L;
+	if (nsec >= 1000000000L) {
+		sec++;
+		nsec -= 1000000000L;
+	}
+	if (mp != NULL && (mp->mp_flags & TIMER_ABSTIME) &&
+	    (mp->mp_sec < sec || (mp->mp_sec == sec && mp->mp_nsec <= nsec)))
+		return 0;	/* the time-out of the caller comes first */
+	slice->mp_sec = sec;
+	slice->mp_nsec = nsec;
+	*mpp = slice;
+	return 1;
+}
+
 /* _umtx_op(void *obj, int op, u_long val, void *uaddr1, void *uaddr2) */
 int
 sys_umtx_op(struct shim_frame *f)
@@ -650,9 +693,9 @@ sys_umtx_op(struct shim_frame *f)
 	vir_bytes obj = f->rdi;
 	uint32_t op = (uint32_t) f->rsi & ~UMTX_OP__32BIT;
 	uint64_t val = f->rdx;
-	struct minix_park tm, *mp = NULL;
+	struct minix_park tm, slice, *mp = NULL;
 	void **list;
-	int r, i;
+	int r, i, sliced = 0;
 
 	f->result = 0;
 	switch (op) {
@@ -671,6 +714,26 @@ sys_umtx_op(struct shim_frame *f)
 		else if (r != 0)
 			return r;
 		break;
+	}
+
+	/* Waits that a different process can end. */
+	if (op == UMTX_OP_WAIT_UINT || (op == UMTX_OP_SEM2_WAIT &&
+	    (((struct fbsd_usem2 *) obj)->flags & USYNC_PROCESS_SHARED)) ||
+	    (op == UMTX_OP_MUTEX_WAIT &&
+	    (((struct fbsd_umutex *) obj)->m_flags & USYNC_PROCESS_SHARED))) {
+		sliced = shared_slice(&mp, &slice);
+		switch (op) {
+		case UMTX_OP_WAIT_UINT:
+			r = umtx_wait(obj, val, 1, mp);
+			break;
+		case UMTX_OP_SEM2_WAIT:
+			r = sem2_wait((struct fbsd_usem2 *) obj, mp);
+			break;
+		default:
+			r = mutex_wait((struct fbsd_umutex *) obj, mp);
+			break;
+		}
+		return (sliced && r == FBSD_ETIMEDOUT) ? 0 : r;
 	}
 
 	switch (op) {

@@ -18,6 +18,7 @@
 #include <sys/ioctl.h>
 #include <sys/stat.h>
 #include <sys/dirent.h>
+#include <fcntl.h>
 #include <termios.h>
 #include <minix/callnr.h>
 #include <minix/com.h>
@@ -151,6 +152,23 @@ dev_name(int fd, struct fbsd_fiodgname_arg *a)
 }
 
 /* ioctl(int fd, unsigned long request, ...) */
+/* FIONBIO and FIOASYNC change a flag of the open file: set or clear 'flag'
+ * with fcntl, as the MINIX libc does. The drivers do not know these
+ * requests.
+ */
+static int
+set_fl(int fd, int flag, int on, uint64_t *result)
+{
+	uint64_t fl;
+	int r;
+
+	if ((r = vfs_fcntl(fd, F_GETFL, 0, 0, &fl)) != 0)
+		return r;
+	fl = on ? (fl | (uint64_t) flag) : (fl & ~(uint64_t) flag);
+	return vfs_fcntl(fd, F_SETFL, (int) (fl & ~(uint64_t) O_ACCMODE), 0,
+	    result);
+}
+
 int
 sys_ioctl(struct shim_frame *f)
 {
@@ -163,6 +181,14 @@ sys_ioctl(struct shim_frame *f)
 	int r, n;
 
 	switch (req) {
+	case FIOCLEX:
+	case FIONCLEX:
+		return vfs_fcntl(fd, F_SETFD, req == FIOCLEX ? FD_CLOEXEC : 0,
+		    0, &f->result);
+	case FIONBIO:
+	case FIOASYNC:
+		return set_fl(fd, req == FIONBIO ? O_NONBLOCK : O_ASYNC,
+		    *(int *) arg, &f->result);
 	case FBSD_FIODGNAME:
 		if ((r = dev_name(fd, arg)) != 0)
 			return r;

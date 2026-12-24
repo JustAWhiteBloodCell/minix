@@ -90,6 +90,44 @@ sys_getegid(struct shim_frame *f)
 	return r;
 }
 
+/* getresuid(uid_t *ruid, uid_t *euid, uid_t *suid) and getresgid. The
+ * saved id is the effective id: MINIX does not keep a different value.
+ */
+static int
+getres(int call, struct shim_frame *f)
+{
+	message m;
+	uint64_t real;
+	uint32_t eff;
+	int r;
+
+	memset(&m, 0, sizeof(m));
+	if ((r = shim_call(PM_PROC_NR, call, &m, &real)) != 0)
+		return r;
+	eff = call == PM_GETUID ? (uint32_t) m.m_pm_lc_getuid.euid :
+	    (uint32_t) m.m_pm_lc_getgid.egid;
+	if (f->rdi != 0)
+		*(uint32_t *) f->rdi = (uint32_t) real;
+	if (f->rsi != 0)
+		*(uint32_t *) f->rsi = eff;
+	if (f->rdx != 0)
+		*(uint32_t *) f->rdx = eff;
+	f->result = 0;
+	return 0;
+}
+
+int
+sys_getresuid(struct shim_frame *f)
+{
+	return getres(PM_GETUID, f);
+}
+
+int
+sys_getresgid(struct shim_frame *f)
+{
+	return getres(PM_GETGID, f);
+}
+
 int
 sys_issetugid(struct shim_frame *f)
 {
@@ -153,41 +191,62 @@ sys_sigprocmask(struct shim_frame *f)
 	return 0;
 }
 
-/* clock_gettime(clockid_t id, struct timespec *ts). The clocks REALTIME (0)
- * and MONOTONIC (4 on FreeBSD, 3 on MINIX) are translated.
+/* The MINIX clock of a FreeBSD clock: REALTIME (0) and MONOTONIC (4 on
+ * FreeBSD, 3 on MINIX), with the FAST, PRECISE and UPTIME forms.
  */
-int
-sys_clock_gettime(struct shim_frame *f)
+static int
+clock_in(uint64_t id)
 {
-	int64_t *ts = (int64_t *) f->rsi;
-	message m;
-	int r, id;
-
-	switch (f->rdi) {
+	switch (id) {
 	case 0:				/* CLOCK_REALTIME */
 	case 9:				/* CLOCK_REALTIME_PRECISE */
 	case 10:			/* CLOCK_REALTIME_FAST */
-		id = CLOCK_REALTIME;
-		break;
+		return CLOCK_REALTIME;
 	case 4:				/* CLOCK_MONOTONIC */
 	case 11:			/* CLOCK_MONOTONIC_PRECISE */
 	case 12:			/* CLOCK_MONOTONIC_FAST */
 	case 5:				/* CLOCK_UPTIME */
 	case 7:				/* CLOCK_UPTIME_PRECISE */
 	case 8:				/* CLOCK_UPTIME_FAST */
-		id = CLOCK_MONOTONIC;
-		break;
+		return CLOCK_MONOTONIC;
 	default:
-		return FBSD_EINVAL;
+		return -1;
 	}
+}
+
+static int
+clock_call(int call, struct shim_frame *f)
+{
+	int64_t *ts = (int64_t *) f->rsi;
+	message m;
+	int r, id;
+
+	if ((id = clock_in(f->rdi)) < 0)
+		return FBSD_EINVAL;
 	memset(&m, 0, sizeof(m));
 	m.m_lc_pm_time.clk_id = id;
-	if ((r = shim_call(PM_PROC_NR, PM_CLOCK_GETTIME, &m, &f->result)) != 0)
+	if ((r = shim_call(PM_PROC_NR, call, &m, &f->result)) != 0)
 		return r;
-	ts[0] = m.m_pm_lc_time.sec;
-	ts[1] = m.m_pm_lc_time.nsec;
+	if (ts != NULL) {
+		ts[0] = m.m_pm_lc_time.sec;
+		ts[1] = m.m_pm_lc_time.nsec;
+	}
 	f->result = 0;
 	return 0;
+}
+
+/* clock_gettime(clockid_t id, struct timespec *ts) */
+int
+sys_clock_gettime(struct shim_frame *f)
+{
+	return clock_call(PM_CLOCK_GETTIME, f);
+}
+
+/* clock_getres(clockid_t id, struct timespec *ts) */
+int
+sys_clock_getres(struct shim_frame *f)
+{
+	return clock_call(PM_CLOCK_GETRES, f);
 }
 
 /* gettimeofday(struct timeval *tv, struct timezone *tz) */
@@ -321,5 +380,76 @@ sys_cpuset_getaffinity(struct shim_frame *f)
 	for (i = 0; i < ncpu; i++)
 		mask[i / 8] |= 1 << (i % 8);
 	f->result = 0;
+	return 0;
+}
+
+/* setrlimit(int resource, const struct rlimit *rlp). PM keeps RLIMIT_CORE
+ * and VFS keeps RLIMIT_NOFILE. The other limits are fixed: the call
+ * succeeds without an effect, as in setrlimit(2) of the MINIX libc.
+ */
+int
+sys_setrlimit(struct shim_frame *f)
+{
+	const int64_t *rl = (const int64_t *) f->rsi;
+	message m;
+
+	memset(&m, 0, sizeof(m));
+	switch (f->rdi) {
+	case RLIMIT_CORE:
+		m.m_lc_pm_rlimit.resource = RLIMIT_CORE;
+		m.m_lc_pm_rlimit.cur = rl[0];
+		m.m_lc_pm_rlimit.max = rl[1];
+		m.m_lc_pm_rlimit.set = 1;
+		return shim_call(PM_PROC_NR, PM_RLIMIT, &m, &f->result);
+	case RLIMIT_NOFILE:
+		m.m_lc_vfs_rlimit.resource = RLIMIT_NOFILE;
+		m.m_lc_vfs_rlimit.cur = rl[0];
+		m.m_lc_vfs_rlimit.max = rl[1];
+		m.m_lc_vfs_rlimit.set = 1;
+		return shim_call(VFS_PROC_NR, VFS_RLIMIT, &m, &f->result);
+	default:
+		if (f->rdi >= FBSD_RLIM_NLIMITS)
+			return FBSD_EINVAL;
+		break;
+	}
+	f->result = 0;
+	return 0;
+}
+
+/* getrusage(int who, struct rusage *rusage). struct rusage (two struct
+ * timeval and 14 longs) and the values of 'who' are the same.
+ */
+int
+sys_getrusage(struct shim_frame *f)
+{
+	message m;
+
+	memset(&m, 0, sizeof(m));
+	m.m_lc_pm_rusage.who = (int) f->rdi;
+	m.m_lc_pm_rusage.addr = (vir_bytes) f->rsi;
+	return shim_call(PM_PROC_NR, PM_GETRUSAGE, &m, &f->result);
+}
+
+/* sigqueue(pid_t pid, int signo, const union sigval value): kill. The
+ * receiver does not get the value.
+ */
+int
+sys_sigqueue(struct shim_frame *f)
+{
+	return sys_kill(f);
+}
+
+/* getdtablesize(void): the soft limit of RLIMIT_NOFILE */
+int
+sys_getdtablesize(struct shim_frame *f)
+{
+	message m;
+	int r;
+
+	memset(&m, 0, sizeof(m));
+	m.m_lc_vfs_rlimit.resource = RLIMIT_NOFILE;
+	if ((r = shim_call(VFS_PROC_NR, VFS_RLIMIT, &m, &f->result)) != 0)
+		return r;
+	f->result = (uint64_t) m.m_lc_vfs_rlimit.cur;
 	return 0;
 }
