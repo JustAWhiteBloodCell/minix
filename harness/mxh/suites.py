@@ -2000,6 +2000,9 @@ UFS_CHECKS = [
      "service has no soft updates; with the flag, fsck -p after a power cut "
      "stopped with \"UNEXPECTED SOFT UPDATE INCONSISTENCY\")", "true",
      "sh softdep.sh"),
+    ("the buffer cache does not ask VM for the memory statistics for each new "
+     "buffer (with 3.5 GB of memory UFS wrote 3.6 MB/s)", "true",
+     "sh vm_info.sh"),
 ]
 
 # A check that deadlocks must not stop the guest agent: run the program in the

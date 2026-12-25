@@ -513,8 +513,16 @@ void memstats(int *nodes, int *pages, int *largest)
 	if(run > *largest)
 		*largest = run;
 
-	/* The next kernel call makes the pages of the limbo free. */
-	*pages = free_page_count + limbo_pages;
+	*pages = mem_free_pages();
+}
+
+/*
+ * Give the free pages. The next kernel call makes the pages of the limbo
+ * free.
+ */
+int mem_free_pages(void)
+{
+	return free_page_count + limbo_pages;
 }
 
 static phys_clicks findbit(int low, int startscan, int pages, int memflags,

@@ -37,6 +37,7 @@ void alloc_set_user(int user);
 int alloc_user_pages(void);
 int alloc_reserve_pages(void);
 void memstats(int *nodes, int *pages, int *largest);
+int mem_free_pages(void);
 void printmemstats(void);
 void usedpages_reset(void);
 int usedpages_add_f(phys_bytes phys, phys_bytes len, const char *file, int

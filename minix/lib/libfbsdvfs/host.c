@@ -104,21 +104,50 @@ fbsdvfs_host_mem_pages(void)
  * faults of system processes (minix/servers/vm/alloc.c). A system process
  * such as this server can use the reserve, but the buffer cache must not:
  * the cache keeps free the reserve and the same amount again.
+ *
+ * The cache asks for each new block of memory. A request to VM for each
+ * block took more time than the write of the block, thus the answer of VM
+ * gives a budget: a quarter of the free memory above the limit. The cache
+ * asks VM again when it has used the budget, or after MEM_ASK_TICKS, because
+ * other processes also use memory.
  */
+#define MEM_ASK_TICKS	(sys_hz() / 10)
+
+static pthread_mutex_t mem_mtx = PTHREAD_MUTEX_INITIALIZER;
+static unsigned long mem_budget;	/* bytes before the next request */
+static clock_t mem_asked;		/* the time of the last request */
+
 int
 fbsdvfs_host_mem_low(unsigned long size)
 {
 	struct vm_stats_info vsi;
-	unsigned long reserve;
+	unsigned long reserve, limit;
+	clock_t now = getticks();
+	int low;
 
-	if (vm_info_stats(&vsi) != OK)
+	pthread_mutex_lock(&mem_mtx);
+	if (size <= mem_budget && now - mem_asked < MEM_ASK_TICKS) {
+		mem_budget -= size;
+		pthread_mutex_unlock(&mem_mtx);
 		return 0;
+	}
+	mem_budget = 0;
+	if (vm_info_stats(&vsi) != OK) {
+		pthread_mutex_unlock(&mem_mtx);
+		return 0;
+	}
+	mem_asked = now;
 	reserve = vsi.vsi_total / 64;
 	if (reserve < 256)
 		reserve = 256;
 	if (reserve > 4096)
 		reserve = 4096;
-	return vsi.vsi_free < 2 * reserve + size / vsi.vsi_pagesize;
+	limit = 2 * reserve + size / vsi.vsi_pagesize;
+	low = vsi.vsi_free < limit;
+	if (!low)
+		mem_budget = (vsi.vsi_free - limit) / 4 * vsi.vsi_pagesize;
+	pthread_mutex_unlock(&mem_mtx);
+	return low;
 }
 
 /*

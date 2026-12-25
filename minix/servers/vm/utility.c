@@ -130,7 +130,10 @@ int do_info(message *m)
 	struct vm_region_info *vri = vm_self()->vt_vri;
 	struct vmproc *vmp;
 	vir_bytes addr, size, next, ptr;
-	int r, pr, dummy, count, free_pages, largest_contig;
+	static int largest;		/* pages of the largest free range */
+	static clock_t largest_at;	/* when the scan found it */
+	clock_t now;
+	int r, pr, dummy, count, free_pages;
 
 	if (vm_isokendpt(m->m_source, &pr) != OK)
 		return EINVAL;
@@ -140,11 +143,18 @@ int do_info(message *m)
 
 	switch(m->m_lsys_vm_info.what) {
 	case VMIW_STATS:
+		/* The buffer caches of file servers ask often: the scan for
+		 * the largest free range runs at most once a second.
+		 */
+		now = getticks();
+		if (largest_at == 0 || now - largest_at >= (clock_t) sys_hz()) {
+			memstats(&dummy, &free_pages, &largest);
+			largest_at = now;
+		}
 		vsi.vsi_pagesize = VM_PAGE_SIZE;
 		vsi.vsi_total = total_pages;
-		memstats(&dummy, &free_pages, &largest_contig);
-		vsi.vsi_free = free_pages;
-		vsi.vsi_largest = largest_contig;
+		vsi.vsi_free = mem_free_pages();
+		vsi.vsi_largest = MIN(largest, vsi.vsi_free);
 
 		get_stats_info(&vsi);
 
