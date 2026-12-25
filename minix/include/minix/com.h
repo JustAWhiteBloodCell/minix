@@ -1193,6 +1193,7 @@
 #  define SDEV_OP_WR		0x02	/* selected for write operation */
 #  define SDEV_OP_ERR		0x04	/* selected for error operation */
 #  define SDEV_NOTIFY		0x08	/* notification requested */
+#  define SDEV_OP_EMPTY		0x10	/* selected for an empty send buffer */
 
 /*===========================================================================*
  *			Messages for network devices			     *

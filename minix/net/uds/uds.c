@@ -1334,7 +1334,8 @@ static const struct sockevent_ops uds_ops = {
 	.sop_getpeername	= uds_getpeername,
 	.sop_shutdown		= uds_shutdown,
 	.sop_close		= uds_close,
-	.sop_free		= uds_free
+	.sop_free		= uds_free,
+	.sop_test_empty		= uds_test_empty
 };
 
 /*

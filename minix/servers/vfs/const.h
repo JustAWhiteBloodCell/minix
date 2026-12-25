@@ -47,6 +47,8 @@
 #define SEL_WR		CDEV_OP_WR
 #define SEL_ERR		CDEV_OP_ERR
 #define SEL_NOTIFY	CDEV_NOTIFY /* not a real select operation */
+#define SEL_EMPTY	SDEV_OP_EMPTY /* sockets: the send buffer is empty */
+#define SEL_ALL		(SEL_RD | SEL_WR | SEL_ERR | SEL_EMPTY)
 /* If these constants diverge, VFS must be extended to perform mapping. */
 #if (CDEV_OP_RD != SDEV_OP_RD || CDEV_OP_WR != SDEV_OP_WR || \
     CDEV_OP_ERR != SDEV_OP_ERR || CDEV_NOTIFY != SDEV_NOTIFY)

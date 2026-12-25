@@ -478,6 +478,7 @@ void kqueue_fd_close(struct fdtable *fdt, int fd);
 void kevent_unpause(void);
 int kqueue_vnodes_watched(void);
 void kqueue_vnode(struct vnode *vp, uint32_t hint);
+void kqueue_sock_sent(dev_t dev);
 struct fproc *kqueue_find_pid(pid_t pid);
 void kqueue_proc_fork(pid_t ppid, pid_t cpid);
 void kqueue_proc_exec(pid_t pid);

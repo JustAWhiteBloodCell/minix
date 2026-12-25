@@ -94,6 +94,7 @@ struct sockevent_ops {
 	int (* sop_shutdown)(struct sock * sock, unsigned int flags);
 	int (* sop_close)(struct sock * sock, int force);
 	void (* sop_free)(struct sock * sock);
+	int (* sop_test_empty)(struct sock * sock);
 };
 
 typedef sockid_t (* sockevent_socket_cb_t)(int domain, int type, int protocol,

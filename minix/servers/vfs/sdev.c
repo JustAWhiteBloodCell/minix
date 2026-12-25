@@ -832,6 +832,11 @@ sdev_finish(struct fproc * rfp, message * m_ptr)
 			if (callnr == VFS_CLOSE &&
 			    status != OK && status != EINPROGRESS)
 				status = OK;
+
+			/* A send can change the state of the send buffer. */
+			if ((callnr == VFS_WRITE || callnr == VFS_SENDTO ||
+			    callnr == VFS_SENDMSG) && status > 0)
+				kqueue_sock_sent(rfp->fp_sdev.dev);
 		} else if (m_ptr->m_type < 0) {
 			status = m_ptr->m_type;
 		} else {

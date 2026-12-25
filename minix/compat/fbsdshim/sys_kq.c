@@ -7,7 +7,8 @@
  *   ext[4] (64 bytes); NetBSD has 32-bit fields and no ext (40 bytes).
  * - The FreeBSD filters are -1 (EVFILT_READ) to -7 (EVFILT_TIMER); the
  *   NetBSD filters are 0 to 6 in the same order. EVFILT_USER is -11 on
- *   FreeBSD and 8 on NetBSD.
+ *   FreeBSD and 8 on NetBSD. EVFILT_EMPTY is -13 on FreeBSD and 9 on
+ *   NetBSD.
  * - The EV_ flags and the NOTE_ flags of the vnode, process and user
  *   filters have the same values.
  * - A FreeBSD timer can give its period in seconds, milliseconds,
@@ -23,6 +24,7 @@
 #define FBSD_EVFILT_TIMER	(-7)
 #define FBSD_EVFILT_LAST	(-7)	/* the last filter in the same order */
 #define FBSD_EVFILT_USER	(-11)
+#define FBSD_EVFILT_EMPTY	(-13)
 #define FBSD_NOTE_SECONDS	0x01
 #define FBSD_NOTE_MSECONDS	0x02
 #define FBSD_NOTE_USECONDS	0x04
@@ -89,13 +91,16 @@ timer_ms(int64_t data, uint32_t fflags)
 static int
 kev_in(const struct fbsd_kevent *fk, struct kevent *k)
 {
-	if ((fk->filter < FBSD_EVFILT_LAST || fk->filter > -1) &&
-	    fk->filter != FBSD_EVFILT_USER)
-		return FBSD_EINVAL;
 	memset(k, 0, sizeof(*k));
+	if (fk->filter == FBSD_EVFILT_USER)
+		k->filter = EVFILT_USER;
+	else if (fk->filter == FBSD_EVFILT_EMPTY)
+		k->filter = EVFILT_EMPTY;
+	else if (fk->filter >= FBSD_EVFILT_LAST && fk->filter <= -1)
+		k->filter = (uint32_t) (-fk->filter - 1);
+	else
+		return FBSD_EINVAL;
 	k->ident = (uintptr_t) fk->ident;
-	k->filter = fk->filter == FBSD_EVFILT_USER ? EVFILT_USER :
-	    (uint32_t) (-fk->filter - 1);
 	k->flags = fk->flags & FBSD_EV_SAME;
 	k->fflags = fk->fflags;
 	k->data = fk->data;
@@ -116,8 +121,12 @@ kev_out(const struct kevent *k, struct fbsd_kevent *fk)
 {
 	memset(fk, 0, sizeof(*fk));
 	fk->ident = k->ident;
-	fk->filter = k->filter == EVFILT_USER ? FBSD_EVFILT_USER :
-	    (int16_t) (-(int) k->filter - 1);
+	if (k->filter == EVFILT_USER)
+		fk->filter = FBSD_EVFILT_USER;
+	else if (k->filter == EVFILT_EMPTY)
+		fk->filter = FBSD_EVFILT_EMPTY;
+	else
+		fk->filter = (int16_t) (-(int) k->filter - 1);
 	fk->flags = (uint16_t) k->flags;
 	fk->fflags = k->fflags;
 	fk->data = k->data;

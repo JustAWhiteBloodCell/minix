@@ -34,8 +34,8 @@
  * select() never fails with ENOSPC. Many processes can wait at the same time,
  * because sleep(1) and nanosleep(2) also use select().
  *
- * Each kqueue also has a slot, for the EVFILT_READ and EVFILT_WRITE events of
- * its file descriptors. The slot of a kqueue stays until the kqueue closes:
+ * Each kqueue also has a slot, for the EVFILT_READ, EVFILT_WRITE and
+ * EVFILT_EMPTY events of its file descriptors. The slot of a kqueue stays until the kqueue closes:
  * it does not return to the caller, and has no time-out. When a descriptor
  * of the slot becomes ready, event.c gets kqueue_ready().
  */
@@ -53,6 +53,7 @@ static struct selectentry {
   endpoint_t req_endpt;
   fd_set readfds, writefds, errorfds;
   fd_set ready_readfds, ready_writefds, ready_errorfds;
+  fd_set emptyfds, ready_emptyfds;	/* SEL_EMPTY: the slot of a kqueue */
   ixfer_fd_set_ptr vir_readfds, vir_writefds, vir_errorfds;
   struct filp *filps[OPEN_MAX];
   int type[OPEN_MAX];
@@ -476,7 +477,9 @@ static int select_filter(struct filp *f, int *ops, int block)
 		rops &= ~SEL_WR;
 	if ((rops & SEL_ERR) && (f->filp_select_flags & FSF_ERR_BLOCK))
 		rops &= ~SEL_ERR;
-	if (!(rops & (SEL_RD|SEL_WR|SEL_ERR)))
+	if ((rops & SEL_EMPTY) && (f->filp_select_flags & FSF_EMPTY_BLOCK))
+		rops &= ~SEL_EMPTY;
+	if (!(rops & SEL_ALL))
 		return(0);
   }
 
@@ -486,6 +489,7 @@ static int select_filter(struct filp *f, int *ops, int block)
 	if (rops & SEL_RD)	f->filp_select_flags |= FSF_RD_BLOCK;
 	if (rops & SEL_WR)	f->filp_select_flags |= FSF_WR_BLOCK;
 	if (rops & SEL_ERR)	f->filp_select_flags |= FSF_ERR_BLOCK;
+	if (rops & SEL_EMPTY)	f->filp_select_flags |= FSF_EMPTY_BLOCK;
   }
 
   if (f->filp_select_flags & FSF_BUSY)
@@ -677,6 +681,7 @@ static int tab2ops(int fd, struct selectentry *e)
   if (FD_ISSET(fd, &e->readfds))  ops |= SEL_RD;
   if (FD_ISSET(fd, &e->writefds)) ops |= SEL_WR;
   if (FD_ISSET(fd, &e->errorfds)) ops |= SEL_ERR;
+  if (e->kq != NULL && FD_ISSET(fd, &e->emptyfds)) ops |= SEL_EMPTY;
 
   return(ops);
 }
@@ -702,6 +707,12 @@ static void ops2tab(int ops, int fd, struct selectentry *e)
   if ((ops & SEL_ERR) && e->vir_errorfds && FD_ISSET(fd, &e->errorfds) &&
       !FD_ISSET(fd, &e->ready_errorfds)) {
 	FD_SET(fd, &e->ready_errorfds);
+	e->nreadyfds++;
+  }
+
+  if ((ops & SEL_EMPTY) && e->kq != NULL && FD_ISSET(fd, &e->emptyfds) &&
+      !FD_ISSET(fd, &e->ready_emptyfds)) {
+	FD_SET(fd, &e->ready_emptyfds);
 	e->nreadyfds++;
   }
 }
@@ -1139,6 +1150,8 @@ static void select_reply1(struct filp *f, int status)
 	if (status > 0) {	/* operations ready */
 		if (status & SEL_RD)
 			f->filp_select_flags &= ~FSF_RD_BLOCK;
+		if (status & SEL_EMPTY)
+			f->filp_select_flags &= ~FSF_EMPTY_BLOCK;
 		if (status & SEL_WR)
 			f->filp_select_flags &= ~FSF_WR_BLOCK;
 		if (status & SEL_ERR)
@@ -1297,6 +1310,8 @@ static void select_reply2(int is_char, dev_t dev, int status)
 				f->filp_select_ops &= ~status;
 			if (status & SEL_RD)
 				f->filp_select_flags &= ~FSF_RD_BLOCK;
+			if (status & SEL_EMPTY)
+				f->filp_select_flags &= ~FSF_EMPTY_BLOCK;
 			if (status & SEL_WR)
 				f->filp_select_flags &= ~FSF_WR_BLOCK;
 			if (status & SEL_ERR)
@@ -1308,7 +1323,7 @@ static void select_reply2(int is_char, dev_t dev, int status)
 			if (se->kq == NULL)
 				se->error = status;
 			else
-				ops2tab(SEL_RD | SEL_WR | SEL_ERR, fd, se);
+				ops2tab(SEL_ALL, fd, se);
 		}
 		found = TRUE;
 	}
@@ -1452,7 +1467,7 @@ filp_status(struct filp *f, int status)
 		if (status < 0 && se->kq == NULL)
 			se->error = status;
 		else if (status < 0)	/* the next I/O call gives the error */
-			ops2tab(SEL_RD | SEL_WR | SEL_ERR, fd, se);
+			ops2tab(SEL_ALL, fd, se);
 		else
 			ops2tab(status, fd, se);
 		found = TRUE;
@@ -1500,6 +1515,8 @@ static void wipe_select(struct selectentry *se)
   FD_ZERO(&se->ready_readfds);
   FD_ZERO(&se->ready_writefds);
   FD_ZERO(&se->ready_errorfds);
+  FD_ZERO(&se->emptyfds);
+  FD_ZERO(&se->ready_emptyfds);
 }
 
 /*===========================================================================*
@@ -1514,7 +1531,7 @@ static void select_lock_filp(struct filp *f, int ops)
 
   locktype = VNODE_READ; /* By default */
 
-  if (ops & (SEL_WR|SEL_ERR))
+  if (ops & (SEL_WR|SEL_ERR|SEL_EMPTY))
 	/* Selecting for error or writing requires exclusive access */
 	locktype = VNODE_WRITE;
 
@@ -1603,7 +1620,7 @@ int select_kq_arm(int s, int fd, int ops)
   r = fdtypes[type].select_request(f, &wantops, TRUE /*block*/, se->requestor);
   unlock_filp(f);
   if (r != OK && r != SUSPEND) {
-	ops2tab(SEL_RD | SEL_WR | SEL_ERR, fd, se);
+	ops2tab(SEL_ALL, fd, se);
 	return(OK);
   }
   if (wantops & ops) ops2tab(wantops, fd, se);
@@ -1646,6 +1663,7 @@ int select_kq_add(int s, int fd, int ops)
   if (ops & SEL_RD) FD_SET(fd, &se->readfds);
   if (ops & SEL_WR) FD_SET(fd, &se->writefds);
   if (ops & SEL_ERR) FD_SET(fd, &se->errorfds);
+  if (ops & SEL_EMPTY) FD_SET(fd, &se->emptyfds);
 
   return select_kq_arm(s, fd, ops);
 }
@@ -1672,6 +1690,10 @@ void select_kq_clear(int s, int fd, int ops)
 	FD_CLR(fd, &se->ready_errorfds);
 	se->nreadyfds--;
   }
+  if ((ops & SEL_EMPTY) && FD_ISSET(fd, &se->ready_emptyfds)) {
+	FD_CLR(fd, &se->ready_emptyfds);
+	se->nreadyfds--;
+  }
 }
 
 /*===========================================================================*
@@ -1692,6 +1714,7 @@ void select_kq_del(int s, int fd, int ops)
   if (ops & SEL_RD) FD_CLR(fd, &se->readfds);
   if (ops & SEL_WR) FD_CLR(fd, &se->writefds);
   if (ops & SEL_ERR) FD_CLR(fd, &se->errorfds);
+  if (ops & SEL_EMPTY) FD_CLR(fd, &se->emptyfds);
 
   if (tab2ops(fd, se) == 0) {
 	se->filps[fd] = NULL;
@@ -1713,6 +1736,7 @@ int select_kq_ready(int s, int fd)
   if (FD_ISSET(fd, &se->ready_readfds)) ops |= SEL_RD;
   if (FD_ISSET(fd, &se->ready_writefds)) ops |= SEL_WR;
   if (FD_ISSET(fd, &se->ready_errorfds)) ops |= SEL_ERR;
+  if (FD_ISSET(fd, &se->ready_emptyfds)) ops |= SEL_EMPTY;
   return(ops);
 }
 

@@ -44,7 +44,8 @@
 #define	EVFILT_SIGNAL		5U	/* attached to struct proc */
 #define	EVFILT_TIMER		6U	/* arbitrary timer (in ms) */
 #define	EVFILT_USER		8U	/* user events */
-#define	EVFILT_SYSCOUNT		9U	/* number of filters */
+#define	EVFILT_EMPTY		9U	/* empty send socket buffer */
+#define	EVFILT_SYSCOUNT		10U	/* number of filters */
 
 #define	EV_SET(kevp, a, b, c, d, e, f)					\
 do {									\

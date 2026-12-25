@@ -244,6 +244,7 @@ int uds_send(struct sock * sock, const struct sockdriver_data * data,
 	socklen_t ctl_len, socklen_t * ctl_off, const struct sockaddr * addr,
 	socklen_t addr_len, endpoint_t user_endpt, int flags, size_t min);
 int uds_test_send(struct sock * sock, size_t min);
+int uds_test_empty(struct sock * sock);
 int uds_pre_recv(struct sock * sock, endpoint_t user_endpt, int flags);
 int uds_recv(struct sock * sock, const struct sockdriver_data * data,
 	size_t len, size_t * off, const struct sockdriver_data * ctl,

@@ -565,7 +565,15 @@ shim does it), the `xsave` area in `ucontext_t`.
 VFS lets a UNIX socket go over a UNIX socket in `SCM_RIGHTS`, and
 `FIONREAD` has the NetBSD value and works on terminals, pipes and files.
 `EVFILT_USER` is a filter of the kqueues of VFS (with the NetBSD number
-8). Not done: `SCM_CREDS`, `EVFILT_PROCDESC`, `NOTE_ABSTIME` timers.
+8). `EVFILT_EMPTY` (NetBSD number 9, FreeBSD number -13) tells that the
+send buffer of a socket is empty: VFS asks the socket driver with the
+select operation `SDEV_OP_EMPTY`, and libsockevent asks the driver with
+`sop_test_empty`. UDS has the test; a driver without it has no send
+buffer. With `EV_CLEAR`, `EVFILT_WRITE` and `EVFILT_EMPTY` on a socket
+report one time for each change: after a report, the event waits for a
+send on the socket. GIO watches files with libinotify, which uses these
+events. Not done: `SCM_CREDS`, `EVFILT_PROCDESC`, `NOTE_ABSTIME` timers,
+`NOTE_LOWAT`.
 
 More calls of group 2 are done (the program `calls` in the `fbsd`
 suite): `pselect` and `ppoll` with a signal mask, `wait6`, `sigtimedwait`,
@@ -724,10 +732,10 @@ The owner of the project selected these on 2026-12-24:
   different process and its last close ends the process.
 * Collection of UNIX sockets that are in flight in a cycle: such sockets
   stay open until UDS closes them.
-* `EVFILT_EMPTY` of kqueue. GIO of FreeBSD watches files with
-  libinotify, which needs it ("Unable to find default local file monitor
-  type"). For a socket, it is a select operation for space of a full send
-  buffer: VFS, libsockdriver and libsockevent need it.
+* `NOTE_LOWAT` of `EVFILT_READ` and `EVFILT_WRITE`, and `EV_EOF` of
+  `EVFILT_WRITE` on a socket when the peer closes. libinotify uses
+  `EVFILT_WRITE` with `NOTE_LOWAT` to see the close of its inotify
+  descriptor; without it, the worker thread stays after the close.
 
 ## References
 

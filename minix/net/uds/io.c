@@ -1076,6 +1076,23 @@ uds_test_send(struct sock * sock, size_t min)
 }
 
 /*
+ * Test whether the send buffer of a socket is empty.  The data that a socket
+ * sends goes to the receive buffer of its peer, so the send buffer is empty
+ * when the receive buffer of the peer is empty, or when there is no peer.
+ * The peer raises SEV_SEND on the socket after each receive.
+ */
+int
+uds_test_empty(struct sock * sock)
+{
+	struct udssock *uds = (struct udssock *)sock;
+
+	if (!uds_is_connected(uds))
+		return TRUE;
+
+	return (uds->uds_conn->uds_len == 0);
+}
+
+/*
  * Perform initial checks on a receive request, before it may potentially be
  * suspended.  Return OK if this receive request is valid, or a negative error
  * code if it is not.
@@ -1663,17 +1680,17 @@ uds_recv_advance(struct udssock * uds, size_t seglen, size_t datalen,
 		*may_block = FALSE;
 
 	/*
-	 * If the (non-datagram) socket has a peer that is not shut down for
-	 * writing, see if it can be woken up to send more data.  Note that
-	 * the event will never be processed immediately.
+	 * If the (non-datagram) socket has a peer, see if it can be woken up
+	 * to send more data, or if its send buffer is empty now.  A peer that
+	 * is shut down for writing can still wait for an empty send buffer.
+	 * Note that the event will never be processed immediately.
 	 */
 	if (uds_is_connected(uds)) {
 		assert(uds_get_type(uds) != SOCK_DGRAM);
 
 		conn = uds->uds_conn;
 
-		if (!uds_is_shutdown(conn, SFL_SHUT_WR))
-			sockevent_raise(&conn->uds_sock, SEV_SEND);
+		sockevent_raise(&conn->uds_sock, SEV_SEND);
 	}
 }
 

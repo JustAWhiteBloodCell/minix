@@ -17,12 +17,18 @@
  * the child. A kqueue is a filp with a character special vnode of PFS that
  * has no device; 'filp_kqueue' tells that the filp is a kqueue.
  *
- * Each kqueue has a slot in the select table of select.c. EVFILT_READ and
- * EVFILT_WRITE use the slot: the select code tells the kqueue when a file
+ * Each kqueue has a slot in the select table of select.c. EVFILT_READ,
+ * EVFILT_WRITE and EVFILT_EMPTY use the slot: the select code tells the kqueue when a file
  * descriptor becomes ready, from the replies of the drivers and from the
  * pipe code. The next kevent call arms a reported descriptor again, so the
  * events are level-triggered. Until that call, select(2) on the kqueue does
  * not see the reported descriptors.
+ *
+ * EV_CLEAR makes EVFILT_WRITE and EVFILT_EMPTY on a socket edge-triggered:
+ * after a report, the event waits until a send on the socket ends
+ * (kqueue_sock_sent()). Only a send can make the send buffer full or
+ * non-empty, so the next report tells about a new change. EVFILT_READ and
+ * the events on other descriptors stay level-triggered.
  *
  * EVFILT_VNODE: the VFS calls that change a file or a directory call
  * kqueue_vnode(). EVFILT_PROC: PM tells VFS about fork, exec and exit.
@@ -62,6 +68,7 @@ struct knote {
   intptr_t kn_udata;
   int kn_disabled;		/* EV_DISABLE */
   int kn_rearm;			/* arm the descriptor after the report */
+  int kn_cleared;		/* EV_CLEAR: wait for a send on the socket */
   int64_t kn_hits;		/* EVFILT_TIMER, EVFILT_SIGNAL: the count;
 				 * EVFILT_USER: 1 if triggered */
   uint32_t kn_fflags;		/* EVFILT_VNODE, EVFILT_PROC: the NOTE_* */
@@ -83,12 +90,14 @@ struct kqueue {
 static struct kqueue kqueues[NR_KQUEUES];
 static struct knote knotes[NR_KNOTES];
 static int nr_vnode_knotes;	/* EVFILT_VNODE knotes in use */
+static int nr_send_knotes;	/* knotes that kqueue_sock_sent() checks */
 static minix_timer_t wait_timers[NR_PROCS];	/* kevent time-outs */
 
 static int knote_ops(const struct knote *kn);
 static int knote_uses_fd(const struct knote *kn);
 static void kqueue_signals_update(struct fproc *owner);
 static void knote_drop(struct knote *kn);
+static int knote_watches_send(const struct knote *kn);
 static void knote_timer(int index);
 static void kevent_timeout(int slot);
 static void knote_user_touch(struct knote *kn, const struct kevent *kev);
@@ -278,6 +287,7 @@ static int knote_ops(const struct knote *kn)
   switch (kn->kn_filter) {
   case EVFILT_READ:	return(SEL_RD);
   case EVFILT_WRITE:	return(SEL_WR);
+  case EVFILT_EMPTY:	return(SEL_EMPTY);
   default:		return(0);
   }
 }
@@ -290,7 +300,7 @@ static int knote_uses_fd(const struct knote *kn)
 /* Check if the identifier of an event is a file descriptor. */
 
   return(kn->kn_filter == EVFILT_READ || kn->kn_filter == EVFILT_WRITE ||
-	kn->kn_filter == EVFILT_VNODE);
+	kn->kn_filter == EVFILT_EMPTY || kn->kn_filter == EVFILT_VNODE);
 }
 
 /*===========================================================================*
@@ -333,6 +343,8 @@ static void knote_drop(struct knote *kn)
 	cancel_timer(&kn->kn_timer);
   if (kn->kn_filter == EVFILT_VNODE)
 	nr_vnode_knotes--;
+  if (knote_watches_send(kn))
+	nr_send_knotes--;
   LIST_REMOVE(kn, kn_next);
   kn->kn_in_use = FALSE;
   if (kn->kn_filter == EVFILT_SIGNAL)
@@ -371,7 +383,7 @@ static int knote_ready(struct knote *kn)
  */
   int ops;
 
-  if (kn->kn_disabled) return(FALSE);
+  if (kn->kn_disabled || kn->kn_cleared) return(FALSE);
 
   if ((ops = knote_ops(kn)) != 0)
 	return((select_kq_ready(kn->kn_kq->kq_slot, (int) kn->kn_ident) &
@@ -469,6 +481,14 @@ static int knote_attach(struct kqueue *kq, const struct kevent *kev)
   case EVFILT_READ:
   case EVFILT_WRITE:
 	break;
+  case EVFILT_EMPTY:
+	/* The send buffer of a socket: the socket driver tests it. */
+	f = kq->kq_fdt->fd_filp[kev->ident];
+	vp = f->filp_vno;
+	if (vp == NULL || !S_ISSOCK(vp->v_mode))
+		return(EINVAL);
+	vp = NULL;
+	break;
   case EVFILT_VNODE:
 	/* A file of a file system. Pipes, sockets and kqueues are PFS
 	 * nodes; they have no names, so the filter does not apply.
@@ -515,12 +535,15 @@ static int knote_attach(struct kqueue *kq, const struct kevent *kev)
   kn->kn_udata = kev->udata;
   kn->kn_disabled = !!(kev->flags & EV_DISABLE);
   kn->kn_rearm = FALSE;
+  kn->kn_cleared = FALSE;
   kn->kn_hits = 0;
   kn->kn_fflags = 0;
   kn->kn_data = 0;
   kn->kn_dead = FALSE;
   kn->kn_vnode = vp;
   LIST_INSERT_HEAD(&kq->kq_knotes, kn, kn_next);
+  if (knote_watches_send(kn))
+	nr_send_knotes++;
   if (kn->kn_filter == EVFILT_USER) {
 	kn->kn_sfflags = 0;
 	knote_user_touch(kn, kev);
@@ -588,7 +611,8 @@ static int kevent_change(struct kqueue *kq, const struct kevent *kev)
 
   /* An event on a file descriptor needs an open descriptor. */
   if ((kev->filter == EVFILT_READ || kev->filter == EVFILT_WRITE ||
-      kev->filter == EVFILT_VNODE) && (kev->ident >= (uintptr_t)kq->kq_fdt->fd_size ||
+      kev->filter == EVFILT_EMPTY || kev->filter == EVFILT_VNODE) &&
+      (kev->ident >= (uintptr_t)kq->kq_fdt->fd_size ||
       kq->kq_fdt->fd_filp[kev->ident] == NULL))
 	return(EBADF);
 
@@ -599,7 +623,11 @@ static int kevent_change(struct kqueue *kq, const struct kevent *kev)
 		return(knote_attach(kq, kev));
 
 	/* Change the event. */
+	if (knote_watches_send(kn))
+		nr_send_knotes--;
 	kn->kn_flags = kev->flags & (EV_ONESHOT | EV_CLEAR);
+	if (knote_watches_send(kn))
+		nr_send_knotes++;
 	if (kn->kn_filter != EVFILT_USER)
 		kn->kn_sfflags = kev->fflags;
 	kn->kn_udata = kev->udata;
@@ -611,6 +639,11 @@ static int kevent_change(struct kqueue *kq, const struct kevent *kev)
 	}
 	if (!(kev->flags & EV_DISABLE))
 		kn->kn_disabled = FALSE;
+	/* The caller asks for the state again. */
+	if (kn->kn_cleared) {
+		kn->kn_cleared = FALSE;
+		kn->kn_rearm = TRUE;
+	}
   } else if (kn == NULL) {
 	return(ENOENT);
   }
@@ -657,10 +690,14 @@ static int knote_report(struct knote *kn, struct kevent *kev)
 	ready = select_kq_ready(kn->kn_kq->kq_slot, (int) kn->kn_ident);
 	select_kq_clear(kn->kn_kq->kq_slot, (int) kn->kn_ident,
 	    ops | SEL_ERR);
-	kn->kn_rearm = TRUE;
 
 	f = kn->kn_kq->kq_fdt->fd_filp[kn->kn_ident];
 	vp = (f != NULL) ? f->filp_vno : NULL;
+	if ((kn->kn_flags & EV_CLEAR) && (ops & (SEL_WR | SEL_EMPTY)) &&
+	    vp != NULL && S_ISSOCK(vp->v_mode) && !(ready & SEL_ERR)) {
+		kn->kn_cleared = TRUE;
+	} else
+		kn->kn_rearm = TRUE;
 	if (vp == NULL || f->filp_mode == FILP_CLOSED) {
 		kev->flags |= EV_EOF;
 	} else if (S_ISREG(vp->v_mode)) {
@@ -677,6 +714,9 @@ static int knote_report(struct knote *kn, struct kevent *kev)
 			if (find_filp(vp, R_BIT) == NULL)
 				kev->flags |= EV_EOF;
 		}
+	} else if (ops == SEL_EMPTY) {
+		/* No bytes stay in the send buffer. */
+		kev->data = 0;
 	} else {
 		/* The drivers do not give a count. */
 		kev->data = 1;
@@ -817,6 +857,50 @@ void kqueue_vnode(struct vnode *vp, uint32_t hint)
 	kn->kn_fflags |= hit;
 	if (!kn->kn_disabled)
 		kqueue_ready(kn->kn_kq);
+  }
+}
+
+/*===========================================================================*
+ *				knote_watches_send			     *
+ *===========================================================================*/
+static int knote_watches_send(const struct knote *kn)
+{
+/* Check if a send can change what event 'kn' reports: EVFILT_EMPTY, and
+ * EVFILT_WRITE with EV_CLEAR.
+ */
+
+  return(kn->kn_filter == EVFILT_EMPTY ||
+	(kn->kn_filter == EVFILT_WRITE && (kn->kn_flags & EV_CLEAR)));
+}
+
+/*===========================================================================*
+ *				kqueue_sock_sent			     *
+ *===========================================================================*/
+void kqueue_sock_sent(dev_t dev)
+{
+/* A send on socket 'dev' ended. A ready bit that the select code set before
+ * the send can be old, and the EV_CLEAR events can report again. Clear the
+ * ready bits, and let the next kevent call ask the socket driver again:
+ * wake the callers that wait. This function MUST NOT block its calling
+ * thread.
+ */
+  struct knote *kn;
+  struct filp *f;
+
+  if (nr_send_knotes == 0) return;
+
+  for (kn = &knotes[0]; kn < &knotes[NR_KNOTES]; kn++) {
+	if (!kn->kn_in_use || !knote_watches_send(kn))
+		continue;
+	f = kn->kn_kq->kq_fdt->fd_filp[kn->kn_ident];
+	if (f == NULL || f->filp_vno == NULL ||
+	    !S_ISSOCK(f->filp_vno->v_mode) || f->filp_vno->v_sdev != dev)
+		continue;
+	kn->kn_cleared = FALSE;
+	select_kq_clear(kn->kn_kq->kq_slot, (int) kn->kn_ident,
+	    knote_ops(kn));
+	kn->kn_rearm = TRUE;
+	kqueue_ready(kn->kn_kq);
   }
 }
 

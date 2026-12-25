@@ -1506,6 +1506,8 @@ REGRESS_CHECKS = [
      "cc -o kqueue_notes kqueue_notes.c", "./kqueue_notes"),
     ("kqueue user events (EVFILT_USER), also from a different thread",
      "cc -o kqueue_user kqueue_user.c -lpthread", "./kqueue_user"),
+    ("kqueue: EVFILT_EMPTY and EV_CLEAR on a UNIX domain socket",
+     "cc -o kq_empty kq_empty.c", "./kq_empty"),
     ("socketpair(2) of AF_UNIX datagram sockets",
      "cc -o socketpair_dgram socketpair_dgram.c", "./socketpair_dgram"),
     ("issetugid(2) after a change of a user or group ID",

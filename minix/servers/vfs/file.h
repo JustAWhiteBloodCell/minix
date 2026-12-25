@@ -47,5 +47,6 @@ EXTERN struct filp {
 				 */
 #define FSF_WR_BLOCK	020	/* Write request is blocking */
 #define FSF_ERR_BLOCK	040	/* Exception request is blocking */
-#define FSF_BLOCKED	070
+#define FSF_EMPTY_BLOCK	0100	/* Empty send buffer request is blocking */
+#define FSF_BLOCKED	0170
 #endif

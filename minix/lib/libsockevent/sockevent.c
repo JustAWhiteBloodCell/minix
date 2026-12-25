@@ -732,6 +732,21 @@ sockevent_test_writable(struct sock * sock)
 }
 
 /*
+ * Test whether the send buffer of the given socket is empty: the peer has
+ * taken all the data that the socket sent.  A socket driver without the
+ * sop_test_empty callback keeps no data in a send buffer.
+ */
+static int
+sockevent_test_empty(struct sock * sock)
+{
+
+	if (sock->sock_ops->sop_test_empty == NULL)
+		return TRUE;
+
+	return sock->sock_ops->sop_test_empty(sock);
+}
+
+/*
  * Test whether any of the given select operations are ready on the given
  * socket.  Return the subset of ready operations; zero if none.
  */
@@ -740,7 +755,8 @@ sockevent_test_select(struct sock * sock, unsigned int ops)
 {
 	unsigned int ready_ops;
 
-	assert(!(ops & ~(SDEV_OP_RD | SDEV_OP_WR | SDEV_OP_ERR)));
+	assert(!(ops & ~(SDEV_OP_RD | SDEV_OP_WR | SDEV_OP_ERR |
+	    SDEV_OP_EMPTY)));
 
 	/*
 	 * We do not support the "bind in progress" case here.  If a blocking
@@ -757,6 +773,9 @@ sockevent_test_select(struct sock * sock, unsigned int ops)
 
 	if ((ops & SDEV_OP_WR) && sockevent_test_writable(sock))
 		ready_ops |= SDEV_OP_WR;
+
+	if ((ops & SDEV_OP_EMPTY) && sockevent_test_empty(sock))
+		ready_ops |= SDEV_OP_EMPTY;
 
 	/* TODO: OOB receive support. */
 
@@ -815,7 +834,7 @@ sockevent_fire(struct sock * sock, unsigned int mask)
 		if (!(mask & (SEV_ACCEPT | SEV_RECV)))
 			ops &= ~SDEV_OP_RD;
 		if (!(mask & SEV_SEND))
-			ops &= ~SDEV_OP_WR;
+			ops &= ~(SDEV_OP_WR | SDEV_OP_EMPTY);
 		if (!(0))			/* TODO: OOB receive support */
 			ops &= ~SDEV_OP_ERR;
 
@@ -2482,7 +2501,7 @@ sockevent_select(sockid_t id, unsigned int ops,
 		return EINVAL;
 
 	notify = (ops & SDEV_NOTIFY);
-	ops &= (SDEV_OP_RD | SDEV_OP_WR | SDEV_OP_ERR);
+	ops &= (SDEV_OP_RD | SDEV_OP_WR | SDEV_OP_ERR | SDEV_OP_EMPTY);
 
 	/*
 	 * See if any of the requested select operations can be satisfied

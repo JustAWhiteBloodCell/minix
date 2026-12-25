@@ -3,8 +3,9 @@
  * group 2). It checks EVFILT_READ and EVFILT_WRITE on a pipe with udata;
  * EV_EOF; EVFILT_TIMER in milliseconds and in microseconds; EVFILT_SIGNAL;
  * EVFILT_PROC with NOTE_EXIT; EVFILT_VNODE with NOTE_WRITE; EV_DELETE;
- * more than 32 changes in one call; kqueuex(KQUEUE_CLOEXEC); and
- * EVFILT_USER with NOTE_TRIGGER and NOTE_FFOR.
+ * more than 32 changes in one call; kqueuex(KQUEUE_CLOEXEC);
+ * EVFILT_USER with NOTE_TRIGGER and NOTE_FFOR; and EVFILT_EMPTY with
+ * EV_CLEAR on a socket pair, as libinotify uses it.
  *
  * Root cause that it shows if it fails: the kevent translation of the shim
  * (sys_kq.c of minix/compat/fbsdshim).
@@ -14,11 +15,13 @@
  */
 #include <sys/types.h>
 #include <sys/event.h>
+#include <sys/socket.h>
 #include <sys/time.h>
 #include <sys/wait.h>
 
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <signal.h>
 #include <stdio.h>
 #include <string.h>
@@ -36,6 +39,61 @@ static int fail;
 } while (0)
 
 static const struct timespec two_s = { 2, 0 };
+
+/*
+ * Give the count of EVFILT_EMPTY events of kevent calls until a call gives no
+ * event in 'ms' milliseconds, or -1. A call can give the other events first.
+ */
+static int
+empty_reports(int kq, long ms)
+{
+	struct kevent ev[4];
+	struct timespec ts = { ms / 1000, (ms % 1000) * 1000000 };
+	int i, n, calls, empty = 0;
+
+	for (calls = 0; calls < 10; calls++) {
+		if ((n = kevent(kq, NULL, 0, ev, 4, &ts)) < 0)
+			return -1;
+		if (n == 0)
+			break;
+		for (i = 0; i < n; i++)
+			if (ev[i].filter == EVFILT_EMPTY && ev[i].data == 0)
+				empty++;
+	}
+	return empty;
+}
+
+/* The kevent calls of the worker of libinotify on its socket. */
+static void
+check_empty(void)
+{
+	struct kevent ch[3];
+	char buf[64];
+	int kq, sv[2], n;
+
+	kq = kqueue();
+	socketpair(AF_UNIX, SOCK_STREAM, 0, sv);
+	EV_SET(&ch[0], sv[0], EVFILT_USER, EV_ADD | EV_CLEAR, 0, 0, 0);
+	EV_SET(&ch[1], sv[0], EVFILT_WRITE, EV_ADD | EV_ENABLE | EV_CLEAR,
+	    NOTE_LOWAT, INT_MAX, 0);
+	EV_SET(&ch[2], sv[0], EVFILT_EMPTY, EV_ADD | EV_CLEAR, 0, 0, 0);
+	n = kevent(kq, ch, 3, NULL, 0, NULL);
+	CHECK(n == 0, "add EVFILT_EMPTY: %d", n);
+	n = empty_reports(kq, 300);
+	CHECK(n == 1, "EVFILT_EMPTY: %d reports of an empty buffer", n);
+	n = empty_reports(kq, 300);
+	CHECK(n == 0, "EVFILT_EMPTY EV_CLEAR: %d more reports", n);
+	memset(buf, 'e', sizeof(buf));
+	write(sv[0], buf, sizeof(buf));
+	n = empty_reports(kq, 300);
+	CHECK(n == 0, "EVFILT_EMPTY: %d reports with data in the buffer", n);
+	read(sv[1], buf, sizeof(buf));
+	n = empty_reports(kq, 2000);
+	CHECK(n == 1, "EVFILT_EMPTY: %d reports after the read", n);
+	close(sv[0]);
+	close(sv[1]);
+	close(kq);
+}
 
 static long
 ms_since(const struct timespec *t0)
@@ -155,6 +213,8 @@ main(int argc, char **argv)
 	    "EVFILT_USER: n %d filter %d fflags %#x", n,
 	    n > 0 ? ev[0].filter : 0, n > 0 ? ev[0].fflags : 0);
 	close(kq);
+
+	check_empty();
 
 	printf("%s: %s\n", argv[0], fail ? "FAIL" : "PASS");
 	return fail;
