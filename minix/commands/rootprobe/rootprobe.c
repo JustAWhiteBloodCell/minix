@@ -19,8 +19,10 @@
  *	option rootdisksig.
  * rootprobe -r device
  *	If the device has a file system that can be the root file system,
- *	print its type for mount(8) and fsck(8) (mfs or ufs) and exit with
- *	0. If not, tell what the device has.
+ *	print its type for mount(8) and fsck(8) (mfs, ufs or zfs) and exit
+ *	with 0. If not, tell what the device has.
+ * rootprobe -z device
+ *	Print the name of the ZFS pool on the device.
  * rootprobe -l disk ...
  *	For each disk that can be read, show its signature and, for each
  *	partition, its type, its size and the file system on it.
@@ -54,6 +56,15 @@
 #define UFS1_MAGIC	0x011954
 #define UFS2_MAGIC	0x19540119
 #define HEAD_SIZE	(UFS1_SUPER + 2048)
+/*
+ * ZFS: the first vdev label is at the start of the device. Its nvlist, in XDR
+ * (big-endian), starts at 16 KB. Each pair has its encoded size, its decoded
+ * size, the name, the data type, the number of elements and the value.
+ */
+#define ZFS_NVLIST	16384
+#define ZFS_NVSIZE	(112 * 1024)
+#define DATA_TYPE_STRING 9
+#define POOL_NAME_MAX	256
 
 static const char *progname = "rootprobe";
 
@@ -67,6 +78,12 @@ static uint32_t
 le32(const unsigned char *p)
 {
 	return p[0] | (p[1] << 8) | (p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+static uint32_t
+be32(const unsigned char *p)
+{
+	return ((uint32_t)p[0] << 24) | (p[1] << 16) | (p[2] << 8) | p[3];
 }
 
 /*
@@ -101,6 +118,45 @@ read_mbr(const char *disk, unsigned char mbr[SECTOR])
 }
 
 /*
+ * Copy the pool name of the ZFS label of a device to name. Return 0, or -1 if
+ * the device has no ZFS label.
+ */
+static int
+zfs_pool(const char *dev, char name[POOL_NAME_MAX])
+{
+	static unsigned char nv[ZFS_NVSIZE];
+	const unsigned char *p, *pair, *end = nv + ZFS_NVSIZE;
+	uint32_t esize, nlen, vlen;
+
+	/* The header: XDR encoding (1); then the version and the flags. */
+	if (read_at(dev, ZFS_NVLIST, nv, sizeof(nv)) != 0 || nv[0] != 1 ||
+	    be32(nv + 4) != 0)
+		return -1;
+	for (pair = nv + 12; pair + 16 <= end; pair += esize) {
+		esize = be32(pair);
+		if (esize < 16 || esize > (size_t)(end - pair))
+			break;
+		nlen = be32(pair + 8);
+		if (nlen > esize - 16)
+			break;
+		p = pair + 12 + ((nlen + 3) & ~3U);
+		if (p + 12 > pair + esize)
+			break;
+		if (be32(p) != DATA_TYPE_STRING || nlen != 4 ||
+		    memcmp(pair + 12, "name", 4) != 0)
+			continue;
+		vlen = be32(p + 8);
+		if (vlen == 0 || vlen >= POOL_NAME_MAX ||
+		    vlen > (size_t)(pair + esize - p - 12))
+			break;
+		memcpy(name, p + 12, vlen);
+		name[vlen] = '\0';
+		return 0;
+	}
+	return -1;
+}
+
+/*
  * Return the name of the file system on a device, or NULL if the device
  * cannot be read.
  */
@@ -109,6 +165,7 @@ fs_name(const char *dev)
 {
 	static unsigned char head[HEAD_SIZE];
 	unsigned char ufs2[2048];
+	char pool[POOL_NAME_MAX];
 
 	if (read_at(dev, 0, head, sizeof(head)) != 0)
 		return NULL;
@@ -128,6 +185,8 @@ fs_name(const char *dev)
 	if (read_at(dev, UFS2_SUPER, ufs2, sizeof(ufs2)) == 0 &&
 	    le32(ufs2 + UFS_MAGIC_OFF) == UFS2_MAGIC)
 		return "UFS2";
+	if (zfs_pool(dev, pool) == 0)
+		return "ZFS";
 	return "unknown";
 }
 
@@ -184,7 +243,9 @@ usage(void)
 	fprintf(stderr, "usage: %s [-t seconds] -s signature disk ...\n"
 	    "       %s -g disk\n"
 	    "       %s -r device\n"
-	    "       %s -l disk ...\n", progname, progname, progname, progname);
+	    "       %s -z device\n"
+	    "       %s -l disk ...\n", progname, progname, progname, progname,
+	    progname);
 	exit(2);
 }
 
@@ -192,25 +253,27 @@ int
 main(int argc, char **argv)
 {
 	const char *sig_arg = NULL, *fs;
-	int c, i, get = 0, list = 0, root = 0, seconds = 0;
+	int c, i, get = 0, list = 0, root = 0, pool = 0, seconds = 0;
+	char name[POOL_NAME_MAX];
 	unsigned char mbr[SECTOR];
 	unsigned long sig;
 	time_t end;
 	char *p;
 
-	while ((c = getopt(argc, argv, "glrs:t:")) != -1) {
+	while ((c = getopt(argc, argv, "glrs:t:z")) != -1) {
 		switch (c) {
 		case 'g':	get = 1; break;
 		case 'l':	list = 1; break;
 		case 'r':	root = 1; break;
 		case 's':	sig_arg = optarg; break;
 		case 't':	seconds = atoi(optarg); break;
+		case 'z':	pool = 1; break;
 		default:	usage();
 		}
 	}
 	argc -= optind;
 	argv += optind;
-	if (argc == 0 || get + list + root + (sig_arg != NULL) != 1)
+	if (argc == 0 || get + list + root + pool + (sig_arg != NULL) != 1)
 		usage();
 
 	if (get) {
@@ -222,6 +285,18 @@ main(int argc, char **argv)
 			return 1;
 		}
 		printf("%08x\n", (unsigned)le32(mbr + MBR_SIG_OFF));
+		return 0;
+	}
+
+	if (pool) {
+		if (argc != 1)
+			usage();
+		if (zfs_pool(argv[0], name) != 0) {
+			fprintf(stderr, "%s: %s has no ZFS pool\n", progname,
+			    argv[0]);
+			return 1;
+		}
+		printf("%s\n", name);
 		return 0;
 	}
 
@@ -247,7 +322,11 @@ main(int argc, char **argv)
 			printf("ufs\n");
 			return 0;
 		}
-		printf("%s has no MINIX 3 or UFS file system (it has: %s)\n",
+		if (strcmp(fs, "ZFS") == 0) {
+			printf("zfs\n");
+			return 0;
+		}
+		printf("%s has no MINIX 3, UFS or ZFS file system (it has: %s)\n",
 		    argv[0], fs);
 		return 1;
 	}

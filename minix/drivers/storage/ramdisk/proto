@@ -13,6 +13,9 @@ d--755 0 0
 		fsck_ffs ---755 0 0 fsck_ffs
 #endif
 #endif
+#if RAMDISK_ZFS == 1
+		zpool ---755 0 0 zpool
+#endif
 		mount ---755 0 0 mount
 		umount ---755 0 0 umount
 		grep ---755 0 0 grep
@@ -41,6 +44,9 @@ d--755 0 0
 		ext2 ---755 0 0 ext2
 		ufs ---755 0 0 ufs
 #endif
+#if RAMDISK_ZFS == 1
+		zfs ---755 0 0 zfs
+#endif
 #endif
 #ifdef __arm__
 		mmc ---755 0 0 mmc
@@ -58,6 +64,9 @@ d--755 0 0
 	$
 	dev d--755 0 0
 #include "proto.dev"
+#if RAMDISK_ZFS == 1
+		zfs c--600 0 0 141 0
+#endif
 	$
 #include "proto.common.etc"
 #if RAMDISK_DYNAMIC == 1

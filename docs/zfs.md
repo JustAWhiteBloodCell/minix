@@ -15,11 +15,27 @@ this design uses.
 Pools, mirrors, RAID-Z, scrub, snapshots, rollback, export, import and mounts of
 many datasets work. The limits are:
 
-* The size of the ARC is fixed. It does not give memory back.
-* The `zfs` suite cuts the power three times while programs write to a mirror
-  (step 6). The installer does not offer ZFS yet (step 8).
+* GRUB and the kernel are on the ext2 partition `/boot`, not on the pool.
+* The root pool has one disk. `zpool attach` can add a mirror after the
+  installation.
 
-`harness/bin/mxh test NODE --suite zfs` tests ZFS.
+`harness/bin/mxh test NODE --suite zfs` tests ZFS. The `install` suite installs
+the system on ZFS and starts it from the pool.
+
+### Install on ZFS
+
+`minix-install -f zfs` (or the answer `zfs` to the question about the file
+system) makes the pool `zroot` on the partition for `/`. The dataset
+`zroot/ROOT` is `/`, and `zroot/home` is `/home`. The datasets share the space
+of the pool. The installer exports the pool at the end.
+
+At the start, the boot RAM disk finds the pool with `rootprobe -r` and
+`rootprobe -z`. It starts the `zfs` service, imports the pool with `zpool
+import -f` (the RAM disk has no host ID), and mounts the dataset as `/`. The
+boot option `zfsroot` gives a different dataset, for example
+`zfsroot=zroot/ROOT2`. The default is `POOL/ROOT`. `/etc/init.d/zfs` then
+mounts the other datasets of the pool. At the stop, it unmounts all datasets
+but `/`.
 
 ### Use
 
@@ -265,10 +281,10 @@ kernel, which is a separate work item.
 
 ### 7. Start from ZFS
 
-GRUB can read a pool with the features of `compatibility=grub2`. The kernel and
-the boot modules can also be on the EFI system partition, which has no limit
-on the features. The root is then a dataset, which the `zfs` service mounts:
-it becomes a boot service, as `mfs` is now.
+The kernel and the boot modules stay on the ext2 partition `/boot`, thus GRUB
+does not read the pool, and the pool can use all features. The boot RAM disk
+has the `zfs` service and `zpool`. It imports the pool and mounts the root
+dataset (see "Install on ZFS").
 
 ## Steps
 
@@ -282,8 +298,8 @@ Each step ends with a test in the harness, and is of use without the next one.
 | 4 | The `zfs` service without mounts: `/dev/zfs`, `vdev_minix.c`, `zpool` | `zpool create`, `status`, `scrub`, `export`, `import` on virtual disks. A damaged disk of a mirror and of a RAID-Z |
 | 5 | Files and directories | The checks of the `ufs` suite on ZFS, snapshots, clones, `send` and `receive` |
 | 6 | Power failure (done) | QEMU stops while programs write. After each start, the pool has no error, and files with `fsync` are complete |
-| 7 | Memory and speed | The ARC gives memory back. Compare with UFS and MFS |
-| 8 | Installer and start from ZFS | The `install` suite with ZFS |
+| 7 | Memory and speed (done) | The ARC gives memory back. Compare with UFS and MFS |
+| 8 | Installer and start from ZFS (done) | The `install` suite with ZFS |
 
 Steps 1, 2 and 3 do not depend on each other. Steps 2 and 3 touch PM and VFS:
 agree with the agents that work there.

@@ -55,7 +55,7 @@ def _smoke(node: Node, log) -> int:
          "! env | grep '^PS[12]='", 0),
         ("the random driver gives bytes",
          "dd if=/dev/urandom of=/dev/null bs=32 count=1", 0),
-        # The root file system is small (192 MB) and has /tmp: the regress
+        # The root file system is small (256 MB) and has /tmp: the regress
         # suite links its programs there. Large programs go to /usr.
         ("the root file system has 20 MB free",
          "df -k / | awk 'NR == 2 { print $4 }' | "
@@ -5877,7 +5877,12 @@ INSTALL_DISKS = {
              ("BIOS", "BIOS", "UEFI")),
     "virtio": ("pc", ["-device", "virtio-blk-pci,drive=target,disable-legacy=on"],
                "vtbd0", 40, ("BIOS", "BIOS", "BIOS")),
+    # / and /home are datasets of a ZFS pool (minix-install -f zfs).
+    "zfs": ("pc", ["-device", "virtio-blk-pci,drive=target,disable-legacy=on"],
+            "vtbd0", 8, ("BIOS", "BIOS", "BIOS")),
 }
+# The type of / of the disks of INSTALL_DISKS that do not have UFS.
+INSTALL_FSTYPES = {"zfs": "zfs"}
 # The words that must not be on the console.
 CONSOLE_ERRORS = ["panic", "VM: pagefault", "coredump signal"]
 
@@ -6255,7 +6260,10 @@ def _install_on(name: str, image: Path, tmp: Path, results: dict[str, bool], x11
     of its key: the first boot of the installed system gets it as a second
     disk, and minix-update must accept only the catalogue of that key."""
     machine, device, disk, size, (install_firmware, *boot_firmware) = INSTALL_DISKS[name]
-    has_home = size > 20
+    fstype = INSTALL_FSTYPES.get(name, "ufs")
+    zfs = fstype == "zfs"
+    # The datasets of a pool share its space; UFS has /home on a large disk.
+    has_home = size > 20 or zfs
     device = [option.format(tmp=tmp) for option in device]
     subprocess.run(["qemu-img", "create", "-q", "-f", "qcow2", str(tmp / "other.qcow2"),
                     "1G"], check=True)
@@ -6300,7 +6308,7 @@ def _install_on(name: str, image: Path, tmp: Path, results: dict[str, bool], x11
               "disks=no: no disk driver started." in vm.text)
         vm.type("root")
         vm.wait_for("# ", 30)
-        ok, text = _command(vm, f"minix-install -n {disk}", 60)
+        ok, text = _command(vm, f"minix-install -n -f {fstype} {disk}", 60)
         check("minix-install -n shows the partitions",
               ok and f"{disk}s2" in text and ("/home" in text) == has_home and
               "UEFI" in text)
@@ -6308,13 +6316,14 @@ def _install_on(name: str, image: Path, tmp: Path, results: dict[str, bool], x11
         ok, text = _command(vm, f"lsblk -n -o PTTYPE /dev/{disk}")
         check("minix-install -n writes nothing", ok and "dos" not in text)
         # The first question is the sets (the default), the next one is the disk.
-        ok, _ = _command(vm, f"printf '\\nwrong\\n' | minix-install {disk} | "
+        ok, _ = _command(vm, f"printf '\\nwrong\\n' | minix-install -f {fstype} {disk} | "
                             "grep 'Nothing was changed'")
         check("minix-install stops if the name of the disk is wrong", ok)
         ok, text = _command(vm, f"lsblk -n -o PTTYPE /dev/{disk}")
         check("the disk is then not changed", ok and "dos" not in text)
         _command(vm, "echo log-of-the-installer >>/var/log/messages")
-        ok, _ = _command(vm, f"minix-install -y -H mxhtest -z America/New_York {disk}", 900)
+        ok, _ = _command(vm, f"minix-install -y -f {fstype} -H mxhtest "
+                             f"-z America/New_York {disk}", 900)
         if not check("minix-install installs the system", ok):
             _command(vm, "tail -n 40 /tmp/minix-install.log")
             return
@@ -6328,11 +6337,21 @@ def _install_on(name: str, image: Path, tmp: Path, results: dict[str, bool], x11
             check("minix-install installs again over an MFS root file system", ok)
             ok, text = _command(vm, f"rootprobe -r /dev/{disk}s2")
             check("the root file system is then UFS only", ok and "ufs" in text)
-        # With -n, fsck_ffs repairs nothing and its exit status is 0 also when
-        # it finds errors. A clean check prints only the phases and the totals.
-        ok, _ = _command(vm, f"fsck_ffs -n /dev/{disk}s2 </dev/null >/tmp/fsck.out 2>&1 && "
-                            "! grep -Ev '^\\*\\* |^[0-9]+ files, |^ *$' /tmp/fsck.out", 120)
-        check("the new root file system has no errors", ok)
+        if zfs:
+            # minix-install exports the pool at the end.
+            ok, text = _command(vm, f"rootprobe -r /dev/{disk}s2 && "
+                                f"zpool import -d /dev/{disk}s2", 120)
+            check("the new pool is exported, and has no errors",
+                  ok and "zfs" in text and re.search(r"^\s*state: ONLINE", text, re.M)
+                  is not None and "zroot" in text)
+        else:
+            # With -n, fsck_ffs repairs nothing and its exit status is 0 also
+            # when it finds errors. A clean check prints only the phases and
+            # the totals.
+            ok, _ = _command(vm, f"fsck_ffs -n /dev/{disk}s2 </dev/null >/tmp/fsck.out "
+                                "2>&1 && ! grep -Ev '^\\*\\* |^[0-9]+ files, |^ *$' "
+                                "/tmp/fsck.out", 120)
+            check("the new root file system has no errors", ok)
         finish(vm, "installation")
         # The installation must be on the disk, not in its write cache.
         vm.cut_power()
@@ -6358,13 +6377,24 @@ def _install_on(name: str, image: Path, tmp: Path, results: dict[str, bool], x11
                 ok, text = _command(vm, "hostname; date +%Z; mount")
                 check("the host name and the time zone are set",
                       ok and "mxhtest" in text and re.search(r"^E[SD]T$", text, re.M) is not None)
-                check("the root file system is on the disk, on UFS",
-                      f"/dev/{disk}s2 on / type ufs " in text)
-                check("/home is on UFS", (" on /home type ufs" in text) == has_home)
-                ok, text = _command(vm, "df -k / | tail -n 1; lsblk -l -n -o NAME,MOUNTPOINT")
-                check("df and lsblk show the same name for the root file system",
-                      f"/dev/{disk}s2 " in text and
-                      re.search(rf"^{disk}s2 +/\s*$", text, re.M) is not None)
+                if zfs:
+                    check("the root file system is the dataset zroot/ROOT",
+                          "zroot/ROOT on / type zfs " in text)
+                    check("/home is the dataset zroot/home",
+                          "zroot/home on /home type zfs " in text)
+                    ok, text = _command(vm, "zpool status -x; zpool list -H -o name,health")
+                    check("the pool is healthy",
+                          ok and "all pools are healthy" in text and
+                          re.search(r"^zroot\s+ONLINE\s*$", text, re.M) is not None)
+                else:
+                    check("the root file system is on the disk, on UFS",
+                          f"/dev/{disk}s2 on / type ufs " in text)
+                    check("/home is on UFS", (" on /home type ufs" in text) == has_home)
+                    ok, text = _command(vm, "df -k / | tail -n 1; "
+                                            "lsblk -l -n -o NAME,MOUNTPOINT")
+                    check("df and lsblk show the same name for the root file system",
+                          f"/dev/{disk}s2 " in text and
+                          re.search(rf"^{disk}s2 +/\s*$", text, re.M) is not None)
                 if name == "nvme":
                     check("the disk of the other controller is there",
                           re.search(r"^nda0\s*$", text, re.M) is not None)

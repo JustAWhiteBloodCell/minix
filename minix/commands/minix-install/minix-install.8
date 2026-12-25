@@ -7,6 +7,7 @@
 .Sh SYNOPSIS
 .Nm
 .Op Fl ny
+.Op Fl f Cm ufs | zfs
 .Op Fl H Ar hostname
 .Op Fl h Ar home_mb
 .Op Fl k Ar keymap
@@ -48,6 +49,15 @@ A disk with less than approximately 17 GB has no partition for
 is then a directory of the root file system, and the EFI system partition
 is s3.
 .Pp
+With
+.Fl f Cm zfs ,
+s2 is a ZFS pool, and there is no partition for
+.Pa /home .
+The boot RAM disk imports the pool and mounts its dataset
+.Li ROOT
+as
+.Pa / .
+.Pp
 The computer can start from the disk with a BIOS and with UEFI.
 With UEFI, disable Secure Boot: the boot loader has no signature.
 The boot loader has the name that a firmware looks for on each disk
@@ -66,6 +76,32 @@ runs
 .Pp
 The options are as follows:
 .Bl -tag -width Ds
+.It Fl f Cm ufs | zfs
+The file system of
+.Pa /
+and
+.Pa /home .
+With
+.Cm ufs
+(the default),
+.Pa /
+and
+.Pa /home
+are UFS2 partitions.
+With
+.Cm zfs ,
+the partition for
+.Pa /
+is the ZFS pool
+.Li zroot ,
+with the datasets
+.Li zroot/ROOT
+.Pq Pa /
+and
+.Li zroot/home
+.Pq Pa /home ,
+which share its space.
+The installer asks if this option is not given and the system has ZFS.
 .It Fl H Ar hostname
 Set the host name.
 .It Fl h Ar home_mb

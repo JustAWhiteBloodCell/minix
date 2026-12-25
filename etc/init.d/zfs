@@ -3,6 +3,10 @@
 # those of /etc/zfs/zpool.cache: zpool(8) puts a pool in this file when it
 # makes or imports it, and an export removes the pool. zpool(8) starts the
 # service /usr/service/zfs. Without a pool, nothing starts.
+#
+# If the root file system is on ZFS, the boot RAM disk started the service and
+# imported the pool of the root, which is not in the cache file. Its other
+# datasets (for example /home) are mounted here.
 
 description="Imports the ZFS pools and mounts their datasets"
 cache=/etc/zfs/zpool.cache
@@ -15,10 +19,13 @@ depend()
 
 start()
 {
-	[ -s $cache ] || return 0
-	ebegin "Importing the ZFS pools"
-	zpool import -c $cache -a -N
-	eend $? "Failed to import some ZFS pools" || return 1
+	if [ -s $cache ]
+	then
+		ebegin "Importing the ZFS pools"
+		zpool import -c $cache -a -N
+		eend $? "Failed to import some ZFS pools" || return 1
+	fi
+	[ -c /dev/zfs ] || return 0
 	ebegin "Mounting the ZFS datasets"
 	zfs mount -a
 	eend $? "Failed to mount some ZFS datasets"
@@ -28,6 +35,14 @@ stop()
 {
 	[ -c /dev/zfs ] || return 0
 	ebegin "Unmounting the ZFS datasets"
-	zfs unmount -a
+	# The deepest mount points first. The root file system stays: VFS
+	# unmounts it at the end.
+	failed=$(zfs list -H -o mounted,mountpoint,name -t filesystem |
+	    sort -r -k 2 | while read -r mounted mountpoint name
+	do
+		[ "$mounted" = yes ] && [ "$mountpoint" != / ] || continue
+		zfs unmount "$name" || echo "$name"
+	done)
+	[ -z "$failed" ]
 	eend $? "Failed to unmount some ZFS datasets"
 }

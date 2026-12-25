@@ -14,6 +14,8 @@
 .Nm
 .Fl r Ar device
 .Nm
+.Fl z Ar device
+.Nm
 .Fl l Ar disk ...
 .Sh DESCRIPTION
 The boot RAM disk uses
@@ -49,9 +51,12 @@ its type for
 .Xr mount 8
 and
 .Xr fsck 8
-.Pq Li mfs No or Li ufs
+.Pq Li mfs , Li ufs No or Li zfs
 and exit with 0.
 If not, write what the device has.
+.It Fl z Ar device
+Write the name of the ZFS pool on the device.
+The boot RAM disk imports this pool when the root file system is on ZFS.
 .It Fl l
 For each
 .Ar disk
@@ -59,7 +64,7 @@ that can be read, write its signature and, for each partition, its type,
 its size and its file system.
 .El
 .Sh EXIT STATUS
-0 if the disk is found or the device has a MINIX 3 file system,
+0 if the disk is found, the device has a root file system or a ZFS pool,
 1 if not, and 2 for an incorrect command.
 .Sh SEE ALSO
 .Xr boot 8 ,

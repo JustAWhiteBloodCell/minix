@@ -13,14 +13,11 @@ all:
 # ACPI            do we have/include the acpi binary
 # RAMDISK_SMALL   is the script called with MKSMALL=yes
 # DYNAMIC         does the ramdisk contain dynamic binaries?
+# ZFS             does the ramdisk have the ZFS service and zpool?
 RAMDISK_INC_ACPI=	0
 RAMDISK_SMALL=		0
 RAMDISK_DYNAMIC=	0
-
-RAMDISK_DEFINES= \
-	-DRAMDISK_INC_ACPI=${RAMDISK_INC_ACPI} \
-	-DRAMDISK_SMALL=${RAMDISK_SMALL} \
-	-DRAMDISK_DYNAMIC=${RAMDISK_DYNAMIC}
+RAMDISK_ZFS=		0
 
 # The name of the proto file to use
 PROTO=			proto
@@ -99,6 +96,16 @@ PROGRAMS+=		ufs
 dir.ufs:=	minix/fs/ufs
 PROGRAMS+=		fsck_ffs
 dir.fsck_ffs:=	external/bsd/ufs/sbin/fsck_ffs
+.if ${MACHINE_ARCH} == "x86_64" && ${MKZFS} != "no"
+# A root file system on ZFS: the service, and zpool to import the pool.
+RAMDISK_ZFS=		1
+PROGRAMS+=		zfs
+dir.zfs:=	minix/fs/zfs
+src.zfs:=	zfs_service
+SERVICE_CONF+=		zfs
+PROGRAMS+=		zpool
+dir.zpool:=	external/cddl/openzfs/sbin/zpool
+.endif
 .endif
 
 .if ${MKACPI} != "no"
@@ -112,6 +119,12 @@ dir.acpi:=	minix/drivers/power/acpi
 PROGRAMS+=		mmc
 dir.mmc:=	minix/drivers/storage/mmc
 .endif # ${MACHINE_ARCH} == "earm"
+
+RAMDISK_DEFINES= \
+	-DRAMDISK_INC_ACPI=${RAMDISK_INC_ACPI} \
+	-DRAMDISK_SMALL=${RAMDISK_SMALL} \
+	-DRAMDISK_DYNAMIC=${RAMDISK_DYNAMIC} \
+	-DRAMDISK_ZFS=${RAMDISK_ZFS}
 
 .if ${LDSTATIC} == "-dynamic"
 RAMDISK_DYNAMIC=	 1
@@ -191,9 +204,10 @@ ${conf}.conf: ${NETBSDSRCDIR}/${dir.${conf}}/${conf}.conf
 	${INSTALL} $> $@
 .endfor
 
-# Generate dependencies rules for binaries
+# Generate dependencies rules for binaries. src.PROG is the name of the
+# program in its directory, if it is not PROG.
 .for prog in ${PROGRAMS}
-${prog}: ${PROGROOT}/${dir.${prog}}/${prog}
+${prog}: ${PROGROOT}/${dir.${prog}}/${src.${prog}:U${prog}}
 	${INSTALL} $> $@
 
 # BJG - don't invoke parallel Makes

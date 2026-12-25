@@ -4,6 +4,9 @@
 #if defined(__i386__) || defined(__x86_64__)
 		system.conf.d d--755 0 0
 			usb_storage ---644 0 0 usb_storage.conf
+#if RAMDISK_ZFS == 1
+			zfs ---644 0 0 zfs.conf
+#endif
 		$
 #endif
 		passwd ---644 0 0 etc/passwd

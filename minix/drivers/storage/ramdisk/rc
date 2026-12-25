@@ -194,8 +194,8 @@ fi
 
 echo "Root device name is $rootdevname"
 
-# The type of the root file system: MFS or UFS. A root device without one of
-# them: tell which device it is, and which disks and partitions there are,
+# The type of the root file system: MFS, UFS or ZFS. A root device without one
+# of them: tell which device it is, and which disks and partitions there are,
 # then stop.
 roottype=mfs
 if [ X`sysenv arch` = Xi386 ] && ! sysenv bootramdisk >/dev/null &&
@@ -217,9 +217,10 @@ if ! sysenv cdproberoot >/dev/null
 then
 	case $roottype in
 	ufs)	fsck=/bin/fsck_ffs ;;
+	zfs)	fsck= ;;	# ZFS needs no check
 	*)	fsck=/bin/fsck_mfs ;;
 	esac
-	if [ -e $fsck ]
+	if [ -n "$fsck" ] && [ -e $fsck ]
 	then	$fsck -p $rootdevname
 	fi
 fi
@@ -259,9 +260,27 @@ if [ X`sysenv arch` = Xi386 ] && name=$(devfs_name ${rootdevname#/dev/}) &&
 then	rootdevname=/dev/$name
 fi
 
+# A root file system on ZFS is a dataset of the pool on the root device: the
+# boot option zfsroot gives it, else it is POOL/ROOT. The RAM disk starts the
+# ZFS service and imports the pool. The pool was not exported at the last
+# stop, and the RAM disk has no host ID: -f imports it all the same. The pool
+# goes in no cache file; /etc/init.d/zfs mounts its other datasets.
+mount_zfs_root()
+{
+	pool=$(rootprobe -z $rootdevname) || return 1
+	rootfs=$(sysenv zfsroot) || rootfs=$pool/ROOT
+	echo "The root file system is the ZFS dataset $rootfs"
+	minix-service up /service/zfs -major 141 || return 1
+	zpool import -N -f -o cachefile=none -d $rootdevname $pool || return 1
+	mount -n -e -s -t zfs $rootfs /
+}
+
 # Change root from temporary boot ramdisk to the configure root device
 if ! sysenv bootramdisk >/dev/null; then
-	mount -n $bin_img"$rootdevname" /
+	if [ "$roottype" = zfs ]
+	then	mount_zfs_root || { echo "Cannot mount the root on ZFS"; exit 1; }
+	else	mount -n $bin_img"$rootdevname" /
+	fi
 
 	# Reopen standard file descriptors, so that we can unmount the ramdisk.
 	# That is essentially a VFS shortcoming that should be fixed, though..

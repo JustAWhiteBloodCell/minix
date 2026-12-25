@@ -23,9 +23,9 @@ fi
 # we create a disk image of about 2 gig's
 # for alignment reasons, prefer sizes which are multiples of 4096 bytes
 : ${BOOTXX_SECS=32}
-: ${ROOT_SIZE=$((  192*(2**20) - ${BOOTXX_SECS} * 512 ))}
+: ${ROOT_SIZE=$((  256*(2**20) - ${BOOTXX_SECS} * 512 ))}
 : ${HOME_SIZE=$((  128*(2**20) ))}
-: ${USR_SIZE=$((  1728*(2**20) ))}
+: ${USR_SIZE=$((  1664*(2**20) ))}
 
 # set up disk creation environment
 . releasetools/image.defaults

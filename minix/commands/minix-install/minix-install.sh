@@ -17,9 +17,13 @@
 #   s3 (p2)         /home, UFS (not on a small disk)
 #   the last one    the EFI system partition, FAT: GRUB for UEFI
 #
+# With -f zfs, s2 is the ZFS pool zroot, with the datasets zroot/ROOT (/) and
+# zroot/home (/home), and there is no s3.
+#
 # Only /boot depends on GRUB. The boot RAM disk finds the type of the root
 # file system itself (rootprobe -r), thus a root file system of a different
-# type changes only the type of s2 and the program that makes it.
+# type changes only the type of s2 and the program that makes it. For ZFS, the
+# RAM disk imports the pool and mounts the dataset ROOT.
 
 PATH=/sbin:/usr/sbin:/bin:/usr/bin
 export PATH
@@ -36,6 +40,7 @@ REPOS=/tmp/minix-install.repos	# the configuration of pkg for the packages
 PKG_DB=/var/db/pkg/local.sqlite	# the database of pkg of a system from packages
 X11_SETS="xbase xetc xfont xserver"	# the sets of the name "x11"
 
+ZPOOL=zroot			# the pool of a root file system on ZFS
 GAP_SECTORS=2048
 BOOT_MB=256
 ESP_MB=256			# the size of the file system in esp.img
@@ -56,12 +61,14 @@ sets=				# the sets to add, or "none"
 sets_from=			# their directory or http:// address
 packages_from=			# the directory of the packages, on a system from packages
 mounted=			# the mount points, the last one first
+fstype=				# the type of /: ufs or zfs
+pool=				# the imported pool, until its export
 
 usage()
 {
 	cat >&2 <<EOF
-Usage: $prog [-ny] [-H hostname] [-h home_mb] [-k keymap] [-r root_mb]
-	[-s sets] [-u sets_from] [-z timezone] [disk]
+Usage: $prog [-ny] [-f ufs|zfs] [-H hostname] [-h home_mb] [-k keymap]
+	[-r root_mb] [-s sets] [-u sets_from] [-z timezone] [disk]
 EOF
 	exit 1
 }
@@ -73,6 +80,8 @@ cleanup()
 	do	umount "$dir" >/dev/null 2>&1
 	done
 	mounted=
+	[ -z "$pool" ] || zpool export $pool >/dev/null 2>&1
+	pool=
 }
 
 die()
@@ -427,6 +436,8 @@ plan()
 			[ $root_mb -ge $min_mb ] || root_mb=$min_mb
 		fi
 	fi
+	# The datasets of a pool share its space: / takes all of it.
+	[ $fstype = ufs ] || { root_mb=$avail; home_mb=0; }
 	[ -n "$home_mb" ] || home_mb=$((avail - root_mb))
 	[ $root_mb -ge $min_mb ] ||
 	    die "/ has $root_mb MB, the system needs $min_mb MB"
@@ -446,8 +457,12 @@ show_plan()
 	lsblk -o NAME,SIZE,TYPE,FSTYPE,LABEL /dev/$disk
 	echo
 	echo "The disk $disk after the installation:"
-	printf '  %-8s %8d MB  %-5s %s\n' ${disk}s1 $BOOT_MB ext2 /boot \
-	    ${disk}s2 $root_mb ufs /
+	printf '  %-8s %8d MB  %-5s %s\n' ${disk}s1 $BOOT_MB ext2 /boot
+	if [ $fstype = zfs ]
+	then	printf '  %-8s %8d MB  %-5s %s\n' ${disk}s2 $root_mb zfs \
+		    "/ and /home (the pool $ZPOOL)"
+	else	printf '  %-8s %8d MB  %-5s %s\n' ${disk}s2 $root_mb ufs /
+	fi
 	[ $home_mb -eq 0 ] ||
 	    printf '  %-8s %8d MB  %-5s %s\n' ${disk}s3 $home_mb ufs /home
 	printf '  %-8s %8d MB  %-5s %s\n' ${disk}s$esp $ESP_MB fat \
@@ -522,12 +537,29 @@ clear_start()	# PARTITION
 	run dd if=/dev/zero of=/dev/$1 bs=65536 count=8
 }
 
+# The pool of a root file system on ZFS. While the installation runs, the
+# datasets are below $TARGET (the altroot of the pool). The export at the end
+# writes the pool completely, and unmounts the datasets.
+make_pool()
+{
+	run zpool create -f -R $TARGET -O compression=lz4 -O atime=off \
+	    -m none $ZPOOL /dev/${disk}s2
+	pool=$ZPOOL
+	run zfs create -o mountpoint=/ -o canmount=noauto $ZPOOL/ROOT
+	run zfs mount $ZPOOL/ROOT
+	run zfs create -o mountpoint=/home $ZPOOL/home
+}
+
 make_filesystems()
 {
 	run newfs_ext2fs -V 0 -v boot /dev/${disk}s1
 	clear_start ${disk}s2
-	run newfs -L root /dev/${disk}s2
-	mount_target ufs ${disk}s2 $TARGET
+	if [ $fstype = zfs ]
+	then	make_pool
+	else
+		run newfs -L root /dev/${disk}s2
+		mount_target ufs ${disk}s2 $TARGET
+	fi
 	mount_target ext2 ${disk}s1 $TARGET/boot
 	if [ $home_mb -ne 0 ]
 	then
@@ -583,8 +615,10 @@ configure()
 	    die "cannot make the nodes in $TARGET/dev"
 
 	# The files of the system in RAM, and the random seed of this boot.
+	# The new computer makes its own host ID, and knows no pool of this one.
 	run rm -f $TARGET/etc/issue $TARGET/etc/rc.ramdisk $TARGET/README.TXT \
-	    $TARGET/usr/adm/tcpisn.dat
+	    $TARGET/usr/adm/tcpisn.dat $TARGET/etc/hostid \
+	    $TARGET/etc/zfs/zpool.cache
 	run dd if=/dev/random of=$TARGET/usr/adm/random.dat bs=1024 count=1
 	# The logs start empty. The files stay: syslogd does not make them.
 	for file in $(find $TARGET/usr/log $TARGET/var/log -type f)
@@ -682,9 +716,10 @@ install_grub()
 	run diskctl /dev/$disk flush
 }
 
-while getopts H:h:k:nr:s:u:yz: opt
+while getopts f:H:h:k:nr:s:u:yz: opt
 do
 	case $opt in
+	f)	fstype=$OPTARG ;;
 	H)	hostname=$OPTARG ;;
 	h)	home_mb=$OPTARG ;;
 	k)	keymap=$OPTARG ;;
@@ -705,6 +740,20 @@ erased=
 [ "$(id -u)" = 0 ] || die "only root can install the system"
 [ -z "$home_mb" ] || is_number "$home_mb" || die "bad size of /home: $home_mb"
 [ -z "$root_mb" ] || is_number "$root_mb" || die "bad size of /: $root_mb"
+check_fstype()
+{
+	case $fstype in
+	ufs)	;;
+	zfs)	[ -z "$home_mb$root_mb" ] ||
+		    die "-h and -r are for UFS: the datasets of a pool share" \
+		    "its space"
+		[ -x /usr/sbin/zpool ] || die "this system has no ZFS"
+		! zpool list -H -o name 2>/dev/null | grep -qx $ZPOOL ||
+		    die "this system has a pool $ZPOOL: export it first" ;;
+	*)	die "bad type of /: $fstype (ufs or zfs)" ;;
+	esac
+}
+[ -z "$fstype" ] || check_fstype
 for file in $GRUB/boot.img $GRUB/core.img $GRUB/i386-pc $KERNEL/kernel
 do
 	[ -e $file ] || die "no $file: start the USB image or the network" \
@@ -730,6 +779,13 @@ fi
 select_disk "$1"
 find_sets
 select_sets
+if [ -z "$fstype" ]
+then
+	fstype=ufs
+	[ -n "$yes" ] || [ ! -x /usr/sbin/zpool ] ||
+	    ask fstype "File system of / and /home (ufs or zfs)?" ufs
+	check_fstype
+fi
 plan
 show_plan
 [ -z "$dryrun" ] || { cleanup; exit 0; }
@@ -773,6 +829,8 @@ for dir in $mounted
 do	run umount $dir
 done
 mounted=
+[ -z "$pool" ] || run zpool export $pool
+pool=
 install_grub
 trap - INT TERM
 
