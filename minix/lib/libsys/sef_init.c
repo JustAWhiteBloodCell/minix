@@ -114,7 +114,19 @@ static int process_init(int type, sef_init_info_t *info)
   m.m_source = sef_self_endpoint;
   m.m_type = RS_INIT;
   m.m_rs_init.result = result;
-  r = sef_init_cbs.sef_cb_init_response(&m);
+  if (result == OK && type != SEF_INIT_LU &&
+      sef_self_endpoint > LAST_SPECIAL_PROC_NR &&
+      sef_init_cbs.sef_cb_init_response == SEF_CB_INIT_RESPONSE_DEFAULT) {
+      /* Do not wait for RS after a fresh start or a restart. RS can wait
+       * for a different process, for example for VFS while it reads an
+       * executable. A driver that waits for RS cannot enable its IRQ again:
+       * a shared IRQ line then stays masked for all drivers on the line,
+       * also for the disk driver that VFS waits for. The services of the
+       * boot image wait: RS starts them one after the other at boot.
+       */
+      r = asynsend3(RS_PROC_NR, &m, AMF_NOREPLY);
+  } else
+      r = sef_init_cbs.sef_cb_init_response(&m);
   if (r != OK) {
       return r;
   }

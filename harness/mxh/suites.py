@@ -4069,6 +4069,54 @@ def _halt(cfg: Config, node: Node, log) -> int:
 KMESS_SECONDS = 20
 
 
+IRQ_INIT_DELAY = 3
+
+
+def _irq_init_rs(cfg: Config, node: Node, log) -> int:
+    """Check that a service does not wait for RS after a fresh start.
+
+    Issue: a node did not boot when e1000 started while RS read the
+    executable of a different service. e1000 shared the IRQ line of the
+    root disk, and waited for RS at the end of its initialization; RS waited
+    for VFS, VFS for the disk, and the IRQ line stayed masked for e1000
+    (irq_init_srv.c gives the root cause). Start irq_init_srv on the IRQ
+    line of virtio_blk_0, the root disk; it waits IRQ_INIT_DELAY seconds in
+    its initialization. In that time, start /service/hello, which no
+    service read since the boot: RS must read it from the root disk. The
+    second start must work, and soon after the delay. Return the number of
+    failures.
+    """
+    title = ("a service does not wait for RS after a fresh start: a disk "
+             "on a shared IRQ line does not stop")
+    guest = cfg.guest_dir / "regress"
+    irqs = node.run("cat /proc/interrupts", timeout=60).output.split("\n")
+    irq = next((l.split()[0] for l in irqs
+                if l.split()[2:3] == ["virtio_blk_0"]), None)
+    if irq is None:
+        log(f"FAIL  {title}\nFAIL: no IRQ of virtio_blk_0 in /proc/interrupts\n")
+        return 1
+    node.push([guest / "irq_init_srv.c"], "/root")
+    node.run_checked(
+        "cd /root && cc -static -D_MINIX_SYSTEM=1 -o irq_init_srv "
+        "irq_init_srv.c -lsys && printf 'service irq_init_srv\\n{\\n"
+        f"\\tsystem IRQCTL;\\n\\tirq {irq};\\n\\tipc SYSTEM rs vm ds pm;\\n}};\\n' "
+        "> irq_init_srv.conf && printf 'service hello\\n{\\n"
+        "\\tipc SYSTEM vfs rs vm ds pm;\\n};\\n' > hello.conf")
+    began = time.monotonic()
+    result = node.run("(minix-service up /root/irq_init_srv -config "
+                      f"/root/irq_init_srv.conf -args '{irq} {IRQ_INIT_DELAY}' &); "
+                      "sleep 1; minix-service up /service/hello -config "
+                      "/root/hello.conf && echo started", timeout=60)
+    took = time.monotonic() - began
+    node.run("minix-service down hello; minix-service down irq_init_srv",
+             timeout=60)
+    ok = "started" in result.output and took < IRQ_INIT_DELAY + 10
+    log(f"{'PASS' if ok else 'FAIL'}  {title}\n")
+    if not ok:
+        log(f"FAIL: the start took {took:.1f} s: {result.output.strip()!r}\n")
+    return 0 if ok else 1
+
+
 def _kmess_crlf(cfg: Config, node: Node, log) -> int:
     """Check the line ends of the kernel messages on the console.
 
@@ -6901,7 +6949,8 @@ def run_tests(cfg: Config, node: Node, suite: str, only: str | None,
             status = _guest_checks(cfg, node, log, "threads", THREAD_CHECKS)
         elif suite == "regress":
             status = (_guest_checks(cfg, node, log, "regress", REGRESS_CHECKS)
-                      + _kmess_crlf(cfg, node, log))
+                      + _kmess_crlf(cfg, node, log)
+                      + _irq_init_rs(cfg, node, log))
         elif suite == "stress":
             status = _guest_checks(cfg, node, log, "regress", STRESS_CHECKS,
                                    STRESS_CHECK_SECONDS)

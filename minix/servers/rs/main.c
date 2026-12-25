@@ -113,7 +113,12 @@ int main(void)
           case RS_GETSYSINFO:  result = do_getsysinfo(&m);     break;
 	  case RS_LOOKUP:	result = do_lookup(&m);		break;
 	  /* Ready messages. */
-	  case RS_INIT: 	result = do_init_ready(&m); 	break;
+	  case RS_INIT:
+	      /* A service that sent the message asynchronously does not
+	       * wait for the reply.
+	       */
+	      result = do_init_ready(&m, IPC_STATUS_CALL(ipc_status) != SENDA);
+	      break;
 	  case RS_LU_PREPARE: 	result = do_upd_ready(&m); 	break;
           default: 
               printf("RS: warning: got unexpected request %d from %d\n",
@@ -599,7 +604,7 @@ int sef_cb_init_response(message *m_ptr)
   }
 
   /* Simulate an RS-to-RS init message. */
-  r = do_init_ready(m_ptr);
+  r = do_init_ready(m_ptr, FALSE);
 
   /* Assume everything is OK if EDONTREPLY was returned. */
   if(r == EDONTREPLY) {

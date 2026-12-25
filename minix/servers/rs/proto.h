@@ -21,7 +21,7 @@ int do_unclone(message *m);
 int do_edit(message *m);
 int do_shutdown(message *m);
 void do_period(message *m);
-int do_init_ready(message *m);
+int do_init_ready(message *m, int wants_reply);
 int do_update(message *m);
 int do_upd_ready(message *m);
 void do_sigchld(void);

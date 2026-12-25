@@ -459,7 +459,7 @@ int do_shutdown(message *m_ptr)
 /*===========================================================================*
  *				do_init_ready				     *
  *===========================================================================*/
-int do_init_ready(message *m_ptr)
+int do_init_ready(message *m_ptr, int wants_reply)
 {
   int who_p;
   message m;
@@ -518,8 +518,10 @@ int do_init_ready(message *m_ptr)
       rp->r_alive_tm = getticks();
     
       /* Reply and unblock the service before doing anything else. */
-      m.m_type = OK;
-      reply(rpub->endpoint, rp, &m);
+      if (wants_reply) {
+          m.m_type = OK;
+          reply(rpub->endpoint, rp, &m);
+      }
     
       /* Finalize initialization. */
       end_srv_init(rp);

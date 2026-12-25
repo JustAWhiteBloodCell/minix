@@ -594,7 +594,7 @@ int start_update()
           m.m_type = RS_INIT;
           m.m_rs_init.result = r;
       }
-      do_init_ready(&m);
+      do_init_ready(&m, FALSE);
       /* If initialization was successfull, complete the update. */
       if(r == OK) {
           /* Reply and unblock VM immediately. */
