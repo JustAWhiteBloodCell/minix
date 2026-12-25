@@ -5339,9 +5339,12 @@ def _check_x11(vm: _SerialQemu, picture: Path, check, log) -> None:
     check("the screen shows the white windows of X", white > 0.2)
 
 
-def share_boot(cfg: Config, image: Path, usb: bool, x11: bool) -> bool:
+def share_boot(cfg: Config, image: Path, usb: bool, x11: bool,
+               from_packages: bool = False) -> bool:
     """Boot an image for people (images.py) in QEMU, from an IDE disk or a USB
-    stick, log in, and start X if the image has it. The image does not change."""
+    stick, log in, and start X if the image has it. An image from packages
+    must have the database of pkg and the repository of MINIX-CS, for
+    minix-update. The image does not change."""
     results = cfg.state / "results"
     results.mkdir(parents=True, exist_ok=True)
     log_path = results / f"{_stamp()}-share-{image.name}.log"
@@ -5386,6 +5389,10 @@ def share_boot(cfg: Config, image: Path, usb: bool, x11: bool) -> bool:
             if check("the image boots to the login prompt", vm.wait_for("login:", 300)):
                 vm.type("root")
                 check("root logs in", vm.wait_for("# ", 30))
+                if from_packages:
+                    ok, _ = _command(vm, "pkg info -e minix-kernel minix-pkg && "
+                                         "pkg -vv | grep -q '^  MINIX-CS:'", 60)
+                    check("pkg knows the packages and the repository of MINIX-CS", ok)
                 if x11:
                     _check_x11(vm, results / f"share-{image.stem}.ppm", check, log)
         finally:

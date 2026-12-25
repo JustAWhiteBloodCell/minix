@@ -5,6 +5,10 @@ in the file. Thus each image has a name of its own, with the date and the
 commit, in a directory that no build writes to. For each kind of image there
 is a link with a constant name to the latest good image: an image of a commit
 of master that passed its boot test.
+
+If 'mxh build packages' made the packages of the same build, the images come
+from the packages: the system then has the database of pkg, and
+minix-update(8) can update it from the repository of MINIX-CS.
 """
 
 import datetime
@@ -13,7 +17,7 @@ import os
 import subprocess
 from pathlib import Path
 
-from . import build, suites, turns
+from . import build, packages, suites, turns
 from .config import Config, HarnessError
 
 # The end of the file name for each kind of image.
@@ -63,6 +67,16 @@ def move_link(link: Path, target: Path) -> None:
     new.replace(link)
 
 
+def packages_of_build(cfg: Config, record: dict) -> bool:
+    """True if the repository of the packages has the packages of the build
+    with this record (the record that 'mxh build packages' wrote)."""
+    path = packages.repository(cfg, "amd64", True) / build.RECORD
+    try:
+        return json.loads(path.read_text()) == record
+    except (FileNotFoundError, json.JSONDecodeError):
+        return False
+
+
 def share(cfg: Config, kinds: list[str]) -> int:
     """Make, keep and boot the images of the last build. Return the number of
     images that did not pass."""
@@ -82,18 +96,23 @@ def share(cfg: Config, kinds: list[str]) -> int:
         name = f"minix-cs{build.flavor('amd64', True)}{'-x11' if x11 else ''}"
         base = f"{name}-{datetime.date.today():%Y%m%d}-{record['revision'][:9]}" \
                f"{'-dirty' if record['dirty'] else ''}"
+        from_packages = packages_of_build(cfg, record)
+        if not from_packages:
+            print("mxh: the packages are not of this build: the images come from the sets, "
+                  "and minix-update cannot update them")
         for kind in kinds:
             if kind == "usb":
-                image = build.usb_image(cfg, arch="amd64", smp=True, x11=x11)
+                image = build.usb_image(cfg, arch="amd64", smp=True, x11=x11,
+                                        from_packages=from_packages)
             else:
                 image = build.qcow2_image(cfg, arch="amd64", smp=True, x11=x11,
-                                          image_only=True)
+                                          image_only=True, from_packages=from_packages)
             kept.append((keep(image, target_dir, base, KINDS[kind]), kind))
 
     failures = 0
     for image, kind in kept:
         print(f"mxh: boot test of {image}")
-        if not suites.share_boot(cfg, image, kind == "usb", x11):
+        if not suites.share_boot(cfg, image, kind == "usb", x11, from_packages):
             failures += 1
             print(f"mxh: {image} failed its boot test: the link does not move")
         elif record["dirty"] or not is_on_master(cfg, record["revision"]):

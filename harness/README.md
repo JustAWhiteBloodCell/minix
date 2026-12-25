@@ -556,8 +556,14 @@ harness/bin/mxh share           # both images; "mxh share qcow2" makes one
   `minix-cs-amd64-smp-x11-20261222-c6981a45d-usb.img`. Without X11, the name
   does not have `-x11`. No image replaces a different image, because
   the changes of its user are in the file. Delete old images yourself.
+* If `mxh build packages --arch amd64 --smp` made the packages of the same
+  build, the images come from the packages (`--from-packages`): `pkg` knows
+  all files, and `minix-update` updates the system from the repository of
+  MINIX-CS. Otherwise the images come from the sets, and the command tells
+  that `minix-update` cannot update them.
 * Then the command boots each image in QEMU, logs in, and starts X if the
-  image has it. The test does not change the image.
+  image has it. For an image from packages, `pkg` must know its packages
+  and the repository. The test does not change the image.
 * The links `minix-cs-amd64-smp-x11.qcow2` and
   `minix-cs-amd64-smp-x11-usb.img` (and the same names without `-x11`) give
   the latest good image. A link moves only if the image passed the test and
