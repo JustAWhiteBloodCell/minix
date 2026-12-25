@@ -3,7 +3,8 @@
  *
  * The shim knows a fixed list of FreeBSD names. A name gives a fixed
  * value (the system is "FreeBSD" for FreeBSD programs), or a value from
- * the MIB service of MINIX. Names that the list does not have give
+ * the MIB service of MINIX, under a MINIX name of up to four numbers
+ * without a 0. Names that the list does not have give
  * ENOENT. The names without a fixed number on FreeBSD (OID_AUTO) get
  * numbers from FBSD_OID_AUTO up, for sysctlnametomib(3).
  */
@@ -12,6 +13,7 @@
 #include <sys/sysctl.h>
 #include <minix/callnr.h>
 #include <minix/com.h>
+#include <minix/acpi.h>
 #include <fcntl.h>
 
 #define FBSD_OID_AUTO	0x100
@@ -29,7 +31,7 @@ struct node {
 	enum kind kind;
 	const char *str;	/* K_STR */
 	long val;		/* K_INT, K_LONG */
-	int mmib[2];		/* K_MIB: the MINIX name */
+	int mmib[4];		/* K_MIB: the MINIX name, ends at a 0 */
 	int (*func)(void *oldp, size_t *oldlenp);	/* K_FUNC */
 };
 
@@ -84,6 +86,28 @@ static const struct node nodes[] = {
 	    K_INT, NULL, 49152, { 0 }, NULL },
 	{ "net.inet.ip.portrange.last", { 4, 2, 0, FBSD_OID_AUTO + 1 }, 4,
 	    K_INT, NULL, 65535, { 0 }, NULL },
+	/* The batteries and the AC adapter, from the ACPI service. */
+	{ "hw.acpi.acline", { 6, FBSD_OID_AUTO + 2, FBSD_OID_AUTO + 0 }, 3,
+	    K_MIB, NULL, 0, { CTL_HW, HW_ACPI, HW_ACPI_ACLINE }, NULL },
+	{ "hw.acpi.battery.life", { 6, FBSD_OID_AUTO + 2, FBSD_OID_AUTO + 1,
+	    FBSD_OID_AUTO + 0 }, 4, K_MIB, NULL, 0, { CTL_HW, HW_ACPI,
+	    HW_ACPI_BATTERY, HW_ACPI_BATTERY_LIFE }, NULL },
+	{ "hw.acpi.battery.time", { 6, FBSD_OID_AUTO + 2, FBSD_OID_AUTO + 1,
+	    FBSD_OID_AUTO + 1 }, 4, K_MIB, NULL, 0, { CTL_HW, HW_ACPI,
+	    HW_ACPI_BATTERY, HW_ACPI_BATTERY_TIME }, NULL },
+	{ "hw.acpi.battery.state", { 6, FBSD_OID_AUTO + 2, FBSD_OID_AUTO + 1,
+	    FBSD_OID_AUTO + 2 }, 4, K_MIB, NULL, 0, { CTL_HW, HW_ACPI,
+	    HW_ACPI_BATTERY, HW_ACPI_BATTERY_STATE }, NULL },
+	{ "hw.acpi.battery.units", { 6, FBSD_OID_AUTO + 2, FBSD_OID_AUTO + 1,
+	    FBSD_OID_AUTO + 3 }, 4, K_MIB, NULL, 0, { CTL_HW, HW_ACPI,
+	    HW_ACPI_BATTERY, HW_ACPI_BATTERY_UNITS }, NULL },
+	{ "hw.acpi.battery.rate", { 6, FBSD_OID_AUTO + 2, FBSD_OID_AUTO + 1,
+	    FBSD_OID_AUTO + 4 }, 4, K_MIB, NULL, 0, { CTL_HW, HW_ACPI,
+	    HW_ACPI_BATTERY, HW_ACPI_BATTERY_RATE }, NULL },
+	{ "hw.acpi.battery.info_expire", { 6, FBSD_OID_AUTO + 2,
+	    FBSD_OID_AUTO + 1, FBSD_OID_AUTO + 5 }, 4, K_MIB, NULL, 0,
+	    { CTL_HW, HW_ACPI, HW_ACPI_BATTERY, HW_ACPI_BATTERY_INFO_EXPIRE },
+	    NULL },
 	/* The size of cpuset_t (CPU_SETSIZE 1024) */
 	{ "kern.sched.cpusetsize", { 1, FBSD_OID_AUTO + 2, 1 }, 3, K_INT,
 	    NULL, 128, { 0 }, NULL },
@@ -215,8 +239,12 @@ node_get(const struct node *n, void *oldp, size_t *oldlenp, const void *newp,
 	size_t len;
 	int iv;
 
-	if (n->kind == K_MIB)
-		return shim_mib_sysctl(n->mmib, 2, oldp, oldlenp, newp, newlen);
+	if (n->kind == K_MIB) {
+		for (len = 0; len < 4 && n->mmib[len] != 0; len++)
+			;
+		return shim_mib_sysctl(n->mmib, len, oldp, oldlenp, newp,
+		    newlen);
+	}
 	if (newp != NULL)
 		return FBSD_EPERM;
 	switch (n->kind) {
