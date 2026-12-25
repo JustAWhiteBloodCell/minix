@@ -124,5 +124,10 @@ is not changed yet.
 * lwIP: the number of TCP, UDP and raw sockets is fixed when the system
   is built. The memory pools of lwIP grow with the number of TCP sockets.
 * hgfs and vbfs (libsffs) have a fixed table of inodes.
+* PM keeps the last 2 process slots for root only (`LAST_FEW`). When root
+  uses all slots, for example with many forks, the system services cannot
+  start new processes or threads, and the system stops to answer.
+* The mount table of VFS has 256 entries (`FS_MAX_MOUNTS`). Each ZFS
+  dataset with a mount uses one.
 * The sizes of the PTY, UDS, SHMFS and IPC tables are fixed when
   the system is built.
