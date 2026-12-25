@@ -901,14 +901,16 @@ struct rproc *rp;				/* pointer to service slot */
 	  if (r != OK) {
 		   printf("RS: devman not running?");
 	  } else {
+		/* A notice without a reply: devman can wait for RS, for
+		 * example while RS must handle a signal of devman at a
+		 * shutdown.
+		 */
+		memset(&m, 0, sizeof(m));
 		m.m_type = DEVMAN_UNBIND;
 		m.DEVMAN_ENDPOINT  = rpub->endpoint;
 		m.DEVMAN_DEVICE_ID = rpub->devman_id;
-		r = ipc_sendrec(ep, &m);
-
-		if (r != OK || m.DEVMAN_RESULT != OK) {
-			 printf("RS: devman unbind device failed");
-		}
+		if ((r = asynsend3(ep, &m, AMF_NOREPLY)) != OK)
+			printf("RS: devman unbind device failed: %d\n", r);
 	  }
   }
 

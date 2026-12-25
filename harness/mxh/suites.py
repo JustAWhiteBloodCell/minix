@@ -4952,6 +4952,7 @@ def _usb_disk(cfg: Config, node: Node, log) -> int:
     first = gone = again = []
     mark = mark_again = parts = ""
     driver_gone = None
+    devman_kept = False
     ufs_mounted = ufs_pulled = ""
     powered_off = False
     desc = None
@@ -5014,6 +5015,28 @@ def _usb_disk(cfg: Config, node: Node, log) -> int:
                 ufs_pulled = node.run(
                     "echo more >/mnt/ustick/g; sync; ls /mnt/ustick >/dev/null; "
                     "umount /mnt/ustick && echo ufs-unmounted", timeout=120).output
+                # SIGTERM to xhci while usb_storage has the stick: xhci
+                # stays until usb_storage goes. Then SIGTERM to usb_storage:
+                # xhci stops, RS unbinds usb_storage while xhci stops, and
+                # RS starts xhci again, which adds its devices to devman
+                # again. devman must not wait for xhci, and must replace
+                # the devices of the xhci that stopped.
+                qmp("device_add", driver="usb-storage", id="ustick", drive="stick",
+                    bus="xhci.0")
+                if wait_disk(True, 30):
+                    devman_pid = node.run("ps ax | awk '/[s]ervice\\/devman/{print $1}'",
+                                          timeout=60).output.strip()
+                    node.run("kill -TERM $(ps ax | awk '/[s]ervice\\/xhci/{print $1}'); "
+                             "sleep 2; kill -TERM $(ps ax | "
+                             "awk '/[s]ervice\\/usb_storage/{print $1}')", timeout=60)
+                    wait_disk(False, 15)
+                    restarted = wait_disk(True, 30)
+                    devman_after = node.run(
+                        "ps ax | awk '/[s]ervice\\/devman/{print $1}'; "
+                        "cat /proc/interrupts >/dev/null; echo rs-answers",
+                        timeout=60).output.split()
+                    devman_kept = bool(devman_pid) and devman_pid in devman_after \
+                        and "rs-answers" in devman_after and restarted == ["da0"]
             time.sleep(1)
             # With xhci, a shutdown stops a driver that has PCI functions
             # while devman has the SIGTERM of the shutdown: RS asks the PCI
@@ -5025,6 +5048,10 @@ def _usb_disk(cfg: Config, node: Node, log) -> int:
             while node.machine.running() and time.monotonic() < deadline:
                 time.sleep(1)
             powered_off = not node.machine.running()
+            if not powered_off:
+                from . import capture as capture_mod
+                log(capture_mod.capture_on_failure(
+                    node, "usb: the power-off did not end") + "\n")
             with open(node.machine.console_log, "rb") as f:
                 f.seek(start)
                 console = f.read().decode(errors="replace")
@@ -5057,6 +5084,8 @@ def _usb_disk(cfg: Config, node: Node, log) -> int:
          "and the unmount works",
          "ufs-mounted" in ufs_mounted and "ufs-unmounted" in ufs_pulled and
          "VM: pagefault" not in console),
+        ("SIGTERM to xhci, then to usb_storage: devman and RS stay, and the "
+         "xhci that RS starts again gives the stick as da0 again", devman_kept),
         ("the node powers off while xhci and usb_storage run", powered_off),
         ("no panic", "panic" not in console),
     ]

@@ -84,6 +84,7 @@ struct devman_device {
 #define DEVMAN_DEVICE_BOUND 1
 #define DEVMAN_DEVICE_UNBOUND 0
 	int state;
+	int removed;		/* the device left the tree; see devman_remove() */
 
 	endpoint_t owner;	/* the process that added the device */
 	endpoint_t driver;	/* the driver of the device, or NONE */

@@ -233,23 +233,16 @@ static void do_bind(message *m)
 static void do_unbind(message *m)
 {
 	struct devman_dev *dev;
-	int res;
 
-	/* find device */
+	/* The unbind is a notice: devman does not wait for a reply. */
 	TAILQ_FOREACH(dev, &dev_list, dev_list) {
 		if (dev->dev_id == m->DEVMAN_DEVICE_ID) {
-			if (dev->unbind_cb) {
-				res = dev->unbind_cb(dev->data, m->DEVMAN_ENDPOINT);
-				m->m_type = DEVMAN_REPLY;
-				m->DEVMAN_RESULT = res;
-				ipc_send(devman_ep, m);
-				return;
-			}
+			if (dev->unbind_cb)
+				(void)dev->unbind_cb(dev->data,
+				    m->DEVMAN_ENDPOINT);
+			return;
 		}
 	}
-	m->m_type = DEVMAN_REPLY;
-	m->DEVMAN_RESULT = ENODEV;
-	ipc_send(devman_ep, m);
 }
 
 /****************************************************************************

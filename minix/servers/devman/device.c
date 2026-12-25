@@ -12,6 +12,7 @@ static int devman_dev_add_info(struct devman_device *dev, struct
 	devman_device_info_entry *entry, char *buf);
 
 static int devman_del_device(struct devman_device *dev);
+static void devman_remove(struct devman_device *dev);
 
 static int next_device_id = 1;
 
@@ -35,6 +36,18 @@ static struct inode_stat default_file_stat = {
 static struct devman_device root_dev; 
 
 /*===========================================================================*
+ *           devman_dev_name                                                 *
+ *===========================================================================*/
+static const char *
+devman_dev_name(struct devman_device *dev)
+{
+	/* The name stays after the device leaves the tree (devman_remove()). */
+	if (dev->info != NULL)
+		return (const char *) dev->info + dev->info->name_offset;
+	return get_inode_name(dev->inode.inode);
+}
+
+/*===========================================================================*
  *           devman_generate_path                                            *
  *===========================================================================*/
 static int 
@@ -49,8 +62,7 @@ devman_generate_path(char* buf, int len, struct devman_device *dev)
 		if (res != 0) {
 			return res;
 		}
-		name = get_inode_name(dev->inode.inode);
-	} else {
+		name = devman_dev_name(dev);
 	}
 	
 	/* does it fit? */
@@ -146,6 +158,8 @@ int do_add_device(message *msg)
 	struct devman_device *dev;
 	struct devman_device *parent;
 	struct devman_device_info *devinf = NULL;
+	char label[DS_MAX_KEYLEN];
+	size_t len;
 
 	/* The tree exists after the mount of the file system. */
 	if (root_dev.inode.inode == NULL) {
@@ -172,11 +186,44 @@ int do_add_device(message *msg)
 	}
 
 	if ((parent = _find_dev(&root_dev, devinf->parent_dev_id))
-		 == NULL) {
+		 == NULL || parent->removed) {
 		res = ENODEV;
 		free(devinf);
 		do_reply(msg, res);
 		return 0;
+	}
+
+	/* The name must end in the buffer and fit in a directory entry. */
+	if (devinf->name_offset >= msg->DEVMAN_GRANT_SIZE ||
+	    (len = strnlen((char *) devinf + devinf->name_offset,
+	    msg->DEVMAN_GRANT_SIZE - devinf->name_offset)) ==
+	    msg->DEVMAN_GRANT_SIZE - devinf->name_offset || len > NAME_MAX) {
+		free(devinf);
+		do_reply(msg, EINVAL);
+		return 0;
+	}
+
+	/* A device of the same name that a process added before: */
+	TAILQ_FOREACH(dev, &parent->children, siblings) {
+		if (dev->removed || strcmp(devman_dev_name(dev),
+		    (char *) devinf + devinf->name_offset) != 0)
+			continue;
+		/* A driver that started again does not know its old devices,
+		 * and a driver that stopped cannot remove its devices. The
+		 * device of a different service that runs stays. RS gives
+		 * the label to the new process of a service that starts
+		 * again, before its initialization: an owner without a label
+		 * stopped, also if PM did not yet release it.
+		 */
+		if (dev->owner != ep &&
+		    ds_retrieve_label_name(label, dev->owner) == OK &&
+		    getnpid(dev->owner) >= 0) {
+			free(devinf);
+			do_reply(msg, EEXIST);
+			return 0;
+		}
+		devman_remove(dev);
+		break;
 	}
 
 	dev = devman_dev_add_child(parent, devinf);
@@ -292,6 +339,7 @@ devman_dev_add_child
 	}
 	
 	dev->ref_count = 1;
+	dev->removed = FALSE;
 
 	/* set dev_info */
 	dev->parent   = parent;
@@ -371,20 +419,66 @@ int do_del_device(message *msg)
 	/* only the process that added the device can delete it */
 	if (dev != NULL && dev->owner != msg->m_source)
 		res = EPERM;
+	else if (dev != NULL && dev->removed)
+		res = ENODEV;
 
-	if (!res) {
-		if (dev->driver != NONE)
-			devman_device_event(DETACH_STRING, dev);
-		devman_device_event(REMOVE_STRING, dev);
-		if (dev->state == DEVMAN_DEVICE_BOUND) {
-			dev->state = DEVMAN_DEVICE_ZOMBIE;
-		}
-		devman_put_device(dev);
-	}
+	if (!res)
+		devman_remove(dev);
 
 	do_reply(msg, res);
 
 	return 0;
+}
+
+/*===========================================================================*
+ *           devman_unlink                                                   *
+ *===========================================================================*/
+static void
+devman_unlink(struct devman_device *dev)
+{
+/* The inodes of the device and of its children are deleted: forget them. */
+	struct devman_device *child;
+	struct devman_inode *inode;
+
+	TAILQ_FOREACH(inode, &dev->infos, inode_list)
+		inode->inode = NULL;
+	dev->inode.inode = NULL;
+	TAILQ_FOREACH(child, &dev->children, siblings)
+		devman_unlink(child);
+}
+
+/*===========================================================================*
+ *           devman_remove                                                   *
+ *===========================================================================*/
+static void
+devman_remove(struct devman_device *dev)
+{
+/* Remove the device and its children for the process that added it. The
+ * names leave the tree at once, so that a process can add a device of the
+ * same name. The memory stays until the last reference goes: a driver that
+ * RS bound to the device keeps a reference until RS unbinds it.
+ */
+	struct devman_device *child, *next;
+
+	if (dev->removed)
+		return;
+
+	TAILQ_FOREACH_SAFE(child, &dev->children, siblings, next)
+		devman_remove(child);
+
+	if (dev->driver != NONE)
+		devman_device_event(DETACH_STRING, dev);
+	devman_device_event(REMOVE_STRING, dev);
+	if (dev->state == DEVMAN_DEVICE_BOUND)
+		dev->state = DEVMAN_DEVICE_ZOMBIE;
+	dev->removed = TRUE;
+
+	if (dev->inode.inode != NULL) {
+		delete_inode(dev->inode.inode);	/* also of the children */
+		devman_unlink(dev);
+	}
+
+	devman_put_device(dev);
 }
 
 /*===========================================================================*
@@ -424,8 +518,9 @@ static int devman_del_device(struct devman_device *dev)
 	struct devman_inode *inode, *_inode;
 	
 	TAILQ_FOREACH_SAFE(inode, &dev->infos, inode_list, _inode) {
-		
-		delete_inode(inode->inode);
+
+		if (inode->inode != NULL)
+			delete_inode(inode->inode);
 		
 		TAILQ_REMOVE(&dev->infos, inode, inode_list);
 		
@@ -437,7 +532,8 @@ static int devman_del_device(struct devman_device *dev)
 	}
 
 	/* free device inode */
-	delete_inode(dev->inode.inode);
+	if (dev->inode.inode != NULL)
+		delete_inode(dev->inode.inode);
 
 	/* remove from parent */
 	TAILQ_REMOVE(&dev->parent->children, dev, siblings);
@@ -472,7 +568,7 @@ int do_set_driver(message *msg)
 	int res = OK;
 
 	dev = _find_dev(&root_dev, msg->DEVMAN_DEVICE_ID);
-	if (dev == NULL || dev == &root_dev)
+	if (dev == NULL || dev == &root_dev || dev->removed)
 		res = ENODEV;
 	else if (dev->owner != msg->m_source)
 		res = EPERM;
