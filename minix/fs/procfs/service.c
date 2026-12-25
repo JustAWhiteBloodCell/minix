@@ -205,6 +205,25 @@ service_active(index_t slot)
 }
 
 /*
+ * Give the label of the system service with endpoint 'endpt', or NULL if
+ * no active service has that endpoint.  The RS tables are read again.
+ */
+const char *
+service_label(endpoint_t endpt)
+{
+	index_t slot;
+
+	if (getsysinfo(RS_PROC_NR, SI_PROCALL_TAB, &rproc, sizeof(rproc)) != OK)
+		return NULL;
+
+	for (slot = 0; slot < NR_SERVICES; slot++)
+		if (service_active(slot) && rproc.pub[slot].endpoint == endpt)
+			return rproc.pub[slot].label;
+
+	return NULL;
+}
+
+/*
  * Update the contents of the service directory, by first updating the RS
  * tables and then updating the directory contents.
  */

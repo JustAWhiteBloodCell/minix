@@ -1151,6 +1151,9 @@ HIMEM_CHECKS = [
 # The checks of harness/guest/regress. Each check shows the root cause of an
 # issue that was found and fixed. The commands run as root.
 REGRESS_CHECKS = [
+    ("/proc/interrupts shows the IRQ hooks of the kernel with the label of "
+     "each service",
+     "cc -o proc_interrupts proc_interrupts.c", "./proc_interrupts"),
     ("mkdir and mkfifo give EEXIST on a mount point (devfs, procfs), \".\" "
      "and \"..\"",
      "cc -o mkdir_mountpoint mkdir_mountpoint.c", "./mkdir_mountpoint"),

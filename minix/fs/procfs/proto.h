@@ -15,6 +15,7 @@ void service_init(void);
 void service_lookup(struct inode *parent, clock_t now);
 void service_getdents(struct inode *node);
 void service_read(struct inode *node);
+const char *service_label(endpoint_t endpt);
 
 /* tree.c */
 int init_tree(void);

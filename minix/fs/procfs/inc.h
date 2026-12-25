@@ -11,6 +11,7 @@
 
 #include <machine/archtypes.h>
 #include "kernel/const.h"
+#include "kernel/config.h"
 #include "kernel/type.h"
 #include "kernel/proc.h"
 #include "vfs/const.h"

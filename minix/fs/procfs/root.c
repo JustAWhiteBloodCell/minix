@@ -14,6 +14,7 @@ static void root_kinfo(void);
 static void root_meminfo(void);
 #if defined(__i386__) || defined(__x86_64__)
 static void root_pci(void);
+static void root_interrupts(void);
 #endif
 static void root_dmap(void);
 static void root_ipcvecs(void);
@@ -28,6 +29,7 @@ struct file root_files[] = {
 #if defined(__i386__) || defined(__x86_64__)
 	{ "pci",	REG_ALL_MODE,	(data_t) root_pci	},
 #endif
+	{ "interrupts",	REG_ALL_MODE,	(data_t) root_interrupts },
 	{ "dmap",	REG_ALL_MODE,	(data_t) root_dmap	},
 #if defined(__i386__) || defined(__x86_64__)
 	{ "cpuinfo",	REG_ALL_MODE,	(data_t) root_cpuinfo	},
@@ -152,6 +154,33 @@ root_pci(void)
 	}
 }
 #endif /* x86 */
+
+/*
+ * Print the interrupt hooks of the kernel: one line for each hook in use,
+ * with the IRQ line, the endpoint and the label of the service that owns
+ * it, and "masked" while the kernel waits for that service to enable the
+ * IRQ again.  Two services with the same IRQ line share it.
+ */
+static void
+root_interrupts(void)
+{
+	static struct irq_hook hooks[NR_IRQ_HOOKS];
+	static int actids[NR_IRQ_VECTORS];
+	const char *label;
+	int i;
+
+	if (sys_getirqhooks(hooks) != OK || sys_getirqactids(actids) != OK)
+		return;
+
+	for (i = 0; i < NR_IRQ_HOOKS; i++) {
+		if (hooks[i].proc_nr_e == NONE)
+			continue;
+		label = service_label(hooks[i].proc_nr_e);
+		buf_printf("%d %d %s%s\n", hooks[i].irq, hooks[i].proc_nr_e,
+		    label != NULL ? label : "-",
+		    (actids[hooks[i].irq] & hooks[i].id) ? " masked" : "");
+	}
+}
 
 /*
  * Print a list of drivers that have been assigned major device numbers.
