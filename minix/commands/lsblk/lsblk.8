@@ -6,7 +6,7 @@
 .Nd list the block devices
 .Sh SYNOPSIS
 .Nm
-.Op Fl abdfilnpP
+.Op Fl abdfiJlnpP
 .Op Fl o Ar list
 .Op Ar device ...
 .Sh DESCRIPTION
@@ -45,12 +45,21 @@ The default is a size with a unit (K, M, G, T) of powers of 1024.
 .It Fl d
 Do not list the partitions of the disks.
 .It Fl f
-Show the file systems: the columns NAME, FSTYPE, LABEL, FSAVAIL, FSUSE% and
-MOUNTPOINT.
+Show the file systems: the columns NAME, FSTYPE, LABEL, UUID, FSAVAIL,
+FSUSE% and MOUNTPOINT.
 .It Fl i
 Use ASCII characters for the tree.
 .Nm
 also uses ASCII characters when the locale does not use UTF-8.
+.It Fl J
+Show the devices in JSON format, as the
+.Nm
+utility of Linux does.
+In a tree, the partitions of a device are in its
+.Dq children
+array.
+A column with no value is
+.Dq null .
 .It Fl l
 Show a list, not a tree.
 .It Fl n
@@ -100,19 +109,33 @@ The type of the file system on the device:
 .Ql mfs ,
 .Ql ext2 ,
 .Ql iso9660 ,
-.Ql ufs
+.Ql ufs ,
+.Ql vfat
 or
-.Ql vfat .
+.Ql zfs_member
+(a disk of a ZFS pool).
 For a device that is mounted and has no known magic number,
 the type of the mounted file system.
 .It LABEL
 The label of the file system.
+For a disk of a ZFS pool, the name of the pool.
+.It UUID
+The unique identifier of the file system: the UUID of ext2, the volume
+serial number of FAT, and the
+.Va fs_id
+of the UFS super block in hexadecimal.
+For a disk of a ZFS pool, the GUID of the pool in decimal, as
+.Xr zpool 8
+shows it.
 .It FSSIZE , FSAVAIL , FSUSED , FSUSE%
 The size, the free space for users, the used space and the use in percent
 of the mounted file system.
 .It PTTYPE
-The type of the partition table on the device
-.Pq Ql dos .
+The type of the partition table on the device:
+.Ql dos ,
+or
+.Ql gpt
+for the protective MBR of a GUID partition table.
 .It PARTTYPE
 The type of the partition in the partition table of its parent
 .Pq 0x81 for MINIX .

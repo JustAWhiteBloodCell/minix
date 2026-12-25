@@ -10,7 +10,9 @@
  *    the sub-partition "vtbd0s1a"); the name gives the parent.
  *    The links in /dev/minix give the MINIX names ("c0d0p0").
  *  - the device: DIOCGETP gives the start and the size; the first blocks
- *    give the file system and the partition table.
+ *    give the file system, its label and UUID, and the partition table.
+ *    A ZFS device has the name and the GUID of its pool in the nvlist of
+ *    its first vdev label.
  *  - the mount table (getmntinfo): a mount point whose st_dev is the
  *    device number of the node.
  */
@@ -53,6 +55,7 @@ struct bdev {
 	const char	*type;			/* "disk", "part", "ram", ... */
 	const char	*fstype;		/* file system, or NULL */
 	char		label[64];		/* label of the file system */
+	char		uuid[40];		/* UUID of the file system */
 	const char	*pttype;		/* partition table, or NULL */
 	int		parttype;		/* MBR type, or -1 */
 	int		ro;			/* TRUE if read-only */
@@ -69,13 +72,13 @@ static int ndevs;
 
 /* The options. */
 static int opt_all, opt_bytes, opt_nodeps, opt_list, opt_noheadings;
-static int opt_paths, opt_pairs, opt_ascii;
+static int opt_paths, opt_pairs, opt_ascii, opt_json;
 
 /* The columns. */
 enum col_id {
 	C_NAME, C_KNAME, C_PATH, C_MINIX, C_MAJMIN, C_SIZE, C_RO, C_TYPE,
 	C_FSTYPE, C_LABEL, C_FSSIZE, C_FSAVAIL, C_FSUSED, C_FSUSEP, C_PTTYPE,
-	C_PARTTYPE, C_START, C_MOUNTPOINT, C_PKNAME
+	C_PARTTYPE, C_START, C_MOUNTPOINT, C_PKNAME, C_UUID
 };
 
 struct column {
@@ -96,6 +99,8 @@ static const struct column columns[] = {
 	{ "TYPE",	C_TYPE,		0, "device type" },
 	{ "FSTYPE",	C_FSTYPE,	0, "file system type" },
 	{ "LABEL",	C_LABEL,	0, "file system label" },
+	{ "UUID",	C_UUID,		0, "file system UUID (the pool GUID "
+					   "for ZFS)" },
 	{ "FSSIZE",	C_FSSIZE,	1, "size of the mounted file system" },
 	{ "FSAVAIL",	C_FSAVAIL,	1, "available space of the mounted "
 					   "file system" },
@@ -115,7 +120,7 @@ static const enum col_id default_cols[] = {
 	C_NAME, C_MAJMIN, C_SIZE, C_RO, C_TYPE, C_MOUNTPOINT
 };
 static const enum col_id fs_cols[] = {
-	C_NAME, C_FSTYPE, C_LABEL, C_FSAVAIL, C_FSUSEP, C_MOUNTPOINT
+	C_NAME, C_FSTYPE, C_LABEL, C_UUID, C_FSAVAIL, C_FSUSEP, C_MOUNTPOINT
 };
 
 static const struct column *out_cols[MAX_COLUMNS];
@@ -127,7 +132,7 @@ usage(void)
 	size_t i;
 
 	fprintf(stderr,
-	    "usage: lsblk [-abdfilnpP] [-o list] [device ...]\n"
+	    "usage: lsblk [-abdfiJlnpP] [-o list] [device ...]\n"
 	    "  -a  also list the devices that have no size\n"
 	    "  -b  print sizes in bytes\n"
 	    "  -d  do not list the partitions\n"
@@ -293,6 +298,93 @@ le32(const unsigned char *p)
 	return p[0] | (p[1] << 8) | (p[2] << 16) | ((uint32_t)p[3] << 24);
 }
 
+static void set_label(struct bdev *, const unsigned char *, size_t);
+
+static uint32_t
+be32(const unsigned char *p)
+{
+
+	return ((uint32_t)p[0] << 24) | (p[1] << 16) | (p[2] << 8) | p[3];
+}
+
+/* Write 16 bytes as a UUID: 8-4-4-4-12 hexadecimal digits. */
+static void
+set_uuid16(struct bdev *d, const unsigned char *p)
+{
+	static const int dash[] = { 4, 6, 8, 10 };
+	size_t n;
+	int i, j;
+
+	for (i = j = n = 0; i < 16; i++) {
+		if (j < 4 && i == dash[j]) {
+			d->uuid[n++] = '-';
+			j++;
+		}
+		snprintf(d->uuid + n, sizeof(d->uuid) - n, "%02x", p[i]);
+		n += 2;
+	}
+}
+
+/*
+ * ZFS: the first vdev label is at the start of the device. Its nvlist,
+ * in XDR (big-endian), starts at 16 KB and has the pool name ("name") and
+ * the pool GUID ("pool_guid"). Each pair has its encoded size, the name, the
+ * data type, the number of elements and the value.
+ */
+#define ZFS_NVLIST	16384
+#define ZFS_NVSIZE	(112 * 1024)
+#define DATA_TYPE_UINT64 8
+#define DATA_TYPE_STRING 9
+
+static int
+probe_zfs(struct bdev *d, int fd)
+{
+	unsigned char *nv, *p, *end, *pair;
+	uint32_t esize, nlen, type, vlen;
+	int found = 0;
+
+	if (d->size < 4 * 256 * 1024 || (nv = malloc(ZFS_NVSIZE)) == NULL)
+		return 0;
+	/* The header: XDR encoding (1); then the version and the flags. */
+	if (read_at(fd, ZFS_NVLIST, nv, ZFS_NVSIZE) != 0 || nv[0] != 1 ||
+	    be32(nv + 4) != 0) {
+		free(nv);
+		return 0;
+	}
+	end = nv + ZFS_NVSIZE;
+	for (pair = nv + 12; pair + 16 <= end; pair += esize) {
+		esize = be32(pair);
+		if (esize == 0 || esize > (size_t)(end - pair) || esize < 16)
+			break;
+		p = pair + 8;
+		nlen = be32(p);
+		if (nlen > esize - 16)
+			break;
+		p += 4 + ((nlen + 3) & ~3U);
+		if (p + 8 > pair + esize)
+			break;
+		type = be32(p);
+		p += 8;
+		if (type == DATA_TYPE_STRING && nlen == 4 &&
+		    memcmp(pair + 12, "name", 4) == 0 && p + 4 <= pair + esize) {
+			vlen = be32(p);
+			if (vlen <= (size_t)(pair + esize - p - 4)) {
+				set_label(d, p + 4, vlen);
+				found = 1;
+			}
+		} else if (type == DATA_TYPE_UINT64 && nlen == 9 &&
+		    memcmp(pair + 12, "pool_guid", 9) == 0 &&
+		    p + 8 <= pair + esize) {
+			snprintf(d->uuid, sizeof(d->uuid), "%llu",
+			    ((unsigned long long)be32(p) << 32) | be32(p + 4));
+		}
+	}
+	free(nv);
+	if (found)
+		d->fstype = "zfs_member";
+	return found;
+}
+
 /* Copy a label of a fixed size, and remove the spaces at the end. */
 static void
 set_label(struct bdev *d, const unsigned char *p, size_t len)
@@ -327,6 +419,7 @@ probe_content(struct bdev *d, int fd)
 		if (le16(buf + 56) == 0xef53) {
 			d->fstype = "ext2";
 			set_label(d, buf + 120, 16);
+			set_uuid16(d, buf + 104);
 			return;
 		}
 	}
@@ -343,6 +436,10 @@ probe_content(struct bdev *d, int fd)
 	    read_at(fd, 65536 + 1024, buf, SECTOR) == 0 &&
 	    le32(buf + 1372 - 1024) == 0x19540119) {
 		d->fstype = "ufs";
+		if (read_at(fd, 65536, buf, SECTOR) == 0)
+			/* fs_id: two 32-bit words at 144, as blkid shows it. */
+			snprintf(d->uuid, sizeof(d->uuid), "%08x%08x",
+			    le32(buf + 144), le32(buf + 148));
 		if (read_at(fd, 65536 + 512, buf, SECTOR) == 0)
 			set_label(d, buf + 680 - 512, 32);
 		return;
@@ -354,6 +451,8 @@ probe_content(struct bdev *d, int fd)
 		d->fstype = "ufs";
 		return;
 	}
+	if (probe_zfs(d, fd))
+		return;
 	/* The first sector: a FAT boot sector or a partition table. */
 	if (read_at(fd, 0, buf, SECTOR) != 0 ||
 	    buf[510] != 0x55 || buf[511] != 0xaa)
@@ -361,17 +460,26 @@ probe_content(struct bdev *d, int fd)
 	if (memcmp(buf + 82, "FAT32", 5) == 0) {
 		d->fstype = "vfat";
 		set_label(d, buf + 71, 11);
+		snprintf(d->uuid, sizeof(d->uuid), "%04X-%04X",
+		    le16(buf + 69), le16(buf + 67));
 		return;
 	}
 	if (memcmp(buf + 54, "FAT1", 4) == 0) {
 		d->fstype = "vfat";
 		set_label(d, buf + 43, 11);
+		snprintf(d->uuid, sizeof(d->uuid), "%04X-%04X",
+		    le16(buf + 41), le16(buf + 39));
 		return;
 	}
 	parts = 0;
 	for (i = 0; i < MBR_ENTRIES; i++) {
 		const unsigned char *e = buf + MBR_TABLE + i * MBR_ENTRY_SIZE;
 
+		if (e[4] == 0xee) {
+			/* The protective MBR of a GUID partition table. */
+			d->pttype = "gpt";
+			return;
+		}
 		if (e[4] != 0 && le32(e + 12) != 0)
 			parts++;
 	}
@@ -643,6 +751,9 @@ col_value(const struct bdev *d, enum col_id id)
 	case C_LABEL:
 		strlcpy(buf, d->label, sizeof(buf));
 		break;
+	case C_UUID:
+		strlcpy(buf, d->uuid, sizeof(buf));
+		break;
 	case C_FSSIZE:
 		if (d->have_fs)
 			human_size(buf, sizeof(buf), d->fssize);
@@ -865,6 +976,83 @@ print_rows(void)
 	}
 }
 
+/* Print a JSON string, or null for an empty value. */
+static void
+print_json_string(const char *s)
+{
+	const char *p;
+
+	if (*s == '\0') {
+		fputs("null", stdout);
+		return;
+	}
+	putchar('"');
+	for (p = s; *p != '\0'; p++) {
+		if (*p == '"' || *p == '\\')
+			printf("\\%c", *p);
+		else if ((unsigned char)*p < 0x20)
+			printf("\\u%04x", (unsigned char)*p);
+		else
+			putchar(*p);
+	}
+	putchar('"');
+}
+
+/*
+ * Print one device as a JSON object, with the keys in lower case as the
+ * lsblk of Linux writes them. In a tree, the partitions of the device are
+ * in "children".
+ */
+static void
+print_json_dev(int dev, int depth)
+{
+	char key[32];
+	int c, i, first;
+	size_t k;
+
+	printf("%*s{", depth * 3, "");
+	for (c = 0; c < nout_cols; c++) {
+		for (k = 0; out_cols[c]->c_name[k] != '\0' &&
+		    k < sizeof(key) - 1; k++)
+			key[k] = tolower((unsigned char)out_cols[c]->c_name[k]);
+		key[k] = '\0';
+		printf("%s\"%s\": ", c > 0 ? ", " : "", key);
+		print_json_string(col_value(&devs[dev], out_cols[c]->c_id));
+	}
+	if (!opt_list && !opt_nodeps) {
+		first = 1;
+		for (i = 0; i < ndevs; i++) {
+			if (devs[i].parent != dev || !visible(i))
+				continue;
+			printf(",\n");
+			if (first)
+				printf("%*s\"children\": [\n", depth * 3 + 3, "");
+			first = 0;
+			print_json_dev(i, depth + 2);
+		}
+		if (!first)
+			printf("\n%*s]", depth * 3 + 3, "");
+	}
+	putchar('}');
+}
+
+/* Print the rows as {"blockdevices": [...]} (option -J). */
+static void
+print_json(void)
+{
+	int r, n;
+
+	printf("{\n   \"blockdevices\": [\n");
+	for (r = n = 0; r < nrows; r++) {
+		/* In a tree, the partitions are in the object of their disk. */
+		if (!opt_list && rows[r].prefix[0] != '\0')
+			continue;
+		printf("%s", n++ > 0 ? ",\n" : "");
+		print_json_dev(rows[r].dev, 2);
+	}
+	printf("\n   ]\n}\n");
+}
+
 /* Mark the device that a name on the command line gives. */
 static void
 select_dev(const char *arg)
@@ -906,13 +1094,14 @@ main(int argc, char *argv[])
 
 	cols = NULL;
 	fs = 0;
-	while ((ch = getopt(argc, argv, "abdfilno:pP")) != -1) {
+	while ((ch = getopt(argc, argv, "abdfiJlno:pP")) != -1) {
 		switch (ch) {
 		case 'a': opt_all = 1; break;
 		case 'b': opt_bytes = 1; break;
 		case 'd': opt_nodeps = 1; break;
 		case 'f': fs = 1; break;
 		case 'i': opt_ascii = 1; break;
+		case 'J': opt_json = 1; break;
 		case 'l': opt_list = 1; break;
 		case 'n': opt_noheadings = 1; break;
 		case 'o': cols = optarg; break;
@@ -957,6 +1146,9 @@ main(int argc, char *argv[])
 			continue;
 		add_tree(i, "", "");
 	}
-	print_rows();
+	if (opt_json)
+		print_json();
+	else
+		print_rows();
 	return 0;
 }
