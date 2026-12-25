@@ -461,6 +461,10 @@ there, as the Linux emulation of FreeBSD does; else it uses the path. A
 relative path from a descriptor of the root directory is an absolute path:
 `pkg -r` opens `/` and makes its files from it. The calls that change the
 times and the owner of a file look up the path as open does.
+`/compat/freebsd` is a symbolic link to `/usr/compat/freebsd`. The shim
+looks up that real path, and each directory above it, only as it is:
+`pkg -r` gets the real path with `realpath(3)` and makes each directory of
+it.
 `execve` of the shim and the interpreter lookup of VFS do the same. This
 is not correct for an absolute symbolic link in `/compat/freebsd`: its
 target is a MINIX path. The lookup in VFS replaces it.
@@ -481,6 +485,10 @@ The files come from:
   --with-freebsd`) has the run time files and the command `freebsd-pkg`:
   it gets FreeBSD `pkg` from `pkg.FreeBSD.org` at the first call, and runs
   it with `-r /compat/freebsd`, for example `freebsd-pkg install jq`.
+  With `-r`, `pkg` does not run the triggers of packages (for example the
+  MIME database and the icon caches); it keeps them in
+  `$PKG_DBDIR/triggers`. Thus `freebsd-pkg` runs `pkg triggers` after
+  each command.
 
 The licences are BSD and others that allow this. The FreeBSD packages keep
 their own licences.
@@ -582,8 +590,17 @@ select operation `SDEV_OP_EMPTY`, and libsockevent asks the driver with
 buffer. With `EV_CLEAR`, `EVFILT_WRITE` and `EVFILT_EMPTY` on a socket
 report one time for each change: after a report, the event waits for a
 send on the socket. Programs that use libinotify use these events.
-Not done: `SCM_CREDS`, `EVFILT_PROCDESC`, `NOTE_ABSTIME` timers,
-`NOTE_LOWAT`.
+Not done: `EVFILT_PROCDESC`, `NOTE_ABSTIME` timers, `NOTE_LOWAT`.
+
+**SCM_CREDS.** A FreeBSD sender gives an `SCM_CREDS` chunk (its contents
+do not matter) to send its credentials, and the receiver gets a `struct
+cmsgcred`. GLib on FreeBSD has no other way to get the credentials of a
+peer, so the `EXTERNAL` authentication of GDBus needs it. UDS puts the
+credentials of the sender in a message when the sender gives an
+`SCM_CREDS` chunk, and also when the receiver set `LOCAL_CREDS`. The
+shim changes the chunk of FreeBSD to the `SCM_CREDS` chunk of MINIX-CS on
+send, and the `struct sockcred` (with `sc_pid`) to a `struct cmsgcred` on
+receive.
 
 **inotify.** GIO of FreeBSD 15 does not use libinotify: it uses the
 inotify of the kernel. The FreeBSD libc makes an inotify descriptor with
@@ -764,9 +781,9 @@ The owner of the project selected these on 2026-12-24:
 * More than 16 real-time signals.
 * `ptrace` and the FreeBSD core file format for FreeBSD processes.
 * Capsicum as a capability of VFS (`cap_rights_limit` on descriptors).
-* Check `struct sockaddr`, `struct ifreq`, `struct cmsgcred` and the
-  `SCM_CREDS` layout against FreeBSD; this design assumes that only
-  `cmsgcred` differs.
+* Check `struct sockaddr` and `struct ifreq` against FreeBSD.
+* `LOCAL_CREDS` and `LOCAL_CREDS_PERSISTENT` of FreeBSD (`struct
+  sockcred` and `struct sockcred2` with `SCM_CREDS2`).
 * Process descriptors in VFS, so that a process descriptor can go to a
   different process and its last close ends the process.
 * Collection of UNIX sockets that are in flight in a cycle: such sockets
