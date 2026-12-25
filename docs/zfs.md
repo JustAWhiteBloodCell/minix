@@ -224,7 +224,8 @@ The ARC uses free memory, and gives it back when programs need it.
   when VM has fewer free pages (`arc_available_memory()`).
 * Done: VM sends a low-memory notification, and a page fault waits for
   memory (below).
-* Open: the speed of ZFS compared with UFS and MFS.
+* Done: the speed of ZFS compared with UFS and MFS: see "Speed" in
+  `ufs.md`. ZFS is near MFS for small files, and near UFS for large files.
 
 #### Low memory: a message from VM
 

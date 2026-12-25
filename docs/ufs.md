@@ -85,10 +85,38 @@ file system before a read request, `msync(2)`, `munmap(2)` or a sync.
 
 ## Limits
 
-* The server does not have soft updates and journals. A file system with soft
-  updates works, but the server writes it without them. Metadata writes that
-  give the order on the disk are synchronous.
+* The server does not have soft updates and journals. A mount for writing
+  clears the flag of soft updates that newfs sets: with the flag, `fsck -p`
+  after a power cut expects only the damage of soft updates, and stops.
+  Metadata writes that give the order on the disk are synchronous.
 * The server does not have snapshots, quotas, ACLs and extended attributes.
+
+## Speed
+
+Times in seconds on QEMU (4 CPUs, 4 GB, an NVMe disk with `cache=none`),
+with `harness/guest/ufs/bench.sh`: the same operations on MFS, UFS and ZFS
+(`compression=off`), on the same disk. The compile test uses a C file of
+10 lines.
+
+| Operation | MFS | UFS | ZFS |
+|---|---|---|---|
+| Write 256 MB (64 KB blocks) | 2.9 | 1.0 to 1.8 | 0.8 to 3.8 |
+| Read 256 MB after a new mount | 2.7 | 0.7 to 0.8 | 1.5 to 2.0 |
+| Write 32 MB (8 KB blocks) | 0.4 to 0.5 | 0.2 | 0.3 to 0.5 |
+| Make 2000 empty files | 0.1 to 0.2 | 0.9 | 0.2 |
+| Remove the 2000 files | 0.04 to 0.09 | 0.4 | 0.1 |
+| Copy `/usr/include` | 0.7 to 1.6 | 2.5 to 2.7 | 0.7 to 1.0 |
+| Remove the copy | 0.15 | 1.0 to 1.1 | 0.3 |
+| Compile a small C file 20 times | 1.3 to 1.4 | 1.4 to 1.5 | 1.4 to 1.5 |
+
+UFS is the fastest for large files. It is the slowest for the operations
+on many small files, because its metadata writes are synchronous (no soft
+updates). On the T480 (SATA SSD), UFS writes 29 to 34 MB/s with 64 KB blocks.
+
+The buffer cache asks VM for the free memory only when it has used a budget
+that the last answer gave (`fbsdvfs_host_mem_low()`). A request for each new
+buffer made UFS write 3.6 MB/s with 3.5 GB of memory (check
+`ufs/vm_info.sh`).
 
 ## The root file system
 
