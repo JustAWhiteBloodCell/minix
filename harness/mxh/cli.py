@@ -96,7 +96,8 @@ def _build(cfg: Config, args) -> int:
             raise HarnessError("netboot needs --url, the address of the web server "
                                "of the host (for example http://192.168.0.10:8770/)")
         build.netboot(cfg, args.url, arch=args.arch, smp=args.smp, x11=args.x11,
-                      sets=args.sets, overlay=args.overlay)
+                      sets=args.sets, overlay=args.overlay,
+                      from_packages=args.from_packages)
         return 0
     if args.prebuilt:
         if args.action not in (None, "run") or args.image_only or args.full or not args.zfs:
@@ -553,7 +554,7 @@ def parser() -> argparse.ArgumentParser:
                         "by spaces (default: minix-base minix-comp, and the X11 sets "
                         "with --x11)")
     p.add_argument("--from-packages", action="store_true",
-                   help="usb, qcow2: take the files of the image from the packages of "
+                   help="usb, qcow2, netboot: take the files of the image from the packages of "
                         "'mxh build packages' (with the database of pkg) in place of the "
                         "sets; qcow2 needs --image-only")
     p.add_argument("--overlay", metavar="DIR", type=Path,

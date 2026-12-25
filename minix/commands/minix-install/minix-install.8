@@ -104,10 +104,18 @@ if they are available and the running system does not have them.
 .It Fl u Ar sets_from
 The directory or the
 .Ql http://
-address of the sets.
+address of the sets, or of a repository of packages with the file
+.Pa SETS .
+A system from packages adds the packages of the sets from such a
+repository with
+.Xr pkg 8 .
 The default is the web server of the network boot (the boot option
+.Ql packages
+or
 .Ql sets ) ,
 or the directory
+.Pa packages
+or
 .Pa sets
 of a USB stick with the USB image.
 .It Fl y

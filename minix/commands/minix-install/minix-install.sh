@@ -199,8 +199,9 @@ select_disk()
 # with more parts of the system. Its file INDEX has a line for each set:
 #	NAME KILOBYTES SHA512
 #
-# A USB image from packages has the directory "packages" in its place: a
-# repository of pkg(8). Its file SETS has a line for each set:
+# A USB image or a network boot from packages has the directory "packages"
+# in its place: a repository of pkg(8). Its file SETS has a line for each
+# set:
 #	NAME KILOBYTES PACKAGE...
 # The questions stay the same; pkg then adds the packages of the sets.
 
@@ -213,13 +214,15 @@ get_set_file()
 	esac
 }
 
-# Find the sets: the option -u, the boot option sets= (network boot), or a
-# USB stick with the USB image. Set sets_from, or leave it empty.
+# Find the sets: the option -u, the boot option packages= or sets= (network
+# boot), or a USB stick with the USB image. Set sets_from, and packages_from
+# for a repository of packages, or leave them empty.
 find_sets()
 {
 	if [ -z "$sets_from" ]
 	then
-		sets_from=$(sysenv sets) || sets_from=
+		sets_from=$(sysenv packages) || sets_from=$(sysenv sets) ||
+		    sets_from=
 	fi
 	if [ -z "$sets_from" ]
 	then
@@ -252,6 +255,13 @@ find_sets()
 	fi
 	[ -n "$sets_from" ] || return 0
 	sets_from=${sets_from%/}
+	# Only a system from packages can add packages: pkg must know the
+	# files of the running system.
+	if [ -f $PKG_DB ] && get_set_file SETS $INDEX 2>>$LOG
+	then
+		packages_from=$sets_from
+		return 0
+	fi
 	get_set_file INDEX $INDEX 2>>$LOG || {
 		echo "$prog: no sets at $sets_from" >&2
 		sets_from=
@@ -351,8 +361,14 @@ add_packages()
 	done
 	echo "Adding the packages of the sets: $sets ..."
 	run mkdir -p $REPOS
-	echo "minix: { url: \"file://$packages_from\", enabled: yes," \
-	    "signature_type: none }" >$REPOS/minix.conf
+	case $packages_from in
+	http://*|https://*)	url=$packages_from ;;
+	*)			url=file://$packages_from ;;
+	esac
+	# The repository of the installation medium is not signed, as the
+	# sets: the system came from the same medium.
+	echo "minix: { url: \"$url\", enabled: yes, signature_type: none }" \
+	    >$REPOS/minix.conf
 	run pkg -r $TARGET -o REPOS_DIR=$REPOS -o PKG_CACHEDIR=$TARGET/tmp/pkg \
 	    -o ASSUME_ALWAYS_YES=yes install -q $list
 	run rm -rf $TARGET/tmp/pkg

@@ -906,7 +906,8 @@ def ipxe_image(cfg: Config, url: str, out_dir: Path) -> Path:
 
 def netboot(cfg: Config, url: str, arch: str = "i386", smp: bool = False,
             x11: bool = False, sets: str | None = None,
-            overlay: Path | None = None, out_dir: Path | None = None) -> Path:
+            overlay: Path | None = None, out_dir: Path | None = None,
+            from_packages: bool = False) -> Path:
     """Make the files of the network boot from the last build, and return their directory.
 
     The boot has two stages. iPXE (ipxe.usb or ipxe-efi.img, from a USB
@@ -932,6 +933,10 @@ def netboot(cfg: Config, url: str, arch: str = "i386", smp: bool = False,
     the kernel and the boot modules of usb_files(), grub.cfg, grub.pxe,
     netboot.img, boot.ipxe, ipxe.usb, ipxe-efi.img and the sets for
     minix-install(8). A web server on the host gives the directory at url.
+
+    With from_packages, the root file system comes from the packages (as
+    usb_files()), and the directory gets the repository "packages" of
+    install_packages() in place of the sets.
     """
     parts = urllib.parse.urlsplit(url)
     if parts.scheme != "http" or not parts.hostname:
@@ -939,7 +944,7 @@ def netboot(cfg: Config, url: str, arch: str = "i386", smp: bool = False,
     server = f"{parts.hostname}:{parts.port or 80}"
     base = parts.path.rstrip("/")
     pc_dir = grub_pc_dir(cfg)
-    usb_dir, usb_log = usb_files(cfg, arch, smp, x11, sets, overlay)
+    usb_dir, usb_log = usb_files(cfg, arch, smp, x11, sets, overlay, from_packages)
     out_dir = out_dir or cfg.state / "netboot"
     out_dir.mkdir(parents=True, exist_ok=True)
     for old in out_dir.glob("mod*"):
@@ -948,10 +953,17 @@ def netboot(cfg: Config, url: str, arch: str = "i386", smp: bool = False,
         shutil.copy2(f, out_dir / f.name)
     menu = (usb_dir / "boot" / "grub" / "grub.cfg").read_text()
     menu = menu.replace("/boot/minix/", f"{base}/")
-    # minix-install gets the sets from the web server.
-    menu = menu.replace("bootramdisk=1", f"bootramdisk=1 sets=http://{server}{base}/sets")
+    # minix-install gets the sets or the packages from the web server.
+    kind = "packages" if from_packages else "sets"
+    option = f"bootramdisk=1 {kind}=http://{server}{base}/{kind}"
+    menu = menu.replace("bootramdisk=1", option)
     (out_dir / "grub.cfg").write_text(menu)
-    install_sets(cfg, arch, smp, out_dir / "sets")
+    for old in ("sets", "packages"):
+        shutil.rmtree(out_dir / old, ignore_errors=True)
+    if from_packages:
+        install_packages(cfg, arch, smp, out_dir / "packages")
+    else:
+        install_sets(cfg, arch, smp, out_dir / "sets")
     early = out_dir / "grub-early.cfg"
     early.write_text(f"set root=(http,{server})\nconfigfile {base}/grub.cfg\n")
     subprocess.run(["grub-mkimage", "-d", str(pc_dir), "-O", "i386-pc-pxe",
@@ -967,8 +979,7 @@ def netboot(cfg: Config, url: str, arch: str = "i386", smp: bool = False,
                             ignore=lambda d, names: [n for n in ("sets", "packages")
                                                      if d == str(usb_dir) and n in names])
             menu = tree / "boot" / "grub" / "grub.cfg"
-            text = menu.read_text().replace(
-                "bootramdisk=1", f"bootramdisk=1 sets=http://{server}{base}/sets")
+            text = menu.read_text().replace("bootramdisk=1", option)
             menu.unlink()
             menu.write_text(text)
             usb_iso(cfg, arch, smp, tree, out_dir / "netboot.img", usb_log)

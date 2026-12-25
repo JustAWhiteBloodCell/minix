@@ -5054,6 +5054,9 @@ SUITES = {
     "amd64-disk": "Boot the latest amd64 snapshot from an IDE disk to the login prompt (no node).",
     "usb-boot": "Make the USB image of the last amd64 SMP build and boot it from a USB stick "
                 "with a BIOS and with UEFI (no node).",
+    "netboot-install": "Make the network boot files of the last amd64 SMP build from the "
+                       "packages, boot them with a BIOS, and install the system on a virtio "
+                       "disk with the packages of the compiler from the web server (no node).",
     "netboot-boot": "Make the network boot files of the last amd64 SMP build and boot them "
                     "with iPXE and GRUB over HTTP, with a BIOS and with UEFI (no node).",
     "qcow2-boot": "Boot the writable disk image of the last 'mxh build qcow2 --arch amd64 --smp' "
@@ -5074,6 +5077,7 @@ SUITES = {
 
 # Suites that start their own QEMU and do not use a node.
 HOST_SUITES = {"amd64-boot", "amd64-init", "amd64-disk", "usb-boot", "netboot-boot",
+               "netboot-install",
                "qcow2-boot", "install", "install-packages", "packages", "update", "makefs"}
 
 
@@ -5523,6 +5527,90 @@ def _netboot_boot(cfg: Config, log) -> int:
                     results[f"{boot}: {title}"] = text in vm.text
                 for word in CONSOLE_ERRORS:
                     results[f"{boot}: no '{word}' on the console"] = word not in vm.text
+        finally:
+            server.shutdown()
+    return _report(results, log)
+
+
+def _netboot_install(cfg: Config, log) -> int:
+    """Make the network boot files of the last amd64 SMP build from the
+    packages (mxh build netboot --from-packages) with the packages of
+    minix-base, and boot them with a BIOS as _netboot_boot() does.
+    minix-install must get the file SETS and the packages of the compiler
+    from the web server, and install them with pkg on a virtio disk."""
+    results: dict[str, bool] = {}
+    with tempfile.TemporaryDirectory(dir=cfg.state) as name:
+        tmp = Path(name)
+        www = tmp / "www"
+        requests: list[str] = []
+
+        class Handler(netboot_serve.RangeHandler):
+            def do_GET(self) -> None:
+                requests.append(self.path)
+                super().do_GET()
+
+            def log_message(self, *args) -> None:
+                pass
+
+        handler = functools.partial(Handler, directory=str(www))
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            build.netboot(cfg, f"http://10.0.2.2:{server.server_address[1]}/", arch="amd64",
+                          smp=True, sets="minix-base", out_dir=www, from_packages=True)
+            stick, qmp, target = tmp / "stick.qcow2", tmp / "qmp.sock", tmp / "target.qcow2"
+            subprocess.run(["qemu-img", "create", "-q", "-f", "qcow2", "-F", "raw", "-b",
+                            str(www / "ipxe.usb"), str(stick)], check=True)
+            subprocess.run(["qemu-img", "create", "-q", "-f", "qcow2", str(target), "16G"],
+                           check=True)
+            cmd = ["qemu-system-x86_64", "-machine", "pc",
+                   "-accel", "kvm" if kvm_available() else "tcg",
+                   "-cpu", "host" if kvm_available() else "max", "-m", "3072",
+                   "-smp", "2", "-display", "none", "-no-reboot", "-serial", "stdio",
+                   "-qmp", f"unix:{qmp},server=on,wait=off",
+                   "-netdev", "user,id=net0", "-device", "e1000,netdev=net0",
+                   "-drive", f"if=none,id=stick,file={stick},format=qcow2",
+                   "-device", "qemu-xhci",
+                   "-device", "usb-storage,drive=stick,bootindex=1",
+                   "-drive", f"if=none,id=target,file={target},format=qcow2",
+                   "-device", "virtio-blk-pci,drive=target,disable-legacy=on"]
+            log(f"# {' '.join(cmd)}\n")
+            vm = _SerialQemu(cmd, qmp, log)
+            try:
+                deadline = time.time() + 180
+                while "/grub.cfg" not in requests and time.time() < deadline:
+                    time.sleep(1)
+                deadline = time.time() + 60
+                while _screen(vm.qmp, tmp / "screen.ppm")[2] < 0.02 and \
+                        time.time() < deadline:
+                    time.sleep(1)
+                time.sleep(1)
+                _select_grub_entry(vm, USB_SERIAL_ENTRY)
+                results["the system comes to the login prompt"] = vm.wait_for("login:", 600)
+                if results["the system comes to the login prompt"]:
+                    vm.type("root")
+                    vm.wait_for("# ", 30)
+                    ok, text = _command(vm, "sysenv packages")
+                    results["the boot option packages= gives the repository"] = \
+                        ok and "/packages" in text
+                    ok, _ = _command(vm, "minix-install -y -s minix-comp -H mxhtest "
+                                         "-z UTC vtbd0", 1800)
+                    results["minix-install installs the system with the packages"] = ok
+                    if not ok:
+                        _command(vm, "tail -n 30 /tmp/minix-install.log")
+                    ok, _ = _command(vm, "mount /dev/vtbd0s2 /mnt && "
+                                         "pkg -r /mnt info -e minix-clang && "
+                                         "test -x /mnt/usr/bin/clang", 60)
+                    results["pkg of the installed system knows the packages of the "
+                            "compiler"] = ok
+                    _command(vm, "umount /mnt")
+                results["minix-install gets SETS and packages over HTTP"] = \
+                    "/packages/SETS" in requests and \
+                    any(r.startswith("/packages/minix-clang-") for r in requests)
+            finally:
+                vm.stop()
+            for word in CONSOLE_ERRORS:
+                results[f"no '{word}' on the console"] = word not in vm.text
         finally:
             server.shutdown()
     return _report(results, log)
@@ -6467,6 +6555,8 @@ def run_host_suite(cfg: Config, suite: str) -> int:
             status = _amd64_disk(cfg, log)
         elif suite == "usb-boot":
             status = _usb_boot(cfg, log)
+        elif suite == "netboot-install":
+            status = _netboot_install(cfg, log)
         elif suite == "netboot-boot":
             status = _netboot_boot(cfg, log)
         elif suite == "qcow2-boot":

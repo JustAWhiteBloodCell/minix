@@ -399,14 +399,18 @@ virtio disks, and starts it from them. If the last build was made with
 
 ### Images from packages
 
-With `--from-packages`, `mxh build usb` and `mxh build qcow2 --image-only`
-take the files of the image from the packages of the last build (run
+With `--from-packages`, `mxh build usb`, `mxh build netboot` and
+`mxh build qcow2 --image-only` take the files of the image from the packages of the last build (run
 `mxh build packages` first), in place of the sets. `pkg -r` installs the
 packages into an empty directory, and the image gets the files, the database
 of `pkg` and the owners and modes that `pkg` gave the files. `pkg` on the
 system then knows all its packages, and can update them.
 
 * The qcow2 image has all packages.
+* The USB image has the repository in the directory `packages`; the
+  network boot files have it in `packages` of the web server, and the boot
+  option `packages=` gives its address. `minix-install` adds the packages of
+  the sets from it with `pkg`, also over HTTP.
 * An image with an X11 set also gets the packages of all ports (run
   `mxh build packages --with-ports`). Their files replace the files of the
   base X packages.
@@ -989,6 +993,7 @@ Speed on KVM (`mxh bench`, median of 3 runs, 64 MiB with `dd bs=64k`):
 | `amd64-init` | Boot test of the amd64 system servers. It does not use a node. Build first with `mxh build --arch amd64 --checks-only`. The suite boots the real boot modules with the init check as the init module. The init check looks for addresses above 4 GB that a 32-bit field truncates, and runs `fork`, `exec` and `wait`. The suite reads the serial console. See `docs/amd64.md`. | 15 seconds |
 | `amd64-disk` | Boot test of the amd64 system from a disk. It does not use a node. Build first with `mxh build --arch amd64`. The suite boots the latest amd64 snapshot with the disk image on an IDE disk (at_wini), through a copy-on-write overlay. It checks that the root file system is mounted, that at_wini uses DMA, and that the system comes to the login prompt with no panic. | 1 minute |
 | `usb-boot` | Boot test of the USB image (see "USB images"). It does not use a node. The suite makes the image from the last amd64 SMP build, and starts it in QEMU from a USB stick on an xHCI controller with SeaBIOS and with UEFI (OVMF), and from a CD with UEFI. It selects the serial console entry of the GRUB menu. It checks that the RAM disk is the root file system, that no disk driver starts although the machine has a disk, and that the system comes to the login prompt with no panic. With UEFI, it also checks the clock and the text on the screen, and makes the kernel panic to check that the screen shows the message. | 3 minutes |
+| `netboot-install` | Installation from the network boot (see "Network boot"). It does not use a node. The suite makes the network boot files of the last amd64 SMP build from the packages (`--from-packages`) with the packages of minix-base, and boots them with SeaBIOS. `minix-install` must get the file `SETS` and the packages of the compiler from the web server, and install them on a virtio disk; `pkg -r` of the installed disk must know them. Run `mxh build packages` first. | 10 minutes |
 | `netboot-boot` | Boot test of the network boot (see "Network boot"). It does not use a node. The suite makes the network boot files of the last amd64 SMP build with the sets of minix-base, gives them with a web server on the host, and starts iPXE in QEMU from a USB stick with SeaBIOS (`ipxe.usb`) and with UEFI (`ipxe-efi.img`, OVMF). It checks that GRUB gets `grub.cfg` over HTTP, and that the system comes to the login prompt with the RAM disk as the root file system and with no panic. | 10 minutes |
 | `qcow2-boot` | Boot test of the writable disk image (see "Writable disk images"). It does not use a node. Make the image first with `mxh build qcow2 --arch amd64 --smp`. The suite starts the image in QEMU with SeaBIOS and GRUB, from an IDE disk, a virtio disk and a SATA disk, with UEFI (OVMF) from a virtio disk and an NVMe disk, and from a USB stick (xHCI) on a computer whose SATA disk has ext4, on a copy-on-write overlay. In the USB boot, the root file system, `/usr` and `/home` must be on the stick (`da0`), and the SATA disk must also be there (`ada0`). It selects the serial console entry of the GRUB menu and logs in as root. In the first boot it writes a file; in the other boots the file must be there. It also checks that `lsblk` shows the EFI system partition, that an empty CD drive is not a disk, that a disc in it has the correct size, and that there is no panic. | 3 minutes |
 | `install-packages` | Installation of a system from packages (see "Images from packages"). It does not use a node. Run `mxh build packages` first. The suite makes a USB image from the packages, and does the test of the `install` suite on a virtio disk. `minix-install` adds the packages of the compiler and of X11 with `pkg`. On the installed system, `pkg` must know these packages and find no changed file. | 5 minutes |
