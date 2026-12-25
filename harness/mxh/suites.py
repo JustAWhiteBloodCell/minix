@@ -1861,6 +1861,10 @@ UFS_CHECKS = [
      "(the leader ended before the thread of the pool sent the reply, and "
      "VFS wrote \"ignoring failed umount attempt\")",
      "true", "sh umount_sigterm.sh"),
+    ("a mount for writing clears the flag of soft updates of newfs (the "
+     "service has no soft updates; with the flag, fsck -p after a power cut "
+     "stopped with \"UNEXPECTED SOFT UPDATE INCONSISTENCY\")", "true",
+     "sh softdep.sh"),
 ]
 
 # A check that deadlocks must not stop the guest agent: run the program in the
@@ -2404,6 +2408,66 @@ def _ufs_root_power_cut(node: Node, log) -> int:
     ok = token in out and all(f"writable {d}" in out for d in ("/", "/usr", "/home"))
     log(f"{'PASS' if ok else 'FAIL'}  {title}\n")
     return not ok
+
+
+# The power cuts of _ufs_disk_power_cut(), and its disk (an NVMe disk).
+UFS_POWER_CUTS = 3
+UFS_CUT_DISK = "nda0"
+# A shell loop that changes the metadata of the directory $1 all the time.
+UFS_CUT_WRITER = ("n=0; while :; do date >>$1/log; echo $n >$1/t.$n && mv $1/t.$n $1/t; "
+                  "mkdir $1/n.$n && rmdir $1/n.$n; cp -R /etc $1/e.$((n % 4)); "
+                  "rm -rf $1/e.$(((n + 2) % 4)); n=$((n + 1)); done")
+
+
+def _ufs_disk_power_cut(node: Node, log) -> int:
+    """Cut the power of a node while a process changes files on UFS.
+
+    The file system comes from newfs, which turns soft updates on. The ufs
+    service has none: its mount must clear their flag, or fsck_ffs -p stops at
+    the damage of synchronous metadata ("UNEXPECTED SOFT UPDATE
+    INCONSISTENCY"). After each start, fsck_ffs -p must repair the file
+    system. A file whose size ended in a hole gets a shorter size, but keeps
+    its indirect block: a second fsck_ffs -p clears it, as the boot after the
+    next power cut does. fsck_ffs -n must then find no error. Return the
+    number of failures.
+    """
+    image = node.machine.run_dir / "ufs-cut.img"
+    with open(image, "wb") as f:
+        f.truncate(256 << 20)
+    extra = ["-drive", f"file={image},if=none,id=cut,format=raw",
+             "-device", f"nvme,drive=cut,serial={UFS_CUT_DISK}"]
+    disk = f"/dev/{UFS_CUT_DISK}"
+    node.machine.stop()
+    failures = 0
+    try:
+        node.start(extra=extra)
+        # The copies that the writer removes at once: their blocks go to new
+        # files and indirect blocks.
+        node.run_checked(f"newfs {disk} >/dev/null && mkdir -p /mnt/cut && "
+                         f"mount -t ufs {disk} /mnt/cut && "
+                         "for i in 0 1 2 3; do cp -R /etc /mnt/cut/e.$i; done; "
+                         "umount /mnt/cut", timeout=300)
+        for cycle in range(1, UFS_POWER_CUTS + 1):
+            node.run_checked(f"mkdir -p /mnt/cut && mount -t ufs {disk} /mnt/cut && "
+                             f"(sh -c '{UFS_CUT_WRITER}' sh /mnt/cut </dev/null "
+                             ">/dev/null 2>&1 &)")
+            time.sleep(2 + secrets.randbelow(4000) / 1000)
+            node.machine.stop(force=True)
+            node.start(extra=extra)
+            run = node.run(f"fsck_ffs -p {disk}; echo fsck-status $?; "
+                           f"fsck_ffs -p -f {disk}; echo fsck-status $?; "
+                           f"fsck_ffs -n -f {disk}", timeout=300)
+            errors = re.findall(r"^[A-Z]{2,}[A-Z ]*[A-Z]\b.*$", run.output, re.M)
+            ok = run.output.count("fsck-status 0") == 2 and not errors
+            failures += not ok
+            log(f"{'PASS' if ok else 'FAIL'}  power cut {cycle} of {UFS_POWER_CUTS} while "
+                "a process changes files on a UFS file system of newfs: fsck_ffs -p "
+                f"repairs it\n{run.output}\n")
+    finally:
+        node.machine.stop()
+        node.start()
+        image.unlink(missing_ok=True)
+    return failures
 
 
 def _service_cpu_option(node: Node, log) -> int:
@@ -6812,6 +6876,7 @@ def run_tests(cfg: Config, node: Node, suite: str, only: str | None,
             status = _guest_checks(cfg, node, log, "ufs", UFS_CHECKS,
                                    UFS_CHECK_SECONDS)
             status += _ufs_root_power_cut(node, log)
+            status += _ufs_disk_power_cut(node, log)
         elif suite == "zfs":
             status = _zfs(cfg, node, log)
         elif suite == "dtrace":

@@ -364,10 +364,25 @@ checkinode(ino_t inumber, struct inodesc *idesc, int rebuiltcg)
 		if (debug)
 			printf("invalid indirect addr: %ju\n",
 			    (uintmax_t)DIP(dp, di_ib[j]));
-		pfatal("INVALID INDIRECT BLOCK");
+		/*
+		 * The size of the file ends before the blocks of this
+		 * pointer: they have no data of the file. A power cut can
+		 * leave such a pointer without soft updates, and the
+		 * adjustment of a size that ends in a hole (below) leaves
+		 * it. Preen clears it; the block count and the bitmaps are
+		 * repaired later.
+		 */
+		if (preen)
+			pwarn("INVALID INDIRECT BLOCK");
+		else
+			pfatal("INVALID INDIRECT BLOCK");
 		ginode(inumber, &ip);
 		prtinode(&ip);
-		if (reply("CLEAR") == 1) {
+		if (preen) {
+			printf(" (CLEARED)\n");
+			DIP_SET(ip.i_dp, di_ib[j], 0);
+			inodirty(&ip);
+		} else if (reply("CLEAR") == 1) {
 			DIP_SET(ip.i_dp, di_ib[j], 0);
 			inodirty(&ip);
 		}

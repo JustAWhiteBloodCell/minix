@@ -25,6 +25,9 @@ COPTS.${f}+=	-Wno-error
 # unmount. In MINIX-CS VFS owns the mounts: fbsdvfs_fsfail_unmount() keeps
 # the file system mounted, and VFS unmounts it.
 CPPFLAGS.ffs_vfsops.c+=	-Ddounmount=fbsdvfs_fsfail_unmount
+# The service has no soft updates: ufs_softdep_mount() (ffs_notyet.c) clears
+# their flag in the superblock.
+CPPFLAGS.ffs_vfsops.c+=	-Dsoftdep_mount=ufs_softdep_mount
 
 # make does not see a change of the CPPFLAGS above: the objects also
 # depend on this Makefile.

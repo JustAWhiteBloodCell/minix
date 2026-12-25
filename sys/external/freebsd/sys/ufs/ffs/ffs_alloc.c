@@ -2240,6 +2240,18 @@ gotit:
 			return (error);
 		if (cgp->cg_initediblk == old_initediblk)
 			cgp->cg_initediblk += INOPB(fs);
+		/*
+		 * MINIX-CS: fsck_ffs(8) reads only the inodes below
+		 * cg_initediblk. Without soft updates, nothing else writes
+		 * the cylinder group before the new inode and its directory
+		 * entry: after a power cut, fsck found the entry of an
+		 * "UNALLOCATED" inode. Write the cylinder group now.
+		 */
+		if (!DOINGSOFTDEP(ITOV(ip))) {
+			(void)bwrite(bp);
+			UFS_LOCK(ump);
+			goto check_nifree;
+		}
 		goto restart;
 	}
 	cgp->cg_irotor = ipref;
