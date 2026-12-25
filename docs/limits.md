@@ -32,6 +32,8 @@ descriptor limits of a process.
 | kqueue events of all kqueues | 16384 | `vfs_knotes` (256 to 1048576) | no fixed limit | `max_user_watches`, from the memory |
 | `FD_SETSIZE` (select(2) of a program) | 1024 | none | 1024 | 1024 |
 | Pipes and sockets of all processes (PFS inodes) | 16384 | `pfs_inodes` (64 to 1048576) | from the memory | `fs.file-max` |
+| Files in use and cached in an MFS file system (MFS inodes) | 8192 | `mfs_inodes` (64 to 1048576) | not applicable | not applicable |
+| Files in use and cached in an ext2 file system (ext2 inodes) | 8192 | `ext2_inodes` (64 to 1048576) | from the memory | from the memory |
 
 A process can make its soft limit as large as its hard limit with
 `setrlimit(2)`. Only root can make the hard limit larger, up to 65536.
@@ -115,9 +117,8 @@ is not changed yet.
   3. Let IS and MIB allocate their copies of the tables when they need
      them.
   4. Then raise `NR_PROCS` and `NR_PIDS` (30000) to the values of FreeBSD.
-* lwIP: 256 TCP sockets, 256 UDP sockets, 16 raw sockets. The memory
-  pools of lwIP grow with the number of TCP sockets.
-* The file systems MFS and ext2 have 512 inodes in memory. UFS has no
-  fixed limit.
+* lwIP: the number of TCP, UDP and raw sockets is fixed when the system
+  is built. The memory pools of lwIP grow with the number of TCP sockets.
+* hgfs and vbfs (libsffs) have a fixed table of inodes.
 * The sizes of the PTY, UDS, SHMFS and IPC tables are fixed when
   the system is built.

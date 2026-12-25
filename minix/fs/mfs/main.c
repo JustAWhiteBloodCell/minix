@@ -1,6 +1,7 @@
 #include "fs.h"
 #include "buf.h"
 #include "inode.h"
+#include <stdlib.h>
 
 
 /* SEF functions and variables. */
@@ -52,16 +53,14 @@ static void sef_local_startup()
 static int sef_cb_init_fresh(int UNUSED(type), sef_init_info_t *UNUSED(info))
 {
 /* Initialize the Minix file server. */
-  int i;
-
   lmfs_may_use_vmcache(1);
 
-  /* Init inode table */
-  for (i = 0; i < NR_INODES; ++i) {
-	inode[i].i_count = 0;
-	cch[i] = 0;
-  }
-	
+  /* Allocate the inode table. */
+  nr_inodes = env_table_size(INODES_PARAM, INODES_DEFAULT, INODES_MIN,
+	INODES_MAX, TRUE);
+  if ((inode = calloc(nr_inodes, sizeof(inode[0]))) == NULL)
+	panic("MFS: no memory for %u inodes", nr_inodes);
+
   init_inode_cache();
 
   lmfs_buf_pool(DEFAULT_NR_BUFS);
@@ -82,26 +81,4 @@ static void sef_cb_signal_handler(int signo)
   fsdriver_terminate();
 }
 
-
-#if 0
-/*===========================================================================*
- *				cch_check				     *	
- *===========================================================================*/
-static void cch_check(void) 
-{
-  int i;
-
-  for (i = 0; i < NR_INODES; ++i) {
-	if (inode[i].i_count != cch[i] && req_nr != REQ_GETNODE &&
-	    req_nr != REQ_PUTNODE && req_nr != REQ_READSUPER &&
-	    req_nr != REQ_MOUNTPOINT && req_nr != REQ_UNMOUNT &&
-	    req_nr != REQ_SYNC && req_nr != REQ_LOOKUP) {
-		printf("MFS(%d) inode(%lu) cc: %d req_nr: %d\n", sef_self(),
-			inode[i].i_num, inode[i].i_count - cch[i], req_nr);
-	}
-	  
-	cch[i] = inode[i].i_count;
-  }
-}
-#endif
 

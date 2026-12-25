@@ -52,7 +52,7 @@ void discard_preallocated_blocks(struct inode *rip)
 
   /* Discard all allocated blocks.
    * Probably there are just few blocks on the disc, so forbid preallocation.*/
-  for(rip = &inode[0]; rip < &inode[NR_INODES]; rip++) {
+  for(rip = &inode[0]; rip < &inode[nr_inodes]; rip++) {
 	rip->i_prealloc_count = rip->i_prealloc_index = 0;
 	rip->i_preallocation = 0; /* forbid preallocation */
 	for (i = 0; i < EXT2_PREALLOC_BLOCKS; i++) {

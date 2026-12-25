@@ -3,13 +3,16 @@
 
 /* Tables sizes */
 
-#define NR_INODES        512    /* # slots in "in core" inode table;
-				 * should be more or less the same as
-				 * NR_VNODES in vfs
-				 */
+/* The inodes in memory: each file that VFS has open or keeps in its vnode
+ * cache holds one. The boot parameter ext2_inodes gives the number.
+ */
+#define INODES_PARAM	"ext2_inodes"
+#define INODES_DEFAULT	8192
+#define INODES_MIN	64
+#define INODES_MAX	(1 << 20)
 #define GETDENTS_BUFSIZ  257
 
-#define INODE_HASH_LOG2   7     /* 2 based logarithm of the inode hash size */
+#define INODE_HASH_LOG2  10     /* 2 based logarithm of the inode hash size */
 #define INODE_HASH_SIZE   ((unsigned long)1<<INODE_HASH_LOG2)
 #define INODE_HASH_MASK   (((unsigned long)1<<INODE_HASH_LOG2)-1)
 

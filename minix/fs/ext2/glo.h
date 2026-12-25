@@ -11,8 +11,6 @@
 /* The following variables are used for returning results to the caller. */
 EXTERN int err_code;        /* temporary storage for error number */
 
-EXTERN int cch[NR_INODES];
-
 EXTERN dev_t fs_dev;              /* The device that is handled by this FS proc
                                    */
 

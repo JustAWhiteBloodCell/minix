@@ -184,7 +184,7 @@ void fs_unmount(void)
    * check only: VFS expects the unmount to succeed either way.
    */
   count = 0;
-  for (rip = &inode[0]; rip < &inode[NR_INODES]; rip++)
+  for (rip = &inode[0]; rip < &inode[nr_inodes]; rip++)
 	  if (rip->i_count > 0 && rip->i_dev == fs_dev) count += rip->i_count;
   if (count != 1)
 	printf("ext2: file system has %d in-use inodes!\n", count);

@@ -1726,6 +1726,9 @@ REGRESS_CHECKS = [
     ("after wait(2), the files of the file mappings of the child are closed: "
      "an unmount at once does not give EBUSY",
      "cc -o exit_unmap exit_unmap.c", "sh exit_unmap.sh ."),
+    ("2000 files of one file system open at the same time (MFS and ext2 had 512 "
+     "inodes in memory)",
+     "cc -o fs_open_many fs_open_many.c", "sh fs_open_many.sh ."),
     ("sigaltstack(2) and SA_ONSTACK",
      "cc -o sigaltstack sigaltstack.c -lpthread", "./sigaltstack"),
     ("the return from a system call takes no interrupt in kernel mode",

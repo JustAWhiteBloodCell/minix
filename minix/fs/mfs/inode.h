@@ -48,7 +48,8 @@ EXTERN struct inode {
   LIST_ENTRY(inode) i_hash;     /* hash list */
   TAILQ_ENTRY(inode) i_unused;  /* free and unused list */
   
-} inode[NR_INODES];
+} *inode;
+EXTERN unsigned int nr_inodes;	/* number of entries in inode */
 
 /* list of unused/free inodes: all inodes with an i_count of 0, and inodes that
  * inode_ref_cached() took into use without a change of the list

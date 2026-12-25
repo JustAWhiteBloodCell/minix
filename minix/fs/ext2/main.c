@@ -1,6 +1,7 @@
 #include "fs.h"
 #include "buf.h"
 #include "inode.h"
+#include <stdlib.h>
 #include <string.h>
 #include <minix/optset.h>
 
@@ -83,11 +84,11 @@ static int sef_cb_init_fresh(int UNUSED(type), sef_init_info_t *UNUSED(info))
 
   lmfs_may_use_vmcache(1);
 
-  /* Init inode table */
-  for (i = 0; i < NR_INODES; ++i) {
-	inode[i].i_count = 0;
-	cch[i] = 0;
-  }
+  /* Allocate the inode table. */
+  nr_inodes = env_table_size(INODES_PARAM, INODES_DEFAULT, INODES_MIN,
+	INODES_MAX, TRUE);
+  if ((inode = calloc(nr_inodes, sizeof(inode[0]))) == NULL)
+	panic("ext2: no memory for %u inodes", nr_inodes);
 
   init_inode_cache();
 

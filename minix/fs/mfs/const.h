@@ -5,12 +5,15 @@
 #define V2_NR_DZONES       7	/* # direct zone numbers in a V2 inode */
 #define V2_NR_TZONES      10	/* total # zone numbers in a V2 inode */
 
-#define NR_INODES        512	/* # slots in "in core" inode table,
-				 * should be more or less the same as
-				 * NR_VNODES in vfs
-				 */
+/* The inodes in memory: each file that VFS has open or keeps in its vnode
+ * cache holds one. The boot parameter mfs_inodes gives the number.
+ */
+#define INODES_PARAM	"mfs_inodes"
+#define INODES_DEFAULT	8192
+#define INODES_MIN	64
+#define INODES_MAX	(1 << 20)
 
-#define INODE_HASH_LOG2   7     /* 2 based logarithm of the inode hash size */
+#define INODE_HASH_LOG2  10     /* 2 based logarithm of the inode hash size */
 #define INODE_HASH_SIZE   ((unsigned long)1<<INODE_HASH_LOG2)
 #define INODE_HASH_MASK   (((unsigned long)1<<INODE_HASH_LOG2)-1)
 

@@ -23,7 +23,7 @@ void fs_sync(void)
 	return; /* nothing to sync */
 
   /* Write all the dirty inodes to the disk. */
-  for(rip = &inode[0]; rip < &inode[NR_INODES]; rip++)
+  for(rip = &inode[0]; rip < &inode[nr_inodes]; rip++)
 	if(rip->i_count > 0 && rip->i_dirt == IN_DIRTY) rw_inode(rip, WRITING);
 
   lmfs_flushall();
