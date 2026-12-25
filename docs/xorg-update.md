@@ -151,9 +151,19 @@ These items need work in MINIX-CS or in the packages:
      libc; an empty `librt` lets programs link with `-lrt` (libevdev).
    * A PS/2 mouse counts Y up. pckbd gives Y down, as HID and evdev do
      (the old `xf86-input-mouse` changes the sign back).
-   * `xf86-input-evdev` needs libudev at configure time, but its code
-     works without it. The X server has no hot plug on MINIX-CS: the
-     configuration names the devices (`harness/guest/xorg/modesetting.conf`).
+   * libudev: the port `libudev-devd` (the libudev of FreeBSD, with no
+     udev daemon) finds the evdev devices and the DRM devices in `/dev`
+     and gets their properties with ioctls. The X server (`-Dudev=true`)
+     adds the input devices with it. Without a configuration, the
+     `modesetting` driver opens the first DRM device with dumb buffers.
+     Thus the X server starts without `xorg.conf`. The platform bus of
+     the X server (`-Dudev_kms=true`, for more than one GPU) needs
+     libpciaccess: a later item.
+     The input server gives `ENXIO` for the evdev device of a slot
+     without a driver: the devfs nodes of all slots are always there,
+     and libudev finds only the slots that have a device. The base
+     system has the FreeBSD names that the port needs: `<net/ethernet.h>`,
+     `LLINDEX()` of `<net/if_dl.h>`, and `ioctl()` in `<sys/ioccom.h>`.
    * Regression checks: `harness/guest/regress/evdev.c` (the ioctls);
      the `smoke` suite reads the PS/2 keyboard and mouse
      (`harness/guest/input/evdevread.c`); the `usb` suite reads the USB
@@ -196,7 +206,7 @@ Each patch that a port needs, with the reason. The goal is an empty list.
 | xorgproto | `0001-minix-csrg-based.patch` | `<X11/Xosdefs.h>` defines `CSRG_BASED` (a BSD system) for MINIX-CS, as for NetBSD. The X server then includes `<termios.h>` and uses the BSD functions. 1 line. |
 | xorg-server | `0001-fb-slot-without-pciaccess.patch` | A server without libpciaccess stops with "Cannot run in framebuffer mode" when a driver claims a frame buffer slot, also when no PCI slot is claimed. The patch makes the check false without libpciaccess, as no PCI slot can be claimed. 1 line; a candidate for upstream. |
 | libevdev | `0001-minix-freebsd-evdev.patch` | libevdev selects its copy of the Linux evdev header by system. The patch gives MINIX-CS the FreeBSD header, as the interface is the one of FreeBSD. 3 lines; a candidate for upstream. |
-| xf86-input-evdev | `0001-libudev-optional.patch` | `configure.ac` stops without libudev, but the code works without it (`HAVE_LIBUDEV`). 1 line; a candidate for upstream. |
+| libudev-devd | `0001-minix-evdev.patch` | libudev-devd asks the sysctl `kern.features.evdev_support` of FreeBSD if the kernel has evdev; the input server of MINIX-CS always has it. 4 lines. |
 | Mesa | `0001-minix-os.patch` | Mesa knows each system by name: the patch adds MINIX-CS to the systems with KMS and DRM (`meson.build`), to the BSD systems of `util/detect_os.h`, and to the systems without the `pthread_setaffinity_np()` of Linux (MINIX-CS has the one of NetBSD, as NetBSD). 9 lines; a candidate for upstream. |
 
 The ports container (`harness/build/ports`) has one patch of a build tool:
@@ -224,7 +234,7 @@ stack must not need them:
 | 2 | pixman, the protocol headers, the client libraries, the X server 26.1 with `modesetting` (no glamor), the input drivers | Xorg starts on the Bochs device and on i915, and answers `xdpyinfo`; `screendump`; the input smoke check | 4 to 6 days; done: the X server on the Bochs device and the input (evdev) (`xorg` suite), and the X server on i915 of the T480 (eDP and HDMI at 1920x1080). The X server uses `xkbcomp` 1.5.0 and xkeyboard-config 2.48 of the ports: the `xkbcomp` of the base system does not know some key symbols of the server |
 | 3 | Mesa with `softpipe`, GLX, EGL and GBM | `glxinfo` and `glxgears` on a node | Done on QEMU: Mesa 26.3.3 with `softpipe` renders through GLX of the X server (`glxinfo`, `glxgears` at approximately 200 frames per second) and through EGL on GBM without X (`harness/guest/xorg/eglgbm.c`). `eglinfo -p gbm` (the EGL default display) needs a DRM render node: it works on i915 of the T480, and not on the Bochs display, which has no render node (as on Linux). The gaps that Mesa found in MINIX-CS, each with a regression check: `pthread_mutex_timedlock()`, the `pshared` attributes, the CPU time clocks (`CLOCK_THREAD_CPUTIME_ID`, `pthread_getcpuclockid()`), `<stdalign.h>`, `<stdnoreturn.h>`, `static_assert`, `sincos()` |
 | 4 | Mesa `iris`, glamor and DRI3 on the T480 | `glxinfo` shows `iris`; `glxgears`; Xorg with glamor | Done: Mesa builds `iris` (with the native `mesa_clc` of the ports container). On the T480, glamor runs on `iris` (OpenGL 4.6 on the UHD 620), and the DRI3 GL clients use `iris` with direct rendering (`glxgears` at the refresh rate of the panel, approximately 180 frames per second without vertical sync). The gaps that this stage found, each with a regression check: the `atexit()` handlers of an object that `dlclose()` unloads, `alloca()` with `-std=c11`, the libraries of the ports that linked with the libraries of the base system, and the render node name of libdrm |
-| 5 | The new stack becomes the default; LXQt work continues on it | all suites with `--x11` | Done: the images from packages (`--from-packages`) with an X11 set have the packages of all ports, and their files replace the files of the base X packages. The X server port installs a default configuration, `/usr/X11R7/etc/X11/xorg.conf`: `modesetting` on `/dev/dri/card0` with glamor, and the evdev devices of the first keyboard and mouse. `/etc/rc` starts the Bochs DRM driver when the PCI bus has the Bochs display of QEMU. The `install-packages` suite starts X on the installed system |
+| 5 | The new stack becomes the default; LXQt work continues on it | all suites with `--x11` | Done: the images from packages (`--from-packages`) with an X11 set have the packages of all ports, and their files replace the files of the base X packages. The X server needs no configuration: `modesetting` finds the DRM device and uses glamor, and libudev gives the input devices. `/etc/rc` starts the Bochs DRM driver when the PCI bus has the Bochs display of QEMU. The `install-packages` suite starts X on the installed system |
 
 The total is approximately 3 to 4 weeks of work. The estimate has a large
 error: stages 2 and 4 can find gaps in MINIX-CS. Long builds of Mesa

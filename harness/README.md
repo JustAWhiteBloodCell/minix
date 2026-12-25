@@ -300,8 +300,8 @@ libdrm, the X server and Mesa (`docs/xorg-update.md`). Each port is a
 directory with `port.toml` (version, source archive and its SHA-256, build
 system, dependencies, options) and a `patches` directory. An optional
 `files` directory has files that the build copies below the prefix, with
-the same relative path (for example the default configuration of the X
-server, `files/etc/X11/xorg.conf`).
+the same relative path (for example `files/etc/X11/xorg.conf` gives
+`/usr/X11R7/etc/X11/xorg.conf`).
 
 * The ports build in their own container (`harness/build/ports`), because
   meson and Mesa need Python 3.9 or later. The libtool of the container

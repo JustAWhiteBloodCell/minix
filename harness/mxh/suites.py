@@ -515,8 +515,13 @@ def _xorg(cfg: Config, node: Node, log) -> int:
 
         failures += _xorg_dirtyfb(cfg, node, log)
         failures += _xorg_server(cfg, node, log, env)
+        # The DRM device has one master: the X server on :1 must be gone.
+        node.run("ps ax | awk '/[X]org :1/ {print $1}' | xargs kill 2>/dev/null; "
+                 "n=0; while ps ax | grep -q '[X]org :1' && [ $n -lt 20 ]; do "
+                 "sleep 1; n=$((n+1)); done")
+        failures += _xorg_noconfig(node, log, env)
     finally:
-        node.run("ps ax | awk '/[m]odetest -M|[X]org :1/ {print $1}' | "
+        node.run("ps ax | awk '/[m]odetest -M|[X]org :[12]/ {print $1}' | "
                  "xargs kill 2>/dev/null; sleep 1; minix-service down bochs")
     return failures
 
@@ -598,6 +603,32 @@ def _xorg_server(cfg: Config, node: Node, log, env: str) -> int:
     failures += _xorg_input(cfg, node, log)
     failures += _xorg_mesa(cfg, node, log, env)
     return failures
+
+
+def _xorg_noconfig(node: Node, log, env: str) -> int:
+    """Start the X server with no configuration file. The modesetting driver
+    must find the DRM device, and libudev must give the keyboard and the
+    mouse of pckbd (/dev/input/event0 and event4) to the evdev driver. The
+    evdev devices of the slots without a driver must not be input devices
+    of the X server."""
+    result = node.run(
+        "test ! -e /etc/X11/xorg.conf && test ! -e /usr/X11R7/etc/X11/xorg.conf && "
+        f"({env} Xorg :2 -nolisten tcp -logfile /tmp/Xorg.2.log > /tmp/Xorg.2.out 2>&1 &); "
+        "n=0; while ! DISPLAY=:2 /usr/X11R7/bin/xinput list > /tmp/xinput2.out 2>&1 "
+        "&& [ $n -lt 30 ]; do sleep 1; n=$((n+1)); done; sleep 2; "
+        "DISPLAY=:2 /usr/X11R7/bin/xinput list; "
+        "grep -e 'modeset(0): using' -e 'config/udev: Adding' /tmp/Xorg.2.log")
+    out = result.output
+    added = re.findall(r"config/udev: Adding input device .*\((/dev/input/event\d+)\)", out)
+    passed = ("MINIX-CS pckbd keyboard" in out and "MINIX-CS pckbd mouse" in out
+              and sorted(set(added)) == ["/dev/input/event0", "/dev/input/event4"])
+    log(f"{'PASS' if passed else 'FAIL'}  the X server starts with no xorg.conf: "
+        f"modesetting finds the DRM device, and libudev gives only the pckbd keyboard "
+        f"and mouse (event0, event4) to the evdev driver\n{out}\n")
+    if not passed:
+        log(node.run("tail -40 /tmp/Xorg.2.log; cat /tmp/Xorg.2.out").output + "\n")
+    node.run("ps ax | awk '/[X]org :2/ {print $1}' | xargs kill 2>/dev/null; sleep 2")
+    return not passed
 
 
 def _xorg_mesa(cfg: Config, node: Node, log, env: str) -> int:
