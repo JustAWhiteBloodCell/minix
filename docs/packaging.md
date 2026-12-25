@@ -198,7 +198,11 @@ the first own recipes. `mxh build packages --with-ports` makes a package of
 each port. The files of a port replace the files of the base system with the
 same path, thus no two packages have the same file.
 
-FreeBSD packages (binary) do not run on MINIX-CS.
+FreeBSD packages (binary) run on the FreeBSD compatibility layer
+(`freebsd-compat.md`), in `/compat/freebsd`. The package `freebsd-runtime`
+(`mxh build packages --with-freebsd`) gives the FreeBSD run time there and
+the command `freebsd-pkg`, which installs FreeBSD packages from
+`pkg.FreeBSD.org`, for example `freebsd-pkg install lxqt`.
 
 ## Faster builds
 

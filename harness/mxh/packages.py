@@ -25,7 +25,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from . import build, ports
+from . import build, freebsd, ports
 from .config import Config, HarnessError
 
 RULES = "distrib/packages/base.rules"
@@ -63,6 +63,8 @@ class Package:
     name: str
     comment: str
     needs: list[str] = dataclasses.field(default_factory=list)
+    # A shell script that pkg runs after it installed the package.
+    post_install: str = ""
 
 
 @dataclasses.dataclass
@@ -216,7 +218,9 @@ def read_tree(root: Path, stage: Path, date: int) -> dict[str, Entry]:
             target.unlink(missing_ok=True)
             target.symlink_to(data)
         elif path.is_dir():
-            kind, data, size = "dir", "", 0
+            # The umask of the host can leave directories writable by the
+            # group: pkg and ldconfig refuse such directories.
+            kind, data, size, mode = "dir", "", 0, mode & ~0o022
             if target.is_symlink() or target.is_file():
                 target.unlink()
             target.mkdir(parents=True, exist_ok=True)
@@ -276,6 +280,78 @@ def read_ports(cfg: Config, entries: dict[str, Entry], stage: Path,
     return found, divided, versions
 
 
+FREEBSD_RUNTIME = "freebsd-runtime"
+FREEBSD_ROOT = "usr/compat/freebsd"
+# The directories of /compat/freebsd that FreeBSD pkg writes to. A new file
+# goes to /compat/freebsd only if its directory is there.
+FREEBSD_DIRS = ("usr/local/bin", "usr/local/sbin", "usr/local/lib", "usr/local/libexec",
+                "usr/local/include", "usr/local/etc", "usr/local/share",
+                "usr/local/var/db/pkg", "usr/local/var/cache/pkg", "var/db", "var/run",
+                "var/tmp", "tmp")
+# The configuration of FreeBSD pkg in /compat/freebsd: pkg cannot get the
+# ABI from the system, and its database is below /compat/freebsd/usr/local.
+FREEBSD_PKG_CONF = """\
+ABI = "FreeBSD:15:amd64";
+OSVERSION = 1502000;
+PKG_DBDIR = "/compat/freebsd/usr/local/var/db/pkg";
+PKG_CACHEDIR = "/compat/freebsd/usr/local/var/cache/pkg";
+"""
+# The kernel modules of FreeBSD do not load on MINIX-CS.
+FREEBSD_REPOS = """\
+FreeBSD-ports-kmods: { enabled: no }
+"""
+# The users and groups of MINIX go into /compat/freebsd/etc (the two systems
+# use the same format), so that pw of package scripts adds to them, and the
+# FreeBSD ldconfig makes the hints file of ld-elf.so.1.
+FREEBSD_POST_INSTALL = """\
+R=/compat/freebsd
+if [ ! -f $R/etc/master.passwd ]; then
+	cp /etc/master.passwd /etc/group $R/etc/
+	chmod 600 $R/etc/master.passwd
+	$R/usr/sbin/pwd_mkdb -p -d $R/etc $R/etc/master.passwd
+fi
+$R/sbin/ldconfig -elf /lib /usr/lib /usr/local/lib
+"""
+
+
+def read_freebsd(cfg: Config, entries: dict[str, Entry], stage: Path,
+                 date: int) -> tuple[Package, list[Entry], str]:
+    """The package FREEBSD_RUNTIME: the FreeBSD files of /compat/freebsd
+    (freebsd.RUNTIME, not changed), the link /compat/freebsd, and the
+    command freebsd-pkg. Return the package, its files and the version of
+    FreeBSD."""
+    with tempfile.TemporaryDirectory(dir=cfg.state) as tmp:
+        root = Path(tmp)
+        top = root / FREEBSD_ROOT
+        top.mkdir(parents=True)
+        with tarfile.open(freebsd.runtime_tgz(cfg)) as tar:
+            tar.extractall(top, filter="tar")
+        for d in FREEBSD_DIRS:
+            (top / d).mkdir(parents=True, exist_ok=True)
+        (top / "usr/local/etc/pkg.conf").write_text(FREEBSD_PKG_CONF)
+        (top / "usr/local/etc/pkg/repos").mkdir(parents=True)
+        (top / "usr/local/etc/pkg/repos/FreeBSD.conf").write_text(FREEBSD_REPOS)
+        (root / "compat").mkdir()
+        (root / "compat" / "freebsd").symlink_to(f"/{FREEBSD_ROOT}")
+        (root / "usr" / "sbin").mkdir()
+        command = root / "usr" / "sbin" / "freebsd-pkg"
+        shutil.copyfile(cfg.repo / "distrib" / "packages" / "freebsd-pkg.sh", command)
+        command.chmod(0o755)
+        files = read_tree(root, stage, date)
+    own = []
+    for name, entry in files.items():
+        if name in entries:
+            if entry.kind != "dir" or entries[name].kind != "dir":
+                raise HarnessError(f"{FREEBSD_RUNTIME}: the system has {name}")
+            continue
+        entries[name] = entry
+        own.append(entry)
+    package = Package(FREEBSD_RUNTIME, f"The FreeBSD {freebsd.RELEASE} run time for "
+                      "FreeBSD programs and packages in /compat/freebsd",
+                      post_install=FREEBSD_POST_INSTALL)
+    return package, own, freebsd.RELEASE.split("-")[0]
+
+
 def divide(rules: Rules, entries: dict[str, Entry]) -> dict[str, list[Entry]]:
     """The files of each package. An error if a file has no package."""
     result, missing = {}, []
@@ -302,7 +378,10 @@ def divide(rules: Rules, entries: dict[str, Entry]) -> dict[str, list[Entry]]:
 
 def digest(package: Package, entries: list[Entry], caps: dict) -> str:
     """A hash of all that a user gets from the package."""
-    data = [dataclasses.asdict(package),
+    fields = dataclasses.asdict(package)
+    if not fields["post_install"]:
+        del fields["post_install"]
+    data = [fields,
             [(*dataclasses.astuple(e), is_config(e)) for e in entries]]
     if caps:
         data.append(caps)
@@ -372,25 +451,25 @@ def capabilities(name: str, number: int) -> dict:
     return {}
 
 
-def origin(name: str, port: bool) -> str:
-    """The origin of a package: ports/NAME for a port, base/NAME for the base
-    system."""
-    return f"{'ports' if port else 'base'}/{name}"
-
-
 def manifest(package: Package, entries: list[Entry], version: str, abi: str, commit: str,
-             content: str, versions: dict[str, str], caps: dict, port: bool = False) -> dict:
-    """The manifest of a package, for 'pkg create -M'. With port, the
-    package and its dependencies are ports."""
+             content: str, versions: dict[str, str], caps: dict,
+             categories: dict[str, str] | None = None) -> dict:
+    """The manifest of a package, for 'pkg create -M'. The origin of the
+    package and of its dependencies is CATEGORY/NAME: base (the base
+    system, the default in categories), ports or compat."""
+    categories = categories or {}
+    category = categories.get(package.name, "base")
     caps = dict(caps)
     notes = caps.pop("annotations", {})
-    return {**caps,
-        "name": package.name, "version": version, "origin": origin(package.name, port),
+    scripts = {"post-install": package.post_install} if package.post_install else {}
+    return {**caps, **({"scripts": scripts} if scripts else {}),
+        "name": package.name, "version": version, "origin": f"{category}/{package.name}",
         "comment": package.comment, "desc": package.comment + ".",
         "maintainer": "minix-cs", "www": WWW, "prefix": "/", "abi": abi,
-        "categories": ["ports" if port else "base"],
+        "categories": [category],
         "annotations": {"commit": commit, "digest": content, **notes},
-        "deps": {need: {"origin": origin(need, port), "version": versions[need]}
+        "deps": {need: {"origin": f"{categories.get(need, 'base')}/{need}",
+                        "version": versions[need]}
                  for need in package.needs},
         "config": [f"/{e.path}" for e in entries if is_config(e)],
     }
@@ -451,12 +530,15 @@ def last_build(cfg: Config, arch: str, smp: bool) -> tuple[dict, list[Path]]:
 
 
 def make(cfg: Config, arch: str, smp: bool = False, repo: Path | None = None,
-         renew: bool = False, number: int | None = None, with_ports: bool = False) -> Path:
+         renew: bool = False, number: int | None = None, with_ports: bool = False,
+         with_freebsd: bool = False) -> Path:
     """Make the packages of the last build, and the catalogue, in the
     repository of the build or in repo. With with_ports, also make a package
-    of each port that 'mxh build ports' built (read_ports). The tests of
-    updates use the other arguments: renew gives all packages a new version,
-    and number is the interface number in place of that of INTERFACE."""
+    of each port that 'mxh build ports' built (read_ports). With
+    with_freebsd, also make the package FREEBSD_RUNTIME (read_freebsd). The
+    tests of updates use the other arguments: renew gives all packages a new
+    version, and number is the interface number in place of that of
+    INTERFACE."""
     record, sets = last_build(cfg, arch, smp)
     obj = build.obj_dir(cfg, arch, smp)
     rules = parse_rules((cfg.repo / RULES).read_text())
@@ -475,8 +557,14 @@ def make(cfg: Config, arch: str, smp: bool = False, repo: Path | None = None,
         port_packages, port_files, port_versions = read_ports(cfg, entries, stage, date)
         if not port_packages:
             raise HarnessError("no ports: run 'mxh build ports' first")
-        replaced = {e.path for files in port_files.values() for e in files}
-        entries = {name: e for name, e in entries.items() if name not in replaced}
+    categories = dict.fromkeys(port_packages, "ports")
+    if with_freebsd:
+        package, files, port_versions[package.name] = read_freebsd(cfg, entries, stage, date)
+        port_packages[package.name], port_files[package.name] = package, files
+        categories[package.name] = "compat"
+    # The files of these packages are not in the packages of the sets.
+    replaced = {e.path for files in port_files.values() for e in files}
+    entries = {name: e for name, e in entries.items() if name not in replaced}
     divided = {**divide(rules, entries), **port_files}
     packages = {**rules.packages, **port_packages}
     number = number or interface(cfg)
@@ -511,7 +599,7 @@ def make(cfg: Config, arch: str, smp: bool = False, repo: Path | None = None,
         item, files = new_index[name], divided[name]
         (work / f"{name}.json").write_text(json.dumps(manifest(
             packages[name], files, item["version"], ABI[arch], record["revision"],
-            item["digest"], versions, caps[name], port=name in port_versions)))
+            item["digest"], versions, caps[name], categories)))
         (work / f"{name}.plist").write_text(plist(files))
         commands.append(f"pkg create -q -r {stage} -M {work}/{name}.json "
                         f"-p {work}/{name}.plist -T 0 -o {new}")

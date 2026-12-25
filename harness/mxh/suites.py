@@ -5031,6 +5031,9 @@ SUITES = {
     "bash": "Run the checks of GNU bash in harness/guest/bash.",
     "libs": "Run the checks of the libraries for LXQt in harness/guest/libs (amd64), with the ports installed.",
     "fbsdkpi": "Run the checks of the FreeBSD driver shim in harness/guest/fbsdkpi (amd64).",
+    "freebsd-runtime": "Install the package freebsd-runtime (mxh build packages "
+                       "--with-freebsd) with pkg, run FreeBSD programs from it, and get "
+                       "the FreeBSD pkg with freebsd-pkg (needs the Internet).",
     "fbsd": "Run FreeBSD programs (harness/guest/fbsd, compiled on the host against "
             "FreeBSD 15) with the FreeBSD binary shim; downloads base.txz of FreeBSD "
             "once (amd64).",
@@ -6006,12 +6009,71 @@ def _packages(cfg: Config, log) -> int:
         "no file contains the path of the checkout": not paths, **mix}, log)
 
 
+# The checks of the freebsd-runtime suite: (title, command). The commands run
+# in this order on the node, after "pkg add" of the package.
+FREEBSD_RUNTIME_CHECKS = [
+    ("/compat/freebsd is a link to /usr/compat/freebsd",
+     "test \"$(readlink /compat/freebsd)\" = /usr/compat/freebsd"),
+    ("the users of MINIX are in the user database of /compat/freebsd",
+     "test -f /compat/freebsd/etc/pwd.db && "
+     "/compat/freebsd/usr/bin/id -un root | grep -x root"),
+    ("ldconfig made the hints file of ld-elf.so.1",
+     "test -s /compat/freebsd/var/run/ld-elf.so.hints"),
+    ("FreeBSD programs of the package run: sh, ls, awk",
+     "/compat/freebsd/bin/sh -c 'echo ok' | grep -x ok && "
+     "/compat/freebsd/bin/ls /compat/freebsd/usr/local/sbin >/dev/null && "
+     "echo 1 2 | /compat/freebsd/usr/bin/awk '{print $1 + $2}' | grep -x 3"),
+    ("pkg check finds no changed file of the package",
+     "pkg check -s freebsd-runtime"),
+    ("freebsd-pkg gets pkg from pkg.FreeBSD.org (signature checked) and runs it",
+     "freebsd-pkg -v && test -x /compat/freebsd/usr/local/sbin/pkg-static"),
+    ("freebsd-pkg installs a FreeBSD package (jq) from pkg.FreeBSD.org, and it runs",
+     "freebsd-pkg install -y jq && echo '{\"a\": [1, 2]}' | "
+     "/compat/freebsd/usr/local/bin/jq -c '.a | add' | grep -x 3"),
+]
+
+
+def _freebsd_runtime(cfg: Config, node: Node, log) -> int:
+    """Install the package freebsd-runtime of the repository of the last amd64
+    SMP build on the node with pkg, then run FREEBSD_RUNTIME_CHECKS."""
+    repo = packages.repository(cfg, "amd64", True)
+    found = sorted(repo.glob(f"{packages.FREEBSD_RUNTIME}-*.pkg"))
+    if not found:
+        log("SKIP  no package freebsd-runtime: run 'mxh build packages --arch amd64 "
+            "--smp --with-freebsd'\n")
+        return 1
+    node.run("pkg delete -y freebsd-runtime >/dev/null 2>&1; "
+             "rm -rf /usr/compat/freebsd /compat")
+    node.push([found[-1]], "/usr/tmp")
+    result = node.run(f"pkg add /usr/tmp/{found[-1].name} && rm /usr/tmp/{found[-1].name}",
+                      timeout=900)
+    failures = not result.ok
+    log(f"{'PASS' if result.ok else 'FAIL'}  pkg add installs freebsd-runtime\n"
+        f"{result.output}\n")
+    if not result.ok:
+        return failures
+    for title, command in FREEBSD_RUNTIME_CHECKS:
+        result = node.run(command, timeout=900)
+        failures += not result.ok
+        log(f"{'PASS' if result.ok else 'FAIL'}  {title}\n{result.output}\n")
+    result = node.run("pkg delete -y freebsd-runtime && test ! -e /compat/freebsd/bin/sh",
+                      timeout=900)
+    failures += not result.ok
+    log(f"{'PASS' if result.ok else 'FAIL'}  pkg delete removes the files of the package\n"
+        f"{result.output}\n")
+    return failures
+
+
 def _port_packages(cfg: Config, log) -> dict[str, bool]:
     """Make the packages of the last build with the ports in a different
     repository, and install them in an empty directory. Nothing if no port
     is built."""
-    if not (ports.work_dir(cfg) / "dest").is_dir():
-        log("SKIP  packages of the ports: run 'mxh build ports --arch amd64 --smp'\n")
+    dest = ports.work_dir(cfg) / "dest"
+    missing = [name for name in ports.all_names(cfg)
+               if not (dest / name / ".mxh-port").is_file()]
+    if missing:
+        log(f"SKIP  packages of the ports: {' '.join(missing)} not built: run "
+            "'mxh build ports --arch amd64 --smp'\n")
         return {}
     with tempfile.TemporaryDirectory(dir=cfg.state) as tmp:
         repo = packages.make(cfg, "amd64", True, repo=Path(tmp) / "repo", with_ports=True)
@@ -6739,6 +6801,8 @@ def run_tests(cfg: Config, node: Node, suite: str, only: str | None,
             status = _guest_checks(cfg, node, log, "libs", LIBS_CHECKS)
         elif suite == "fbsdkpi":
             status = _fbsdkpi(cfg, node, log)
+        elif suite == "freebsd-runtime":
+            status = _freebsd_runtime(cfg, node, log)
         elif suite == "fbsd":
             status = _fbsd(cfg, node, log)
         elif suite == "xorg":

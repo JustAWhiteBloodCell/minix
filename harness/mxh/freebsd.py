@@ -83,7 +83,13 @@ RUNTIME = ("libexec/ld-elf.so.1",
            # database of /compat/freebsd starts as a copy of the database
            # of MINIX (install()).
            "usr/sbin/pw", "usr/sbin/pwd_mkdb", "etc/login.conf",
-           "etc/login.conf.db")
+           "etc/login.conf.db",
+           # The certificate authorities: pkg and curl check the
+           # certificates of HTTPS servers (pkg.FreeBSD.org) with them.
+           "etc/ssl/cert.pem", "etc/ssl/certs", "etc/ssl/openssl.cnf",
+           # The bootstrap program of pkg: it gets pkg from pkg.FreeBSD.org
+           # and checks its signature.
+           "usr/sbin/pkg")
 
 
 def release_dir(cfg: Config) -> Path:
@@ -130,19 +136,27 @@ def sysroot(cfg: Config) -> Path:
     return root
 
 
+# The format of the tar file of runtime_tgz(): each file one time.
+RUNTIME_FORMAT = "2"
+
+
 def runtime_tgz(cfg: Config) -> Path:
     """A tar file of the RUNTIME files, to extract in /compat/freebsd. Its
-    name changes when RUNTIME changes."""
-    key = hashlib.sha256("\n".join(RUNTIME).encode()).hexdigest()[:12]
+    name changes when RUNTIME or the format of the tar file changes."""
+    key = hashlib.sha256("\n".join((RUNTIME_FORMAT, *RUNTIME)).encode()).hexdigest()[:12]
     path = release_dir(cfg) / f"runtime-{key}.tgz"
     if path.exists():
         return path
     root = sysroot(cfg)
     tmp = path.with_suffix(".part")
     # The tar of MINIX does not know the pax headers of the default format.
-    names = sorted({str(p.relative_to(root)) for pattern in RUNTIME
-                    for p in (root.glob(pattern) if "*" in pattern
-                              else [root / pattern])})
+    names = {str(p.relative_to(root)) for pattern in RUNTIME
+             for p in (root.glob(pattern) if "*" in pattern else [root / pattern])}
+    # tar.add() adds a directory with all its files: a name below such a
+    # directory would be in the tar file two times. An extraction then
+    # opens the read-only file of the first copy for writing.
+    names = sorted(name for name in names
+                   if not any(str(parent) in names for parent in Path(name).parents))
     with tarfile.open(tmp, "w:gz", format=tarfile.USTAR_FORMAT) as tar:
         for name in names:
             tar.add(root / name, arcname=name)

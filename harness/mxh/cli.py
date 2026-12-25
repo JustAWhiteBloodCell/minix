@@ -83,7 +83,8 @@ def _build(cfg: Config, args) -> int:
     if args.action == "packages":
         if args.interface:
             packages.set_interface(cfg, args.interface)
-        packages.make(cfg, args.arch, args.smp, with_ports=args.with_ports)
+        packages.make(cfg, args.arch, args.smp, with_ports=args.with_ports,
+                      with_freebsd=args.with_freebsd)
         return 0
     if args.action == "ports":
         if args.arch != "amd64":
@@ -537,6 +538,9 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--with-ports", action="store_true",
                    help="packages: also a package of each port that 'mxh build ports' "
                         "built; its files replace those of the sets")
+    p.add_argument("--with-freebsd", action="store_true",
+                   help="packages: also the package freebsd-runtime, the FreeBSD run time "
+                        "in /compat/freebsd with the command freebsd-pkg")
     p.add_argument("--no-zfs", dest="zfs", action="store_false",
                    help="run, qcow2: leave out ZFS (its programs and the service), for a "
                         "faster build")

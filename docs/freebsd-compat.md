@@ -477,6 +477,10 @@ The files come from:
 * `pkg -r /compat/freebsd` with `ABI=FreeBSD:15:amd64`, from a FreeBSD
   repository. `pkg` is already the package tool of MINIX-CS
   (`packaging.md`). The same `pkg` program manages both roots.
+* The package `freebsd-runtime` of MINIX-CS (`mxh build packages
+  --with-freebsd`) has the run time files and the command `freebsd-pkg`:
+  it gets FreeBSD `pkg` from `pkg.FreeBSD.org` at the first call, and runs
+  it with `-r /compat/freebsd`, for example `freebsd-pkg install jq`.
 
 The licences are BSD and others that allow this. The FreeBSD packages keep
 their own licences.
