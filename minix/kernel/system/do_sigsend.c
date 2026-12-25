@@ -295,8 +295,16 @@ int do_sigsend(struct proc * caller, message * m_ptr)
   rp->p_misc_flags |= MF_CONTEXT_SET;
 #endif
 
-  /* Signal handler should get clean FPU. */
+  /* The signal handler gets a clean FPU. The FPU state of the process is in
+   * the frame. The CPU of the process can still have that state in its FPU
+   * (save_fpu() keeps it there): release the FPU, so that the first FPU
+   * instruction of the handler loads the clean state. If the CPU kept the
+   * FPU, the handler would use the old state, and a later restore_fpu()
+   * would load the clean state in the middle of the code of the process,
+   * because MF_FPU_INITIALIZED is clear.
+   */
   rp->p_misc_flags &= ~MF_FPU_INITIALIZED;
+  release_fpu(rp);
 
   /* The process must not run while its registers change: PM stopped it, or it
    * waits for the reply of PM.

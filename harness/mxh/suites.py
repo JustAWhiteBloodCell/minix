@@ -1476,6 +1476,9 @@ REGRESS_CHECKS = [
      "./sig_suspend_two"),
     ("two signals that a sigreturn(2) lets through get correct signal frames",
      "cc -O2 -o sig_return_two sig_return_two.c", "./sig_return_two"),
+    ("a signal handler starts with a clean FPU state, and the interrupted "
+     "code keeps its FPU state (posix test79 waited forever)",
+     "cc -O1 -o sig_fpu_clean sig_fpu_clean.c", "./sig_fpu_clean"),
     ("a program can have 500 threads at the same time (the process tables had "
      "256 slots)",
      "cc -o thread_many thread_many.c -lpthread", "./thread_many"),
