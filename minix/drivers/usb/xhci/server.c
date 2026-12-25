@@ -4,7 +4,7 @@
  *
  * 1. The xhci driver adds the device and its interfaces to devman. devman
  *    starts after the xhci driver at boot, thus server_poll() adds the
- *    devices when devman is there.
+ *    devices when the tree of devman exists.
  * 2. devmand finds a driver for an interface (/etc/devmand), and starts it
  *    with the devman ID of the interface. RS asks devman to bind the
  *    driver, and devman asks the xhci driver (bind_cb()).
@@ -135,10 +135,17 @@ void
 server_poll(void)
 {
 	endpoint_t ep;
+	u32_t tree;
 	int i;
 
 	if (!devman_up) {
-		if (ds_retrieve_label_endpt("devman", &ep) != OK)
+		/*
+		 * devman answers DEVMAN_ADD_DEV with EAGAIN until its tree
+		 * exists, and libdevman panics on an error. devman publishes
+		 * DEVMAN_TREE_KEY when the tree exists.
+		 */
+		if (ds_retrieve_label_endpt("devman", &ep) != OK ||
+		    ds_retrieve_u32(DEVMAN_TREE_KEY, &tree) != OK)
 			return;
 		devman_init();
 		devman_usb_init(bind_cb, unbind_cb);
