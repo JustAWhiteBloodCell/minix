@@ -484,8 +484,22 @@ confirm()
 
 # --- The installation -------------------------------------------------------
 
+# A ZFS pool has two copies of its label at the end of each device. A new
+# file system does not write them, thus "zpool import" finds the old pool
+# also after a new installation, and an import writes into the new file
+# system. Remove the labels of the disk and of its partitions.
+clear_pool_labels()
+{
+	[ -x /usr/sbin/zpool ] || return 0
+	for dev in /dev/$disk $(for n in 1 2 3 4; do echo /dev/${disk}s$n; done)
+	do	[ -b $dev ] && zpool labelclear -f $dev >/dev/null 2>&1
+	done
+	return 0
+}
+
 make_partitions()
 {
+	clear_pool_labels
 	# Remove the partition tables: a GPT has a copy at the end of the disk.
 	sectors=$(devsize /dev/$disk)
 	run dd if=/dev/zero of=/dev/$disk bs=1048576 count=1

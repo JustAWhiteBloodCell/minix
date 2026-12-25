@@ -6044,9 +6044,12 @@ INSTALL_DISKS = {
     # / and /home are datasets of a ZFS pool (minix-install -f zfs).
     "zfs": ("pc", ["-device", "virtio-blk-pci,drive=target,disable-legacy=on"],
             "vtbd0", 8, ("BIOS", "BIOS", "BIOS")),
+    # The same with UEFI: GRUB on the EFI system partition, the pool on NVMe.
+    "zfs-uefi": ("q35", ["-device", "nvme,drive=target,serial=target"], "nda0", 8,
+                 ("UEFI", "UEFI", "UEFI")),
 }
 # The type of / of the disks of INSTALL_DISKS that do not have UFS.
-INSTALL_FSTYPES = {"zfs": "zfs"}
+INSTALL_FSTYPES = {"zfs": "zfs", "zfs-uefi": "zfs"}
 # The words that must not be on the console.
 CONSOLE_ERRORS = ["panic", "VM: pagefault", "coredump signal"]
 
@@ -6559,9 +6562,16 @@ def _install_on(name: str, image: Path, tmp: Path, results: dict[str, bool], x11
             # with an earlier installation. newfs does not write the first
             # 64 KB of the partition: the installer must clear the old MFS
             # superblock, or the boot RAM disk mounts the root as MFS.
-            ok, _ = _command(vm, f"mkfs.mfs /dev/{disk}s2 && minix-install -y -H mxhtest "
+            # Before it, s2 has a ZFS pool: newfs does not write the labels
+            # at the end of the partition, and "zpool import" then found the
+            # old pool, whose import writes into the new UFS.
+            ok, _ = _command(vm, f"zpool create -f old /dev/{disk}s2 && zpool export old && "
+                                 f"mkfs.mfs /dev/{disk}s2 && minix-install -y -H mxhtest "
                                  f"-z America/New_York {disk}", 900)
             check("minix-install installs again over an MFS root file system", ok)
+            ok, text = _command(vm, f"zpool import -d /dev/{disk}s2 2>&1")
+            check("no ZFS pool of the earlier installation stays on the disk",
+                  "no pools available" in text and "old" not in text)
             ok, text = _command(vm, f"rootprobe -r /dev/{disk}s2")
             check("the root file system is then UFS only", ok and "ufs" in text)
         if zfs:
