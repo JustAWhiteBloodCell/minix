@@ -447,11 +447,7 @@ def last_build(cfg: Config, arch: str, smp: bool) -> tuple[dict, list[Path]]:
         record = json.loads((obj / build.RECORD).read_text())
     except FileNotFoundError:
         raise HarnessError(f"no complete build in {obj}: run 'mxh build' first") from None
-    sets = sorted(sets_dir(cfg, arch, smp).glob("*.tgz"))
-    if not record["x11"]:
-        # The object directory can have the X11 sets of an earlier build.
-        sets = [p for p in sets if p.name.startswith("minix-")]
-    return record, sets
+    return record, sorted(sets_dir(cfg, arch, smp).glob("*.tgz"))
 
 
 def make(cfg: Config, arch: str, smp: bool = False, repo: Path | None = None,

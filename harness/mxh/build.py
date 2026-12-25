@@ -264,16 +264,21 @@ RECORD = "build.json"
 
 
 def drop_x11(obj: Path, arch: str) -> None:
-    """Remove the system root (destdir) in obj if it has the files of X11.
+    """Remove the system root (destdir) in obj if it has the files of X11,
+    and the X11 sets.
 
     A build without X11 then installs all files again. The files of X11 are
     in no set of such a build, and the check of the sets (checkflist) stops
-    at each file that is in no set.
+    at each file that is in no set. build.sh does not remove the sets that it
+    does not make: the images and minix-install would offer the X11 sets of
+    an earlier build.
     """
     destdir = obj / f"destdir.{arch}"
     if (destdir / "usr" / "X11R7").is_dir():
         print("mxh: the last build had X11: installing the system again without it")
         shutil.rmtree(destdir)
+    for path in (obj / "releasedir" / arch / "binary" / "sets").glob("x*.tgz"):
+        path.unlink()
 
 
 def start_record(cfg: Config, obj: Path, x11: bool, arch: str) -> dict:

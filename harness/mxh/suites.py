@@ -5810,6 +5810,9 @@ def _packages(cfg: Config, log) -> int:
              if f not in ("usr/bin/clang", "usr/bin/llvm-symbolizer")]
     mix = packages.interface_mix(cfg, "amd64", True)
     mix.update(_prebuilt_checks(cfg))
+    record, sets = packages.last_build(cfg, "amd64", True)
+    mix["a build without X11 has no X11 sets"] = record["x11"] or \
+        not [p for p in sets if p.name.startswith("x")]
     mix.update(_port_packages(cfg, log))
     for line in missing + different[:50] + paths:
         log(f"  {line}\n")
