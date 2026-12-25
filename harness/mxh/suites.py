@@ -1692,6 +1692,9 @@ REGRESS_CHECKS = [
      "true", "sh umount_stop.sh"),
     ("fork(2) while a different thread waits in a page fault of a file mapping",
      "cc -o fork_pagein fork_pagein.c -lpthread", "sh fork_pagein.sh ."),
+    ("after wait(2), the files of the file mappings of the child are closed: "
+     "an unmount at once does not give EBUSY",
+     "cc -o exit_unmap exit_unmap.c", "sh exit_unmap.sh ."),
     ("sigaltstack(2) and SA_ONSTACK",
      "cc -o sigaltstack sigaltstack.c -lpthread", "./sigaltstack"),
     ("the return from a system call takes no interrupt in kernel mode",

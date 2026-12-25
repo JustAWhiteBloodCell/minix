@@ -35,8 +35,11 @@ static struct vfs_request_node {
 	endpoint_t		who;
 	int			req_id;
 	vfs_callback_t		callback;
+	endpoint_t		reply_to;	/* gets OK after the reply */
 	struct vfs_request_node	*next;
 } *first_queued, *last_queued, *active;
+
+static unsigned int requests_made;	/* the count of requests */
 
 static void activate(void)
 {
@@ -75,6 +78,7 @@ int vfs_request_flags(int reqno, int fd, struct vmproc *vmp, u64_t offset,
 	endpoint_t who = vmp != NULL ? vmp->vm_endpoint : NONE;
 
 	reqid++;
+	requests_made++;
 
 	assert(statelen <= VFS_REQ_STATELEN);
 
@@ -98,6 +102,7 @@ int vfs_request_flags(int reqno, int fd, struct vmproc *vmp, u64_t offset,
 	reqnode->req_id = reqid;
 	reqnode->next = NULL;
 	reqnode->callback = reply_callback;
+	reqnode->reply_to = NONE;
 	reqnode->opaque = cbarg;
 	if(state) memcpy(reqnode->reqstate, state, statelen);
 	if (last_queued != NULL)
@@ -121,6 +126,34 @@ int vfs_request(int reqno, int fd, struct vmproc *vmp, u64_t offset, u32_t len,
 {
 	return vfs_request_flags(reqno, fd, vmp, offset, len, 0,
 	    reply_callback, cbarg, state, statelen);
+}
+
+/*===========================================================================*
+ *                              vfs_request_count                            *
+ *===========================================================================*/
+unsigned int vfs_request_count(void)
+{
+/* Return the count of the requests that VM made to VFS. A caller compares two
+ * counts to find out if VM made requests in between.
+ */
+	return requests_made;
+}
+
+/*===========================================================================*
+ *                              vfs_reply_after                              *
+ *===========================================================================*/
+void vfs_reply_after(endpoint_t who)
+{
+/* Send the reply OK to 'who' when VFS has handled the last request that VM
+ * made. VFS handles the requests in order, thus also all requests before it.
+ * The caller made a request after its call came in, and no request has a
+ * reply for 'who' yet.
+ */
+	struct vfs_request_node *last = last_queued != NULL ? last_queued : active;
+
+	assert(last != NULL);
+	assert(last->reply_to == NONE);
+	last->reply_to = who;
 }
 
 /*===========================================================================*
@@ -151,6 +184,17 @@ int do_vfs_reply(message *m)
 
 	/* Invoke requested reply-callback within VM. */
 	if(req_callback) req_callback(vmp, m, cbarg, orignode->reqstate);
+
+	/* A call waited for this request and the requests before it. */
+	if(orignode->reply_to != NONE) {
+		message reply;
+
+		memset(&reply, 0, sizeof(reply));
+		reply.m_type = OK;
+		if((n = ipc_send(orignode->reply_to, &reply)) != OK)
+			panic("VM: reply to %d after VFS failed: %d",
+				orignode->reply_to, n);
+	}
 
 	SLABFREE(orignode);
 

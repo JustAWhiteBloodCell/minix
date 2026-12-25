@@ -62,6 +62,7 @@ int do_exit(message *msg)
 {
 	int proc;
 	struct vmproc *vmp;
+	unsigned int requests;
 
 SANITYCHECK(SCL_FUNCTIONS);
 
@@ -92,6 +93,11 @@ SANITYCHECK(SCL_FUNCTIONS);
 		panic("VM: VM_EXIT %d with %d threads", msg->VME_ENDPOINT,
 			vmp->vm_threads);
 
+	/* The release of the memory closes the files of the file mappings
+	 * (fdref_remove()), and can write back pages: requests to VFS.
+	 */
+	requests = vfs_request_count();
+
 	/* Remove the holds of the process on memory objects. */
 	memobj_exit(vmp->vm_endpoint);
 
@@ -107,6 +113,16 @@ SANITYCHECK(SCL_DETAIL);
 	clear_proc(vmp);
 
 SANITYCHECK(SCL_FUNCTIONS);
+
+	/* PM tells the parent of the exit after this reply. After wait(2), the
+	 * files of the process must be closed, also the files of its mappings:
+	 * else for example an unmount at once after the wait fails with EBUSY.
+	 * Thus reply when VFS has handled the requests of the exit.
+	 */
+	if (vfs_request_count() != requests) {
+		vfs_reply_after(msg->m_source);
+		return SUSPEND;
+	}
 	return OK;
 }
 

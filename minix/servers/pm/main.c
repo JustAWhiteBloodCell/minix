@@ -599,13 +599,9 @@ handle_vfs_reply(void)
 	if (m_in.VFS_PM_CTTY)
 		exit_hangup(rmp);
 
-	/* Tell the parent before PM receives the next message: VFS reports
-	 * the exit to the kqueues after this reply, and the process that gets
-	 * the event expects that wait(2) finds the child.
+	/* Publish the exit event. Continue exiting the process after that:
+	 * exit_restart() tells the parent.
 	 */
-	exit_notify(rmp);
-
-	/* Publish the exit event. Continue exiting the process after that. */
 	publish_event(rmp);
 
 	return; /* do not take the default action */

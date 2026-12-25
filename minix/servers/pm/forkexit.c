@@ -500,8 +500,9 @@ void exit_hangup(struct mproc *rmp)
 void exit_notify(struct mproc *rmp)
 {
 /* VFS has closed the files of the exited process 'rmp', and wrote its core
- * dump if it has one. Tell the parent, if it does not know of the exit yet:
- * after wait(2), the child has no open files. A thread has no parent to tell.
+ * dump if it has one; VM has released its memory. Tell the parent, if it does
+ * not know of the exit yet: after wait(2), the child has no open files and no
+ * mappings. A thread has no parent to tell.
  */
 
   if (!(rmp->mp_flags & (TRACE_ZOMBIE | ZOMBIE | TOLD_PARENT | THREAD)))
@@ -567,6 +568,12 @@ void exit_restart(struct mproc *rmp)
 	thread_done(rmp);
 	return;
   }
+
+  /* VFS has closed the files of the process, and VM has released its memory
+   * and closed the files of its mappings (do_exit() of VM replies after
+   * that). Now tell the parent.
+   */
+  exit_notify(rmp);
 
   if (rmp->mp_flags & TRACE_EXIT)
   {
@@ -673,8 +680,8 @@ do_wait4(void)
 			mp->mp_reply.m_pm_lc_wait4.status = W_CONTCODE();
 			return(rp->mp_pid);
 		}
-		if ((rp->mp_flags & (EXITING | ZOMBIE | VFS_CALL)) ==
-		    (EXITING | VFS_CALL))
+		if ((rp->mp_flags & (EXITING | ZOMBIE | TRACE_ZOMBIE |
+		    TOLD_PARENT)) == EXITING)
 			exiting++;
 		if (rp->mp_flags & ZOMBIE) {
 			/* This child meets the pid test and has exited. */
@@ -691,10 +698,10 @@ do_wait4(void)
   /* No qualifying child has exited.  Wait for one, unless none exists. */
   if (children > 0) {
 	/* At least 1 child meets the pid test exists, but has not exited. */
-	/* A child whose exit VFS handles counts as exited: VFS reports the exit
-	 * to the kqueues when it sends its reply, and a different thread of PM
-	 * can receive this call before the reply. The parent waits for the
-	 * reply (exit_notify()).
+	/* An exiting child that the parent does not know of yet counts as
+	 * exited: VFS reports the exit to the kqueues when it sends its reply,
+	 * before PM tells the parent (exit_restart()). The parent waits for
+	 * exit_notify().
 	 */
 	if ((options & WNOHANG) && exiting == 0) {
 		return(0);    /* parent does not want to wait */
