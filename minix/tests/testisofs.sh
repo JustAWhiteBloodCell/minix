@@ -163,9 +163,13 @@ mount -t isofs $ramdev $mp >/dev/null 2>&1
 # compare contents
 if [ "$testRockRidge" -eq 1 ]
 then
-	# get rid of root directory time
+	# get rid of root directory time. A Rock Ridge TF entry has the
+	# time in seconds, and the source file system (UFS) has nanoseconds:
+	# compare the seconds only.
 	echo 'RR_MOVED' >$excludes
-	/usr/sbin/mtree -c -p $testdir | sed -e "s/\. *type=dir.*/\. type=dir/" | /usr/sbin/mtree -p $mp -X $excludes
+	/usr/sbin/mtree -c -p $testdir | sed -e "s/\. *type=dir.*/\. type=dir/" \
+	    -e "s/time=\([0-9]*\)\.[0-9]*/time=\1.000000000/" | \
+	    /usr/sbin/mtree -p $mp -X $excludes
 else
 	# fixups for the fact that bare ISO 9660 isn't POSIX enough
 	# for mtree
