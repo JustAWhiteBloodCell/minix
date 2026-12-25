@@ -12,6 +12,7 @@
 #include <err.h>
 #include <stdlib.h>
 #include <unistd.h>
+#include <string.h>
 
 #include <sys/types.h>
 #include <sys/wait.h>
@@ -50,11 +51,20 @@ static void handler(int signal)
 int main(int argc, char *argv[])
 {
 	pid_t child_pid;
+	struct sigaction act;
 
 	printf("Test 57 ");
 
-	if(signal(SIGNAL, handler) == SIG_ERR)
-		err(1, "signal");
+	/* The wait(2) in the handler must end with EINTR when the next signal
+	 * comes: signal(3) sets SA_RESTART, which starts the wait again, and
+	 * the child signals the parent until the parent ends.
+	 */
+	memset(&act, 0, sizeof(act));
+	act.sa_handler = handler;
+	sigemptyset(&act.sa_mask);
+	act.sa_flags = 0;
+	if(sigaction(SIGNAL, &act, NULL) != 0)
+		err(1, "sigaction");
 
 	fflush(NULL);
 
