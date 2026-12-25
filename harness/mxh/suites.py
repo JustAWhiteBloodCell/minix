@@ -60,6 +60,12 @@ def _smoke(node: Node, log) -> int:
         ("the root file system has 20 MB free",
          "df -k / | awk 'NR == 2 { print $4 }' | "
          "{ read n; echo \"$n KB free\"; test \"$n\" -ge 20480; }", 0),
+        # The fbsd suite puts the FreeBSD run time in /usr/compat/freebsd
+        # (approximately 300 MB with its archive), and the X11 sets also
+        # go to /usr.
+        ("/usr has 768 MB free",
+         "df -k /usr | awk 'NR == 2 { print $4 }' | "
+         "{ read n; echo \"$n KB free\"; test \"$n\" -ge 786432; }", 0),
     ]
     failures = 0
     for title, command, expected in checks:
