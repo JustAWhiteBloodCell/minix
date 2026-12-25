@@ -387,9 +387,10 @@ Decided: the CI computer serves the packages itself, in the local network.
   the address of its release.
 * A download that runs during a new release can get a catalogue of one release
   and a package of the next. `minix-update` then gets the catalogue again.
-* The address is in one file, `/etc/pkg/MINIX-CS.conf`. The repository does
-  not contain the address of the computer: the image build gets it from a
-  setting of the CI (`MXH_PKG_URL`), and the user can change the file.
+* The address is in one file, `/etc/pkg/MINIX-CS.conf` of the package
+  `minix-pkg` (source: `external/bsd/pkg/etc/MINIX-CS.conf`). It is a
+  configuration file: the user can change it, and `pkg upgrade` keeps the
+  change.
 
 The computer has no port that is open to the internet, thus only systems in
 the local network can update. These places are possible if other people need
@@ -406,7 +407,8 @@ only the address changes:
 ## Signatures
 
 The computer of a user trusts the keys in `/usr/share/keys/pkg`, a directory
-of the base. `pkg` checks the signature of the catalogue, and the catalogue
+of the package `minix-pkg` (source: `external/bsd/pkg/etc/keys`). The file
+`trusted/minix-cs-daily` has the fingerprint of the daily key. `pkg` checks the signature of the catalogue, and the catalogue
 has the checksum of each package. An unsigned repository is not accepted,
 except on the USB image and in the harness.
 

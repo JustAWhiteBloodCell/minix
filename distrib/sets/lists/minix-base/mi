@@ -158,6 +158,8 @@
 ./etc/openssl/private                                   minix-base      crypto
 ./etc/passwd                                            minix-base
 ./etc/passwd.conf                                       minix-base
+./etc/pkg                                               minix-base
+./etc/pkg/MINIX-CS.conf                                 minix-base
 ./etc/profile                                           minix-base
 ./etc/protocols                                         minix-base
 ./etc/pwd.db                                            minix-base
@@ -2248,6 +2250,11 @@
 ./usr/share/info/texinfo.info                           minix-base
 ./usr/share/info/vi.info                                minix-base
 ./usr/share/keymaps                                     minix-base
+./usr/share/keys                                        minix-base
+./usr/share/keys/pkg                                    minix-base
+./usr/share/keys/pkg/revoked                            minix-base
+./usr/share/keys/pkg/trusted                            minix-base
+./usr/share/keys/pkg/trusted/minix-cs-daily             minix-base
 ./usr/share/legal                                       minix-base
 ./usr/share/legal/COPYRIGHT                             minix-base
 ./usr/share/locale                                      minix-base      nls

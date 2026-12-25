@@ -5882,8 +5882,59 @@ def _install_packages(cfg: Config, log) -> int:
     packages = sorted({name for set_name in added for name in sets[set_name]})
     results: dict[str, bool] = {}
     with tempfile.TemporaryDirectory(dir=cfg.state) as tmp:
-        _install_on("virtio", image, Path(tmp), results, x11, log, packages=packages)
+        updates = _update_catalogues(cfg, Path(tmp))
+        _install_on("virtio", image, Path(tmp), results, x11, log, packages=packages,
+                    updates=updates)
     return _report(results, log)
+
+
+def _update_catalogues(cfg: Config, tmp: Path) -> tuple[Path, str]:
+    """Make an ISO image with two signed catalogues of the packages of the last
+    amd64 SMP build, for minix-update on the installed system: amd64/good is
+    signed with a test key, amd64/other with a second test key. Return the
+    image and the fingerprint file of the first key."""
+    repo = packages.repository(cfg, "amd64", True)
+    www, iso = tmp / "www", tmp / "catalogues"
+    keys = tmp / "keys"
+    good = packages.make_key(cfg, keys / "good.key")
+    packages.make_key(cfg, keys / "other.key")
+    for name in ("good", "other"):
+        release = packages.publish(cfg, repo, www, "amd64", keys / f"{name}.key", name)
+        # minix-update -n needs only the catalogue, not the packages.
+        (iso / "amd64" / name).mkdir(parents=True)
+        for path in release.iterdir():
+            if path.name in packages.CATALOGUE or path.suffix != ".pkg":
+                shutil.copy2(path, iso / "amd64" / name / path.name)
+        shutil.rmtree(release)
+    image = tmp / "catalogues.iso"
+    subprocess.run(["xorriso", "-as", "mkisofs", "-quiet", "-R", "-o", str(image),
+                    str(iso)], check=True)
+    return image, packages.fingerprint(good)
+
+
+def _check_updates(vm: "_SerialQemu", fingerprint: str, check) -> None:
+    """minix-update on the installed system, with the catalogues of
+    _update_catalogues() on a second disk in place of the repository of
+    MINIX-CS: the system trusts the first test key."""
+    # The terminal takes lines of at most 255 characters: short commands.
+    ok, _ = _command(vm, "set -- $(lsblk -l -n -o NAME,FSTYPE | grep ' iso9660$') && "
+                         "mkdir -p /mnt/updates && mount -r -t isofs /dev/$1 /mnt/updates")
+    trusted = "/usr/share/keys/pkg/trusted/test"
+    for i, line in enumerate(fingerprint.splitlines()):
+        ok = _command(vm, f"echo '{line}' {'>' if i == 0 else '>>'}{trusted}")[0] and ok
+    ok = _command(vm, "cp /etc/pkg/MINIX-CS.conf /tmp/MINIX-CS.conf")[0] and ok
+    if not check("the disk with the test catalogues is mounted", ok):
+        return
+    url = "file:///mnt/updates/amd64"
+    ok, text = _command(vm, f"sed 's|url: .*|url: \"{url}/good\",|' /tmp/MINIX-CS.conf "
+                            ">/etc/pkg/MINIX-CS.conf && minix-update -n", 300)
+    check("minix-update -n accepts the catalogue of a trusted key", ok)
+    ok, _ = _command(vm, f"sed 's|url: .*|url: \"{url}/other\",|' /tmp/MINIX-CS.conf "
+                         ">/etc/pkg/MINIX-CS.conf && rm -rf /var/db/pkg/repos && "
+                         "! minix-update -n", 300)
+    check("minix-update refuses the catalogue of a key without trust", ok)
+    _command(vm, "cp /tmp/MINIX-CS.conf /etc/pkg/MINIX-CS.conf && "
+                 "rm /usr/share/keys/pkg/trusted/test && umount /mnt/updates")
 
 
 def _install(cfg: Config, log) -> int:
@@ -6178,11 +6229,15 @@ def _makefs(cfg: Config, log) -> int:
 
 
 def _install_on(name: str, image: Path, tmp: Path, results: dict[str, bool], x11: bool,
-                log, packages: list[str] | None = None) -> None:
+                log, packages: list[str] | None = None,
+                updates: tuple[Path, str] | None = None) -> None:
     """Do the install test for one disk of INSTALL_DISKS. With x11, the image
     has the sets of X11: start X on the installed system. packages are the
     packages that minix-install adds from an image from packages (mxh build
-    usb --from-packages): pkg of the installed system must know them."""
+    usb --from-packages): pkg of the installed system must know them.
+    updates is an ISO image of _update_catalogues() and the fingerprint file
+    of its key: the first boot of the installed system gets it as a second
+    disk, and minix-update must accept only the catalogue of that key."""
     machine, device, disk, size, (install_firmware, *boot_firmware) = INSTALL_DISKS[name]
     has_home = size > 20
     device = [option.format(tmp=tmp) for option in device]
@@ -6271,6 +6326,9 @@ def _install_on(name: str, image: Path, tmp: Path, results: dict[str, bool], x11
     token = f"install-{secrets.token_hex(4)}"
     for boot, kind in zip(("first boot", "second boot"), boot_firmware):
         cmd = base + firmware[kind]
+        if updates and boot == "first boot":
+            cmd += ["-drive", f"if=none,id=updates,file={updates[0]},format=raw,readonly=on",
+                    "-device", "virtio-blk-pci,drive=updates,disable-legacy=on"]
         log(f"# {' '.join(cmd)}\n")
         vm = _SerialQemu(cmd, qmp, log)
         try:
@@ -6319,6 +6377,15 @@ def _install_on(name: str, image: Path, tmp: Path, results: dict[str, bool], x11
                     ok, _ = _command(vm, "pkg check -q -s -a 2>&1 | grep -v '^minix-kernel-' | "
                                          "tee /tmp/check; test ! -s /tmp/check", 600)
                     check("pkg finds no changed file", ok)
+                    # minix-update needs the repository of MINIX-CS, and pkg
+                    # accepts its catalogue only with a trusted key.
+                    ok, _ = _command(vm, "pkg -vv | grep -A8 '^  MINIX-CS:' | "
+                                         "grep -q 'signature_type *: *\"FINGERPRINTS\"' && "
+                                         "grep -q '^fingerprint: ' "
+                                         "/usr/share/keys/pkg/trusted/minix-cs-daily", 60)
+                    check("pkg has the signed repository of MINIX-CS", ok)
+                if packages and updates:
+                    _check_updates(vm, updates[1], check)
             else:
                 ok, _ = _command(vm, f"grep {token} /root/persist && "
                                     f"grep {token} /home/persist")

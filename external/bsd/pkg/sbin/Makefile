@@ -50,6 +50,12 @@ SRCS=		add.c \
 		version.c \
 		which.c
 
+# The repository of MINIX-CS and the keys that sign its catalogues.
+.PATH:		${.CURDIR}/../etc ${.CURDIR}/../etc/keys/trusted
+FILES=		MINIX-CS.conf minix-cs-daily
+FILESDIR_MINIX-CS.conf=	/etc/pkg
+FILESDIR_minix-cs-daily=	/usr/share/keys/pkg/trusted
+
 MAN=		pkg-add.8 \
 		pkg-alias.8 \
 		pkg-annotate.8 \

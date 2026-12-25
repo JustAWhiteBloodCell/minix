@@ -122,6 +122,8 @@ package minix-netpgp: OpenPGP programs
 
 package minix-pkg: The package manager pkg(8)
 	usr/sbin/pkg
+	etc/pkg/**
+	usr/share/keys/pkg/**
 
 package minix-pkg-install: Package programs of NetBSD
 	usr/sbin/{pkg_*,audit-packages,download-vulnerability-list}

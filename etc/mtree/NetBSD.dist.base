@@ -52,6 +52,7 @@
 ./etc/openssl/certs
 ./etc/openssl/misc
 ./etc/openssl/private		mode=0700
+./etc/pkg
 ./etc/local.d
 ./etc/rc.d
 ./etc/runlevels
@@ -385,6 +386,10 @@
 ./usr/share/i18n/iconv
 ./usr/share/info
 ./usr/share/keymaps
+./usr/share/keys
+./usr/share/keys/pkg
+./usr/share/keys/pkg/revoked
+./usr/share/keys/pkg/trusted
 ./usr/share/kyua-atf-compat
 ./usr/share/kyua-cli
 ./usr/share/kyua-cli/misc
