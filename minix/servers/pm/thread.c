@@ -49,8 +49,8 @@ group_leader(struct mproc *rmp)
 /*===========================================================================*
  *				do_thread_create			     *
  *===========================================================================*/
-int
-do_thread_create(void)
+static int
+thread_create(void)
 {
 /* Make a thread in the process of the caller. The thread starts at 'entry'
  * with stack pointer 'stack' and TLS base 'tls'. The reply
@@ -160,6 +160,27 @@ do_thread_create(void)
 }
 
 /*===========================================================================*
+ *				do_thread_create			     *
+ *===========================================================================*/
+int
+do_thread_create(void)
+{
+/* Make a thread. The caller has the PM lock in exclusive mode: the slot that
+ * get_free_slot() gives stays free until VM made the thread, thus two thread
+ * creations must not overlap. A count shows an overlap at once, also when the
+ * two creations do not get the same slot.
+ */
+  static volatile int creating;
+  int r;
+
+  if (__sync_fetch_and_add(&creating, 1) != 0)
+	panic("PM: two thread creations at the same time");
+  r = thread_create();
+  __sync_fetch_and_sub(&creating, 1);
+  return r;
+}
+
+/*===========================================================================*
  *				thread_make_pm				     *
  *===========================================================================*/
 int
@@ -168,12 +189,19 @@ thread_make_pm(const mess_lc_pm_thread *ts)
 /* Make a thread of PM itself (srv_threads_start()): PM cannot send a call to
  * itself. Only the leader calls this function, when it handles no call.
  */
+	int r;
 
+	/* The threads that started already handle calls, also calls that
+	 * make threads: take the lock as they do.
+	 */
+	srv_lock_exclusive(&pm_lock);
 	who_e = PM_PROC_NR;
 	who_p = _ENDPOINT_P(PM_PROC_NR);
 	mp = &mproc[who_p];
 	m_in.m_lc_pm_thread = *ts;
-	return do_thread_create();
+	r = do_thread_create();
+	srv_unlock(&pm_lock);
+	return r;
 }
 
 /*===========================================================================*
