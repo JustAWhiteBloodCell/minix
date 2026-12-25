@@ -191,10 +191,14 @@ class Machine:
         # QEMU uses the first accelerator that works: an "-accel" in the
         # extra arguments replaces the default.
         accel = [] if "-accel" in extra else ["-accel", "kvm" if kvm_available() else "tcg"]
+        # With KVM, the CPU of the host: the default CPU of QEMU (qemu64) has
+        # no AES-NI, SSE4.1 or AVX, thus the tests would not run these code
+        # paths. A "-cpu" in the extra arguments replaces it.
+        cpu = ["-cpu", "host"] if kvm_available() and "-cpu" not in extra else []
         cmd = [
             "qemu-system-i386" if arch == "i386" else "qemu-system-x86_64",
             "-name", f"mxh-{self.name}",
-            "-machine", "pc", *accel,
+            "-machine", "pc", *accel, *cpu,
             "-m", str(memory_mb), "-smp", str(cpus),
             "-kernel", str(snapshot / manifest.get("boot_kernel", "kernel")),
             "-initrd", modules,

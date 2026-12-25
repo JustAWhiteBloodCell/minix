@@ -797,7 +797,10 @@ mxh test --suite himem node3
 ```
 To add QEMU arguments, use `mxh up --qemu-arg ARG`. An `-accel` argument
 replaces the default accelerator. For example, to use the emulator and not
-KVM: `mxh up --qemu-arg=-accel --qemu-arg=tcg NODE`. To see the VGA screen,
+KVM: `mxh up --qemu-arg=-accel --qemu-arg=tcg NODE`. With KVM, a node has
+the CPU of the host (`-cpu host`), so that the tests run the code for
+AES-NI, SSE4.1, AVX and FSGSBASE. A `-cpu` argument replaces it, for example
+`mxh up --qemu-arg=-cpu --qemu-arg=qemu64 NODE`. To see the VGA screen,
 use `mxh up --gui`, or use `mxh screenshot` to get it as an image.
 
 The nodes have no sound device. The `audio` suite starts the node again

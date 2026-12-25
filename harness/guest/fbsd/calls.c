@@ -1218,7 +1218,10 @@ compat_paths(void)
  * (wasm2c) puts the memory of WebAssembly there, and stopped with
  * "wasm_rt_syscall_set_segue_base error" when the call failed. The base
  * stays after a system call and a context switch, a child of fork(2) has
- * it, and execve(2) clears it.
+ * it, and execve(2) clears it. On a CPU with FSGSBASE, amd64_set_gsbase()
+ * of libc is the instruction WRGSBASE, which gives a general protection
+ * fault for an address that is not canonical: the check of an address of
+ * the kernel uses sysarch(2), which is the system call on all CPUs.
  */
 /*
  * Firefox makes its shared memory with memfd_create(MFD_ALLOW_SEALING),
@@ -1304,6 +1307,7 @@ gs_base(void)
 {
 	static uint64_t slot[2] = { 0x1122334455667788ULL, 0x99 };
 	void *base = NULL;
+	void *kernel = (void *) 0x800000000000ULL;
 	uint64_t v = 0;
 	pid_t pid;
 	int status;
@@ -1325,8 +1329,8 @@ gs_base(void)
 	CHECK(pid > 0 && waitpid(pid, &status, 0) == pid &&
 	    WIFEXITED(status) && WEXITSTATUS(status) == 0,
 	    "the child of fork has the base of %%gs");
-	CHECK(amd64_set_gsbase((void *) 0x800000000000ULL) == -1 &&
-	    errno == EINVAL, "amd64_set_gsbase of an address of the kernel");
+	CHECK(sysarch(AMD64_SET_GSBASE, &kernel) == -1 && errno == EINVAL,
+	    "sysarch(AMD64_SET_GSBASE) of an address of the kernel");
 	CHECK(amd64_set_gsbase(NULL) == 0 && amd64_get_gsbase(&base) == 0 &&
 	    base == NULL, "amd64_set_gsbase(NULL)");
 }
