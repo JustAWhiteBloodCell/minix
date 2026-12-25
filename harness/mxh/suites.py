@@ -1093,6 +1093,15 @@ LIBS_CHECKS = [
      "cc -o glib glib.c -I/usr/X11R7/include/glib-2.0 -I$L/glib-2.0/include "
      "-L$L -Wl,-rpath,$L -Wl,-rpath-link,$L -lgio-2.0 -lgobject-2.0 -lglib-2.0",
      "./glib"),
+    ("D-Bus 1.16 (port): a session bus; libdbus (dbus-send) and GDBus (gdbus) "
+     "call the bus with EXTERNAL authentication (LOCAL_PEEREID)",
+     "test -x /usr/X11R7/bin/dbus-daemon && mkdir -p /var/lib/dbus && "
+     "/usr/X11R7/bin/dbus-uuidgen --ensure",
+     "PATH=/usr/X11R7/bin:$PATH dbus-run-session -- sh -c '"
+     "dbus-send --session --print-reply --dest=org.freedesktop.DBus "
+     "/org/freedesktop/DBus org.freedesktop.DBus.ListNames && "
+     "gdbus call --session --dest org.freedesktop.DBus "
+     "--object-path /org/freedesktop/DBus --method org.freedesktop.DBus.GetId'"),
 ]
 
 # The checks of the himem suite. Each needs more than 4 GB of memory.

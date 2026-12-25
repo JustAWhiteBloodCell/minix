@@ -1,0 +1,26 @@
+# dbus: the D-Bus message bus (dbus-daemon) and its library libdbus. Qt and
+# the LXQt desktop talk to each other through the session bus.
+version = "1.16.6"
+url = "https://dbus.freedesktop.org/releases/dbus/dbus-{version}.tar.xz"
+sha256 = "b22886548ec21a2a8347b47f32f0b97ec911c4cac86c421dc1e9ac52ed4d354a"
+build = "meson"
+depends = ["glib", "libX11"]
+options = [
+    "-Dlocalstatedir=/var",
+    "-Druntime_dir=/var/run",
+    "-Dsystemd=disabled",
+    "-Dselinux=disabled",
+    "-Dapparmor=disabled",
+    "-Dlibaudit=disabled",
+    "-Dinotify=disabled",
+    "-Depoll=disabled",
+    "-Dkqueue=enabled",
+    "-Dlaunchd=disabled",
+    "-Ddoxygen_docs=disabled",
+    "-Dducktype_docs=disabled",
+    "-Dxml_docs=disabled",
+    "-Dqt_help=disabled",
+    "-Dvalgrind=disabled",
+    "-Dmodular_tests=disabled",
+    "-Dinstalled_tests=false",
+]
