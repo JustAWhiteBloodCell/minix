@@ -323,11 +323,15 @@ void inotify_unlinked(struct vnode *vp)
  *===========================================================================*/
 static void parent_put(struct in_parent *p)
 {
-/* A filp stops to use the directory entry 'p'. */
+/* A filp stops to use the directory entry 'p'. put_vnode() can block, and
+ * then inotify_open() can take the free entry: thus clear it first.
+ */
+  struct vnode *dirp;
 
   if (--p->p_refs > 0) return;
-  put_vnode(p->p_dirp);
+  dirp = p->p_dirp;
   p->p_dirp = NULL;
+  put_vnode(dirp);
 }
 
 /*===========================================================================*

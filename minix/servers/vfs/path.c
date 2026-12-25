@@ -33,6 +33,8 @@
 static int lookup(struct vnode *dirp, struct lookup *resolve,
 	node_details_t *node, struct fproc *rfp);
 static int lock_vmnt_in_turn(struct vmnt *vmp, tll_access_t locktype);
+static int lookup_lock_vmnt(struct lookup *resolve, struct vmnt *vmp,
+	tll_access_t locktype);
 
 /*===========================================================================*
  *				lock_vmnt_in_turn			     *
@@ -76,8 +78,8 @@ struct vnode *
 advance(struct vnode *dirp, struct lookup *resolve, struct fproc *rfp)
 {
 /* Resolve a path name starting at dirp to a vnode. The vmnt of the lookup is NULL
- * if the caller had its lock before, or if the thread started in shared mode and
- * had to wait for the vnode (use_vnode()).
+ * if the caller had its lock before, or if the lookup had a read-only vmnt lock
+ * and had to wait for the vnode (use_vnode()).
  */
   int r, locked;
   unsigned time;
@@ -95,8 +97,14 @@ advance(struct vnode *dirp, struct lookup *resolve, struct fproc *rfp)
 	return(NULL);
   }
 
+  /* A thread with a read-only vmnt lock must not wait for a vnode: a thread
+   * with the read-serialized lock can have the vnode and wait for the readers
+   * (upgrade_vmnt_lock()). A lookup out of shared mode has its read-only lock
+   * from a downgrade, thus that thread can come between.
+   */
   if ((vp = use_vnode(&res, resolve->l_vnode_lock, time,
-      resolve->l_parallel ? resolve->l_vmp : NULL, &locked)) == NULL) {
+      resolve->l_vmnt_lock == VMNT_READ ? resolve->l_vmp : NULL,
+      &locked)) == NULL) {
 	if (*(resolve->l_vmp) != NULL) {
 		unlock_vmnt(*(resolve->l_vmp));
 		*(resolve->l_vmp) = NULL;
@@ -145,7 +153,7 @@ last_dir(struct lookup *resolve, struct fproc *rfp)
   char *cp;
   char dir_entry[NAME_MAX+1];
   struct vnode *dir_vp, *res_vp, *sym_vp, *sym_vp_l, *loop_start;
-  struct vmnt *sym_vmp = NULL;
+  struct vmnt *sym_vmp = NULL, *mnt_vmp;
   int r, symloop = 0, ret_on_symlink = 0;
   struct lookup symlink;
 
@@ -244,6 +252,13 @@ last_dir(struct lookup *resolve, struct fproc *rfp)
 		    resolve->l_flags|PATH_RET_SYMLINK, &sym_vmp, &sym_vp_l);
 	symlink.l_vmnt_lock = VMNT_READ;
 	symlink.l_vnode_lock = VNODE_READ;
+	/* The thread has the lock of the vmnt of 'res_vp', or it gave the
+	 * lock back in advance() and has the lock of 'res_vp'. In the second
+	 * case it must not wait for the vmnt lock now: a thread with the
+	 * read-serialized lock can wait for 'res_vp'. The lock of 'res_vp'
+	 * keeps the directory, and a lookup of one name does not need more.
+	 */
+	symlink.l_held = res_vp->v_vmnt;
 	sym_vp = advance(res_vp, &symlink, rfp);
 
 	if (sym_vp == NULL) break;
@@ -263,7 +278,8 @@ last_dir(struct lookup *resolve, struct fproc *rfp)
 			/* Failed to read link */
 			err_code = r;
 			unlock_vnode(res_vp);
-			unlock_vmnt(*resolve->l_vmp);
+			if (*resolve->l_vmp != NULL)
+				unlock_vmnt(*resolve->l_vmp);
 			put_vnode(res_vp);
 			*resolve->l_vmp = NULL;
 			*resolve->l_vnode = NULL;
@@ -275,7 +291,8 @@ last_dir(struct lookup *resolve, struct fproc *rfp)
 		if (strrchr(resolve->l_path, '/') != NULL) {
 			if (sym_vp_l != NULL)
 				unlock_vnode(sym_vp);
-			unlock_vmnt(*resolve->l_vmp);
+			if (*resolve->l_vmp != NULL)
+				unlock_vmnt(*resolve->l_vmp);
 			if (sym_vmp != NULL)
 				unlock_vmnt(sym_vmp);
 			*resolve->l_vmp = NULL;
@@ -303,27 +320,32 @@ last_dir(struct lookup *resolve, struct fproc *rfp)
 		 * dir that holds the file we're looking for.
 		 */
 		if (sym_vp->v_vmnt != res_vp->v_vmnt) {
-			assert(sym_vmp != NULL);
+			/* The lookup gave back the lock of the vmnt if it
+			 * waited for the vnode.
+			 */
+			mnt_vmp = sym_vp->v_vmnt;
 
 			/* Unlock final file, it might have wrong lock types */
 			if (sym_vp_l != NULL)
 				unlock_vnode(sym_vp);
-			unlock_vmnt(sym_vmp);
+			if (sym_vmp != NULL)
+				unlock_vmnt(sym_vmp);
 			put_vnode(sym_vp);
 			sym_vp = NULL;
 
 			/* Also unlock and release erroneous result */
 			unlock_vnode(*resolve->l_vnode);
-			unlock_vmnt(*resolve->l_vmp);
+			if (*resolve->l_vmp != NULL)
+				unlock_vmnt(*resolve->l_vmp);
 			put_vnode(res_vp);
 
 			/* Relock vmnt and vnode with correct lock types */
-			lock_vmnt_in_turn(sym_vmp, resolve->l_vmnt_lock);
-			lock_vnode(sym_vmp->m_root_node, resolve->l_vnode_lock);
-			res_vp = sym_vmp->m_root_node;
+			lock_vmnt_in_turn(mnt_vmp, resolve->l_vmnt_lock);
+			lock_vnode(mnt_vmp->m_root_node, resolve->l_vnode_lock);
+			res_vp = mnt_vmp->m_root_node;
 			dup_vnode(res_vp);
 			*resolve->l_vnode = res_vp;
-			*resolve->l_vmp = sym_vmp;
+			*resolve->l_vmp = mnt_vmp;
 
 			/* We've effectively resolved the final component, so
 			 * change it to current directory to prevent future
@@ -362,6 +384,25 @@ last_dir(struct lookup *resolve, struct fproc *rfp)
   if (ret_on_symlink) resolve->l_flags |= PATH_RET_SYMLINK;
 
   return(res_vp);
+}
+
+/*===========================================================================*
+ *				lookup_lock_vmnt			     *
+ *===========================================================================*/
+static int
+lookup_lock_vmnt(struct lookup *resolve, struct vmnt *vmp,
+	tll_access_t locktype)
+{
+/* Lock 'vmp' for a lookup. Return EBUSY if the thread has a lock on it
+ * already. tll_lock() sees that only for a lock with an owner: a read-only
+ * lock has no owner. Thus the caller gives a vmnt that it has locked in
+ * 'l_held'. If the thread asked for the same lock again, it could wait for
+ * itself: a read-serialized request waits behind a request in the queue, and
+ * that request waits for the read-only lock of the thread.
+ */
+  if (vmp == resolve->l_held)
+	return(EBUSY);
+  return(lock_vmnt(vmp, locktype));
 }
 
 /*===========================================================================*
@@ -428,7 +469,7 @@ lookup(struct vnode *start_node, struct lookup *resolve, node_details_t *result_
   else
 	mnt_lock_type = resolve->l_vmnt_lock;
 
-  if ((r = lock_vmnt(vmpres, mnt_lock_type)) != OK) {
+  if ((r = lookup_lock_vmnt(resolve, vmpres, mnt_lock_type)) != OK) {
 	if (r == EBUSY) /* vmnt already locked */
 		vmpres = NULL;
 	else
@@ -525,7 +566,7 @@ lookup(struct vnode *start_node, struct lookup *resolve, node_details_t *result_
 	if (vmpres) unlock_vmnt(vmpres);
 	vmpres = find_vmnt(fs_e, dir_ino);
 	if (vmpres == NULL) return(EIO);	/* mount point vanished? */
-	if ((r = lock_vmnt(vmpres, mnt_lock_type)) != OK) {
+	if ((r = lookup_lock_vmnt(resolve, vmpres, mnt_lock_type)) != OK) {
 		if (r == EBUSY)
 			vmpres = NULL;	/* Already locked */
 		else
@@ -578,6 +619,7 @@ lookup_init(struct lookup *resolve, char *path, int flags, struct vmnt **vmp, st
    * in the working directory. */
   resolve->l_start = (self != NULL ? self->w_at_dir[0] : NULL);
   resolve->l_keep_names = FALSE;
+  resolve->l_held = NULL;
   *vmp = NULL;	/* Initialize lookup result to NULL */
   *vp = NULL;
 }

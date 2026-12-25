@@ -11,6 +11,7 @@ struct lookup {
   struct vnode *l_start;	/* Start of a relative path; NULL: working dir */
   int l_parallel;		/* The vmnt lock is from a lookup in shared mode */
   int l_keep_names;		/* Put the names of the path in the name cache */
+  struct vmnt *l_held;		/* A vmnt that the thread has locked already */
 };
 
 #endif

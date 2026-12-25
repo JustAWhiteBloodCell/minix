@@ -328,6 +328,11 @@ void vmnt_unmap_by_endpt(endpoint_t proc_e)
  *===========================================================================*/
 void unlock_vmnt(struct vmnt *vmp)
 {
+/* Unlock 'vmp'. A lookup with a read-only vmnt lock gives NULL as its vmnt
+ * if it gave the lock back before it waited for a vnode (advance()): then
+ * there is nothing to unlock.
+ */
+  if (vmp == NULL) return;
   ASSERTVMP(vmp);
 
 #if LOCK_DEBUG
