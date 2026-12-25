@@ -102,8 +102,13 @@
 #define CPU_VENDOR_AMD		2
 #define CPU_VENDOR_UNKNOWN	0xff
 
-/* fpu context must be in 16-byte aligned memory */
-#define FPUALIGN		16
+/*
+ * The FPU state of a process: the image of FXSAVE (512 bytes), or of XSAVE
+ * with the x87, SSE and AVX parts (832 bytes). XSAVE needs 64-byte aligned
+ * memory.
+ */
+#define FPUALIGN		64
+#define FPU_AREA_SIZE		1024
 
 /*
  * The number of bytes at the top of the kernel stack for the pointer to the

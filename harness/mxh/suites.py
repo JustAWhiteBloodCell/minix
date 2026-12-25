@@ -1759,6 +1759,10 @@ REGRESS_CHECKS = [
      "stdio writes to /dev/null in large parts (libvtreefs left it 0, and "
      "curl -o /dev/null made a write(2) for each 1 KB)",
      "cc -o dev_blksize dev_blksize.c", "./dev_blksize"),
+    ("a new process gets a clean FPU state, the kernel turns on AVX, and "
+     "processes keep their YMM registers over context switches (FNINIT left "
+     "the SSE registers of the process before; CR4.OSXSAVE was off)",
+     "cc -O1 -o fpu_state fpu_state.c", "./fpu_state"),
     ("threads of a static program use their own resolver state "
      "(curl: Could not resolve host)",
      "cc -static -o res_threads-static res_threads.c -lpthread",

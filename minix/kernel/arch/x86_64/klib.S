@@ -248,9 +248,26 @@ ENTRY(fxsave)
 	fxsave	(%rdi)
 	ret
 
+/* Save all parts of the FPU state that XCR0 turns on. */
+ENTRY(xsave)
+	movl	$-1, %eax
+	movl	$-1, %edx
+	xsave64	(%rdi)
+	ret
+
+/*
+ * fxrstor and xrstor are between fxrstor and __fxrstor_end: the exception
+ * handler sends a restore that fails to __frstor_failure.
+ */
 ENTRY(fxrstor)
 	.byte	0x48		/* REX.W: the 64-bit format */
 	fxrstor	(%rdi)
+	jmp	1f
+ENTRY(xrstor)
+	movl	$-1, %eax
+	movl	$-1, %edx
+	xrstor64 (%rdi)
+1:
 ENTRY(__fxrstor_end)
 	xorl	%eax, %eax
 	ret

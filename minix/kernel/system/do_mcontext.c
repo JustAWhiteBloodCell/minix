@@ -100,7 +100,7 @@ int do_setmcontext(struct proc * caller, message * m_ptr)
   if (mc.mc_flags & _MC_FPU_SAVED) {
 	rp->p_misc_flags |= MF_FPU_INITIALIZED;
 	assert(sizeof(MC_FPU_AREA(mc)) == FPU_XFP_SIZE);
-	memcpy(rp->p_seg.fpu_state, &MC_FPU_AREA(mc), FPU_XFP_SIZE);
+	fpu_write_legacy(rp, &MC_FPU_AREA(mc));
   } else
 	rp->p_misc_flags &= ~MF_FPU_INITIALIZED;
   /* force reloading FPU in either case */

@@ -102,6 +102,8 @@ void fninit(void);
 void clts(void);
 void fxsave(void *);
 int fxrstor(void *);
+void xsave(void *);
+int xrstor(void *);
 int __fxrstor_end(void *);
 int __frstor_failure(void *);
 unsigned short fnstsw(void);

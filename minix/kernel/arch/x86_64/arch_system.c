@@ -86,8 +86,74 @@ static void fsgsbase_init(void)
 	fsgsbase_on = 1;
 }
 
+/*
+ * The kernel turns on AVX for processes when the CPU has it: it sets
+ * CR4.OSXSAVE and the x87, SSE and AVX bits of XCR0, and saves and loads
+ * the FPU state of a process with XSAVE and XRSTOR. Without AVX the kernel
+ * uses FXSAVE and FXRSTOR. All CPUs use the same method (fpu_xsave).
+ */
+#define CPUID1_ECX_XSAVE	(1 << 26)
+#define CPUID1_ECX_AVX		(1 << 28)
+#define XCR0_X87		0x1
+#define XCR0_SSE		0x2
+#define XCR0_AVX		0x4
+#define XSTATE_BV_OFFSET	512	/* the parts that the XSAVE image has */
+#define FPU_CW_DEFAULT		0x037f	/* the x87 control word after FNINIT */
+#define FPU_MXCSR_DEFAULT	0x1f80	/* all SIMD exceptions masked */
+
+static int fpu_xsave;		/* use XSAVE and XRSTOR */
+static int fpu_boot_done;	/* the boot CPU has done fpu_init() */
+
+/*
+ * The FPU state of a process before it uses the FPU: the state after
+ * FNINIT, with MXCSR at its default value, and all SSE and AVX registers 0.
+ * In the XSAVE header, XSTATE_BV is 0: XRSTOR then sets the initial state of
+ * each part. The kernel loads this state when a process uses the FPU for the
+ * first time, so that the process does not get the registers of the process
+ * that used the FPU before it.
+ */
+static char fpu_clean_state[FPU_AREA_SIZE] __aligned(FPUALIGN);
+
+static void xsetbv(u32_t reg, u64_t value)
+{
+	__asm__ volatile ("xsetbv" : : "c" (reg), "a" ((u32_t) value),
+	    "d" ((u32_t) (value >> 32)));
+}
+
+static void fpu_xsave_init(void)
+{
+	u32_t eax, ebx, ecx, edx;
+
+	eax = 1;
+	ebx = ecx = edx = 0;
+	_cpuid(&eax, &ebx, &ecx, &edx);
+	if (!(ecx & CPUID1_ECX_XSAVE) || !(ecx & CPUID1_ECX_AVX)) {
+		if (fpu_xsave)
+			panic("the boot CPU has AVX and a CPU does not");
+		return;
+	}
+
+	write_cr4(read_cr4() | I386_CR4_OSXSAVE);
+	xsetbv(0, XCR0_X87 | XCR0_SSE | XCR0_AVX);
+
+	/* The size of the XSAVE image for the parts in XCR0. */
+	eax = 0xd;
+	ebx = ecx = edx = 0;
+	_cpuid(&eax, &ebx, &ecx, &edx);
+	if (ebx > FPU_AREA_SIZE)
+		panic("XSAVE image of %u bytes is larger than %u", ebx,
+		    FPU_AREA_SIZE);
+
+	if (!fpu_boot_done)
+		fpu_xsave = 1;
+	else if (!fpu_xsave)
+		panic("a CPU has AVX and the boot CPU does not");
+}
+
 void fpu_init(void)
 {
+	struct xfp_save *clean = (struct xfp_save *) fpu_clean_state;
+
 	/* All x86_64 processors have an FPU with FXSAVE and SSE. Set CR0_NE
 	 * and CR0_MP to handle FPU exceptions in native mode, and enable
 	 * FXSAVE and the SIMD exception.
@@ -95,11 +161,42 @@ void fpu_init(void)
 	fninit();
 	write_cr0(read_cr0() | CR0_MP_NE);
 	write_cr4(read_cr4() | I386_CR4_OSFXSR | I386_CR4_OSXMMEXCPT);
+	fpu_xsave_init();
 	get_cpulocal_var(fpu_presence) = 1;
+
+	clean->fp_control = FPU_CW_DEFAULT;
+	clean->fp_mxcsr = FPU_MXCSR_DEFAULT;
+	fpu_boot_done = 1;
 
 	/* Each CPU calls fpu_init() once, after paging is on. */
 	global_pages_init();
 	fsgsbase_init();
+}
+
+/*
+ * XSAVE does not write a part that is in its initial state: it clears the
+ * bit of the part in XSTATE_BV, and the memory keeps old values. The kernel
+ * copies the FXSAVE part of the image to signal contexts and to mcontext:
+ * write the initial values of the x87 and SSE parts, so that the image
+ * shows the real registers.
+ */
+static void xsave_fill_legacy(char *state)
+{
+	struct xfp_save *xfp = (struct xfp_save *) state;
+	u64_t *xstate_bv = (u64_t *) (state + XSTATE_BV_OFFSET);
+
+	if (!(*xstate_bv & XCR0_X87)) {
+		xfp->fp_control = FPU_CW_DEFAULT;
+		xfp->fp_status = 0;
+		xfp->fp_tag = 0;
+		xfp->fp_opcode = 0;
+		xfp->fp_rip = 0;
+		xfp->fp_rdp = 0;
+		memset(xfp->fp_st_regs, 0, sizeof(xfp->fp_st_regs));
+	}
+	if (!(*xstate_bv & XCR0_SSE))
+		memset(xfp->fp_xreg_word, 0, sizeof(xfp->fp_xreg_word));
+	*xstate_bv |= XCR0_X87 | XCR0_SSE;
 }
 
 void save_local_fpu(struct proc *pr, int retain)
@@ -116,7 +213,30 @@ void save_local_fpu(struct proc *pr, int retain)
 
 	assert(state);
 
-	fxsave(state);
+	if (fpu_xsave) {
+		xsave(state);
+		xsave_fill_legacy(state);
+	} else
+		fxsave(state);
+}
+
+/*
+ * Write the FXSAVE part (x87 and SSE) of the FPU state of process 'pr', for
+ * example from a signal context. The AVX part does not change.
+ */
+void fpu_write_legacy(struct proc *pr, const void *src)
+{
+	char *state = pr->p_seg.fpu_state;
+	u64_t *xstate_bv;
+
+	memcpy(state, src, FPU_XFP_SIZE);
+	if (fpu_xsave) {
+		/* XRSTOR loads the x87 and SSE parts from the image only if
+		 * their bits in XSTATE_BV are set.
+		 */
+		xstate_bv = (u64_t *) (state + XSTATE_BV_OFFSET);
+		*xstate_bv |= XCR0_X87 | XCR0_SSE;
+	}
 }
 
 void save_fpu(struct proc *pr)
@@ -149,7 +269,7 @@ void save_fpu(struct proc *pr)
 /* reserve a chunk of memory for fpu state; every one has to
  * be FPUALIGN-aligned.
  */
-static char fpu_state[NR_PROCS][FPU_XFP_SIZE] __aligned(FPUALIGN);
+static char fpu_state[NR_PROCS][FPU_AREA_SIZE] __aligned(FPUALIGN);
 
 void arch_proc_reset(struct proc *pr)
 {
@@ -163,7 +283,7 @@ void arch_proc_reset(struct proc *pr)
 		/* verify alignment */
 		assert(!((vir_bytes)v % FPUALIGN));
 		/* initialize state */
-		memset(v, 0, FPU_XFP_SIZE);
+		memset(v, 0, FPU_AREA_SIZE);
 	}
 
 	/* Clear process state. */
@@ -200,12 +320,12 @@ int restore_fpu(struct proc *pr)
 	assert(state);
 
 	if(!proc_used_fpu(pr)) {
-		fninit();
+		memcpy(state, fpu_clean_state, FPU_AREA_SIZE);
 		pr->p_misc_flags |= MF_FPU_INITIALIZED;
-	} else {
-		failed = fxrstor(state);
-		if (failed) return EINVAL;
 	}
+	failed = fpu_xsave ? xrstor(state) : fxrstor(state);
+	if (failed)
+		return EINVAL;
 
 	return OK;
 }

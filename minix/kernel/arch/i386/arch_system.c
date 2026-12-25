@@ -184,6 +184,12 @@ void arch_set_secondary_ipc_return(struct proc *p, vir_bytes val)
 	p->p_reg.bx = val;
 }
 
+/* Write the FXSAVE image of the FPU state of process 'pr'. */
+void fpu_write_legacy(struct proc *pr, const void *src)
+{
+	memcpy(pr->p_seg.fpu_state, src, FPU_XFP_SIZE);
+}
+
 int restore_fpu(struct proc *pr)
 {
 	int failed;

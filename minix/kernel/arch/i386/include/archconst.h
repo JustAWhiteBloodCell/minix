@@ -140,6 +140,7 @@
 
 /* fpu context should be saved in 16-byte aligned memory */
 #define FPUALIGN		16
+#define FPU_AREA_SIZE		FPU_XFP_SIZE	/* the image of FXSAVE */
 
 /* Poweroff 16-bit code address */
 #define BIOS_POWEROFF_ENTRY 0x1000

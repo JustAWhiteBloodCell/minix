@@ -121,7 +121,7 @@ int do_fork(struct proc * caller, message * m_ptr)
 #if defined(__i386__) || defined(__x86_64__)
   rpc->p_seg.fpu_state = old_fpu_save_area_p;
   if(proc_used_fpu(rpp))
-	memcpy(rpc->p_seg.fpu_state, rpp->p_seg.fpu_state, FPU_XFP_SIZE);
+	memcpy(rpc->p_seg.fpu_state, rpp->p_seg.fpu_state, FPU_AREA_SIZE);
 #endif
   if (own_thread) {
 	/* The caller runs, the thread does not: it waits in a receive that

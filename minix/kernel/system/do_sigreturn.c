@@ -113,7 +113,7 @@ int do_sigreturn(struct proc * caller, message * m_ptr)
 #if defined(__i386__) || defined(__x86_64__)
   if (sc.sc_flags & MF_FPU_INITIALIZED)
   {
-	memcpy(rp->p_seg.fpu_state, &sc.sc_fpu_state, FPU_XFP_SIZE);
+	fpu_write_legacy(rp, &sc.sc_fpu_state);
 	rp->p_misc_flags |=  MF_FPU_INITIALIZED; /* Restore math usage flag. */
 	/* force reloading FPU */
 	release_fpu(rp);
