@@ -1157,6 +1157,9 @@ HIMEM_CHECKS = [
 # The checks of harness/guest/regress. Each check shows the root cause of an
 # issue that was found and fixed. The commands run as root.
 REGRESS_CHECKS = [
+    ("memory below 16 MB stays free for ISA DMA after the boot (the floppy "
+     "driver needs 128 KB of it)",
+     "cc -o lower16m lower16m.c", "./lower16m"),
     ("fsck repairs an ext2 file system that is not clean, with the type "
      "\"ext2\" of /etc/fstab",
      "true", "sh fsck_ext2.sh"),

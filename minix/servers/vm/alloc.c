@@ -547,12 +547,15 @@ static phys_clicks alloc_pages(int pages, int memflags, phys_clicks limit)
 static phys_clicks take_pages(int pages, int memflags, phys_clicks limit)
 {
 /* Take 'pages' pages below page 'limit' and below the limit of the
- * PAF_LOWER* flags.
+ * PAF_LOWER* flags. Other requests take memory below 16 MB only when there is
+ * no other free memory: ISA DMA (floppy, for example) can only use that
+ * memory, and the scan from high to low memory comes to it in time.
  */
 	phys_clicks boundary16 = 16 * 1024 * 1024 / VM_PAGE_SIZE;
 	phys_clicks boundary1  =  1 * 1024 * 1024 / VM_PAGE_SIZE;
 	phys_clicks mem = NO_MEM, i;	/* page number */
 	int maxpage = page_limit - 1;
+	int low = 0;			/* lowest page of the first scans */
 	static int lastscan = -1;
 	int startscan, run_length;
 
@@ -571,7 +574,7 @@ static phys_clicks take_pages(int pages, int memflags, phys_clicks limit)
 		if(pages == 1) {
 			while(free_page_cache_size > 0) {
 				i = free_page_cache[free_page_cache_size-1];
-				if(page_isfree(i)) {
+				if(page_isfree(i) && i >= boundary16) {
 					free_page_cache_size--;
 					mem = i;
 					assert(mem != NO_MEM);
@@ -585,14 +588,19 @@ static phys_clicks take_pages(int pages, int memflags, phys_clicks limit)
 
 	if(limit <= (phys_clicks) maxpage)
 		maxpage = limit - 1;
+	if(!(memflags & (PAF_LOWER16MB | PAF_LOWER1MB)) &&
+	    maxpage >= (int) boundary16)
+		low = boundary16;
 
-	if(lastscan < maxpage && lastscan >= 0)
+	if(lastscan < maxpage && lastscan >= low)
 		startscan = lastscan;
 	else	startscan = maxpage;
 
 	if(mem == NO_MEM)
-		mem = findbit(0, startscan, pages, memflags, &run_length);
+		mem = findbit(low, startscan, pages, memflags, &run_length);
 	if(mem == NO_MEM)
+		mem = findbit(low, maxpage, pages, memflags, &run_length);
+	if(mem == NO_MEM && low > 0)
 		mem = findbit(0, maxpage, pages, memflags, &run_length);
 	if(mem == NO_MEM)
 		return NO_MEM;
