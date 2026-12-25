@@ -220,6 +220,14 @@ do_thread_exit(void)
 		return SUSPEND;
 	}
 
+	/* The leader slot stays, but its thread has ended and takes no more
+	 * signals: a signal for the process goes to a different thread, or
+	 * stays pending. Without this, a caught signal ends the call with
+	 * EINTR, and the ended thread runs again.
+	 */
+	sigfillset(&mp->mp_sigmask);
+	sigdelset(&mp->mp_sigmask, SIGKILL);
+	sigdelset(&mp->mp_sigmask, SIGSTOP);
 	mp->mp_flags |= THREAD_WAIT;
 	return SUSPEND;
 }

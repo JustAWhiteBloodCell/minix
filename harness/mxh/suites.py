@@ -1283,6 +1283,10 @@ REGRESS_CHECKS = [
      "cc -o job_setpgid job_setpgid.c", "./job_setpgid"),
     ("a process whose main thread exited is not stopped",
      "cc -o job_thread_exit job_thread_exit.c -lpthread", "./job_thread_exit"),
+    ("a caught signal does not start again a main thread that called "
+     "pthread_exit(3)",
+     "cc -o leader_exit_signal leader_exit_signal.c -lpthread",
+     "./leader_exit_signal"),
     ("a process with threads has one entry in the process lists of MIB, "
      "and procfs lists it",
      "cc -o proc_threads proc_threads.c -lpthread", "./proc_threads"),
