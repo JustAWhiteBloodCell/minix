@@ -657,6 +657,7 @@
 /* Calls from PM */
 #define VM_EXIT			(VM_RQ_BASE+0)
 #	define VME_ENDPOINT		m1_i1
+#	define VME_CLOSING		m1_i2	/* reply: PM_VM_EXIT_DONE follows */
 #define VM_FORK			(VM_RQ_BASE+1)
 #	define VMF_ENDPOINT		m1_i1
 #	define VMF_SLOTNO		m1_i2

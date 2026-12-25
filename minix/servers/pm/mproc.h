@@ -110,6 +110,8 @@ EXTERN struct mproc {
   unsigned mp_flags;		/* flag bits */
   int mp_busy;			/* a fork or the end of the memory is not
 				 * complete; see vm_call_begin() */
+  int mp_vm_closing;		/* VM_CLOSE_*: VM closes the files of the
+				 * mappings; see exit_restart() */
   unsigned mp_trace_flags;	/* trace options */
   message mp_reply;		/* reply message to be sent to one */
 
@@ -182,6 +184,11 @@ EXTERN struct mproc {
 #define JOB_STOPPED	0x20000000 /* leader: a stop signal stopped the process */
 #define JOB_REPORT	0x40000000 /* leader: the parent did not see the stop */
 #define EXEC_WAIT	0x80000000U /* leader: exec waits for the end of the threads */
+
+/* Values of mp_vm_closing. */
+#define VM_CLOSE_NONE	0	/* nothing waits */
+#define VM_CLOSE_WAIT	1	/* PM waits for PM_VM_EXIT_DONE */
+#define VM_CLOSE_DONE	2	/* PM_VM_EXIT_DONE came before the reply */
 
 /* Tell if a different service works for slot 'rmp'. PM must not end or exec the
  * slot, and must not make a signal frame for it. restart_sigs() does the work that

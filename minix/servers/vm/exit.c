@@ -81,6 +81,7 @@ SANITYCHECK(SCL_FUNCTIONS);
 	    num_vm_instances--;
 	}
 
+	msg->VME_CLOSING = FALSE;
 	if(vmp->vm_flags & VMF_THREAD) {
 		/* The address space stays with the leader. */
 		vm_space(vmp)->vm_threads--;
@@ -114,15 +115,19 @@ SANITYCHECK(SCL_DETAIL);
 
 SANITYCHECK(SCL_FUNCTIONS);
 
-	/* PM tells the parent of the exit after this reply. After wait(2), the
-	 * files of the process must be closed, also the files of its mappings:
-	 * else for example an unmount at once after the wait fails with EBUSY.
-	 * Thus reply when VFS has handled the requests of the exit.
+	/* After wait(2), the files of the process must be closed, also the
+	 * files of its mappings: else for example an unmount at once after the
+	 * wait fails with EBUSY. Thus PM tells the parent of the exit when VFS
+	 * has handled the requests of the exit: PM_VM_EXIT_DONE comes then.
+	 *
+	 * The reply itself goes at once. A reply that comes after VM replied
+	 * to a later call of a different thread of PM can go to the wrong
+	 * thread: the kernel gives a reply to the thread whose request VM has
+	 * received, and then VM has received both requests.
 	 */
-	if (vfs_request_count() != requests) {
-		vfs_reply_after(msg->m_source);
-		return SUSPEND;
-	}
+	msg->VME_CLOSING = (vfs_request_count() != requests);
+	if (msg->VME_CLOSING)
+		vfs_done_after(msg->VME_ENDPOINT);
 	return OK;
 }
 

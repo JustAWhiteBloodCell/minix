@@ -1729,6 +1729,9 @@ REGRESS_CHECKS = [
     ("2000 files of one file system open at the same time (MFS and ext2 had 512 "
      "inodes in memory)",
      "cc -o fs_open_many fs_open_many.c", "sh fs_open_many.sh ."),
+    ("exits that close files of mappings while other processes fork: each "
+     "thread of PM gets the reply of VM to its own request",
+     "cc -o exit_close_fork exit_close_fork.c", "./exit_close_fork 20"),
     ("sigaltstack(2) and SA_ONSTACK",
      "cc -o sigaltstack sigaltstack.c -lpthread", "./sigaltstack"),
     ("the return from a system call takes no interrupt in kernel mode",

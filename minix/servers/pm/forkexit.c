@@ -39,6 +39,7 @@ static struct mproc *find_waiter(struct mproc *parent, struct mproc *child);
 static void tell_tracer(struct mproc *child);
 static void tracer_died(struct mproc *child);
 static void cleanup(register struct mproc *rmp);
+static void exit_finish(struct mproc *rmp);
 
 /*===========================================================================*
  *				get_free_slot				     *
@@ -520,7 +521,7 @@ void exit_restart(struct mproc *rmp)
  * exit code.
  */
   endpoint_t scheduler;
-  int r, unlock, priv_proc;
+  int r, unlock, priv_proc, closing;
 
   /* sched_stop is either called when the process is exiting or it is
    * being moved between schedulers. If it is being moved between
@@ -558,7 +559,7 @@ void exit_restart(struct mproc *rmp)
 		panic("exit_restart: sys_clear failed: %d", r);
   }
 
-  if((r=vm_exit(rmp->mp_endpoint)) != OK) {
+  if((r=vm_exit(rmp->mp_endpoint, &closing)) != OK) {
   	panic("exit_restart: vm_exit failed: %d", r);
   }
   if (unlock) {
@@ -571,10 +572,56 @@ void exit_restart(struct mproc *rmp)
 	return;
   }
 
-  /* VFS has closed the files of the process, and VM has released its memory
-   * and closed the files of its mappings (do_exit() of VM replies after
-   * that). Now tell the parent.
+  /* VFS has closed the files of the process, and VM has released its memory.
+   * VM can still close the files of the mappings: then do_vm_exit_done()
+   * continues. Its message can come before this thread has the lock again.
    */
+  if (closing && rmp->mp_vm_closing == VM_CLOSE_NONE)
+	rmp->mp_vm_closing = VM_CLOSE_WAIT;
+  else {
+	rmp->mp_vm_closing = VM_CLOSE_NONE;
+	exit_finish(rmp);
+  }
+}
+
+/*===========================================================================*
+ *				do_vm_exit_done				     *
+ *===========================================================================*/
+int
+do_vm_exit_done(void)
+{
+/* VM has closed the files of the mappings of an exited process. VM sends this
+ * message without a reply.
+ */
+  struct mproc *rmp;
+  int slot;
+
+  if (group_leader(mp)->mp_endpoint != VM_PROC_NR)
+	return EPERM;
+  if (pm_isokendpt(m_in.VME_ENDPOINT, &slot) != OK)
+	panic("PM: PM_VM_EXIT_DONE for unknown endpoint %d",
+	    m_in.VME_ENDPOINT);
+  rmp = &mproc[slot];
+  if (!(rmp->mp_flags & EXITING) || rmp->mp_vm_closing == VM_CLOSE_DONE)
+	panic("PM: PM_VM_EXIT_DONE for %d, which does not exit",
+	    m_in.VME_ENDPOINT);
+  if (rmp->mp_vm_closing == VM_CLOSE_NONE) {
+	/* The thread that called vm_exit() does not have the lock yet. */
+	rmp->mp_vm_closing = VM_CLOSE_DONE;
+	return SUSPEND;
+  }
+  rmp->mp_vm_closing = VM_CLOSE_NONE;
+  exit_finish(rmp);
+  return SUSPEND;
+}
+
+/*===========================================================================*
+ *				exit_finish				     *
+ *===========================================================================*/
+static void
+exit_finish(struct mproc *rmp)
+{
+/* The process has no files and no memory: tell the parent. */
   exit_notify(rmp);
 
   if (rmp->mp_flags & TRACE_EXIT)

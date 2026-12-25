@@ -32,6 +32,7 @@ void exit_proc(struct mproc *rmp, int exit_status, int dump_core);
 void exit_hangup(struct mproc *rmp);
 void exit_notify(struct mproc *rmp);
 void exit_restart(struct mproc *rmp);
+int do_vm_exit_done(void);
 int do_wait4(void);
 int wait_test(struct mproc *rmp, struct mproc *child);
 void job_tell_parent(struct mproc *child);

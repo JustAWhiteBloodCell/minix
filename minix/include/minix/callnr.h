@@ -75,8 +75,9 @@
 #define PM_JOB_ACCESS		(PM_BASE + 62)
 #define PM_SIGQUEUE		(PM_BASE + 63)
 #define PM_REAPER		(PM_BASE + 64)
+#define PM_VM_EXIT_DONE		(PM_BASE + 65)	/* from VM, see vm_exit() */
 
-#define NR_PM_CALLS		65	/* highest number from base plus one */
+#define NR_PM_CALLS		66	/* highest number from base plus one */
 
 /*===========================================================================*
  *				Calls to VFS				     *

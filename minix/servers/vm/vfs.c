@@ -35,7 +35,7 @@ static struct vfs_request_node {
 	endpoint_t		who;
 	int			req_id;
 	vfs_callback_t		callback;
-	endpoint_t		reply_to;	/* gets OK after the reply */
+	endpoint_t		done_for;	/* PM_VM_EXIT_DONE after the reply */
 	struct vfs_request_node	*next;
 } *first_queued, *last_queued, *active;
 
@@ -102,7 +102,7 @@ int vfs_request_flags(int reqno, int fd, struct vmproc *vmp, u64_t offset,
 	reqnode->req_id = reqid;
 	reqnode->next = NULL;
 	reqnode->callback = reply_callback;
-	reqnode->reply_to = NONE;
+	reqnode->done_for = NONE;
 	reqnode->opaque = cbarg;
 	if(state) memcpy(reqnode->reqstate, state, statelen);
 	if (last_queued != NULL)
@@ -140,20 +140,20 @@ unsigned int vfs_request_count(void)
 }
 
 /*===========================================================================*
- *                              vfs_reply_after                              *
+ *                              vfs_done_after                               *
  *===========================================================================*/
-void vfs_reply_after(endpoint_t who)
+void vfs_done_after(endpoint_t ep)
 {
-/* Send the reply OK to 'who' when VFS has handled the last request that VM
- * made. VFS handles the requests in order, thus also all requests before it.
- * The caller made a request after its call came in, and no request has a
- * reply for 'who' yet.
+/* Tell PM that the exit of 'ep' is complete when VFS has handled the last
+ * request that VM made. VFS handles the requests in order, thus also all
+ * requests before it. The exit made a request, thus the last request is not
+ * the last request of a different exit.
  */
 	struct vfs_request_node *last = last_queued != NULL ? last_queued : active;
 
 	assert(last != NULL);
-	assert(last->reply_to == NONE);
-	last->reply_to = who;
+	assert(last->done_for == NONE);
+	last->done_for = ep;
 }
 
 /*===========================================================================*
@@ -185,15 +185,19 @@ int do_vfs_reply(message *m)
 	/* Invoke requested reply-callback within VM. */
 	if(req_callback) req_callback(vmp, m, cbarg, orignode->reqstate);
 
-	/* A call waited for this request and the requests before it. */
-	if(orignode->reply_to != NONE) {
-		message reply;
+	/* An exit waited for this request and the requests before it. The
+	 * message is not a reply: a thread of PM that waits for a reply of VM
+	 * must not take it.
+	 */
+	if(orignode->done_for != NONE) {
+		message done;
 
-		memset(&reply, 0, sizeof(reply));
-		reply.m_type = OK;
-		if((n = ipc_send(orignode->reply_to, &reply)) != OK)
-			panic("VM: reply to %d after VFS failed: %d",
-				orignode->reply_to, n);
+		memset(&done, 0, sizeof(done));
+		done.m_type = PM_VM_EXIT_DONE;
+		done.VME_ENDPOINT = orignode->done_for;
+		if((n = asynsend3(PM_PROC_NR, &done, AMF_NOREPLY)) != OK)
+			panic("VM: PM_VM_EXIT_DONE for %d failed: %d",
+				orignode->done_for, n);
 	}
 
 	SLABFREE(orignode);

@@ -312,7 +312,7 @@ int vfs_request_flags(int reqno, int fd, struct vmproc *vmp, u64_t offset,
 	u32_t len, int flags, vfs_callback_t reply_callback, void *cbarg,
 	void *state, int statelen);
 unsigned int vfs_request_count(void);
-void vfs_reply_after(endpoint_t who);
+void vfs_done_after(endpoint_t ep);
 int do_vfs_reply(message *m);
 
 /* mem_file.c */

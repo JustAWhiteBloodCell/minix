@@ -6,8 +6,12 @@
 /*===========================================================================*
  *                                vm_exit				     *
  *===========================================================================*/
-int vm_exit(endpoint_t ep)
+int vm_exit(endpoint_t ep, int *closing)
 {
+/* Release the memory of 'ep'. On success, *closing tells if VM still closes
+ * files of the mappings of 'ep': then PM_VM_EXIT_DONE comes when VFS closed
+ * them.
+ */
     message m;
     int result;
 
@@ -15,6 +19,7 @@ int vm_exit(endpoint_t ep)
     m.VME_ENDPOINT = ep;
 
     result = _taskcall(VM_PROC_NR, VM_EXIT, &m);
+    *closing = (result == OK && m.VME_CLOSING);
     return(result);
 }
 

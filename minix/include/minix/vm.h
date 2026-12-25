@@ -6,7 +6,7 @@
 #include <sys/types.h>
 #include <minix/endpoint.h>
 
-int vm_exit(endpoint_t ep);
+int vm_exit(endpoint_t ep, int *closing);
 int vm_fork(endpoint_t ep, int slotno, endpoint_t *child_ep);
 int vm_thread(endpoint_t ep, int slotno, endpoint_t *child_ep);
 int vm_getrusage(endpoint_t endpt, void *addr, int children);

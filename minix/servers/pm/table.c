@@ -69,6 +69,7 @@ int (* const call_vec[NR_PM_CALLS])(void) = {
 	CALL(PM_GETSYSINFO)	= do_getsysinfo,	/* getsysinfo(2) */
 	CALL(PM_SETTLS)		= do_settls,		/* _lwp_setprivate(2) */
 	CALL(PM_THREAD_CREATE)	= do_thread_create,	/* _lwp_create(2) */
+	CALL(PM_VM_EXIT_DONE)	= do_vm_exit_done,	/* from VM */
 	CALL(PM_THREAD_EXIT)	= do_thread_exit,	/* _lwp_exit(2) */
 	CALL(PM_THREAD_PARK)	= do_thread_park,	/* _lwp_park(2) */
 	CALL(PM_THREAD_UNPARK)	= do_thread_unpark,	/* _lwp_unpark(2) */
