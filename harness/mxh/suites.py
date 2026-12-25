@@ -6184,6 +6184,10 @@ FREEBSD_RUNTIME_CHECKS = [
     ("freebsd-pkg installs a FreeBSD package (jq) from pkg.FreeBSD.org, and it runs",
      "freebsd-pkg install -y jq && echo '{\"a\": [1, 2]}' | "
      "/compat/freebsd/usr/local/bin/jq -c '.a | add' | grep -x 3"),
+    ("freebsd-pkg runs the triggers of a package: shared-mime-info builds mime.cache",
+     "freebsd-pkg install -y shared-mime-info && "
+     "test -s /compat/freebsd/usr/local/share/mime/mime.cache && "
+     "test -z \"$(ls /compat/freebsd/usr/local/var/db/pkg/triggers)\""),
 ]
 
 

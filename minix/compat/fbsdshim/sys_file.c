@@ -145,6 +145,52 @@ read_link(const char *path, char *link, size_t size)
 	return (int) res;
 }
 
+/* The path of FBSD_ROOT without symbolic links: FBSD_ROOT is a link to
+ * /usr/compat/freebsd, because the root file system is small. A FreeBSD
+ * program can get that path from realpath(3) of FBSD_ROOT (pkg -r does).
+ */
+static const char *
+real_root(void)
+{
+	static char root[PATH_MAX];
+
+	if (root[0] == '\0' && (read_link(FBSD_ROOT, root, sizeof(root)) <= 0 ||
+	    root[0] != '/'))
+		strcpy(root, FBSD_ROOT);
+	return root;
+}
+
+/* Does 'path' start with the directory 'dir', or is it 'dir'? */
+static int
+path_under(const char *path, const char *dir)
+{
+	size_t len = strlen(dir);
+
+	return strncmp(path, dir, len) == 0 &&
+	    (path[len] == '\0' || path[len] == '/');
+}
+
+/* Is the absolute path 'path' FBSD_ROOT, its real path, or a file in them?
+ * Such a path names the FreeBSD root itself: a lookup in FBSD_ROOT first is
+ * wrong for it. With 'above' set, a directory above the real path (other
+ * than "/") counts too: a new directory in FBSD_ROOT with that name (a
+ * mkdir of each part of the real path) made a second FreeBSD tree in the
+ * first, and the real path then named the second tree.
+ */
+static int
+root_itself(const char *path, int above)
+{
+	const char *root = real_root();
+	size_t len = strlen(path);
+
+	if (path_under(path, FBSD_ROOT) || path_under(path, root))
+		return 1;
+	while (len > 1 && path[len - 1] == '/')
+		len--;
+	return above && len > 1 && strncmp(root, path, len) == 0 &&
+	    root[len] == '/';
+}
+
 /* 'buf' holds FBSD_ROOT and an absolute path, and its lookup failed. VFS
  * looks up the target of an absolute symbolic link in the root of MINIX,
  * but a link in FBSD_ROOT means a target in FBSD_ROOT, as on FreeBSD.
@@ -285,7 +331,7 @@ create_path(const char *path, char *buf, size_t size)
 	char *slash, *p;
 	int r;
 
-	if (!compat_join(buf, size, path))
+	if (root_itself(path, 1) || !compat_join(buf, size, path))
 		return path;
 	for (slash = NULL, p = buf + sizeof(FBSD_ROOT) - 1; *p != '\0'; p++)
 		if (*p == '/' && p[1] != '\0')
@@ -341,7 +387,8 @@ path_call(int call, const char *path, int dirfd, int flags, int compat,
 	}
 	root_rel = compat && dirfd != FBSD_AT_FDCWD && path[0] != '\0' &&
 	    is_root_fd(dirfd);
-	if (compat && ((path[0] == '/' && path[1] != '\0') || root_rel)) {
+	if (compat && ((path[0] == '/' && path[1] != '\0' &&
+	    !root_itself(path, 0)) || root_rel)) {
 		rlen = sizeof(FBSD_ROOT) - 1;
 		plen = strlen(path);
 		if (rlen + plen + 1 < sizeof(buf)) {

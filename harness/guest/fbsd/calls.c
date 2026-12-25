@@ -39,10 +39,14 @@
  * (kinfo_proc), kern.proc.pathname and kern.pid_max; LOCAL_PEERCRED of a
  * local socket; the base of %gs (sysarch AMD64_SET_GSBASE); the CPU clocks
  * of the process and of a thread; seals of memfd_create(2) and a read-only
- * descriptor of cap_rights_limit(2).
+ * descriptor of cap_rights_limit(2); the real path of /compat/freebsd
+ * (realpath(3)) names the FreeBSD root itself.
  *
  * Root cause that it shows if it fails: the call in the shim
- * (minix/compat/fbsdshim).
+ * (minix/compat/fbsdshim). For the real path of /compat/freebsd: the shim
+ * looked it up in /compat/freebsd first, and a mkdir of /usr/compat made
+ * /compat/freebsd/usr/compat. pkg -r then put the files of new packages in
+ * /compat/freebsd/usr/compat/freebsd (LXQt had no breeze icons).
  *
  * It writes a FAIL: line for each failure and exits with status 1 if a
  * check fails.
@@ -1382,6 +1386,42 @@ proc_info(const struct stat *prog)
 	close(sv[1]);
 }
 
+/* The real path of /compat/freebsd (realpath(3), as pkg -r gets it) names
+ * the FreeBSD root itself. A mkdir of a directory above it fails with EEXIST
+ * and makes no directory in /compat/freebsd; the real path and a new
+ * directory in it are the same files as /compat/freebsd and a directory in
+ * it.
+ */
+static void
+root_real_path(void)
+{
+	char real[PATH_MAX], part[PATH_MAX], dir[PATH_MAX], other[PATH_MAX];
+	struct stat a, b;
+	char *p;
+
+	if (realpath("/compat/freebsd", real) == NULL) {
+		CHECK(0, "realpath of /compat/freebsd");
+		return;
+	}
+	if (strcmp(real, "/compat/freebsd") == 0)
+		return;		/* /compat/freebsd is not a link */
+	for (p = strchr(real + 1, '/'); p != NULL; p = strchr(p + 1, '/')) {
+		memcpy(part, real, p - real);
+		part[p - real] = '\0';
+		CHECK(mkdir(part, 0755) == -1 && errno == EEXIST,
+		    "mkdir %s above the real path %s gives EEXIST", part, real);
+	}
+	CHECK(stat(real, &a) == 0 && stat("/compat/freebsd", &b) == 0 &&
+	    a.st_dev == b.st_dev && a.st_ino == b.st_ino,
+	    "the real path %s is /compat/freebsd", real);
+	snprintf(dir, sizeof(dir), "%s/tmp/root_real.%d", real, (int) getpid());
+	snprintf(other, sizeof(other), "/compat/freebsd/tmp/root_real.%d",
+	    (int) getpid());
+	CHECK(mkdir(dir, 0755) == 0 && stat(other, &b) == 0 &&
+	    S_ISDIR(b.st_mode), "mkdir %s is %s", dir, other);
+	rmdir(dir);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -1417,6 +1457,7 @@ main(int argc, char **argv)
 	cpu_clocks();
 	shm_seals();
 	sched_calls();
+	root_real_path();
 	printf("%s: %s\n", argv[0], fail ? "FAIL" : "PASS");
 	return fail;
 }

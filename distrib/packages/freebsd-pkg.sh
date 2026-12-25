@@ -27,4 +27,14 @@ if [ ! -x $R/usr/local/sbin/pkg-static ]; then
 	ASSUME_ALWAYS_YES=yes $R/usr/sbin/pkg bootstrap -y || exit 1
 fi
 
-exec $R/usr/local/sbin/pkg-static -r $R $ABI "$@"
+$R/usr/local/sbin/pkg-static -r $R $ABI "$@"
+r=$?
+
+# With -r, pkg does not run the triggers of the packages (for example the
+# caches of MIME types, icons and GIO modules): it keeps them in
+# $PKG_DBDIR/triggers for a pkg without -r. FreeBSD programs see
+# /compat/freebsd first, thus pkg without -r runs them in /compat/freebsd.
+if [ -n "$(ls $PKG_DBDIR/triggers 2>/dev/null)" ]; then
+	$R/usr/local/sbin/pkg-static $ABI triggers || r=1
+fi
+exit $r
