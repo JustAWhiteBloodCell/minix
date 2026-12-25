@@ -467,28 +467,54 @@ void mem_sanitycheck(const char *file, int line)
 }
 #endif
 
+/*
+ * Give the number of free ranges, the free pages and the size of the largest
+ * free range. Services ask often (the buffer caches of UFS and ZFS, for each
+ * new buffer): the scan takes a full chunk of the bitmap at a time, and the
+ * number of free pages comes from the counter.
+ */
 void memstats(int *nodes, int *pages, int *largest)
 {
-	int i;
+	const bitchunk_t all = ~(bitchunk_t) 0;
+	bitchunk_t chunk;
+	const int bits = (int) BITCHUNK_BITS;
+	int c, i, end, run = 0;
+
 	*nodes = 0;
-	*pages = 0;
 	*largest = 0;
 
-	for(i = 0; i < page_limit; i++) {
-		int size = 0;
-		while(i < page_limit && page_isfree(i)) {
-			size++;
-			i++;
+	for(c = 0; c * bits < page_limit; c++) {
+		chunk = free_pages_bitmap[c];
+		end = MIN((c + 1) * bits, page_limit);
+		if(chunk == 0) {
+			if(run > *largest)
+				*largest = run;
+			run = 0;
+			continue;
 		}
-		if(size == 0) continue;
-		(*nodes)++;
-		(*pages)+= size;
-		if(size > *largest)
-			*largest = size;
+		if(chunk == all && end == (c + 1) * bits) {
+			if(run == 0)
+				(*nodes)++;
+			run += bits;
+			continue;
+		}
+		for(i = c * bits; i < end; i++) {
+			if(page_isfree(i)) {
+				if(run == 0)
+					(*nodes)++;
+				run++;
+			} else {
+				if(run > *largest)
+					*largest = run;
+				run = 0;
+			}
+		}
 	}
+	if(run > *largest)
+		*largest = run;
 
-	/* The next kernel call makes these pages free. */
-	(*pages) += limbo_pages;
+	/* The next kernel call makes the pages of the limbo free. */
+	*pages = free_page_count + limbo_pages;
 }
 
 static phys_clicks findbit(int low, int startscan, int pages, int memflags,

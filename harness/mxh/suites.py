@@ -1157,6 +1157,9 @@ HIMEM_CHECKS = [
 # The checks of harness/guest/regress. Each check shows the root cause of an
 # issue that was found and fixed. The commands run as root.
 REGRESS_CHECKS = [
+    ("the memory statistics of VM are fast: the buffer cache of UFS asks for "
+     "them for each new buffer",
+     "cc -o vm_info_stats vm_info_stats.c -lsys -ltimers", "./vm_info_stats"),
     ("memory below 16 MB stays free for ISA DMA after the boot (the floppy "
      "driver needs 128 KB of it)",
      "cc -o lower16m lower16m.c", "./lower16m"),
