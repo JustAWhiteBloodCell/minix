@@ -206,12 +206,13 @@ def install(cfg: Config, node) -> None:
     stamp = "/compat/freebsd/.mxh-runtime"
     if node.run(f"cat {stamp}", timeout=60).output.strip() == digest:
         return
-    # /usr/tmp: the root file system of a node is too small for the file.
-    node.push([tgz], "/usr/tmp")
+    # /home: the root file system of a node is too small for the file, and
+    # /usr has no space for both the file and the files in it.
+    node.push([tgz], "/home")
     node.run_checked(f"rm -rf /compat/freebsd /usr/compat/freebsd && "
                      f"mkdir -p /compat /usr/compat/freebsd && "
                      f"ln -s /usr/compat/freebsd /compat/freebsd && cd /compat/freebsd && "
-                     f"gzip -dc /usr/tmp/{tgz.name} | tar -xf - && rm /usr/tmp/{tgz.name} && "
+                     f"gzip -dc /home/{tgz.name} | tar -xf - && rm /home/{tgz.name} && "
                      f"cp /etc/master.passwd /etc/group etc/ && "
                      f"chmod 600 etc/master.passwd && "
                      f"/compat/freebsd/usr/sbin/pwd_mkdb -p -d "
