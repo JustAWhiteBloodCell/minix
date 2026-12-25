@@ -1033,9 +1033,9 @@ BATTERY_CHECKS = [
     ("the ioctls of /dev/acpi give the values of each battery and of the "
      "AC adapter", "cc -o acpiio acpiio.c", "./acpiio"),
 ]
-# acpiconf(8) of FreeBSD and the files that it needs (paths in base.txz).
-# The suite puts only these in /compat/freebsd: the full run time of the
-# fbsd suite does not fit on /usr of a node with X11.
+# acpiconf(8) of FreeBSD and the files that it and upower.c need (paths in
+# base.txz). The suite puts only these in /compat/freebsd: the full run
+# time of the fbsd suite does not fit on /usr of a node with X11.
 BATTERY_FREEBSD = ["libexec/ld-elf.so.1", "lib/libc.so.7", "lib/libsys.so.7",
                    "usr/sbin/acpiconf"]
 # Lines of the output of acpiconf -i 0 (BAT0).
@@ -1051,7 +1051,8 @@ def _battery(cfg: Config, node: Node, log) -> int:
     QEMU has no battery. The node starts again with an SSDT of two batteries,
     a battery that is not present, and an AC adapter (aml.py). The values of
     hw.acpi and of apm(8) must agree with BATTERY_EXPECT, and the ioctls of
-    /dev/acpi with harness/guest/battery. Without the SSDT,
+    /dev/acpi with harness/guest/battery. The FreeBSD programs acpiconf and
+    upower.c (the calls of UPower) run on the shim. Without the SSDT,
     hw.acpi must not exist and apm must fail. Return the number of failures.
     """
     failures = 0
@@ -1083,11 +1084,14 @@ def _battery(cfg: Config, node: Node, log) -> int:
         failures += _guest_checks(cfg, node, log, "battery", BATTERY_CHECKS)
         root = freebsd.sysroot(cfg)
         with tempfile.TemporaryDirectory() as tmp:
+            upower = Path(tmp, "mxh_upower")
+            freebsd.compile(cfg, [cfg.repo / "harness" / "guest" / "battery" / "upower.c"],
+                            upower, [])
             tgz = Path(tmp, "mxh_acpiconf.tgz")
             with tarfile.open(tgz, "w:gz", format=tarfile.USTAR_FORMAT) as tar:
                 for name in BATTERY_FREEBSD:
                     tar.add(root / name, arcname=name)
-            node.push([tgz], "/tmp")
+            node.push([tgz, upower], "/tmp")
         node.run_checked("mkdir -p /compat/freebsd && cd /compat/freebsd && "
                          "gzip -dc /tmp/mxh_acpiconf.tgz | tar -xf - && "
                          "rm /tmp/mxh_acpiconf.tgz")
@@ -1095,6 +1099,9 @@ def _battery(cfg: Config, node: Node, log) -> int:
         check("the FreeBSD acpiconf -i 0 shows BAT0",
               result.ok and all(line in result.output for line in BATTERY_ACPICONF),
               result.output)
+        result = node.run("/tmp/mxh_upower; s=$?; rm /tmp/mxh_upower; exit $s")
+        check("a FreeBSD program finds and reads the batteries as UPower does",
+              result.ok and "ok" in result.output, result.output)
     finally:
         node.machine.stop()
         node.start()

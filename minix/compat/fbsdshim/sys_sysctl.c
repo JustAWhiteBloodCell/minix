@@ -22,7 +22,7 @@
 #define FBSD_OSRELEASE		"15.0-RELEASE"
 #define FBSD_VERSION		"FreeBSD 15.0-RELEASE MINIX-CS"
 
-enum kind { K_STR, K_INT, K_LONG, K_MIB, K_FUNC };
+enum kind { K_STR, K_INT, K_LONG, K_MIB, K_FUNC, K_BATT };
 
 struct node {
 	const char *name;
@@ -30,7 +30,7 @@ struct node {
 	unsigned int len;
 	enum kind kind;
 	const char *str;	/* K_STR */
-	long val;		/* K_INT, K_LONG */
+	long val;		/* K_INT, K_LONG; K_BATT: the unit */
 	int mmib[4];		/* K_MIB: the MINIX name, ends at a 0 */
 	int (*func)(void *oldp, size_t *oldlenp);	/* K_FUNC */
 };
@@ -108,6 +108,17 @@ static const struct node nodes[] = {
 	    FBSD_OID_AUTO + 1, FBSD_OID_AUTO + 5 }, 4, K_MIB, NULL, 0,
 	    { CTL_HW, HW_ACPI, HW_ACPI_BATTERY, HW_ACPI_BATTERY_INFO_EXPIRE },
 	    NULL },
+	/* The battery devices of newbus: UPower finds the batteries with
+	 * dev.battery.N.%driver and reads them with the ioctls of /dev/acpi.
+	 */
+	{ "dev.battery.0.%driver", { FBSD_OID_AUTO + 0, FBSD_OID_AUTO + 0, 0,
+	    FBSD_OID_AUTO + 0 }, 4, K_BATT, NULL, 0, { 0 }, NULL },
+	{ "dev.battery.1.%driver", { FBSD_OID_AUTO + 0, FBSD_OID_AUTO + 0, 1,
+	    FBSD_OID_AUTO + 0 }, 4, K_BATT, NULL, 1, { 0 }, NULL },
+	{ "dev.battery.2.%driver", { FBSD_OID_AUTO + 0, FBSD_OID_AUTO + 0, 2,
+	    FBSD_OID_AUTO + 0 }, 4, K_BATT, NULL, 2, { 0 }, NULL },
+	{ "dev.battery.3.%driver", { FBSD_OID_AUTO + 0, FBSD_OID_AUTO + 0, 3,
+	    FBSD_OID_AUTO + 0 }, 4, K_BATT, NULL, 3, { 0 }, NULL },
 	/* The size of cpuset_t (CPU_SETSIZE 1024) */
 	{ "kern.sched.cpusetsize", { 1, FBSD_OID_AUTO + 2, 1 }, 3, K_INT,
 	    NULL, 128, { 0 }, NULL },
@@ -229,6 +240,36 @@ shim_mib_sysctl(const int *name, unsigned int namelen, void *oldp,
 	return r;
 }
 
+/* The number of batteries of the ACPI service (ACPIIO_BATT_GET_UNITS on
+ * /dev/acpi), or 0.
+ */
+static int
+battery_units(void)
+{
+	static const char path[] = "/dev/acpi";
+	message m;
+	uint64_t fd, res;
+	int units = 0;
+
+	memset(&m, 0, sizeof(m));
+	m.m_lc_vfs_path.len = sizeof(path);
+	m.m_lc_vfs_path.name = (vir_bytes) path;
+	memcpy(m.m_lc_vfs_path.buf, path, sizeof(path));
+	m.m_lc_vfs_path.flags = O_RDONLY | O_CLOEXEC;
+	if (shim_call(VFS_PROC_NR, VFS_OPEN, &m, &fd) != 0)
+		return 0;
+	memset(&m, 0, sizeof(m));
+	m.m_lc_vfs_ioctl.fd = (int) fd;
+	m.m_lc_vfs_ioctl.req = ACPIIO_BATT_GET_UNITS;
+	m.m_lc_vfs_ioctl.arg = (vir_bytes) &units;
+	if (shim_call(VFS_PROC_NR, VFS_IOCTL, &m, &res) != 0)
+		units = 0;
+	memset(&m, 0, sizeof(m));
+	m.m_lc_vfs_close.fd = (int) fd;
+	(void) shim_call(VFS_PROC_NR, VFS_CLOSE, &m, &res);
+	return units;
+}
+
 /* Get the value of node 'n', and set it to 'newp' if it is not NULL. Only
  * the MINIX nodes can change; MIB checks the permissions.
  */
@@ -259,6 +300,11 @@ node_get(const struct node *n, void *oldp, size_t *oldlenp, const void *newp,
 		return sysctl_copy_out(&n->val, sizeof(n->val), oldp, oldlenp);
 	case K_FUNC:
 		return n->func(oldp, oldlenp);
+	case K_BATT:
+		if (n->val >= battery_units())
+			return FBSD_ENOENT;
+		return sysctl_copy_out("battery", sizeof("battery"), oldp,
+		    oldlenp);
 	case K_MIB:
 		break;
 	}
