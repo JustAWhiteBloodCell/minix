@@ -79,10 +79,8 @@ static int anon_pagefault(struct vmproc *vmp, struct vir_region *region,
 	if(ph->ph->phys != MAP_NONE && (ph->ph->refcount < 2 || !write))
 		return OK;
 
-	if((new_page_cl = alloc_mem(1, allocflags)) == NO_MEM) {
-		printf("anon_pagefault: out of memory\n");
-		return ENOMEM;
-	}
+	if((new_page_cl = alloc_mem(1, allocflags)) == NO_MEM)
+		return ENOMEM;	/* the page fault can wait (lowmem.c) */
 	new_page = CLICK2ABS(new_page_cl);
 
 	/* Totally new block? Create it. */

@@ -34,6 +34,8 @@ phys_clicks alloc_mem(phys_clicks clicks, u32_t flags);
 phys_clicks alloc_mem_below(phys_clicks clicks, u32_t flags,
 	phys_clicks limit);
 void alloc_set_user(int user);
+int alloc_user_pages(void);
+int alloc_reserve_pages(void);
 void memstats(int *nodes, int *pages, int *largest);
 void printmemstats(void);
 void usedpages_reset(void);
@@ -92,6 +94,14 @@ int do_mmap(message *msg);
 int do_munmap(message *msg);
 int do_mprotect(message *msg);
 int do_msync(message *msg);
+
+/* lowmem.c */
+int do_lowmem(message *m);
+int lowmem_wait(endpoint_t ep, vir_bytes addr, u32_t err);
+void lowmem_check(void);
+void lowmem_clock(void);
+void lowmem_exit(endpoint_t ep);
+void lowmem_init(void);
 int do_map_phys(message *msg);
 int do_unmap_phys(message *msg);
 int do_remap(message *m);
@@ -119,6 +129,7 @@ int memobj_uses(endpoint_t ep);
 /* pagefaults.c */
 void do_pagefaults(message *m);
 int pagefault_shared(const message *m);
+void pagefault_retry(endpoint_t ep, vir_bytes addr, u32_t err);
 endpoint_t pagefault_end_take(void);
 void do_memory(void);
 char *pf_errstr(u32_t err);

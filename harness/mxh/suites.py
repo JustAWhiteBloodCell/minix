@@ -6198,6 +6198,10 @@ ZFS_CHECKS = [
     ("the ZFS service keeps its cache in 1/8 of the memory and gives memory "
      "back (pages of malloc(9) stayed in their size class; the ARC took 5/8 "
      "of the memory)", "true", "sh memory.sh"),
+    ("a program gets the memory of the caches of the ZFS and UFS services (a "
+     "page fault failed at once when VM had no free page; the caches found "
+     "out about low memory only when they polled, or never)",
+     "cc -o memeat memeat.c", "sh lowmem.sh"),
 ]
 # The directory of the pools of the zfs suite: a pool is larger than /tmp.
 ZFS_DIR = "/usr/tmp/zfs"

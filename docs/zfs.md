@@ -206,35 +206,36 @@ The ARC uses free memory, and gives it back when programs need it.
   back to VM when all blocks of the page are free. libfbsdvfs sets the free
   targets of the page daemon of FreeBSD (`v_free_target`), and the ARC shrinks
   when VM has fewer free pages (`arc_available_memory()`).
-* Open: the ARC finds out about low memory only when it polls (each second).
-  A program that takes memory fast gets SIGSEGV before the ARC shrinks,
-  because VM does not wait for memory in a page fault. The design of the next
-  step is below.
+* Done: VM sends a low-memory notification, and a page fault waits for
+  memory (below).
+* Open: the speed of ZFS compared with UFS and MFS.
 
 #### Low memory: a message from VM
 
-1. A service asks VM for the message with a new call (`VM_LOWMEM_NOTIFY`).
-   VM keeps a short list of these services.
-2. When `free_page_count` goes below a low mark (above `reserve_pages`), VM
-   sends a notification to each service of the list (asynchronous, as
-   `notify()`: VM must not wait for a service). VM sends it again only after
-   the free pages went above a high mark.
-3. The zfs service gets the notification in its SEF loop and calls the
-   `vm_lowmem` event handlers (`EVENTHANDLER_INVOKE(vm_lowmem, 0)`). The ARC
-   shrinks (`arc_lowmem()`), and `malloc(9)` gives the empty pages to VM. The
-   UFS service can use the same message for its buffer cache.
-4. A page fault of a user process that finds no free page waits in VM, as a
-   fault that waits for a file page, instead of failing at once: VM puts the
-   fault on a wait list and sends the notification. Each free of pages, and a
-   timer of 1 s, retries the faults of the list. After a time limit (5 s)
-   without progress, the fault fails as it does now.
-5. Test: on a node with 512 MB, read a file of half of the free memory from a
-   pool, then a program writes 3/4 of the memory that was free before the
-   pool. It must not get SIGSEGV.
+1. A service asks VM for the notification with the call `VM_LOWMEM`
+   (`vm_lowmem_notify()` of libsys; the configuration of the service must
+   allow the VM call `LOWMEM`). The zfs and ufs services ask for it
+   (`fbsdvfs_lowmem_notify()`).
+2. When the pages that a user process can get go below the reserve of VM
+   again (thus below twice the reserve in all), VM sends a notification to
+   each service of the list (`ipc_notify()`: VM does not wait for a
+   service). VM sends it again after the free pages went above a high mark,
+   and each 1/10 s while page faults wait (`minix/servers/vm/lowmem.c`).
+3. The service gets the notification in its main loop and runs the
+   `vm_lowmem` event handlers. The ARC makes its target smaller by the
+   missing free memory (`arc_lowmem()`), and its buffers go back to VM
+   through `malloc(9)`. The buffer cache of libfbsdvfs gives back its free
+   blocks and half of its clean buffers, but keeps 1/8 of its limit.
+4. A page fault of a user process that gets `ENOMEM` waits in VM: the
+   process stays in its page fault. VM tries the waiting page faults again
+   after each free of memory and each 1/10 s, in turn. After 5 s without
+   success, the page fault fails (SIGSEGV).
+5. Test (`harness/guest/zfs/lowmem.sh`): read a file of half of the free
+   memory from a pool, then a program writes the free memory and the file
+   cache of VM, less 1/8 of the limit of the ARC. It must not get SIGSEGV.
 
-The block cache of VM (`cache_freepages()`) already gives memory back in
-`alloc_mem_below()`; the list of step 1 adds the caches of the services to
-it.
+The block cache of VM (`cache_freepages()`) gives memory back in
+`alloc_mem_below()`, without a notification.
 
 ### 4. Disks
 

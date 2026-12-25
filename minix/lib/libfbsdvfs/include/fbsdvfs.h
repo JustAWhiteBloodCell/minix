@@ -18,6 +18,13 @@ void	fbsdvfs_service(const char *fstype);
  * (make_dev(9)). The function returns at the signal SIGTERM.
  */
 void	fbsdvfs_service_named(const char *fstype);
+/*
+ * Ask VM for its low-memory notification (vm_lowmem_notify()): the server
+ * then runs the handlers of the event vm_lowmem, which make the caches
+ * smaller. Call it before fbsdvfs_service(). The configuration of the service
+ * must allow the VM call LOWMEM.
+ */
+void	fbsdvfs_lowmem_notify(void);
 /* The SEF signal handler of the server. */
 void	fbsdvfs_signal(int signo);
 

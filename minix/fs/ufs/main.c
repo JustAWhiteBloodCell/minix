@@ -14,6 +14,7 @@ main(int argc, char *argv[])
 	sef_setcb_signal_handler(fbsdvfs_signal);
 	sef_startup();
 
+	fbsdvfs_lowmem_notify();	/* the buffer cache gives memory back */
 	/* FreeBSD names its file system type of UFS "ufs" (VFS_SET()). */
 	fbsdvfs_service("ufs");
 	return 0;

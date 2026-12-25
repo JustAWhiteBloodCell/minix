@@ -22,6 +22,7 @@ int vm_unmap_phys(endpoint_t who, void *vaddr, size_t len);
 int vm_set_priv(endpoint_t ep, void *buf, int sys_proc);
 int vm_update(endpoint_t src_e, endpoint_t dst_e, int flags);
 int vm_memctl(endpoint_t ep, int req, void** addr, size_t *len);
+int vm_lowmem_notify(void);
 int vm_prepare(endpoint_t src_e, endpoint_t dst_e, int flags);
 
 void *minix_mmap_for(endpoint_t forwhom,

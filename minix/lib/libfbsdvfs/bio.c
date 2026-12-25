@@ -24,6 +24,7 @@
 #include <sys/systm.h>
 #include <sys/bio.h>
 #include <sys/buf.h>
+#include <sys/eventhandler.h>
 #include <sys/kernel.h>
 #include <sys/kthread.h>
 #include <sys/limits.h>
@@ -387,6 +388,33 @@ buf_evict(struct bq_shard *bq)
 	brelse(bp);
 	return (true);
 }
+
+/*
+ * The event vm_lowmem: VM has little free memory (vm_lowmem_notify()). The
+ * cache gives back its free blocks and half of its clean buffers, but keeps
+ * an eighth of its limit. VM sends the event again while programs wait for
+ * memory.
+ */
+static void
+buf_lowmem(void *arg __unused, int howto __unused)
+{
+	long target = lmax(bufspace / 2, hibufspace / 8);
+	u_int i, misses;
+
+	data_release(-1);
+	for (i = 0, misses = 0; bufspace > target && misses < BQ_SHARDS; i++)
+		misses = buf_evict(&bq_shards[i % BQ_SHARDS]) ? 0 : misses + 1;
+	data_release(-1);
+}
+
+static void
+buf_lowmem_init(void *arg __unused)
+{
+
+	EVENTHANDLER_REGISTER(vm_lowmem, buf_lowmem, NULL,
+	    EVENTHANDLER_PRI_ANY);
+}
+SYSINIT(buf_lowmem, SI_SUB_CONFIGURE, SI_ORDER_ANY, buf_lowmem_init, NULL);
 
 /*
  * Make space for 'size' bytes. The limit is not exact: a thread that finds

@@ -43,6 +43,7 @@ __CTASSERT(FBSDVFS_INO_BITS == FS_INO_BITS);
 
 static const char *fs_type;		/* the type of the file system */
 static int fs_named;			/* the source of a mount is a name */
+static int lowmem;			/* vm_lowmem_notify() at the start */
 static dev_t fs_dev;			/* the disk, if not fs_named */
 static int nmounts;
 static char is_mounted[FBSDVFS_MOUNTS];
@@ -785,6 +786,10 @@ leader_message(message *m, int status)
 	message out;
 
 	if (!is_request(m, status)) {
+		if (is_ipc_notify(status) && m->m_source == VM_PROC_NR) {
+			fbsdkpi_lowmem();	/* the caches give memory back */
+			return;
+		}
 		if (!sef_handle_message(m, status) && fs_named)
 			fbsdkpi_cdev_message(m, status);
 		return;
@@ -851,6 +856,9 @@ service_run(void)
 	mapcache_init();
 	fbsdkpi_log_kernel();
 	fbsdkpi_init();
+	if (lowmem && (r = vm_lowmem_notify()) != OK)
+		printf("%s: no low-memory notification of VM: %d\n", fs_type,
+		    r);
 	if (fs_named)
 		fbsdkpi_cdev_service();
 	fbsdvfs_pool_start(POOL_THREADS);
@@ -868,6 +876,13 @@ service_run(void)
 		}
 		leader_message(&m, status);
 	}
+}
+
+void
+fbsdvfs_lowmem_notify(void)
+{
+
+	lowmem = TRUE;
 }
 
 void

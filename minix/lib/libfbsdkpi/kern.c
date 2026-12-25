@@ -8,6 +8,7 @@
  */
 #include <sys/param.h>
 #include <sys/systm.h>
+#include <sys/eventhandler.h>
 #include <sys/kernel.h>
 #include <sys/linker.h>
 #include <sys/linker_set.h>
@@ -583,6 +584,13 @@ sysinit_before(const struct sysinit *a, const struct sysinit *b)
 	if (a->subsystem != b->subsystem)
 		return (a->subsystem < b->subsystem);
 	return (a->order < b->order);
+}
+
+void
+fbsdkpi_lowmem(void)
+{
+
+	EVENTHANDLER_INVOKE(vm_lowmem, 0);
 }
 
 void

@@ -22,6 +22,7 @@ main(int argc, char *argv[])
 	 * The SYSINITs start ZFS and make /dev/zfs. The source of a mount is
 	 * the name of a dataset.
 	 */
+	fbsdvfs_lowmem_notify();	/* the ARC gives memory back */
 	fbsdvfs_service_named("zfs");
 
 	/* Write the changes of all pools to their disks. */

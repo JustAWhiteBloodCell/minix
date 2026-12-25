@@ -128,6 +128,23 @@ void alloc_set_user(int user)
   vm_self()->vt_alloc_user = user;
 }
 
+/*===========================================================================*
+ *				alloc_user_pages			     *
+ *===========================================================================*/
+int alloc_user_pages(void)
+{
+/* Return the free pages that a user process can get (not the reserve). */
+  return free_page_count - reserve_pages;
+}
+
+/*===========================================================================*
+ *				alloc_reserve_pages			     *
+ *===========================================================================*/
+int alloc_reserve_pages(void)
+{
+  return reserve_pages;
+}
+
 #if SANITYCHECKS
 struct {
 	int used;

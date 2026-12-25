@@ -853,8 +853,13 @@
  */
 #define VM_MSYNC		(VM_RQ_BASE+52)
 
+/* Ask for a notification from VM when the free memory is low: the caller then
+ * makes its caches smaller (vm_lowmem_notify()). No fields.
+ */
+#define VM_LOWMEM		(VM_RQ_BASE+53)
+
 /* Total. */
-#define NR_VM_CALLS				53
+#define NR_VM_CALLS				54
 #define VM_CALL_MASK_SIZE			BITMAP_CHUNKS(NR_VM_CALLS)
 
 /* not handled as a normal VM call, thus at the end of the reserved rage */

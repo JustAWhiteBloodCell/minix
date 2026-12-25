@@ -22,6 +22,9 @@ void	fbsdkpi_log_kernel(void);
  */
 void	fbsdkpi_init(void);
 
+/* Run the handlers of the event vm_lowmem: VM has little free memory. */
+void	fbsdkpi_lowmem(void);
+
 /*
  * Run the early PCI quirks of x86: find the stolen memory of an Intel GPU.
  * A driver that uses the result (i915) calls this function before

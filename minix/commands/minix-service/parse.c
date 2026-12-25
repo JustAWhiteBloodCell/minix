@@ -756,6 +756,7 @@ struct
 	{ "GETRUSAGE",		VM_GETRUSAGE },
 	{ "RS_PREPARE",		VM_RS_PREPARE },
 	{ "MEMOBJ",		VM_MEMOBJ },
+	{ "LOWMEM",		VM_LOWMEM },
 	{ NULL,			0 },
 };
 

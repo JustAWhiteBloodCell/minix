@@ -44,6 +44,7 @@ void free_proc(struct vmproc *vmp)
 
 void clear_proc(struct vmproc *vmp)
 {
+	lowmem_exit(vmp->vm_endpoint);
 	region_init(&vmp->vm_regions_avl);
 	acl_clear(vmp);
 	vmp->vm_flags = 0;		/* Clear INUSE, so slot is free. */

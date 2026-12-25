@@ -173,6 +173,11 @@ static void handle_pagefault(endpoint_t ep, vir_bytes addr, u32_t err, int retry
 		return;
 	}
 
+	/* A user process waits for free memory (lowmem.c). */
+	if(result == ENOMEM && vm_is_user(&vmproc[p]) &&
+	    lowmem_wait(ep, addr, err))
+		return;
+
 	if(result != OK) {
 		printf("VM: pagefault: %d pagefault not handled at 0x%lx "
 			"(error %d); %s\n", ep, addr, result, pf_errstr(err));
@@ -330,6 +335,15 @@ int pagefault_shared(const message *m)
 unlock:
 	vm_unlock_shared();
 	return done;
+}
+
+/*===========================================================================*
+ *				pagefault_retry	     		     *
+ *===========================================================================*/
+void pagefault_retry(endpoint_t ep, vir_bytes addr, u32_t err)
+{
+/* Handle again the page fault of a process that waits for free memory. */
+	handle_pagefault(ep, addr, err, 0);
 }
 
 /*===========================================================================*

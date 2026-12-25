@@ -220,9 +220,17 @@ void vm_loop(void)
 	 */
 	alloc_limbo_release();
 
+	/* Notify the services with caches when memory is low, and try the page
+	 * faults that wait for memory again.
+	 */
+	lowmem_check();
+
 	if (is_ipc_notify(rcv_sts)) {
-		/* Unexpected ipc_notify(). */
-		printf("VM: ignoring ipc_notify() from %d\n", msg.m_source);
+		if (msg.m_source == CLOCK)
+			lowmem_clock();
+		else
+			printf("VM: ignoring ipc_notify() from %d\n",
+				msg.m_source);
 		continue;
 	}
 	who_e = msg.m_source;
@@ -570,6 +578,7 @@ void init_vm(void)
 
 	/* Initialize ACL data structures. */
 	acl_init();
+	lowmem_init();
 
 	/* region management initialization. */
 	map_region_init();
@@ -645,6 +654,7 @@ void init_vm(void)
 	CALLMAP(VM_MUNMAP, do_munmap);
 	CALLMAP(VM_MPROTECT, do_mprotect);
 	CALLMAP(VM_MSYNC, do_msync);
+	CALLMAP(VM_LOWMEM, do_lowmem);
 	CALLMAP(VM_MEMOBJ, do_memobj);
 	CALLMAP(VM_MAP_PHYS, do_map_phys);
 	CALLMAP(VM_UNMAP_PHYS, do_munmap);
