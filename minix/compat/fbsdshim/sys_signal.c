@@ -120,6 +120,70 @@ struct fbsd_sigframe {
 	struct fbsd_siginfo sf_si;
 };
 
+/* The extended FPU state of a signal frame: the XSAVE area after its
+ * FXSAVE part (the XSAVE header and the upper halves of the YMM
+ * registers), as mc_xfpustate of FreeBSD points to it. The kernel gives
+ * only the FXSAVE part in the MINIX sigcontext; the shim saves the rest
+ * with XSAVE when the handler starts (the shim does not use the YMM
+ * registers itself). At sigreturn, the kernel loads the YMM part of the
+ * FPU image that it saved last, thus a change of mc_xfpustate has no
+ * effect (docs/freebsd-compat.md).
+ */
+#define XSAVE_MAX	1024	/* bytes of the XSAVE area of a process */
+#define XSAVE_LEGACY	512	/* the FXSAVE part */
+#define XSAVE_HDR	64	/* the XSAVE header */
+#define XFEATURE_AVX	0x4
+
+struct shim_sigframe {
+	struct fbsd_sigframe sf;
+	uint8_t xarea[XSAVE_MAX] __aligned(64);
+};
+
+static int xsave_len = -1;	/* the XSAVE area size with AVX, or 0 */
+
+/* Give the size of the XSAVE area if the kernel lets processes use AVX
+ * (CR4.OSXSAVE and the AVX bit of XCR0), else 0.
+ */
+static int
+xsave_size(void)
+{
+	uint32_t a, b, c, d, lo, hi;
+
+	if (xsave_len >= 0)
+		return xsave_len;
+	xsave_len = 0;
+	__asm__ volatile("cpuid" : "=a"(a), "=b"(b), "=c"(c), "=d"(d) :
+	    "a"(1), "c"(0));
+	if (!(c & (1U << 27)))		/* OSXSAVE */
+		return 0;
+	__asm__ volatile("xgetbv" : "=a"(lo), "=d"(hi) : "c"(0));
+	if (!(lo & XFEATURE_AVX))
+		return 0;
+	__asm__ volatile("cpuid" : "=a"(a), "=b"(b), "=c"(c), "=d"(d) :
+	    "a"(0xd), "c"(0));
+	if (b > XSAVE_LEGACY + XSAVE_HDR && b <= XSAVE_MAX)
+		xsave_len = (int) b;
+	return xsave_len;
+}
+
+/* Save the upper halves of the YMM registers into 'xarea' and point the
+ * mcontext to the part after the FXSAVE part.
+ */
+static void
+xstate_out(uint8_t *xarea, struct fbsd_mcontext *mc)
+{
+	int len = xsave_size();
+
+	if (len == 0)
+		return;
+	memset(xarea, 0, (size_t) len);
+	__asm__ volatile("xsave64 %0" : "+m" (*(uint8_t (*)[XSAVE_MAX]) xarea)
+	    : "a"(XFEATURE_AVX), "d"(0));
+	mc->mc_flags |= FBSD_MC_HASFPXSTATE;
+	mc->mc_xfpustate = (uint64_t) (xarea + XSAVE_LEGACY);
+	mc->mc_xfpustate_len = (uint64_t) (len - XSAVE_LEGACY);
+}
+
 /* The page with the signal trampoline: just below the region of the
  * shim.
  */
@@ -503,7 +567,8 @@ fault(int sig, const siginfo_t *msi, struct sigcontext *scp)
 void
 shim_sighandler(int sig, siginfo_t *msi, struct sigcontext *scp)
 {
-	struct fbsd_sigframe sf __aligned(16);
+	struct shim_sigframe ssf;
+	struct fbsd_sigframe *sfp = &ssf.sf;
 	struct fbsd_sigaction act;
 
 	if (sig == SIGSEGV || sig == SIGBUS)
@@ -513,16 +578,21 @@ shim_sighandler(int sig, siginfo_t *msi, struct sigcontext *scp)
 		actions[sig].handler = FBSD_SIG_DFL;
 		actions[sig].flags &= ~FBSD_SA_SIGINFO;
 	}
-	siginfo_out(sig, msi, &sf.sf_si);
-	context_out(scp, &sf.sf_uc);
+	siginfo_out(sig, msi, &sfp->sf_si);
+	context_out(scp, &sfp->sf_uc);
 	if (act.handler <= FBSD_SIG_IGN) {
 		/* The action changed after the signal came. */
 		minix_sigreturn(scp);
 	}
-	sf.sf_ahu = act.handler;
-	sf.sf_pad = 0;
-	shim_sigjump(&sf, sig, (act.flags & FBSD_SA_SIGINFO) ? (void *) &sf.sf_si :
-	    (void *) (uint64_t) sf.sf_si.code, &sf.sf_uc, (void *) SIGPAGE);
+	xstate_out(ssf.xarea, &sfp->sf_uc.uc_mcontext);
+	sfp->sf_ahu = act.handler;
+	sfp->sf_pad = 0;
+	/* The trampoline starts with %rsp at the frame: the extended state
+	 * is above it and stays.
+	 */
+	shim_sigjump(sfp, sig, (act.flags & FBSD_SA_SIGINFO) ?
+	    (void *) &sfp->sf_si : (void *) (uint64_t) sfp->sf_si.code,
+	    &sfp->sf_uc, (void *) SIGPAGE);
 }
 
 /* Set the signal mask of the thread: SIG_SETMASK, SIG_BLOCK or

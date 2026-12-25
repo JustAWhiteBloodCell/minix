@@ -1011,7 +1011,7 @@ def _fbsdkpi(cfg: Config, node: Node, log) -> int:
 # The FreeBSD programs of harness/guest/fbsd (docs/freebsd-compat.md). The
 # host compiles each one static and dynamic against FreeBSD 15 (freebsd.py).
 FBSD_PROGRAMS = ["hello", "misc", "proc", "signal", "sock", "thread", "tty", "kq", "calls",
-                 "ctors", "inotify"]
+                 "ctors", "inotify", "avx"]
 # FBSD_PROGRAMS that the host also compiles as PIE (linked at 0).
 FBSD_PIE = ["ctors"]
 # More compiler flags of some FBSD_PROGRAMS. Only "thread" uses libthr: it
