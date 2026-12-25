@@ -1,7 +1,9 @@
 """Ports: packages that build with meson or autoconf, cross-compiled for MINIX-CS.
 
-Each port is a directory minix/ports/NAME with a file port.toml and an
-optional directory patches. port.toml gives:
+Each port is a directory minix/ports/NAME with a file port.toml, an
+optional directory patches, and an optional directory files: a tree of
+files of MINIX-CS that the port installs below the prefix after the
+software of the port (for example a configuration). port.toml gives:
 
     version = "2.4.134"
     url = "https://example.org/NAME-{version}.tar.xz"
@@ -62,12 +64,18 @@ class Port:
     def patches(self) -> list[Path]:
         return sorted((self.directory / "patches").glob("*.patch"))
 
+    @property
+    def files(self) -> list[Path]:
+        """The files of the directory files, which go below PREFIX."""
+        return sorted(p for p in (self.directory / "files").rglob("*") if p.is_file())
+
     def digest(self) -> str:
-        """A digest of the recipe and the patches: a change builds the port again."""
+        """A digest of the recipe, the patches and the files: a change builds
+        the port again."""
         h = hashlib.sha256((self.directory / "port.toml").read_bytes())
-        for patch in self.patches:
-            h.update(patch.name.encode())
-            h.update(patch.read_bytes())
+        for path in self.patches + self.files:
+            h.update(str(path.relative_to(self.directory)).encode())
+            h.update(path.read_bytes())
         return h.hexdigest()[:16]
 
 
@@ -437,6 +445,7 @@ def build_ports(cfg: Config, names: list[str], smp: bool = True) -> Path:
                 {"CCACHE_DIR": str(ccache), "CCACHE_BASEDIR": str(work)},
                 log=log, containerfile_dir=containerfile_dir(cfg))
             check_dest(port, dest)
+            install_files(port, dest)
             stamp.write_text(key)
         # The port goes into the sysroot for the ports that depend on it,
         # and into the stage for the nodes.
@@ -446,6 +455,15 @@ def build_ports(cfg: Config, names: list[str], smp: bool = True) -> Path:
                                          f"{dest}/", f"{target}/"]))
         check_needed(port, dest, root)
     return stage
+
+
+def install_files(port: Port, dest: Path) -> None:
+    """Copy the files of the directory files of port below PREFIX in dest."""
+    for path in port.files:
+        target = dest / PREFIX.lstrip("/") / path.relative_to(port.directory / "files")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(path, target)
+        target.chmod(0o644)
 
 
 def stage_archive(cfg: Config) -> Path:

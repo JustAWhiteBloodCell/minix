@@ -516,9 +516,9 @@ def copy_grub_modules(pc_dir: Path, dest: Path) -> None:
 USB_SETS = "minix-base minix-comp"
 
 
-def packages_of_sets(cfg: Config, arch: str, smp: bool, names: list[str]) -> list[str]:
+def image_packages(cfg: Config, arch: str, smp: bool, names: list[str]) -> list[str]:
     from . import packages
-    return packages.packages_of_sets(cfg, arch, smp, names)
+    return packages.image_packages(cfg, arch, smp, names)
 
 
 def package_root(cfg: Config, arch: str, smp: bool, dest: Path,
@@ -574,7 +574,7 @@ def usb_files(cfg: Config, arch: str = "i386", smp: bool = False,
     if sets:
         env["SETS"] = sets
     if from_packages:
-        names = packages_of_sets(cfg, arch, smp, (env.get("SETS") or USB_SETS).split())
+        names = image_packages(cfg, arch, smp, (env.get("SETS") or USB_SETS).split())
         env["PKG_ROOT"] = str(package_root(cfg, arch, smp, obj / "pkg-root-usb", names))
     if overlay:
         if not overlay.is_dir():
@@ -634,7 +634,7 @@ def install_packages(cfg: Config, arch: str, smp: bool, dest: Path) -> None:
             continue
         with tarfile.open(path) as tar:
             size = sum(member.size for member in tar)
-        names = packages.packages_of_sets(cfg, arch, smp, [name])
+        names = packages.image_packages(cfg, arch, smp, [name])
         lines.append(f"{name} {-(-size // 1024)} {' '.join(names)}\n")
     (dest / "SETS").write_text("".join(lines))
 

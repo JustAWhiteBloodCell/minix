@@ -286,6 +286,17 @@ start)
 	fi
     esac
 
+    # The DRM driver of the Bochs display of QEMU (/dev/dri, PCI 1234:1111),
+    # for the X server, unless rc.conf sets bochs=NO.
+    case "$bochs" in
+    [Nn][Oo]) ;;
+    *)	if grep '^[^ ]* [^ ]* 1234:1111[^ ]* ' /proc/pci >/dev/null &&
+	    [ -x /usr/service/bochs ]
+	then
+	    up bochs -major 140
+	fi
+    esac
+
     if [ $ARCH = i386 ]
     then
 	up -n printer -major 6 -period 10HZ

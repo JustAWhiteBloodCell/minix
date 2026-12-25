@@ -298,7 +298,10 @@ builds `harness/guest/cmake` in this way and runs its programs on the node.
 `minix/ports`: packages that build with meson or autoconf, for example
 libdrm, the X server and Mesa (`docs/xorg-update.md`). Each port is a
 directory with `port.toml` (version, source archive and its SHA-256, build
-system, dependencies, options) and a `patches` directory.
+system, dependencies, options) and a `patches` directory. An optional
+`files` directory has files that the build copies below the prefix, with
+the same relative path (for example the default configuration of the X
+server, `files/etc/X11/xorg.conf`).
 
 * The ports build in their own container (`harness/build/ports`), because
   meson and Mesa need Python 3.9 or later. The libtool of the container
@@ -313,7 +316,7 @@ system, dependencies, options) and a `patches` directory.
   `.mxh/ports/ports.tgz`. The `xorg` suite installs it on a node; to
   install it yourself, push the archive and extract it in `/`.
 * `--port NAME` builds only that port and its dependencies. A port
-  builds again when its `port.toml`, its patches, the build commands, the
+  builds again when its `port.toml`, its patches, its files, the build commands, the
   cross file or the container change. The logs are
   in `.mxh/ports/logs`.
 
@@ -404,6 +407,9 @@ of `pkg` and the owners and modes that `pkg` gave the files. `pkg` on the
 system then knows all its packages, and can update them.
 
 * The qcow2 image has all packages.
+* An image with an X11 set also gets the packages of all ports (run
+  `mxh build packages --with-ports`). Their files replace the files of the
+  base X packages.
 * The USB image has the packages that have the files of its sets, and the
   directory `packages` in place of `sets`: a copy of the repository and the
   file `SETS`, which gives the packages of each set. `minix-install` then

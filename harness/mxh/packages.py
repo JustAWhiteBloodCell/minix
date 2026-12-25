@@ -755,6 +755,30 @@ def packages_of_sets(cfg: Config, arch: str, smp: bool, names: list[str]) -> lis
     return sorted(name for name, items in divide(rules, entries).items() if items)
 
 
+# The sets of the X Window System. A system with them gets the X server, Mesa
+# and the other ports of 'mxh build ports' (minix/ports).
+X_SETS = {"xbase", "xcomp", "xetc", "xfont", "xserver"}
+
+
+def image_packages(cfg: Config, arch: str, smp: bool, names: list[str],
+                   repo: Path | None = None) -> list[str]:
+    """The packages of the repository of the build, or of repo, that a
+    system with the sets names gets: the packages that have the files of the
+    sets, and with an X set all packages of the ports. The packages of the
+    ports replace the files of the sets with the same paths, thus a package
+    of the sets that has only such files is not in the repository."""
+    repo = repo or repository(cfg, arch, smp)
+    present = set(all_packages(repo))
+    result = [name for name in packages_of_sets(cfg, arch, smp, names) if name in present]
+    if X_SETS & set(names):
+        port_names = [name for name in ports.all_names(cfg) if name in present]
+        if not port_names:
+            raise HarnessError(f"no packages of the ports in {repo}: run "
+                               "'mxh build packages --with-ports' first")
+        result += port_names
+    return sorted(set(result))
+
+
 def mtree_name(path: str) -> str:
     """A path as mtree(8) writes it: other characters as octal escapes."""
     return "".join(c if c.isascii() and (c.isalnum() or c in "/._-+,:@=~%^") else

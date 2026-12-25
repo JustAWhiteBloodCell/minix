@@ -416,7 +416,8 @@ def _read_ppm(path: Path) -> tuple[int, int, bytes]:
 def _smoke_framebuffer(node: Node, log) -> int:
     """Write a pixel to /dev/fb0 and find it on the Bochs display of QEMU."""
     # Start the service again: a new instance sets the default mode, without pan.
-    node.run("minix-service down fb 2>/dev/null; "
+    # The DRM driver bochs, which /etc/rc starts on amd64, has the same device.
+    node.run("minix-service down bochs 2>/dev/null; minix-service down fb 2>/dev/null; "
              "minix-service up /service/fb -major 19")
     # One red pixel at (0, 0). The pixel format is XRGB8888, little endian.
     result = node.run("printf '\\000\\000\\377\\000' > /dev/fb0")
@@ -6085,7 +6086,10 @@ def _install_on(name: str, image: Path, tmp: Path, results: dict[str, bool], x11
             "-accel", "kvm" if kvm_available() else "tcg",
             "-cpu", "host" if kvm_available() else "max", "-smp", "2",
             "-display", "none", "-no-reboot", "-nic", "none", "-serial", "stdio",
-            "-vga", "vmware",  # Xorg configures its driver automatically
+            # The X server of the ports uses the DRM driver of the Bochs
+            # display; the X server of the sets configures its driver for
+            # the VMware display automatically.
+            "-vga", "std" if packages is not None else "vmware",
             "-qmp", f"unix:{qmp},server=on,wait=off",
             "-drive", f"if=none,id=target,file={target},format=qcow2", *device]
     usb = ["-drive", f"if=none,id=stick,file={stick},format=qcow2", "-device", "qemu-xhci",
@@ -6196,7 +6200,10 @@ def _install_on(name: str, image: Path, tmp: Path, results: dict[str, bool], x11
                     # The kernel package has the boot files of the image
                     # (/boot/minix/.temp); the installed system has them on
                     # the /boot partition.
-                    ok, _ = _command(vm, f"pkg info -e {' '.join(packages)}", 60)
+                    # A line of the console has at most MAX_CANON (255)
+                    # characters: ask for a few packages in each command.
+                    ok = all(_command(vm, f"pkg info -e {' '.join(packages[i:i + 8])}", 60)[0]
+                             for i in range(0, len(packages), 8))
                     check("pkg knows the packages of the compiler and of X11", ok)
                     ok, _ = _command(vm, "pkg check -q -s -a 2>&1 | grep -v '^minix-kernel-' | "
                                          "tee /tmp/check; test ! -s /tmp/check", 600)
