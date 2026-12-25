@@ -1,0 +1,64 @@
+.Dd December 25, 2026
+.Dt APM 8
+.Os
+.Sh NAME
+.Nm apm
+.Nd show the state of the batteries and of the AC power
+.Sh SYNOPSIS
+.Nm
+.Op Fl ablt
+.Sh DESCRIPTION
+The
+.Nm
+utility shows the state of the batteries and of the AC adapter.
+The values come from the ACPI service, through the
+.Xr sysctl 7
+subtree
+.Va hw.acpi .
+For more than one battery, the values are for all the batteries together.
+.Pp
+Without options,
+.Nm
+shows all the values.
+The options are as follows.
+Each option shows one number:
+.Bl -tag -width Ds
+.It Fl a
+The AC power: 0 off-line, 1 on-line, 255 unknown.
+.It Fl b
+The state of the batteries: 0 high, 1 low (less than 25%), 2 critical,
+3 charging, 255 unknown.
+.It Fl l
+The remaining capacity in percent, or 255 if it is not known.
+.It Fl t
+The remaining time in seconds, or \-1 if it is not known (for example
+when the batteries charge).
+.El
+.Pp
+The options and the numbers are those of
+.Nm
+of FreeBSD.
+.Sh SYSCTL VARIABLES
+.Bl -tag -width "hw.acpi.battery.state"
+.It Va hw.acpi.acline
+1 on AC power, 0 on battery power, \-1 if it is not known.
+.It Va hw.acpi.battery.life
+The remaining capacity in percent, or \-1.
+.It Va hw.acpi.battery.time
+The remaining time in minutes, or \-1.
+.It Va hw.acpi.battery.state
+The bits of the ACPI method _BST: 1 discharges, 2 charges, 4 critical.
+The value 7 tells that no battery is present.
+.It Va hw.acpi.battery.rate
+The discharge rate in mW.
+.It Va hw.acpi.battery.units
+The number of batteries that are present.
+.It Va hw.acpi.battery.info_expire
+The ACPI service keeps the values for this number of seconds.
+.El
+.Sh EXIT STATUS
+.Ex -std
+The status is 1 if the ACPI service gives no battery and no AC adapter
+values.
+.Sh SEE ALSO
+.Xr sysctl 8

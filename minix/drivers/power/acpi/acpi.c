@@ -2,8 +2,10 @@
 #include <acpi.h>
 #include <assert.h>
 #include <minix/acpi.h>
+#include <minix/rmib.h>
 
 #include "pci.h"
+#include "power.h"
 
 int acpi_enabled;
 struct machine machine;
@@ -60,6 +62,9 @@ static ACPI_STATUS init_acpica(void)
 	if (ACPI_FAILURE(status))
 		return status;
 
+	/* The _INI methods and the battery methods can use the EC. */
+	ec_init();
+
 	status = AcpiInitializeObjects(0);
 	if (ACPI_FAILURE(status))
 		return status;
@@ -67,6 +72,7 @@ static ACPI_STATUS init_acpica(void)
 	set_machine_mode();
 	
 	pci_scan_devices();
+	battery_init();
 
 	return AE_OK;
 }
@@ -142,6 +148,12 @@ int main(void)
 		err = driver_receive(ANY, &m, &ipc_status);
 		if (err != OK) {
 			printf("ACPI: driver_receive failed: %d\n", err);
+			continue;
+		}
+
+		/* sysctl calls for hw.acpi. rmib_process() sends the reply. */
+		if (m.m_source == MIB_PROC_NR) {
+			rmib_process(&m, ipc_status);
 			continue;
 		}
 

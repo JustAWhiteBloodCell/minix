@@ -28,7 +28,7 @@ import time
 import urllib.parse
 from pathlib import Path
 
-from . import agent, amd64, build, freebsd, packages, ports, prebuilt, qemu
+from . import agent, aml, amd64, build, freebsd, packages, ports, prebuilt, qemu
 from . import httpserve as netboot_serve
 from .channel import Qmp
 from .config import Config, HarnessError
@@ -1013,6 +1013,64 @@ def _fbsdkpi(cfg: Config, node: Node, log) -> int:
     finally:
         node.machine.stop()
         node.start()
+
+# The values of the battery suite for the SSDT of aml.battery_ssdt_body().
+# BAT0: 3800 mAh full, 1900 mAh left, 1000 mA, at the design voltage
+# 11.4 V: 43320 mWh, 21660 mWh, 11400 mW. BAT1: 23000 mWh of 23000 mWh.
+# Together: 44660 of 66320 mWh (67%), 44660 * 60 / 11400 = 235 minutes.
+BATTERY_EXPECT = [
+    ("hw.acpi.battery.units", "2"),
+    ("hw.acpi.battery.life", "67"),
+    ("hw.acpi.battery.time", "235"),
+    ("hw.acpi.battery.state", "1"),
+    ("hw.acpi.battery.rate", "11400"),
+    ("hw.acpi.acline", "0"),
+]
+BATTERY_APM = [("-a", "0"), ("-b", "0"), ("-l", "67"), ("-t", str(235 * 60))]
+
+
+def _battery(cfg: Config, node: Node, log) -> int:
+    """Check the batteries and the AC adapter of the ACPI service.
+
+    QEMU has no battery. The node starts again with an SSDT of two batteries,
+    a battery that is not present, and an AC adapter (aml.py). The values of
+    hw.acpi and of apm(8) must agree with BATTERY_EXPECT. Without the SSDT,
+    hw.acpi must not exist and apm must fail. Return the number of failures.
+    """
+    failures = 0
+
+    def check(title: str, ok: bool, output: str) -> None:
+        nonlocal failures
+        failures += not ok
+        log(f"{'PASS' if ok else 'FAIL'}  {title}\n{output}\n")
+
+    table = node.machine.run_dir / "battery.aml"
+    table.write_bytes(aml.battery_ssdt_body())
+    node.machine.stop()
+    try:
+        node.start(extra=["-acpitable", "sig=SSDT,rev=2,oem_id=MXH,"
+                          f"oem_table_id=BATTERY,data={table}"])
+        for name, want in BATTERY_EXPECT:
+            result = node.run(f"sysctl -n {name}")
+            got = result.output.strip()
+            check(f"{name} is {want}", result.ok and got == want, got)
+        for option, want in BATTERY_APM:
+            result = node.run(f"apm {option}")
+            got = result.output.strip()
+            check(f"apm {option} gives {want}", result.ok and got == want, got)
+        result = node.run("apm")
+        check("apm shows the remaining life and time",
+              result.ok and "Remaining battery life: 67%" in result.output
+              and "Remaining battery time: 3:55:00" in result.output
+              and "AC Line status: off-line" in result.output, result.output)
+    finally:
+        node.machine.stop()
+        node.start()
+    result = node.run("sysctl hw.acpi; apm")
+    check("without a battery, hw.acpi does not exist and apm fails",
+          not result.ok and "Remaining" not in result.output, result.output)
+    return failures
+
 
 # The FreeBSD programs of harness/guest/fbsd (docs/freebsd-compat.md). The
 # host compiles each one static and dynamic against FreeBSD 15 (freebsd.py).
@@ -5215,6 +5273,8 @@ SUITES = {
     "bash": "Run the checks of GNU bash in harness/guest/bash.",
     "libs": "Run the checks of the libraries for LXQt in harness/guest/libs (amd64), with the ports installed.",
     "fbsdkpi": "Run the checks of the FreeBSD driver shim in harness/guest/fbsdkpi (amd64).",
+    "battery": "Start the node again with an ACPI table of two batteries and an AC "
+               "adapter, and check hw.acpi.battery and apm(8) (1 minute).",
     "freebsd-runtime": "Install the package freebsd-runtime (mxh build packages "
                        "--with-freebsd) with pkg, run FreeBSD programs from it, and get "
                        "the FreeBSD pkg with freebsd-pkg (needs the Internet).",
@@ -7019,6 +7079,8 @@ def run_tests(cfg: Config, node: Node, suite: str, only: str | None,
             status = _guest_checks(cfg, node, log, "libs", LIBS_CHECKS)
         elif suite == "fbsdkpi":
             status = _fbsdkpi(cfg, node, log)
+        elif suite == "battery":
+            status = _battery(cfg, node, log)
         elif suite == "freebsd-runtime":
             status = _freebsd_runtime(cfg, node, log)
         elif suite == "fbsd":

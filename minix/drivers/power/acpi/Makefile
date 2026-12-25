@@ -3,6 +3,8 @@ PROG=	acpi
 
 SRCS= \
 	acpi.c \
+	battery.c \
+	ec.c \
 	pci.c \
 	osminixxf.c
 

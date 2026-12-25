@@ -468,6 +468,7 @@
 ./usr/bin/DESCRIBE                                      minix-base
 ./usr/bin/MAKEDEV                                       minix-base
 ./usr/bin/add_route                                     minix-base      obsolete
+./usr/bin/apm                                           minix-base
 ./usr/bin/apropos                                       minix-base
 ./usr/bin/arp                                           minix-base      obsolete
 ./usr/bin/arpaname                                      minix-base

@@ -2,7 +2,7 @@
 
 .include <bsd.own.mk>
 
-SUBDIR=	at backup \
+SUBDIR=	apm at backup \
 	cawf cdprobe \
 	cleantmp \
 	compress crc cron crontab \

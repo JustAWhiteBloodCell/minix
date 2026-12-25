@@ -4455,6 +4455,7 @@
 ./usr/man/man8/MAKEDEV.8                                minix-man
 ./usr/man/man8/add_route.8                              minix-man       obsolete
 ./usr/man/man8/adduser.8                                minix-man
+./usr/man/man8/apm.8                                    minix-man
 ./usr/man/man8/arp.8                                    minix-man
 ./usr/man/man8/atnormalize.8                            minix-man
 ./usr/man/man8/autopart.8                               minix-man
