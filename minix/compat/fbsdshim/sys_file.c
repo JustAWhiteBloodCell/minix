@@ -298,6 +298,22 @@ create_path(const char *path, char *buf, size_t size)
 	return r == 0 && S_ISDIR(st.st_mode) ? buf : path;
 }
 
+/* The absolute path of 'path' if it is relative to 'dirfd', a descriptor of
+ * the root directory: "/" and 'path' in 'buf'. Else 'path'.
+ */
+static const char *
+root_path(const char *path, int dirfd, char *buf, size_t size)
+{
+	size_t len = strlen(path);
+
+	if (path[0] == '/' || path[0] == '\0' || dirfd == FBSD_AT_FDCWD ||
+	    len + 2 > size || !is_root_fd(dirfd))
+		return path;
+	buf[0] = '/';
+	memcpy(buf + 1, path, len + 1);
+	return buf;
+}
+
 static int
 path_call(int call, const char *path, int dirfd, int flags, int compat,
 	fill_t fill, void *arg, message *m, uint64_t *result)
@@ -313,8 +329,14 @@ path_call(int call, const char *path, int dirfd, int flags, int compat,
 	if (dirfd != FBSD_AT_FDCWD && path[0] == '/')
 		dirfd = FBSD_AT_FDCWD;
 	if (compat == PATH_CREATE) {
-		fill(m, path[0] == '/' ? create_path(path, buf, sizeof(buf)) :
-		    path, arg);
+		char abs[PATH_MAX];
+
+		path = root_path(path, dirfd, abs, sizeof(abs));
+		if (path[0] == '/') {
+			path = create_path(path, buf, sizeof(buf));
+			dirfd = FBSD_AT_FDCWD;
+		}
+		fill(m, path, arg);
 		return vfs_at(call, m, dirfd, flags, result);
 	}
 	root_rel = compat && dirfd != FBSD_AT_FDCWD && path[0] != '\0' &&
@@ -1214,13 +1236,16 @@ static int
 two_paths(struct shim_frame *f, int call, const char *p1, int fd1,
 	const char *p2, int fd2, int flags)
 {
-	char buf1[PATH_MAX], buf2[PATH_MAX];
+	char buf1[PATH_MAX], buf2[PATH_MAX], abs1[PATH_MAX], abs2[PATH_MAX];
 	struct stat st;
 	message m;
 
 	/* The existing file of link and rename is in FBSD_ROOT if it is
 	 * there; the new name is a new file (create_path()).
 	 */
+	if (call != VFS_SYMLINK)
+		p1 = root_path(p1, fd1, abs1, sizeof(abs1));
+	p2 = root_path(p2, fd2, abs2, sizeof(abs2));
 	if (call != VFS_SYMLINK && compat_join(buf1, sizeof(buf1), p1) &&
 	    shim_lstat(buf1, &st) == 0)
 		p1 = buf1;
@@ -1353,6 +1378,14 @@ sys_fchmod(struct shim_frame *f)
  * VFS follows symbolic links: lchown of a link, and fchownat of a link
  * with AT_SYMLINK_NOFOLLOW, change nothing.
  */
+static void
+fill_chown(message *m, const char *path, void *arg)
+{
+	(void) arg;
+	m->m_lc_vfs_chown.len = strlen(path) + 1;
+	m->m_lc_vfs_chown.name = (vir_bytes) path;
+}
+
 static int
 chown_at(struct shim_frame *f, int dirfd, const char *path, uint32_t owner,
 	uint32_t group, int flags)
@@ -1378,11 +1411,10 @@ chown_at(struct shim_frame *f, int dirfd, const char *path, uint32_t owner,
 		}
 	}
 	memset(&m, 0, sizeof(m));
-	m.m_lc_vfs_chown.len = strlen(path) + 1;
 	m.m_lc_vfs_chown.owner = owner;
 	m.m_lc_vfs_chown.group = group;
-	m.m_lc_vfs_chown.name = (vir_bytes) path;
-	return vfs_at(VFS_CHOWN, &m, at_dir(dirfd, path), 0, &f->result);
+	return path_call(VFS_CHOWN, path, dirfd, 0, PATH_COMPAT, fill_chown,
+	    NULL, &m, &f->result);
 }
 
 int
@@ -1503,6 +1535,17 @@ utime_nsec(long nsec)
 	return nsec;
 }
 
+static void
+fill_utimens(message *m, const char *path, void *arg)
+{
+	(void) arg;
+	m->m_vfs_utimens.len = strlen(path) + 1;
+	m->m_vfs_utimens.name = (char *) path;
+}
+
+/* The times of a file. As for open, the lookup of an absolute path is in
+ * FBSD_ROOT first.
+ */
 static int
 set_times(struct shim_frame *f, int fd, int dirfd, const char *path,
 	const int64_t *tv, int flags)
@@ -1528,9 +1571,8 @@ set_times(struct shim_frame *f, int fd, int dirfd, const char *path,
 	}
 	if (path[0] == '\0')
 		return FBSD_ENOENT;
-	m.m_vfs_utimens.len = strlen(path) + 1;
-	m.m_vfs_utimens.name = (char *) path;
-	return vfs_at(VFS_UTIMENS, &m, at_dir(dirfd, path), 0, &f->result);
+	return path_call(VFS_UTIMENS, path, dirfd, 0, PATH_COMPAT, fill_utimens,
+	    NULL, &m, &f->result);
 }
 
 /* futimens(int fd, const struct timespec times[2]) */

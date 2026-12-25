@@ -34,7 +34,8 @@
  * shim, and a system call from a mapping near the shim; poll(2) on a
  * process descriptor of pdfork(2) waits for the exit of the child; no
  * library of MINIX in the library directories; new files, directories and
- * renames in a directory that /compat/freebsd has; the sysctl kern.proc
+ * renames in a directory that /compat/freebsd has, also with relative
+ * paths from a descriptor of the root directory; the sysctl kern.proc
  * (kinfo_proc), kern.proc.pathname and kern.pid_max; LOCAL_PEERCRED of a
  * local socket; the base of %gs (sysarch AMD64_SET_GSBASE); the CPU clocks
  * of the process and of a thread; seals of memfd_create(2) and a read-only
@@ -1102,6 +1103,65 @@ sched_calls(void)
 	    ts.tv_nsec > 0, "sched_rr_get_interval");
 }
 
+/*
+ * pkg -r opens the root directory and makes its files with mkdirat(2),
+ * openat(2) and renameat(2) from that descriptor, with relative paths.
+ * Such a path is an absolute path: the new file goes to /compat/freebsd as
+ * for an absolute path. The shim made it in the directory of MINIX, which
+ * does not exist: the bootstrap of FreeBSD pkg failed with "Failed to
+ * create temporary directory". pkg then sets the times and the owner of
+ * the new file: utimensat(2) and fchownat(2) looked only in the directory
+ * of MINIX, also for an absolute path.
+ */
+static void
+root_relative(void)
+{
+	struct timespec ts[2];
+	struct stat st;
+	int fd, root;
+
+	root = open("/", O_RDONLY | O_DIRECTORY);
+	CHECK(root >= 0, "open /");
+	if (root < 0)
+		return;
+	CHECK(mkdirat(root, CREATE_SUBDIR + 1, 0755) == 0 &&
+	    stat(IN_COMPAT(CREATE_SUBDIR), &st) == 0 && S_ISDIR(st.st_mode),
+	    "mkdirat from / makes " IN_COMPAT(CREATE_SUBDIR));
+	fd = openat(root, CREATE_FILE + 1, O_WRONLY | O_CREAT | O_EXCL, 0644);
+	CHECK(fd >= 0 && stat(IN_COMPAT(CREATE_FILE), &st) == 0,
+	    "openat O_CREAT from / makes " IN_COMPAT(CREATE_FILE));
+	if (fd >= 0)
+		close(fd);
+	ts[0].tv_sec = ts[1].tv_sec = 1000000000;
+	ts[0].tv_nsec = ts[1].tv_nsec = 0;
+	CHECK(utimensat(root, CREATE_FILE + 1, ts, 0) == 0 &&
+	    stat(IN_COMPAT(CREATE_FILE), &st) == 0 &&
+	    st.st_mtime == 1000000000,
+	    "utimensat from / sets the time of " IN_COMPAT(CREATE_FILE));
+	ts[1].tv_sec = 1100000000;
+	CHECK(utimensat(AT_FDCWD, CREATE_FILE, ts, 0) == 0 &&
+	    stat(IN_COMPAT(CREATE_FILE), &st) == 0 &&
+	    st.st_mtime == 1100000000,
+	    "utimensat of " CREATE_FILE " sets the time of the file in "
+	    "/compat/freebsd");
+	CHECK(fchownat(root, CREATE_FILE + 1, 0, 0, 0) == 0 &&
+	    chown(CREATE_FILE, 0, 0) == 0,
+	    "fchownat from / and chown of " CREATE_FILE);
+	CHECK(renameat(root, CREATE_FILE + 1, root, CREATE_FILE2 + 1) == 0 &&
+	    stat(IN_COMPAT(CREATE_FILE2), &st) == 0,
+	    "renameat from / to " IN_COMPAT(CREATE_FILE2));
+	CHECK(symlinkat("x", root, CREATE_FILE + 1) == 0 &&
+	    lstat(IN_COMPAT(CREATE_FILE), &st) == 0 && S_ISLNK(st.st_mode),
+	    "symlinkat from / makes " IN_COMPAT(CREATE_FILE));
+	(void) unlinkat(root, CREATE_FILE + 1, 0);
+	(void) unlinkat(root, CREATE_FILE2 + 1, 0);
+	(void) unlinkat(root, CREATE_SUBDIR + 1, AT_REMOVEDIR);
+	CHECK(stat(IN_COMPAT(CREATE_FILE2), &st) == -1 &&
+	    stat(IN_COMPAT(CREATE_SUBDIR), &st) == -1,
+	    "unlinkat from / removes the files in " IN_COMPAT(CREATE_DIR));
+	close(root);
+}
+
 static void
 compat_paths(void)
 {
@@ -1133,6 +1193,7 @@ compat_paths(void)
 	    stat(IN_COMPAT(CREATE_SUBDIR), &st) == 0 && S_ISDIR(st.st_mode),
 	    "mkdir in " IN_COMPAT(CREATE_DIR));
 	CHECK(rmdir(CREATE_SUBDIR) == 0, "rmdir in " IN_COMPAT(CREATE_DIR));
+	root_relative();
 	(void) rmdir(IN_COMPAT(CREATE_DIR));
 }
 

@@ -454,7 +454,13 @@ not see symbolic links.
 The first version (step 1) does the lookup in the shim
 (`path_call()` in `sys_file.c`): for an absolute path, the shim sends the
 request with `/compat/freebsd` before the path, and then, after `ENOENT`
-or `ENOTDIR`, with the path. Calls that make a file use the path only.
+or `ENOTDIR`, with the path. A call that makes a file (open with
+`O_CREAT`, mkdir, mknod, link, symlink, the new name of rename) uses
+`/compat/freebsd` before the path if the directory of the new file exists
+there, as the Linux emulation of FreeBSD does; else it uses the path. A
+relative path from a descriptor of the root directory is an absolute path:
+`pkg -r` opens `/` and makes its files from it. The calls that change the
+times and the owner of a file look up the path as open does.
 `execve` of the shim and the interpreter lookup of VFS do the same. This
 is not correct for an absolute symbolic link in `/compat/freebsd`: its
 target is a MINIX path. The lookup in VFS replaces it.
