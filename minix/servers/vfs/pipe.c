@@ -453,7 +453,8 @@ void revive(endpoint_t proc_e, int returned)
    */
   blocked_on = rfp->fp_blocked_on;
   if (blocked_on == FP_BLOCKED_ON_PIPE || blocked_on == FP_BLOCKED_ON_FLOCK ||
-      blocked_on == FP_BLOCKED_ON_KEVENT) {
+      blocked_on == FP_BLOCKED_ON_KEVENT ||
+      blocked_on == FP_BLOCKED_ON_INOTIFY) {
 	/* Revive a process suspended on a pipe, lock or kevent. */
 	rfp->fp_flags |= FP_REVIVED;
 	reviving++;		/* process was waiting on pipe or lock */
@@ -572,6 +573,9 @@ void unpause(int restart)
 
 	case FP_BLOCKED_ON_KEVENT:/* process blocking on kevent() */
 		kevent_unpause();
+		break;
+
+	case FP_BLOCKED_ON_INOTIFY:/* process reading an inotify descriptor */
 		break;
 
 	case FP_BLOCKED_ON_POPEN:	/* process trying to open a fifo */

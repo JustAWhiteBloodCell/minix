@@ -100,6 +100,7 @@ void invalidate_filp_by_endpt(endpoint_t proc_e);
 void invalidate_filp_by_char_major(devmajor_t major);
 void invalidate_filp_by_sock_drv(unsigned int num);
 int close_filp(struct filp *f, int may_suspend);
+int get_pfs_fd(int flags, int *fdp, struct filp **filpp);
 int do_copyfd(void);
 
 /* fscall.c */
@@ -279,6 +280,7 @@ int req_slink(endpoint_t fs_e, ino_t inode_nr, char *lastc, endpoint_t proc_e,
 	vir_bytes path_addr, size_t path_length, uid_t uid, gid_t gid);
 int req_getstat(endpoint_t fs_e, ino_t inode_nr, struct stat *buf);
 int req_stat(endpoint_t fs_e, ino_t inode_nr, endpoint_t proc_e, vir_bytes buf);
+int req_stat_self(endpoint_t fs_e, ino_t inode_nr, struct stat *buf);
 int req_sync(struct vmnt *vmp);
 int req_unlink(endpoint_t fs_e, ino_t inode_nr, char *lastc);
 int req_unmount(struct vmnt *vmp);
@@ -476,7 +478,26 @@ void kqueue_close(struct filp *f);
 int kqueue_fd_table(struct fdtable *fdt);
 void kqueue_fd_close(struct fdtable *fdt, int fd);
 void kevent_unpause(void);
-int kqueue_vnodes_watched(void);
+
+/* inotify.c */
+struct inotify;
+int do_inotify(void);
+int inotify_wanted(void);
+void inotify_vnode(struct vnode *vp, uint32_t mask);
+void inotify_entry(struct vnode *dirp, const char *name, uint32_t mask,
+	uint32_t flags, uint32_t cookie);
+uint32_t inotify_cookie(void);
+void inotify_removed(struct vnode *vp);
+void inotify_unlinked(struct vnode *vp);
+void inotify_open(struct filp *f, const char *path);
+void inotify_file(struct filp *f, uint32_t mask);
+void inotify_filp_close(struct filp *f);
+void inotify_unmount(struct vmnt *vmp);
+int inotify_read(struct filp *f, int fd, vir_bytes buf, size_t size);
+int inotify_nread(struct filp *f);
+int inotify_select(struct filp *f, int ops);
+void inotify_close(struct filp *f);
+int vnode_events_wanted(void);
 void kqueue_vnode(struct vnode *vp, uint32_t hint);
 void kqueue_sock_sent(dev_t dev);
 struct fproc *kqueue_find_pid(pid_t pid);

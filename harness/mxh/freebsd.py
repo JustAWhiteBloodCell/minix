@@ -178,7 +178,9 @@ def container(cfg: Config) -> str:
 def compile(cfg: Config, sources: list[Path], output: Path, flags: list[str]) -> None:
     """Compile SOURCES into the FreeBSD program OUTPUT."""
     root = sysroot(cfg)
-    dirs = {root, output.parent.resolve(), *(s.parent.resolve() for s in sources)}
+    # A source can be a link to a file of a different directory
+    # (harness/guest/fbsd/inotify.c).
+    dirs = {root, output.parent.resolve(), *(s.resolve().parent for s in sources)}
     cmd = ["podman", "run", "--rm", "--network=none", "--userns=keep-id",
            "--security-opt", "label=disable"]
     for d in sorted(dirs):

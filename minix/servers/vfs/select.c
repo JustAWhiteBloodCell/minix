@@ -79,6 +79,7 @@ static int is_pipe(struct filp *f);
 static int is_char_device(struct filp *f);
 static int is_sock_device(struct filp *f);
 static int is_kqueue(struct filp *f);
+static int is_inotify(struct filp *f);
 static void select_lock_filp(struct filp *f, int ops);
 static int select_request_file(struct filp *f, int *ops, int block,
 	struct fproc *rfp);
@@ -89,6 +90,8 @@ static int select_request_sock(struct filp *f, int *ops, int block,
 static int select_request_pipe(struct filp *f, int *ops, int block,
 	struct fproc *rfp);
 static int select_request_kqueue(struct filp *f, int *ops, int block,
+	struct fproc *rfp);
+static int select_request_inotify(struct filp *f, int *ops, int block,
 	struct fproc *rfp);
 static void select_cancel_all(struct selectentry *e);
 static void select_cancel_filp(struct fproc *rfp, struct filp *f);
@@ -104,6 +107,7 @@ static struct fdtype {
 	int (*type_match)(struct filp *f);
 } fdtypes[] = {
 	{ select_request_kqueue, is_kqueue },	/* before the char devices */
+	{ select_request_inotify, is_inotify },	/* before the char devices */
 	{ select_request_char, is_char_device },
 	{ select_request_sock, is_sock_device },
 	{ select_request_file, is_regular_file },
@@ -431,6 +435,18 @@ static int is_kqueue(struct filp *f)
 }
 
 /*===========================================================================*
+ *				is_inotify				     *
+ *===========================================================================*/
+static int is_inotify(struct filp *f)
+{
+/* See if this filp is an inotify descriptor. It has a character special
+ * vnode with no device. This function MUST NOT block its calling thread.
+ */
+
+  return (f && f->filp_inotify != NULL);
+}
+
+/*===========================================================================*
  *				is_sock_device				     *
  *===========================================================================*/
 static int is_sock_device(struct filp *f)
@@ -669,6 +685,21 @@ static int select_request_kqueue(struct filp *f, int *ops, int UNUSED(block),
  */
 
   *ops = kqueue_select(f->filp_kqueue, *ops);
+  return(OK);
+}
+
+/*===========================================================================*
+ *				select_request_inotify			     *
+ *===========================================================================*/
+static int select_request_inotify(struct filp *f, int *ops, int UNUSED(block),
+	struct fproc *UNUSED(rfp))
+{
+/* An inotify descriptor is readable when it has events. inotify.c tells the
+ * selectors when it gets events. This function MUST NOT block its calling
+ * thread.
+ */
+
+  *ops = inotify_select(f, *ops);
   return(OK);
 }
 

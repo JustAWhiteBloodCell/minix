@@ -5,6 +5,9 @@
 #define NR_FILPS        4096	/* # slots in filp table */
 #define NR_KQUEUES	64	/* # kqueues */
 #define NR_KNOTES	1024	/* # events in all kqueues */
+#define NR_INOTIFY	64	/* # inotify descriptors */
+#define NR_IN_WATCHES	1024	/* # watches of all inotify descriptors */
+#define NR_IN_PARENTS	256	/* # open files in watched directories */
 #define NR_LOCKS        1024	/* # slots in the file locking table */
 #define NR_MNTS	FS_MAX_MOUNTS	/* # slots in mount table (<minix/vfsif.h>) */
 #define NR_VNODES       2048	/* # slots in vnode table; a mount uses 2 */
@@ -28,6 +31,7 @@
 #define FP_BLOCKED_ON_CDEV	5 /* blocked on character device I/O */
 #define FP_BLOCKED_ON_SDEV	6 /* blocked on socket I/O */
 #define FP_BLOCKED_ON_KEVENT	7 /* susp'd on kevent */
+#define FP_BLOCKED_ON_INOTIFY	8 /* susp'd on read of inotify */
 
 /* test if the process is blocked on something */
 #define fp_is_blocked(fp)	((fp)->fp_blocked_on != FP_BLOCKED_ON_NONE)

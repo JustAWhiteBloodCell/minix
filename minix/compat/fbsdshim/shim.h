@@ -220,6 +220,8 @@ int sys_setresuid(struct shim_frame *f);
 int sys_setresgid(struct shim_frame *f);
 int sys_setgroups(struct shim_frame *f);
 int sys___specialfd(struct shim_frame *f);
+int sys_inotify_add_watch_at(struct shim_frame *f);
+int sys_inotify_rm_watch(struct shim_frame *f);
 int sys_getdtablesize(struct shim_frame *f);
 int sys_getresuid(struct shim_frame *f);
 int sys_getresgid(struct shim_frame *f);

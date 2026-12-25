@@ -185,6 +185,8 @@ int get_free_filp(mode_t bits, struct filp **fpt)
 		f->filp_pipe_select_ops = 0;
 		f->filp_select_dev = NO_DEV;
 		f->filp_kqueue = NULL;
+		f->filp_inotify = NULL;
+		f->filp_in_parent = NULL;
 		f->filp_flags = 0;
 		f->filp_select_flags = 0;
 		f->filp_softlock = NULL;
@@ -500,9 +502,16 @@ close_filp(struct filp * f, int may_suspend)
   if (f->filp_count - 1 == 0 && f->filp_selectors > 0)
 	select_filp_close(f);
 
+  /* The watches of inotify see the close of an open file. */
+  if (f->filp_count - 1 == 0)
+	inotify_filp_close(f);
+
   if (f->filp_count - 1 == 0 && f->filp_kqueue != NULL) {
 	/* A kqueue has a vnode with no device. */
 	kqueue_close(f);
+  } else if (f->filp_count - 1 == 0 && f->filp_inotify != NULL) {
+	/* An inotify descriptor has a vnode with no device. */
+	inotify_close(f);
   } else if (f->filp_count - 1 == 0 && f->filp_mode != FILP_CLOSED) {
 	/* Check to see if the file is special. */
 	if (S_ISCHR(vp->v_mode) || S_ISBLK(vp->v_mode) ||
@@ -887,4 +896,70 @@ int do_copyfd(void)
   unlock_filp(rfilp);
 
   return(r);
+}
+
+/*===========================================================================*
+ *				get_pfs_fd				     *
+ *===========================================================================*/
+int
+get_pfs_fd(int flags, int *fdp, struct filp **filpp)
+{
+/* Make a file descriptor of the caller with a new PFS node that has no
+ * device, as make_sock_fd() does for a socket. A kqueue and an inotify
+ * descriptor are such nodes. 'flags' are O_CLOEXEC and the file status
+ * flags. Give the filp locked, with its vnode; the caller marks the filp
+ * and unlocks it.
+ */
+  struct node_details res;
+  struct filp *filp;
+  struct vnode *vp;
+  struct vmnt *vmp;
+  int r, fd;
+
+  if ((vmp = find_fs(PFS_PROC_NR)) == NULL)
+	panic("PFS gone");
+  if ((r = lock_vmnt(vmp, VMNT_READ)) != OK)
+	return(r);
+
+  if ((vp = get_free_vnode()) == NULL) {
+	unlock_vmnt(vmp);
+	return(err_code);
+  }
+  lock_vnode(vp, VNODE_OPCL);
+
+  if ((r = get_fd(fp, 0, R_BIT | W_BIT, &fd, &filp)) != OK) {
+	unlock_vnode(vp);
+	unlock_vmnt(vmp);
+	return(r);
+  }
+
+  if ((r = req_newnode(PFS_PROC_NR, fp->fp_effuid, fp->fp_effgid,
+      S_IFCHR | S_IRUSR | S_IWUSR, NO_DEV, &res)) != OK) {
+	unlock_filp(filp);
+	unlock_vnode(vp);
+	unlock_vmnt(vmp);
+	return(r);
+  }
+
+  set_vnode_inode(vp, res.fs_e, res.inode_nr);
+  vp->v_mode = res.fmode;
+  vp->v_sdev = NO_DEV;
+  vp->v_fs_count = 1;
+  vp->v_ref_count = 1;
+  vp->v_vmnt = NULL;
+  vp->v_dev = NO_DEV;
+  vp->v_size = 0;
+
+  filp->filp_vno = vp;
+  filp->filp_flags = O_RDWR | (flags & ~O_CLOEXEC);
+  filp->filp_count = 1;
+
+  fp->fp_fdt->fd_filp[fd] = filp;
+  if (flags & O_CLOEXEC)
+	FDT_CLOEXEC_SET(fp->fp_fdt, fd);
+
+  unlock_vmnt(vmp);
+  *fdp = fd;
+  *filpp = filp;
+  return(OK);
 }

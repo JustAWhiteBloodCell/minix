@@ -84,6 +84,8 @@ int do_link(void)
   if (r == OK) {
 	kqueue_vnode(vp, NOTE_LINK);
 	kqueue_vnode(dirp, NOTE_WRITE);
+	inotify_vnode(vp, IN_ATTRIB);
+	inotify_entry(dirp, fullpath, IN_CREATE, 0, 0);
   }
 
   unlock_vnode(vp);
@@ -110,7 +112,7 @@ static struct vnode *watched_entry(struct vnode *dirp, const char *name)
   struct vnode *vp;
   struct vmnt *vmp;
 
-  if (!kqueue_vnodes_watched()) return(NULL);
+  if (!vnode_events_wanted()) return(NULL);
 
   strlcpy(path, name, sizeof(path));
   lookup_init(&lookup, path, PATH_RET_SYMLINK, &vmp, &vp);
@@ -201,12 +203,38 @@ int do_unlink(void)
 	kqueue_vnode(vp, NOTE_DELETE);
 	kqueue_vnode(dirp, NOTE_WRITE |
 	    (job_call_nr == VFS_RMDIR ? NOTE_LINK : 0));
+	inotify_entry(dirp, fullpath, IN_DELETE,
+	    job_call_nr == VFS_RMDIR ? IN_ISDIR : 0, 0);
+	inotify_unlinked(vp);
   }
   if (vp != NULL) put_vnode(vp);
   unlock_vnode(dirp);
   unlock_vmnt(vmp);
   put_vnode(dirp);
   return(r);
+}
+
+/*===========================================================================*
+ *				rename_events				     *
+ *===========================================================================*/
+static void rename_events(struct vnode *old_dirp, const char *old_name,
+	struct vnode *new_dirp, const char *new_name, struct vnode *old_vp,
+	struct vnode *new_vp)
+{
+/* Give the inotify events of a rename: the two entries have the same
+ * cookie. 'old_vp' is the file, and 'new_vp' the file that the rename
+ * replaced; watched_entry() gave them.
+ */
+  uint32_t cookie, flags;
+
+  if (!inotify_wanted()) return;
+
+  cookie = inotify_cookie();
+  flags = (old_vp != NULL && S_ISDIR(old_vp->v_mode)) ? IN_ISDIR : 0;
+  inotify_entry(old_dirp, old_name, IN_MOVED_FROM, flags, cookie);
+  inotify_entry(new_dirp, new_name, IN_MOVED_TO, flags, cookie);
+  inotify_vnode(old_vp, IN_MOVE_SELF);
+  inotify_unlinked(new_vp);
 }
 
 /*===========================================================================*
@@ -313,6 +341,8 @@ int do_rename(void)
 		kqueue_vnode(old_dirp, NOTE_WRITE);
 		if (new_dirp != old_dirp)
 			kqueue_vnode(new_dirp, NOTE_WRITE);
+		rename_events(old_dirp, old_name, new_dirp, fullpath,
+		    old_vp, new_vp);
 	}
 	if (old_vp != NULL) put_vnode(old_vp);
 	if (new_vp != NULL) put_vnode(new_vp);
@@ -440,6 +470,7 @@ truncate_vnode(struct vnode *vp, off_t newsize)
   if ((r = req_ftrunc(vp->v_fs_e, vp->v_inode_nr, newsize, 0)) == OK) {
 	kqueue_vnode(vp, NOTE_ATTRIB |
 	    (newsize > vp->v_size ? NOTE_EXTEND : NOTE_WRITE));
+	inotify_vnode(vp, IN_MODIFY);
 	vp->v_size = newsize;
   }
   return(r);
@@ -497,8 +528,10 @@ int do_slink(void)
 	r = req_slink(vp->v_fs_e, vp->v_inode_nr, fullpath, who_e,
 		      vname1, vname1_length - 1, fp->fp_effuid,
 		      fp->fp_effgid);
-	if (r == OK)
+	if (r == OK) {
 		kqueue_vnode(vp, NOTE_WRITE);
+		inotify_entry(vp, fullpath, IN_CREATE, 0, 0);
+	}
   }
 
   unlock_vnode(vp);

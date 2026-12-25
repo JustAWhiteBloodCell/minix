@@ -93,6 +93,11 @@ EXTERN struct fproc {
 		int has_deadline;	/* 'deadline' applies */
 		clock_t deadline;	/* uptime of the time-out */
 	} u_kevent;
+	struct {			/* FP_BLOCKED_ON_INOTIFY */
+		int fd;			/* the inotify descriptor */
+		vir_bytes buf;		/* user buffer address */
+		size_t nbytes;		/* size of the buffer */
+	} u_inotify;
 	struct {			/* FP_BLOCKED_ON_CDEV */
 		dev_t dev;		/* device number for blocking call */
 		endpoint_t endpt;	/* driver endpoint */
@@ -136,6 +141,7 @@ EXTERN struct fproc {
 #define fp_popen	fp_u.u_popen
 #define fp_flock	fp_u.u_flock
 #define fp_kevent	fp_u.u_kevent
+#define fp_inotify	fp_u.u_inotify
 #define fp_cdev		fp_u.u_cdev
 #define fp_sdev		fp_u.u_sdev
 

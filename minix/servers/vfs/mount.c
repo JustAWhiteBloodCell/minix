@@ -563,6 +563,9 @@ int unmount(
 	return(EINVAL);
   }
 
+  /* The watches of inotify do not keep the file system busy. */
+  inotify_unmount(vmp);
+
   /* See if the mounted device is busy.  Only 1 vnode using it should be
    * open -- the root vnode -- and that inode only 1 time. */
   locks = count = 0;

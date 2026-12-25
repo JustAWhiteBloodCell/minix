@@ -154,7 +154,13 @@
 #define VFS_KEVENT		(VFS_BASE + 65)
 #define VFS_RLIMIT		(VFS_BASE + 66)	/* RLIMIT_NOFILE */
 #define VFS_AT			(VFS_BASE + 67)	/* openat(2) and the other *at calls */
+#define VFS_INOTIFY		(VFS_BASE + 68)	/* inotify(7) calls */
 
-#define NR_VFS_CALLS		68	/* highest number from base plus one */
+#define NR_VFS_CALLS		69	/* highest number from base plus one */
+
+/* Operations of VFS_INOTIFY (field 'op'). */
+#define INOTIFY_INIT		1	/* inotify_init1(2) */
+#define INOTIFY_ADD_WATCH	2	/* inotify_add_watch(2) */
+#define INOTIFY_RM_WATCH	3	/* inotify_rm_watch(2) */
 
 #endif /* !_MINIX_CALLNR_H */

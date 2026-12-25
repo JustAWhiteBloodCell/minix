@@ -45,6 +45,7 @@ at_flags(int call)
   case VFS_UTIMENS:
   case VFS_SYMLINK:
   case VFS_RENAME:
+  case VFS_INOTIFY:
 	return(0);
   default:
 	return(-1);

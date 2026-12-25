@@ -8,7 +8,7 @@ SRCS=	at.c main.c open.c read.c write.c pipe.c dmap.c \
 	lock.c misc.c utility.c select.c table.c \
 	vnode.c vmnt.c request.c \
 	tll.c comm.c worker.c threads.c coredump.c \
-	bdev.c cdev.c sdev.c smap.c socket.c event.c cache.c
+	bdev.c cdev.c sdev.c smap.c socket.c event.c inotify.c cache.c
 
 .if ${MKCOVERAGE} != "no"
 SRCS+=  gcov.c

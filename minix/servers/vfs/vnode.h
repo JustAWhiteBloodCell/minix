@@ -12,6 +12,7 @@ EXTERN struct vnode {
   off_t v_size;			/* current file size in bytes */
   int v_seals;			/* F_SEAL_* of a memfd file (fcntl(2)) */
   int v_ref_count;		/* # times vnode used; 0 means slot is free */
+  int v_inotify;		/* # inotify watches of the file */
   int v_fs_count;		/* # reference at the underlying FS */
   int v_mapfs_count;		/* # reference at the underlying mapped FS */
   endpoint_t v_bfs_e;		/* endpoint number for the FS proces in case

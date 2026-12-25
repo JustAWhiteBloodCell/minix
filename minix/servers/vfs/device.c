@@ -36,6 +36,18 @@ do_ioctl(void)
 		return(ENOTTY);
 	}
 
+	if (f->filp_inotify != NULL) {	/* FIONREAD: the bytes of events */
+		if (request != FIONREAD)
+			r = ENOTTY;
+		else {
+			n = inotify_nread(f);
+			r = sys_datacopy_wrapper(SELF, (vir_bytes) &n, who_e,
+			    arg, sizeof(n));
+		}
+		unlock_filp(f);
+		return(r);
+	}
+
 	switch (vp->v_mode & S_IFMT) {
 	case S_IFBLK:
 		f->filp_ioctl_fp = fp;

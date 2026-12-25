@@ -344,8 +344,10 @@ int do_fcntl(void)
 
 	r = req_ftrunc(f->filp_vno->v_fs_e, f->filp_vno->v_inode_nr,start,end);
 
-	if (r == OK)
+	if (r == OK) {
 		kqueue_vnode(f->filp_vno, NOTE_WRITE);
+		inotify_file(f, IN_MODIFY);
+	}
 	if (r == OK && flock_arg.l_len == 0)
 		f->filp_vno->v_size = start;
 

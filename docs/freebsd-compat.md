@@ -581,9 +581,25 @@ select operation `SDEV_OP_EMPTY`, and libsockevent asks the driver with
 `sop_test_empty`. UDS has the test; a driver without it has no send
 buffer. With `EV_CLEAR`, `EVFILT_WRITE` and `EVFILT_EMPTY` on a socket
 report one time for each change: after a report, the event waits for a
-send on the socket. GIO watches files with libinotify, which uses these
-events. Not done: `SCM_CREDS`, `EVFILT_PROCDESC`, `NOTE_ABSTIME` timers,
+send on the socket. Programs that use libinotify use these events.
+Not done: `SCM_CREDS`, `EVFILT_PROCDESC`, `NOTE_ABSTIME` timers,
 `NOTE_LOWAT`.
+
+**inotify.** GIO of FreeBSD 15 does not use libinotify: it uses the
+inotify of the kernel. The FreeBSD libc makes an inotify descriptor with
+`__specialfd(SPECIALFD_INOTIFY)` and adds watches with the system calls
+`inotify_add_watch_at` (593) and `inotify_rm_watch` (594). VFS has inotify
+as a feature of MINIX-CS (`<sys/inotify.h>`, the call `VFS_INOTIFY`), with
+the values of FreeBSD and Linux: the shim changes only the flags of
+`__specialfd`. `read(2)`, `select(2)`, `poll(2)`, `kevent(2)` and
+`FIONREAD` of the descriptor work as on FreeBSD. VFS knows the name of a
+file only from the path of a call. Thus a watch of a directory gets the
+events of an open file in it (`IN_MODIFY`, `IN_CLOSE_WRITE`) only if the
+watch was there at the open, and `chmod(2)`, `truncate(2)` and `utimes(2)`
+with a path give their events only to the watches of the file. The limits
+are 64 descriptors, 1024 watches in all and 16 KiB of events for each
+descriptor (`NR_INOTIFY`, `NR_IN_WATCHES` in `const.h` of VFS). The
+programs `inotify` of the `regress` and `fbsd` suites check it.
 
 More calls of group 2 are done (the program `calls` in the `fbsd`
 suite): `pselect` and `ppoll` with a signal mask, `wait6`, `sigtimedwait`,

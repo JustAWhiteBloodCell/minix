@@ -93,7 +93,14 @@ int common_open(char path[PATH_MAX], int oflags, mode_t omode, int for_exec)
   struct vmnt *vmp;
   struct dmap *dp;
   struct lookup resolve;
+  char in_path[PATH_MAX];
   int fd, start = 0;
+
+  /* The lookup changes 'path': inotify_open() needs the path of the call. */
+  if (inotify_wanted())
+	strlcpy(in_path, path, sizeof(in_path));
+  else
+	in_path[0] = '\0';
 
   /* Remap the bottom two bits of oflags. */
   bits = (mode_t) mode_map[oflags & O_ACCMODE];
@@ -321,6 +328,8 @@ int common_open(char path[PATH_MAX], int oflags, mode_t omode, int for_exec)
 		put_vnode(vp);
 	}
   } else {
+	if (in_path[0] != '\0')
+		inotify_open(fp->fp_fdt->fd_filp[fd], in_path);
 	r = fd;
   }
 
@@ -509,6 +518,7 @@ static struct vnode *new_node(struct lookup *resolve, int oflags, mode_t bits)
 	/* Store results and mark vnode in use */
 
 	kqueue_vnode(dirp, NOTE_WRITE);
+	inotify_entry(dirp, path, IN_CREATE, 0, 0);
 	set_vnode_inode(vp, res.fs_e, res.inode_nr);
 	vp->v_mode = res.fmode;
 	vp->v_size = res.fsize;
@@ -621,8 +631,10 @@ int do_mknod(void)
   } else if ((r = forbidden(fp, vp, W_BIT|X_BIT)) == OK) {
 	r = req_mknod(vp->v_fs_e, vp->v_inode_nr, fullpath, fp->fp_effuid,
 		      fp->fp_effgid, bits, dev);
-	if (r == OK)
+	if (r == OK) {
 		kqueue_vnode(vp, NOTE_WRITE);
+		inotify_entry(vp, fullpath, IN_CREATE, 0, 0);
+	}
   }
 
   unlock_vnode(vp);
@@ -662,8 +674,10 @@ int do_mkdir(void)
   } else if ((r = forbidden(fp, vp, W_BIT|X_BIT)) == OK) {
 	r = req_mkdir(vp->v_fs_e, vp->v_inode_nr, fullpath, fp->fp_effuid,
 		      fp->fp_effgid, bits);
-	if (r == OK)
+	if (r == OK) {
 		kqueue_vnode(vp, NOTE_WRITE | NOTE_LINK);
+		inotify_entry(vp, fullpath, IN_CREATE, IN_ISDIR, 0);
+	}
   }
 
   unlock_vnode(vp);

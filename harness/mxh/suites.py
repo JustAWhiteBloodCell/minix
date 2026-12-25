@@ -1011,7 +1011,7 @@ def _fbsdkpi(cfg: Config, node: Node, log) -> int:
 # The FreeBSD programs of harness/guest/fbsd (docs/freebsd-compat.md). The
 # host compiles each one static and dynamic against FreeBSD 15 (freebsd.py).
 FBSD_PROGRAMS = ["hello", "misc", "proc", "signal", "sock", "thread", "tty", "kq", "calls",
-                 "ctors"]
+                 "ctors", "inotify"]
 # FBSD_PROGRAMS that the host also compiles as PIE (linked at 0).
 FBSD_PIE = ["ctors"]
 # More compiler flags of some FBSD_PROGRAMS. Only "thread" uses libthr: it
@@ -1508,6 +1508,8 @@ REGRESS_CHECKS = [
      "cc -o kqueue_user kqueue_user.c -lpthread", "./kqueue_user"),
     ("kqueue: EVFILT_EMPTY and EV_CLEAR on a UNIX domain socket",
      "cc -o kq_empty kq_empty.c", "./kq_empty"),
+    ("inotify(7): watches of files and directories, and their events",
+     "cc -o inotify inotify.c", "./inotify"),
     ("socketpair(2) of AF_UNIX datagram sockets",
      "cc -o socketpair_dgram socketpair_dgram.c", "./socketpair_dgram"),
     ("issetugid(2) after a change of a user or group ID",

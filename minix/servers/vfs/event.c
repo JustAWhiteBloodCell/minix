@@ -138,10 +138,7 @@ int do_kqueue(void)
  * descriptor.
  */
   struct kqueue *kq;
-  struct vmnt *vmp;
-  struct vnode *vp;
   struct filp *filp;
-  struct node_details res;
   int r, fd, slot, flags;
 
   flags = job_m_in.m_lc_vfs_kqueue.flags;
@@ -154,48 +151,13 @@ int do_kqueue(void)
   if (kq >= &kqueues[NR_KQUEUES])
 	return(ENFILE);
 
-  /* Make a PFS node for the kqueue, as make_sock_fd() does for a socket. */
-  if ((vmp = find_fs(PFS_PROC_NR)) == NULL)
-	panic("PFS gone");
-  if ((r = lock_vmnt(vmp, VMNT_READ)) != OK)
-	return(r);
-
-  if ((vp = get_free_vnode()) == NULL) {
-	unlock_vmnt(vmp);
-	return(err_code);
-  }
-  lock_vnode(vp, VNODE_OPCL);
-
-  if ((r = get_fd(fp, 0, R_BIT | W_BIT, &fd, &filp)) != OK) {
-	unlock_vnode(vp);
-	unlock_vmnt(vmp);
-	return(r);
-  }
-
-  if ((slot = select_kq_open(kq, fp)) < 0) {
-	unlock_filp(filp);
-	unlock_vnode(vp);
-	unlock_vmnt(vmp);
+  if ((slot = select_kq_open(kq, fp)) < 0)
 	return(slot);
-  }
 
-  if ((r = req_newnode(PFS_PROC_NR, fp->fp_effuid, fp->fp_effgid,
-      S_IFCHR | S_IRUSR | S_IWUSR, NO_DEV, &res)) != OK) {
+  if ((r = get_pfs_fd(flags, &fd, &filp)) != OK) {
 	select_kq_close(slot);
-	unlock_filp(filp);
-	unlock_vnode(vp);
-	unlock_vmnt(vmp);
 	return(r);
   }
-
-  set_vnode_inode(vp, res.fs_e, res.inode_nr);
-  vp->v_mode = res.fmode;
-  vp->v_sdev = NO_DEV;
-  vp->v_fs_count = 1;
-  vp->v_ref_count = 1;
-  vp->v_vmnt = NULL;
-  vp->v_dev = NO_DEV;
-  vp->v_size = 0;
 
   memset(kq, 0, sizeof(*kq));
   kq->kq_in_use = TRUE;
@@ -203,19 +165,9 @@ int do_kqueue(void)
   kq->kq_filp = filp;
   kq->kq_fdt = fp->fp_fdt;
   LIST_INIT(&kq->kq_knotes);
-
-  filp->filp_vno = vp;
-  filp->filp_flags = O_RDWR | flags;
-  filp->filp_count = 1;
   filp->filp_kqueue = kq;
 
-  fp->fp_fdt->fd_filp[fd] = filp;
-  if (flags & O_CLOEXEC)
-	FDT_CLOEXEC_SET(fp->fp_fdt, fd);
-
   unlock_filp(filp);	/* this also unlocks the vnode */
-  unlock_vmnt(vmp);
-
   return(fd);
 }
 
@@ -826,13 +778,15 @@ static int kevent_collect(struct kqueue *kq, vir_bytes eventlist,
 }
 
 /*===========================================================================*
- *				kqueue_vnodes_watched			     *
+ *				vnode_events_wanted			     *
  *===========================================================================*/
-int kqueue_vnodes_watched(void)
+int vnode_events_wanted(void)
 {
-/* Check if a kqueue watches a file. The VFS calls use this to skip work. */
+/* Check if a kqueue or an inotify descriptor watches a file. The VFS calls
+ * use this to skip work.
+ */
 
-  return(nr_vnode_knotes > 0);
+  return(nr_vnode_knotes > 0 || inotify_wanted());
 }
 
 /*===========================================================================*

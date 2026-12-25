@@ -11,4 +11,4 @@
 #   mxh build packages --interface new    a message changed: a new number
 #   mxh build packages --interface same   only new messages: the same number
 number 2
-digest 71da02f303c1a011c1ab6de21afae29939bf866d71bbee4faa3f81690eb0bf60
+digest 886d29e7ff28a46e5c1339f6a943efb378240399d8b21f1aec3bfd7e60458b82

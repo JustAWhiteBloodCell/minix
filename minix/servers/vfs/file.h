@@ -32,6 +32,9 @@ EXTERN struct filp {
   dev_t filp_select_dev;	/* used for character and socket devices */
 
   struct kqueue *filp_kqueue;	/* if not NULL, the filp is a kqueue */
+  struct inotify *filp_inotify;	/* if not NULL, an inotify descriptor */
+  struct in_parent *filp_in_parent; /* the entry of the open file in a
+				 * watched directory (inotify.c) */
 } filp[NR_FILPS];
 
 #define FILP_CLOSED	0	/* filp_mode: associated device closed/gone */

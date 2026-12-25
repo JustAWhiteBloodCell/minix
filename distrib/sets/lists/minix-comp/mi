@@ -2932,6 +2932,7 @@
 ./usr/include/sys/gpio.h                                minix-comp
 ./usr/include/sys/hash.h                                minix-comp
 ./usr/include/sys/ieee754.h                             minix-comp
+./usr/include/sys/inotify.h                             minix-comp
 ./usr/include/sys/intr.h                                minix-comp
 ./usr/include/sys/intrio.h                              minix-comp
 ./usr/include/sys/inttypes.h                            minix-comp

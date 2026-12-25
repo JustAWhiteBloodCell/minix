@@ -27,6 +27,7 @@
 #include <string.h>
 #include <fcntl.h>
 #include <sys/event.h>	/* NOTE_* of kqueue_vnode() */
+#include <sys/inotify.h>	/* IN_* of the inotify calls */
 #include <assert.h>
 
 #include <minix/syslib.h>

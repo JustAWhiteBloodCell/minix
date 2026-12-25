@@ -200,6 +200,10 @@ int read_write(struct fproc *rfp, int rw_flag, int fd, struct filp *f,
   /* A kqueue gives its events through kevent(2) only. */
   if (f->filp_kqueue != NULL) return(ENXIO);
 
+  /* An inotify descriptor gives its events through read(2). */
+  if (f->filp_inotify != NULL)
+	return(rw_flag == READING ? inotify_read(f, fd, buf, size) : EINVAL);
+
   /* Pipes, devices and sockets use tables that need exclusive mode. */
   if (!S_ISREG(vp->v_mode) && !S_ISDIR(vp->v_mode))
 	(void) thread_exclusive();
@@ -311,7 +315,7 @@ int read_write(struct fproc *rfp, int rw_flag, int fd, struct filp *f,
   /* On write, update file size and access time. */
   if (rw_flag == WRITING) {
 	if (S_ISREG(vp->v_mode) || S_ISDIR(vp->v_mode)) {
-		if (kqueue_vnodes_watched())
+		if (vnode_events_wanted())
 			(void) thread_exclusive();
 		if (cum_io > 0)
 			kqueue_vnode(vp, NOTE_WRITE |
@@ -319,7 +323,11 @@ int read_write(struct fproc *rfp, int rw_flag, int fd, struct filp *f,
 		if (position > vp->v_size) {
 			vp->v_size = position;
 		}
+		if (cum_io > 0)
+			inotify_file(f, IN_MODIFY);
 	}
+  } else if (rw_flag == READING && cum_io > 0 && S_ISREG(vp->v_mode)) {
+	inotify_file(f, IN_ACCESS);
   }
 
   f->filp_pos = position;

@@ -255,6 +255,9 @@ sys_posix_openpt(struct shim_frame *f)
 }
 
 #define FBSD_SPECIALFD_EVENTFD	1
+#define FBSD_SPECIALFD_INOTIFY	2
+#define FBSD_IN_NONBLOCK	0x00000004
+#define FBSD_IN_CLOEXEC		0x00100000
 #define FBSD_EFD_SEMAPHORE	0x00000001
 #define FBSD_EFD_NONBLOCK	0x00000004
 #define FBSD_EFD_CLOEXEC	0x00100000
@@ -265,9 +268,32 @@ struct fbsd_specialfd_eventfd {
 	int32_t flags;
 };
 
+/* struct specialfd_inotify of FreeBSD */
+struct fbsd_specialfd_inotify {
+	int flags;
+};
+
+/* inotify_init1(2): an inotify descriptor of VFS. */
+static int
+specialfd_inotify(struct shim_frame *f)
+{
+	const struct fbsd_specialfd_inotify *req = (const void *) f->rsi;
+	message m;
+
+	if (f->rdx != sizeof(*req) ||
+	    (req->flags & ~(FBSD_IN_NONBLOCK | FBSD_IN_CLOEXEC)))
+		return FBSD_EINVAL;
+	memset(&m, 0, sizeof(m));
+	m.m_lc_vfs_inotify.op = INOTIFY_INIT;
+	m.m_lc_vfs_inotify.flags = ((req->flags & FBSD_IN_NONBLOCK) ?
+	    O_NONBLOCK : 0) | ((req->flags & FBSD_IN_CLOEXEC) ? O_CLOEXEC : 0);
+	return shim_call(VFS_PROC_NR, VFS_INOTIFY, &m, &f->result);
+}
+
 /* __specialfd(int type, const void *req, size_t len): an eventfd(2) is a
  * descriptor of /dev/eventfd. The FreeBSD values of EFD_NONBLOCK and
- * EFD_CLOEXEC are the values of O_NONBLOCK and O_CLOEXEC.
+ * EFD_CLOEXEC are the values of O_NONBLOCK and O_CLOEXEC. An inotify
+ * descriptor is a descriptor of VFS.
  */
 int
 sys___specialfd(struct shim_frame *f)
@@ -278,6 +304,8 @@ sys___specialfd(struct shim_frame *f)
 	uint64_t res;
 	int r;
 
+	if (f->rdi == FBSD_SPECIALFD_INOTIFY)
+		return specialfd_inotify(f);
 	if (f->rdi != FBSD_SPECIALFD_EVENTFD)
 		return FBSD_EINVAL;
 	if (f->rdx != sizeof(*req) || (req->flags & ~(FBSD_EFD_SEMAPHORE |

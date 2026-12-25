@@ -1150,8 +1150,8 @@ static void service_pm(void)
 static int
 unblock(struct fproc *rfp)
 {
-/* Unblock a process that was previously blocked on a pipe, a lock or a
- * kevent.  This is
+/* Unblock a process that was previously blocked on a pipe, a lock, a
+ * kevent or the read of an inotify descriptor.  This is
  * done by reconstructing the original request and continuing/repeating it.
  * This function returns TRUE when it has restored a request for execution, and
  * FALSE if the caller should continue looking for work to do.
@@ -1180,6 +1180,13 @@ unblock(struct fproc *rfp)
 	m_in.m_lc_vfs_fcntl.cmd = rfp->fp_flock.cmd;
 	m_in.m_lc_vfs_fcntl.arg_ptr = rfp->fp_flock.arg;
 	break;
+  case FP_BLOCKED_ON_INOTIFY:
+	/* The read of an inotify descriptor runs again. */
+	m_in.m_type = VFS_READ;
+	m_in.m_lc_vfs_readwrite.fd = rfp->fp_inotify.fd;
+	m_in.m_lc_vfs_readwrite.buf = rfp->fp_inotify.buf;
+	m_in.m_lc_vfs_readwrite.len = rfp->fp_inotify.nbytes;
+	break;
   case FP_BLOCKED_ON_KEVENT:
 	/* The changes are done; do_kevent() takes the time-out from
 	 * fp_kevent.
@@ -1207,8 +1214,8 @@ unblock(struct fproc *rfp)
 	return(FALSE);	/* Retrieve more work */
   }
 
-  /* A lock or kevent request. Repeat the original request as though it just
-   * came in.
+  /* A lock, kevent or inotify read request. Repeat the original request as
+   * though it just came in.
    */
   fp = rfp;
   return(TRUE);	/* We've unblocked a process */

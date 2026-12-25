@@ -900,6 +900,17 @@ typedef struct {
 _ASSERT_MSG_SIZE(mess_lc_vfs_kqueue);
 
 typedef struct {
+	int op;			/* INOTIFY_INIT, _ADD_WATCH, _RM_WATCH */
+	int fd;			/* the inotify descriptor */
+	int flags;		/* INOTIFY_INIT: O_CLOEXEC, O_NONBLOCK */
+	int wd;			/* INOTIFY_RM_WATCH: the watch */
+	uint32_t mask;		/* INOTIFY_ADD_WATCH: IN_* */
+	vir_bytes name;		/* INOTIFY_ADD_WATCH: the path */
+	size_t len;		/* the length of the path with its NUL */
+} mess_lc_vfs_inotify;
+_ASSERT_MSG_SIZE(mess_lc_vfs_inotify);
+
+typedef struct {
 	int fd;
 	vir_bytes changelist;	/* const struct kevent * */
 	size_t nchanges;
@@ -2557,6 +2568,7 @@ typedef struct noxfer_message {
 		mess_lc_vfs_kevent	m_lc_vfs_kevent;
 		mess_lc_vfs_at		m_lc_vfs_at;
 		mess_lc_vfs_kqueue	m_lc_vfs_kqueue;
+		mess_lc_vfs_inotify	m_lc_vfs_inotify;
 		mess_vfs_pm_kqsig	m_vfs_pm_kqsig;
 		mess_pm_vfs_exec	m_pm_vfs_exec;
 		mess_vfs_pm_exec_reply	m_vfs_pm_exec_reply;

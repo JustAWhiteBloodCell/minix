@@ -1264,6 +1264,30 @@ int req_stat_actual(endpoint_t fs_e, ino_t inode_nr, endpoint_t proc_e,
 
 
 /*===========================================================================*
+ *				req_stat_self				     *
+ *===========================================================================*/
+int req_stat_self(endpoint_t fs_e, ino_t inode_nr, struct stat *buf)
+{
+/* Get the attributes of an inode into a buffer of VFS. */
+  cp_grant_id_t grant_id;
+  int r;
+  message m;
+
+  grant_id = req_grant_direct(fs_e, (vir_bytes) buf, sizeof(*buf), CPF_WRITE);
+  if (grant_id == GRANT_INVALID)
+	panic("req_stat_self: cpf_grant_direct failed");
+
+  m.m_type = REQ_STAT;
+  m.m_vfs_fs_stat.inode = inode_nr;
+  m.m_vfs_fs_stat.grant = grant_id;
+
+  r = fs_sendrec(fs_e, &m);
+  req_revoke(grant_id);
+  return(r);
+}
+
+
+/*===========================================================================*
  *				req_stat	       			     *
  *===========================================================================*/
 int req_stat(endpoint_t fs_e, ino_t inode_nr, endpoint_t proc_e,

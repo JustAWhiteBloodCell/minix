@@ -2312,3 +2312,40 @@ sys___realpathat(struct shim_frame *f)
 	(void) f;
 	return FBSD_ENOSYS;
 }
+
+static void
+fill_inotify(message *m, const char *path, void *arg)
+{
+	(void) arg;
+	m->m_lc_vfs_inotify.len = strlen(path) + 1;
+	m->m_lc_vfs_inotify.name = (vir_bytes) path;
+}
+
+/* inotify_add_watch_at(int fd, int dfd, const char *path, uint32_t mask):
+ * the IN_* values of FreeBSD are the values of MINIX-CS.
+ */
+int
+sys_inotify_add_watch_at(struct shim_frame *f)
+{
+	message m;
+
+	memset(&m, 0, sizeof(m));
+	m.m_lc_vfs_inotify.op = INOTIFY_ADD_WATCH;
+	m.m_lc_vfs_inotify.fd = (int) f->rdi;
+	m.m_lc_vfs_inotify.mask = (uint32_t) f->r10;
+	return path_call(VFS_INOTIFY, (const char *) f->rdx, (int) f->rsi, 0,
+	    PATH_COMPAT, fill_inotify, NULL, &m, &f->result);
+}
+
+/* inotify_rm_watch(int fd, int wd) */
+int
+sys_inotify_rm_watch(struct shim_frame *f)
+{
+	message m;
+
+	memset(&m, 0, sizeof(m));
+	m.m_lc_vfs_inotify.op = INOTIFY_RM_WATCH;
+	m.m_lc_vfs_inotify.fd = (int) f->rdi;
+	m.m_lc_vfs_inotify.wd = (int) f->rsi;
+	return shim_call(VFS_PROC_NR, VFS_INOTIFY, &m, &f->result);
+}

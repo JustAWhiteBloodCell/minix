@@ -83,6 +83,7 @@ int do_chmod(void)
 	if (r == OK) {
 		vp->v_mode = result_mode;
 		kqueue_vnode(vp, NOTE_ATTRIB);
+		inotify_vnode(vp, IN_ATTRIB);
 	}
   }
 
@@ -173,6 +174,7 @@ int do_chown(void)
 		vp->v_gid = new_gid;
 		vp->v_mode = new_mode;
 		kqueue_vnode(vp, NOTE_ATTRIB);
+		inotify_vnode(vp, IN_ATTRIB);
 	}
   }
 
