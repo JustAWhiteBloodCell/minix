@@ -2534,6 +2534,7 @@ sub90m(int type)
 	if (buf[0] != 'A') e(0);
 	if (rflags != 0) e(0);
 	if (len != sizeof(sc)) e(0);
+	if (sc.sc_pid != getpid()) e(0);
 	if (sc.sc_uid != getuid()) e(0);
 	if (sc.sc_euid != geteuid()) e(0);
 
@@ -2569,6 +2570,7 @@ sub90m(int type)
 	if (buf[0] != 'D') e(0);
 	if (rflags != 0) e(0);
 	if (len != sizeof(sc)) e(0);
+	if (sc.sc_pid != getpid()) e(0);
 	if (sc.sc_uid != getuid()) e(0);
 	if (sc.sc_euid != geteuid()) e(0);
 
@@ -2645,6 +2647,7 @@ test90m(void)
 	if (buf[0] != 'A') e(0);
 	if (rflags != 0) e(0);
 	if (len != sizeof(sc)) e(0);
+	if (sc.sc_pid != getpid()) e(0);
 	if (sc.sc_uid != getuid()) e(0);
 	if (sc.sc_euid != geteuid()) e(0);
 
@@ -2661,6 +2664,7 @@ test90m(void)
 	if (buf[0] != 'C') e(0);
 	if (rflags != 0) e(0);
 	if (len != sizeof(sc)) e(0);
+	if (sc.sc_pid != getpid()) e(0);
 	if (sc.sc_uid != getuid()) e(0);
 	if (sc.sc_euid != geteuid()) e(0);
 

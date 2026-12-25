@@ -70,6 +70,7 @@ getsockcred(endpoint_t proc_ep, struct sockcred * sockcred, gid_t * groups,
 	if ((r = _taskcall(PM_PROC_NR, PM_GETEPINFO, &m)) < 0)
 		return r;
 
+	sockcred->sc_pid = (pid_t) r;
 	sockcred->sc_uid = m.m_pm_lsys_getepinfo.uid;
 	sockcred->sc_euid = m.m_pm_lsys_getepinfo.euid;
 	sockcred->sc_gid = m.m_pm_lsys_getepinfo.gid;

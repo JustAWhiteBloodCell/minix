@@ -431,7 +431,8 @@ uds_send_test(struct udssock * uds, size_t len, socklen_t ctl_len, size_t min,
 		 * maximum possible size.  The same applies to file descriptors
 		 * transferred via control data: all we have the control length
 		 * right now, which if non-zero we assume to mean there might
-		 * be file descriptors.
+		 * be file descriptors, and an SCM_CREDS chunk that asks for
+		 * credentials.
 		 *
 		 * In both cases, the reason of overestimating is that actually
 		 * getting accurate sizes, by obtaining credentials or copying
@@ -442,7 +443,8 @@ uds_send_test(struct udssock * uds, size_t len, socklen_t ctl_len, size_t min,
 		 * applications that use select(2) and non-blocking sockets to
 		 * end up in a busy-wait loop.
 		 */
-		if (!partial && (conn->uds_flags & UDSF_PASSCRED))
+		if (!partial && ((conn->uds_flags & UDSF_PASSCRED) ||
+		    ctl_len > 0))
 			credlen = 1 + UDS_MAXCREDLEN;
 		else
 			credlen = 0;
@@ -565,7 +567,8 @@ uds_send_peer(struct udssock * uds, const struct sockaddr * addr,
 static int
 uds_send_data(struct udssock * uds, struct udssock * peer,
 	const struct sockdriver_data * data, size_t len, size_t off,
-	endpoint_t user_endpt, unsigned int nfds, int * __restrict mergep,
+	endpoint_t user_endpt, unsigned int nfds, int sendcred,
+	int * __restrict mergep,
 	size_t * __restrict datalenp, unsigned int * __restrict segflagsp)
 {
 	struct sockcred sockcred;
@@ -591,9 +594,10 @@ uds_send_data(struct udssock * uds, struct udssock * peer,
 
 	/*
 	 * Obtain the credentials now.  Doing so allows us to determine how
-	 * much space we actually need for them.
+	 * much space we actually need for them.  The segment gets them if the
+	 * peer set LOCAL_CREDS, or if the sender gave an SCM_CREDS chunk.
 	 */
-	if (off == 0 && (peer->uds_flags & UDSF_PASSCRED)) {
+	if (off == 0 && ((peer->uds_flags & UDSF_PASSCRED) || sendcred)) {
 		memset(&sockcred, 0, sizeof(sockcred));
 
 		if ((r = getsockcred(user_endpt, &sockcred, groups,
@@ -748,13 +752,17 @@ uds_send_data(struct udssock * uds, struct udssock * peer,
  * but rather store a list in a temporary buffer: the send request may still
  * fail in which case we want to avoid having to undo the duplication.
  *
+ * An SCM_CREDS chunk (its contents do not matter) asks for the credentials
+ * of the sender in the segment, as on FreeBSD; '*sendcredp' tells if there is
+ * one.
+ *
  * On success, return the number of (zero or more) file descriptors extracted
  * from the request and stored in the temporary buffer.  On failure, return a
  * negative error code.
  */
 static int
 uds_send_ctl(const struct sockdriver_data * ctl, socklen_t ctl_len,
-	endpoint_t user_endpt)
+	endpoint_t user_endpt, int * __restrict sendcredp)
 {
 	struct msghdr msghdr;
 	struct cmsghdr *cmsg;
@@ -788,6 +796,7 @@ uds_send_ctl(const struct sockdriver_data * ctl, socklen_t ctl_len,
 	msghdr.msg_controllen = ctl_len;
 
 	nfds = 0;
+	*sendcredp = FALSE;
 	r = OK;
 
 	/*
@@ -815,6 +824,9 @@ uds_send_ctl(const struct sockdriver_data * ctl, socklen_t ctl_len,
 			break;
 		}
 
+		if (cmsg->cmsg_level == SOL_SOCKET &&
+		    cmsg->cmsg_type == SCM_CREDS)
+			*sendcredp = TRUE;
 		if (cmsg->cmsg_level != SOL_SOCKET ||
 		    cmsg->cmsg_type != SCM_RIGHTS)
 			continue;
@@ -974,7 +986,7 @@ uds_send(struct sock * sock, const struct sockdriver_data * data, size_t len,
 	struct udssock *peer;
 	size_t seglen, datalen = 0 /*gcc*/;
 	unsigned int nfds, segflags = 0 /*gcc*/;
-	int r, partial, merge = 0 /*gcc*/;
+	int r, partial, sendcred, merge = 0 /*gcc*/;
 
 	dprintf(("UDS: send(%d,%zu,%zu,%u,%u,0x%x)\n",
 	    uds_get_id(uds), len, (off != NULL) ? *off : 0, ctl_len,
@@ -1012,11 +1024,14 @@ uds_send(struct sock * sock, const struct sockdriver_data * data, size_t len,
 		/* We process control data once, in full. */
 		assert(*ctl_off == 0);
 
-		if ((r = uds_send_ctl(ctl, ctl_len, user_endpt)) < 0)
+		if ((r = uds_send_ctl(ctl, ctl_len, user_endpt,
+		    &sendcred)) < 0)
 			return r;
 		nfds = (unsigned int)r;
-	} else
+	} else {
 		nfds = 0;
+		sendcred = FALSE;
+	}
 
 	/*
 	 * Now generate a new segment, or (if possible) merge new data into the
@@ -1026,7 +1041,7 @@ uds_send(struct sock * sock, const struct sockdriver_data * data, size_t len,
 	 * all) but (also) certain ancillary data.
 	 */
 	if ((r = uds_send_data(uds, peer, data, len, *off, user_endpt, nfds,
-	    &merge, &datalen, &segflags)) <= 0)
+	    sendcred, &merge, &datalen, &segflags)) <= 0)
 		return r;
 	seglen = (size_t)r;
 

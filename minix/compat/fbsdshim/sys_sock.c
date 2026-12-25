@@ -464,6 +464,120 @@ shim_buf_put(void *p, size_t len)
 	(void) sys_munmap(&mf);
 }
 
+/* Control data. The cmsghdr and the alignment of FreeBSD are those of
+ * MINIX, and SCM_RIGHTS is the same. SCM_CREDS of FreeBSD carries a struct
+ * cmsgcred; SCM_CREDS of MINIX carries a struct sockcred. A sender gives an
+ * SCM_CREDS chunk to send its credentials; UDS then puts them in the
+ * message.
+ */
+#define FBSD_SCM_CREDS		0x03
+#define FBSD_CMGROUP_MAX	16
+#define FBSD_MSG_CTRUNC		0x20
+#define CTL_MAX			1024	/* the largest control data */
+
+struct fbsd_cmsgcred {
+	int32_t cmcred_pid;
+	uint32_t cmcred_uid;
+	uint32_t cmcred_euid;
+	uint32_t cmcred_gid;
+	int16_t cmcred_ngroups;
+	uint32_t cmcred_groups[FBSD_CMGROUP_MAX];
+};
+
+/* Copy the control data of a FreeBSD sendmsg into 'out' with the types of
+ * MINIX. Return its length, or -1 if it is not valid or too large.
+ */
+static int
+ctl_in(const struct fbsd_msghdr *msg, char *out)
+{
+	struct msghdr in, mo;
+	struct cmsghdr *c, *o;
+	size_t len;
+
+	if (msg->msg_controllen > CTL_MAX)
+		return -1;
+	memset(&in, 0, sizeof(in));
+	in.msg_control = msg->msg_control;
+	in.msg_controllen = msg->msg_controllen;
+	memset(&mo, 0, sizeof(mo));
+	mo.msg_control = out;
+	mo.msg_controllen = CTL_MAX;
+	memset(out, 0, CTL_MAX);
+	o = CMSG_FIRSTHDR(&mo);
+	for (c = CMSG_FIRSTHDR(&in); c != NULL; c = CMSG_NXTHDR(&in, c)) {
+		if (c->cmsg_len < CMSG_LEN(0) || c->cmsg_len >
+		    msg->msg_controllen - (size_t) ((char *) c - (char *)
+		    msg->msg_control))
+			return -1;
+		if (c->cmsg_level == SOL_SOCKET &&
+		    c->cmsg_type == FBSD_SCM_CREDS) {
+			o->cmsg_len = CMSG_LEN(0);
+			o->cmsg_level = SOL_SOCKET;
+			o->cmsg_type = SCM_CREDS;
+		} else
+			memcpy(o, c, c->cmsg_len);
+		o = (struct cmsghdr *) ((char *) o +
+		    CMSG_SPACE(o->cmsg_len - CMSG_LEN(0)));
+	}
+	len = (size_t) ((char *) o - out);
+	return (int) len;
+}
+
+/* Copy the control data 'in' of length 'len' that VFS wrote into the
+ * buffer of the FreeBSD msghdr 'msg' with the types of FreeBSD. Set the
+ * length that it has, and MSG_CTRUNC if it does not fit.
+ */
+static void
+ctl_out(struct fbsd_msghdr *msg, char *in, size_t len, int *flags)
+{
+	struct fbsd_cmsgcred cc;
+	struct sockcred *sc;
+	struct msghdr mi;
+	struct cmsghdr *c, ch;
+	const void *data;
+	size_t dlen, pos = 0, space;
+	int i;
+
+	memset(&mi, 0, sizeof(mi));
+	mi.msg_control = in;
+	mi.msg_controllen = len;
+	for (c = CMSG_FIRSTHDR(&mi); c != NULL; c = CMSG_NXTHDR(&mi, c)) {
+		ch = *c;
+		data = CMSG_DATA(c);
+		dlen = c->cmsg_len - CMSG_LEN(0);
+		if (c->cmsg_level == SOL_SOCKET && c->cmsg_type == SCM_CREDS &&
+		    dlen >= sizeof(*sc)) {
+			sc = (struct sockcred *) CMSG_DATA(c);
+			memset(&cc, 0, sizeof(cc));
+			cc.cmcred_pid = sc->sc_pid;
+			cc.cmcred_uid = sc->sc_uid;
+			cc.cmcred_euid = sc->sc_euid;
+			cc.cmcred_gid = sc->sc_gid;
+			cc.cmcred_ngroups = 1;
+			cc.cmcred_groups[0] = sc->sc_egid;
+			for (i = 0; i < sc->sc_ngroups &&
+			    cc.cmcred_ngroups < FBSD_CMGROUP_MAX; i++)
+				cc.cmcred_groups[cc.cmcred_ngroups++] =
+				    sc->sc_groups[i];
+			ch.cmsg_type = FBSD_SCM_CREDS;
+			data = &cc;
+			dlen = sizeof(cc);
+		}
+		ch.cmsg_len = CMSG_LEN(dlen);
+		space = CMSG_SPACE(dlen);
+		if (pos + ch.cmsg_len > msg->msg_controllen) {
+			*flags |= FBSD_MSG_CTRUNC;
+			break;
+		}
+		memcpy((char *) msg->msg_control + pos, &ch, sizeof(ch));
+		memcpy((char *) msg->msg_control + pos + CMSG_LEN(0), data,
+		    dlen);
+		pos += space;
+	}
+	msg->msg_controllen = pos < msg->msg_controllen ? pos :
+	    msg->msg_controllen;
+}
+
 /* sendmsg(int s, const struct msghdr *msg, int flags) and
  * recvmsg(int s, struct msghdr *msg, int flags)
  */
@@ -474,9 +588,9 @@ msg_call(struct shim_frame *f, int call)
 	struct fbsd_iovec one;
 	uint8_t abuf[ADDR_MAX];
 	size_t total = 0, done, n;
-	char *data = NULL;
+	char *data = NULL, ctl[CTL_MAX];
 	message m;
-	int flags, i, r;
+	int flags, i, r, len, oflags;
 
 	if ((r = msg_flags_in(f->rdx, &flags)) != 0)
 		return r;
@@ -486,6 +600,15 @@ msg_call(struct shim_frame *f, int call)
 	if (call == VFS_SENDMSG)
 		m2.msg_name = (void *) addr_in(msg->msg_name, msg->msg_namelen,
 		    abuf);
+	if (msg->msg_control != NULL && msg->msg_controllen > 0) {
+		if (call == VFS_SENDMSG) {
+			if ((len = ctl_in(msg, ctl)) < 0)
+				return FBSD_EINVAL;
+			m2.msg_controllen = (uint32_t) len;
+		} else if (msg->msg_controllen > CTL_MAX)
+			m2.msg_controllen = CTL_MAX;
+		m2.msg_control = ctl;
+	}
 	if (msg->msg_iovlen > 1) {
 		for (i = 0; i < msg->msg_iovlen; i++)
 			total += msg->msg_iov[i].len;
@@ -519,8 +642,12 @@ msg_call(struct shim_frame *f, int call)
 			}
 		msg->msg_namelen = m2.msg_namelen;
 		addr_out(msg->msg_name, msg->msg_namelen);
-		msg->msg_controllen = m2.msg_controllen;
-		msg->msg_flags = msg_flags_out(m2.msg_flags);
+		oflags = msg_flags_out(m2.msg_flags);
+		if (m2.msg_control == ctl)
+			ctl_out(msg, ctl, m2.msg_controllen, &oflags);
+		else
+			msg->msg_controllen = m2.msg_controllen;
+		msg->msg_flags = oflags;
 	}
 	if (data != NULL)
 		shim_buf_put(data, total);

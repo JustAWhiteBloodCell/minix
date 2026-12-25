@@ -40,13 +40,17 @@
  * local socket; the base of %gs (sysarch AMD64_SET_GSBASE); the CPU clocks
  * of the process and of a thread; seals of memfd_create(2) and a read-only
  * descriptor of cap_rights_limit(2); the real path of /compat/freebsd
- * (realpath(3)) names the FreeBSD root itself.
+ * (realpath(3)) names the FreeBSD root itself; SCM_CREDS of a local socket
+ * gives a struct cmsgcred of the sender.
  *
  * Root cause that it shows if it fails: the call in the shim
  * (minix/compat/fbsdshim). For the real path of /compat/freebsd: the shim
  * looked it up in /compat/freebsd first, and a mkdir of /usr/compat made
  * /compat/freebsd/usr/compat. pkg -r then put the files of new packages in
- * /compat/freebsd/usr/compat/freebsd (LXQt had no breeze icons).
+ * /compat/freebsd/usr/compat/freebsd (LXQt had no breeze icons). For
+ * SCM_CREDS: UDS did not put credentials in a message for an SCM_CREDS
+ * chunk of the sender, and the shim did not translate the chunk; the
+ * EXTERNAL authentication of GDBus (GVFS) failed.
  *
  * It writes a FAIL: line for each failure and exits with status 1 if a
  * check fails.
@@ -1414,12 +1418,82 @@ root_real_path(void)
 	CHECK(stat(real, &a) == 0 && stat("/compat/freebsd", &b) == 0 &&
 	    a.st_dev == b.st_dev && a.st_ino == b.st_ino,
 	    "the real path %s is /compat/freebsd", real);
-	snprintf(dir, sizeof(dir), "%s/tmp/root_real.%d", real, (int) getpid());
-	snprintf(other, sizeof(other), "/compat/freebsd/tmp/root_real.%d",
+	snprintf(dir, sizeof(dir), "%s/root_real.%d", real, (int) getpid());
+	snprintf(other, sizeof(other), "/compat/freebsd/root_real.%d",
 	    (int) getpid());
 	CHECK(mkdir(dir, 0755) == 0 && stat(other, &b) == 0 &&
 	    S_ISDIR(b.st_mode), "mkdir %s is %s", dir, other);
 	rmdir(dir);
+}
+
+/* SCM_CREDS: a child sends one byte with an SCM_CREDS chunk, as
+ * g_unix_connection_send_credentials() of GLib does. The parent gets a
+ * struct cmsgcred with the pid and the user of the child.
+ */
+static void
+scm_creds(void)
+{
+	union {
+		struct cmsghdr h;
+		char buf[CMSG_SPACE(sizeof(struct cmsgcred))];
+	} sc, rc;
+	struct iovec iov, riov;
+	struct msghdr m, rm;
+	struct cmsghdr *h;
+	struct cmsgcred *cc;
+	char b = 'c', r = 0;
+	int sv[2], st, found = 0;
+	pid_t child;
+
+	CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0,
+	    "socketpair for SCM_CREDS");
+	if ((child = fork()) == 0) {
+		memset(&sc, 0, sizeof(sc));
+		memset(&m, 0, sizeof(m));
+		iov.iov_base = &b;
+		iov.iov_len = 1;
+		m.msg_iov = &iov;
+		m.msg_iovlen = 1;
+		m.msg_control = sc.buf;
+		m.msg_controllen = sizeof(sc.buf);
+		h = CMSG_FIRSTHDR(&m);
+		h->cmsg_len = CMSG_LEN(sizeof(struct cmsgcred));
+		h->cmsg_level = SOL_SOCKET;
+		h->cmsg_type = SCM_CREDS;
+		_exit(sendmsg(sv[0], &m, 0) == 1 ? 0 : 1);
+	}
+	memset(&rc, 0, sizeof(rc));
+	memset(&rm, 0, sizeof(rm));
+	riov.iov_base = &r;
+	riov.iov_len = 1;
+	rm.msg_iov = &riov;
+	rm.msg_iovlen = 1;
+	rm.msg_control = rc.buf;
+	rm.msg_controllen = sizeof(rc.buf);
+	CHECK(recvmsg(sv[1], &rm, 0) == 1 && r == 'c',
+	    "recvmsg of the byte with SCM_CREDS");
+	for (h = CMSG_FIRSTHDR(&rm); h != NULL; h = CMSG_NXTHDR(&rm, h)) {
+		if (h->cmsg_level != SOL_SOCKET || h->cmsg_type != SCM_CREDS)
+			continue;
+		found = 1;
+		cc = (struct cmsgcred *) CMSG_DATA(h);
+		CHECK(h->cmsg_len == CMSG_LEN(sizeof(struct cmsgcred)),
+		    "SCM_CREDS has the size of struct cmsgcred (%u)",
+		    (unsigned) h->cmsg_len);
+		CHECK(cc->cmcred_pid == child && cc->cmcred_uid == getuid() &&
+		    cc->cmcred_euid == geteuid() && cc->cmcred_gid == getgid(),
+		    "cmsgcred of the sender: pid %d uid %d euid %d gid %d "
+		    "(child %d)", (int) cc->cmcred_pid, (int) cc->cmcred_uid,
+		    (int) cc->cmcred_euid, (int) cc->cmcred_gid, (int) child);
+		CHECK(cc->cmcred_ngroups >= 1 &&
+		    cc->cmcred_groups[0] == getegid(),
+		    "cmsgcred has the effective group first");
+	}
+	CHECK(found, "the receiver gets an SCM_CREDS chunk");
+	CHECK(waitpid(child, &st, 0) == child && WIFEXITED(st) &&
+	    WEXITSTATUS(st) == 0, "sendmsg with SCM_CREDS");
+	close(sv[0]);
+	close(sv[1]);
 }
 
 int
@@ -1458,6 +1532,7 @@ main(int argc, char **argv)
 	shm_seals();
 	sched_calls();
 	root_real_path();
+	scm_creds();
 	printf("%s: %s\n", argv[0], fail ? "FAIL" : "PASS");
 	return fail;
 }

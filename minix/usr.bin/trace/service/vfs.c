@@ -1827,6 +1827,7 @@ put_struct_sockcred(struct trace_proc * proc, const char * name, int flags,
 	if (!put_open_struct(proc, name, flags, addr, &sc, sizeof(sc)))
 		return;
 
+	put_value(proc, "sc_pid", "%d", sc.sc_pid);
 	put_value(proc, "sc_uid", "%u", sc.sc_uid);
 	if (verbose > 0)
 		put_value(proc, "sc_euid", "%u", sc.sc_euid);
