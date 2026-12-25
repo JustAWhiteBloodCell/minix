@@ -76,7 +76,7 @@ made.
 |---|---|---|---|
 | Bytes of arguments and environment of exec(2) (`ARG_MAX`) | 2 MB | 512 KB | 2 MB (a quarter of the stack limit) |
 | Stack of the main thread | 8 MB | 8 MB | 8 MB |
-| Processes (`NR_PROCS`) | 1024 | `kern.maxproc`, from the memory | `pid_max`, 32768 to 4194304 |
+| Processes and threads (`NR_PROCS`) | 4096 | `kern.maxproc`, from the memory | `pid_max`, 32768 to 4194304 |
 | Process IDs | 0 to 29999 | 0 to 99999 | 0 to `pid_max` |
 | Supplementary groups (`NGROUPS_MAX`) | 1023 | 1023 | 65536 |
 | Bytes in a path (`PATH_MAX`) | 1024 | 1024 | 4096 |
@@ -95,10 +95,11 @@ FreeBSD and NetBSD.
 These limits stay below those of FreeBSD or Linux. Each item tells why it
 is not changed yet.
 
-* `NR_PROCS` (1024). Each process and each thread has a slot. The kernel,
+* `NR_PROCS` (4096). Each process and each thread has a slot. The kernel,
   PM, VFS, VM, MIB, IS and SCHED have static tables of `NR_PROCS` entries,
   and the boot processes get all of their memory at the start. A slot costs
-  approximately 17 KB in all servers together (measured on amd64 SMP):
+  approximately 17 KB in all servers together (measured on amd64 SMP with
+  1024 slots), thus 4096 slots use approximately 70 MB:
 
   | Server | Bytes for each slot | Largest tables |
   |---|---|---|
@@ -107,19 +108,19 @@ is not changed yet.
   | VFS | 6000 | `selecttab`, `fdtable`, `fproc` |
   | VM, MIB, IS | 2000 to 7000 each | copies of the kernel and PM tables |
 
-  `NR_SYS_PROCS` is equal to `NR_PROCS`. The privilege table has a bitmap
-  of `NR_SYS_PROCS` bits for each entry, thus its size grows as the square
-  of the value. The endpoint layout permits approximately 32000 slots.
+  `NR_SYS_PROCS` (1024) is the number of system processes: the boot
+  processes, the services and their threads. The privilege table has a
+  bitmap of `NR_SYS_PROCS` bits for each entry, thus its size grows as the
+  square of the value. The endpoint layout permits approximately 32000
+  slots.
 
-  The steps to 4096 slots or more:
+  The steps to more slots with less memory:
 
-  1. Keep `NR_SYS_PROCS` at 1024 and apart from `NR_PROCS`. The services
-     and their threads need these entries, not the user processes.
-  2. Give the signal actions (`mpsigact`, `mpsigorigin`) only to the
+  1. Give the signal actions (`mpsigact`, `mpsigorigin`) only to the
      leader of a process: a thread uses the actions of its leader.
-  3. Let IS and MIB allocate their copies of the tables when they need
+  2. Let IS and MIB allocate their copies of the tables when they need
      them.
-  4. Then raise `NR_PROCS` and `NR_PIDS` (30000) to the values of FreeBSD.
+  3. Then raise `NR_PROCS` and `NR_PIDS` (30000) to the values of FreeBSD.
 * lwIP: the number of TCP, UDP and raw sockets is fixed when the system
   is built. The memory pools of lwIP grow with the number of TCP sockets.
 * hgfs and vbfs (libsffs) have a fixed table of inodes.

@@ -1220,7 +1220,7 @@ mib_minix_proc_list(struct mib_call * call __unused,
 	struct mib_node * node __unused, struct mib_oldp * oldp,
 	struct mib_newp * newp __unused)
 {
-	struct minix_proc_list mpl[NR_PROCS];
+	static struct minix_proc_list mpl[NR_PROCS];
 	struct minix_proc_list *mplp;
 	struct mproc *mp;
 	unsigned int mslot;

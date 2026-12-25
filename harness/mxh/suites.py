@@ -1334,6 +1334,9 @@ REGRESS_CHECKS = [
     ("a program can have 500 threads at the same time (the process tables had "
      "256 slots)",
      "cc -o thread_many thread_many.c -lpthread", "./thread_many"),
+    ("the system holds 2500 processes at the same time (the process tables had "
+     "1024 slots)",
+     "cc -o procs_many procs_many.c", "./procs_many"),
     ("stop signals stop a process, and SIGCONT continues it",
      "cc -o job_stop job_stop.c", "./job_stop"),
     ("poll(2) of a pseudo-terminal reports POLLIN only with data (VFS "

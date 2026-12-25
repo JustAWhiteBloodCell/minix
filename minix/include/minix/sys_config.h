@@ -8,12 +8,13 @@
 /* The slots for all processes and for all threads of all processes. The kernel
  * and the servers have tables of this size.
  */
-#define _NR_PROCS	1024
+#define _NR_PROCS	4096
 /* The system processes: the boot processes, the services and each thread
- * of a service (the kernel gives each a privilege structure). Each process
- * slot can be a system process.
+ * of a service (the kernel gives each a privilege structure). The bitmaps
+ * of the privilege table have one bit for each system process, thus the
+ * size of the table grows as the square of this value.
  */
-#define _NR_SYS_PROCS	_NR_PROCS
+#define _NR_SYS_PROCS	1024
 
 /* The services that RS can manage. A thread of a service uses none of these. */
 #define _NR_SERVICES	256
