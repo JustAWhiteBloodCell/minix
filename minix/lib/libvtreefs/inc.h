@@ -1,6 +1,7 @@
 #include <minix/drivers.h>
 #include <minix/vtreefs.h>
 #include <minix/fsdriver.h>
+#include <machine/vmparam.h>
 
 #include <assert.h>
 

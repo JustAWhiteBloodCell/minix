@@ -47,6 +47,13 @@ fs_stat(ino_t ino_nr, struct stat * buf)
 	buf->st_rdev = (dev_t) node->i_stat.dev;
 	buf->st_size = node->i_stat.size;
 
+	/*
+	 * stdio takes the size of its buffer from st_blksize, and gives large
+	 * writes to write(2) in parts of that size: use the page size, as
+	 * other systems do for devices.
+	 */
+	buf->st_blksize = PAGE_SIZE;
+
 	/* If it is a symbolic link, return the size of the link target. */
 	if (S_ISLNK(node->i_stat.mode) && vtreefs_hooks->rdlink_hook != NULL) {
 		r = vtreefs_hooks->rdlink_hook(node, path, sizeof(path),

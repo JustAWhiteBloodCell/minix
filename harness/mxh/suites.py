@@ -1750,6 +1750,10 @@ REGRESS_CHECKS = [
     ("LWIP gives more than 256 TCP and UDP sockets and more than 16 raw "
      "sockets (lwIP took its objects from static pools sized for the limits)",
      "cc -o many_sockets many_sockets.c", "./many_sockets"),
+    ("devfs and procfs files have a st_blksize of at least 4096, so that "
+     "stdio writes to /dev/null in large parts (libvtreefs left it 0, and "
+     "curl -o /dev/null made a write(2) for each 1 KB)",
+     "cc -o dev_blksize dev_blksize.c", "./dev_blksize"),
     ("threads of a static program use their own resolver state "
      "(curl: Could not resolve host)",
      "cc -static -o res_threads-static res_threads.c -lpthread",
