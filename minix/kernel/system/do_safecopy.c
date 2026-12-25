@@ -403,53 +403,69 @@ int do_safecopy_from(struct proc * caller, message * m_ptr)
 /*===========================================================================*
  *				do_vsafecopy				     *
  *===========================================================================*/
+/*
+ * Do a vector of safe copies.  The kernel reads the vector from the caller in
+ * parts of VSCP_PART elements, into a buffer on the stack: the call has no
+ * static state, and thus it can run in shared mode on several CPUs at the
+ * same time, as SYS_SAFECOPYFROM and SYS_SAFECOPYTO do.  If a copy does not
+ * succeed in shared mode, the call starts again in exclusive mode: the
+ * copies that were done before are done again, which is safe.
+ */
+#define VSCP_PART	8
+
 int do_vsafecopy(struct proc * caller, message * m_ptr)
 {
-	static struct vscp_vec vec[SCPVEC_NR];
-	static struct vir_addr src, dst;
-	int r, i, els;
-	size_t bytes;
-
-	/* Set vector copy parameters. */
-	src.proc_nr_e = caller->p_endpoint;
-	assert(src.proc_nr_e != NONE);
-	src.offset = (vir_bytes) m_ptr->m_lsys_kern_vsafecopy.vec_addr;
-	dst.proc_nr_e = KERNEL;
-	dst.offset = (vir_bytes) vec;
+	struct vscp_vec vec[VSCP_PART];
+	struct vir_addr src, dst;
+	int r, i, n, part, els;
+	int access;
+	endpoint_t granter;
 
 	/* No. of vector elements. */
 	els = m_ptr->m_lsys_kern_vsafecopy.vec_size;
-	bytes = els * sizeof(struct vscp_vec);
+	if (els < 0 || els > SCPVEC_NR)
+		return EINVAL;
 
-	/* Obtain vector of copies. */
-	if((r=virtual_copy_vmcheck(caller, &src, &dst, bytes)) != OK)
-		return r;
+	src.proc_nr_e = caller->p_endpoint;
+	assert(src.proc_nr_e != NONE);
+	dst.proc_nr_e = KERNEL;
+	dst.offset = (vir_bytes) vec;
 
-	/* Perform safecopies. */
-	for(i = 0; i < els; i++) {
-		int access;
-		endpoint_t granter;
-		if(vec[i].v_from == SELF) {
-			access = CPF_WRITE;
-			granter = vec[i].v_to;
-		} else if(vec[i].v_to == SELF) {
-			access = CPF_READ;
-			granter = vec[i].v_from;
-		} else {
-			printf("vsafecopy: %d: element %d/%d: no SELF found\n",
-				caller->p_endpoint, i, els);
-			return EINVAL;
-		}
+	for (n = 0; n < els; n += part) {
+		part = els - n;
+		if (part > VSCP_PART)
+			part = VSCP_PART;
 
-		/* Do safecopy for this element. */
-		if((r=safecopy(caller, granter, caller->p_endpoint,
-			vec[i].v_gid,
-			vec[i].v_bytes, vec[i].v_offset,
-			vec[i].v_addr, access)) != OK) {
+		/* Obtain the next part of the vector. */
+		src.offset = (vir_bytes) m_ptr->m_lsys_kern_vsafecopy.vec_addr +
+		    n * sizeof(struct vscp_vec);
+		if ((r = virtual_copy_vmcheck(caller, &src, &dst,
+		    part * sizeof(struct vscp_vec))) != OK)
 			return r;
+
+		/* Perform the safecopies of this part. */
+		for (i = 0; i < part; i++) {
+			if (vec[i].v_from == SELF) {
+				access = CPF_WRITE;
+				granter = vec[i].v_to;
+			} else if (vec[i].v_to == SELF) {
+				access = CPF_READ;
+				granter = vec[i].v_from;
+			} else {
+				/* Only exclusive mode can print. */
+				if (bkl_is_shared())
+					return EINVAL;
+				printf("vsafecopy: %d: element %d/%d: no SELF "
+				    "found\n", caller->p_endpoint, n + i, els);
+				return EINVAL;
+			}
+
+			if ((r = safecopy(caller, granter, caller->p_endpoint,
+			    vec[i].v_gid, vec[i].v_bytes, vec[i].v_offset,
+			    vec[i].v_addr, access)) != OK)
+				return r;
 		}
 	}
 
 	return OK;
 }
-

@@ -142,8 +142,7 @@ static int kernel_call_dispatch(struct proc * caller, message *msg)
  * Tell if the kernel calls of type 'm_type' of 'caller' can run in shared
  * mode of the big kernel lock: the copies between processes. They read the
  * process table, which only exclusive mode changes, and they write only the
- * memory of processes. SYS_VSAFECOPY is not one of them, because its vector is
- * too large for the kernel stack.
+ * memory of processes.
  *
  * The calls of VM use exclusive mode. VM changes page tables in user mode and
  * can then use a page again after a kernel call: that call must wait until no
@@ -156,7 +155,7 @@ static int kernel_call_shares(struct proc *caller, int m_type)
       priv_leader(caller)->p_endpoint == VM_PROC_NR)
 	return FALSE;
   return m_type == SYS_SAFECOPYFROM || m_type == SYS_SAFECOPYTO ||
-	m_type == SYS_VIRCOPY;
+	m_type == SYS_VSAFECOPY || m_type == SYS_VIRCOPY;
 }
 
 /*

@@ -191,9 +191,9 @@ adds it to the slot at its next exit in exclusive mode.
 
 ### 8. Copies between processes
 
-`SYS_VIRCOPY`, `SYS_SAFECOPYFROM` and `SYS_SAFECOPYTO` run in shared mode
-(`kernel_call_shared()`). A copy reads the process table and the page tables,
-and writes only the memory of a process. A copy that does not succeed starts
+`SYS_VIRCOPY`, `SYS_SAFECOPYFROM`, `SYS_SAFECOPYTO` and `SYS_VSAFECOPY` run
+in shared mode (`kernel_call_shared()`). A copy reads the process table and
+the page tables, and writes only the memory of a process. A copy that does not succeed starts
 again from the beginning in exclusive mode: for example, only exclusive mode
 can ask VM to handle a page fault, send a signal or print a message. To do a
 copy two times is safe.
@@ -203,8 +203,10 @@ again, it makes a kernel call or sends a message, and these use exclusive
 mode: thus they wait until no copy uses the page. For this reason the kernel
 calls of VM never use shared mode.
 
-`SYS_VSAFECOPY` uses exclusive mode, because its vector is too large for the
-kernel stack.
+`SYS_VSAFECOPY` reads its vector in parts of 8 elements into a buffer on the
+kernel stack, because the full vector (`SCPVEC_NR` elements) is too large for
+the kernel stack. Network drivers use it for each packet that has more than
+one buffer in lwIP.
 
 ### 9. What does not change
 
