@@ -2,6 +2,7 @@
 #include "namespace.h"
 #include <lib.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <stdlib.h>
 #include <unistd.h>
 
@@ -12,15 +13,6 @@
  */
 int closefrom(int fd)
 {
-	int f;
 
-	if (fd < 0) {
-		errno = EBADF;
-		return -1;
-	}
-
-	for (f = fd; f < OPEN_MAX; f++)
-		(void)close(f);
-
-	return 0;
+	return fcntl(fd, F_CLOSEM);
 }

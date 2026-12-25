@@ -114,6 +114,36 @@ int do_getsysinfo(void)
 }
 
 /*===========================================================================*
+ *				closem					     *
+ *===========================================================================*/
+static int closem(int fd)
+{
+/* Close all open file descriptors from fd (fcntl F_CLOSEM, closefrom(3)). */
+  int i;
+
+  if (fd < 0)
+	return(EBADF);
+  for (i = fd; i < fp->fp_fdt->fd_size; i++)
+	if (fp->fp_fdt->fd_filp[i] != NULL)
+		(void) close_fd(fp, i, FALSE /*may_suspend*/);
+  return(OK);
+}
+
+/*===========================================================================*
+ *				maxfd					     *
+ *===========================================================================*/
+static int maxfd(void)
+{
+/* Return the highest open file descriptor, or -1 (fcntl F_MAXFD). */
+  int i;
+
+  for (i = fp->fp_fdt->fd_size - 1; i >= 0; i--)
+	if (fp->fp_fdt->fd_filp[i] != NULL)
+		break;
+  return(i);
+}
+
+/*===========================================================================*
  *				do_fcntl				     *
  *===========================================================================*/
 int do_fcntl(void)
@@ -145,6 +175,12 @@ int do_fcntl(void)
     default:
 	(void) thread_exclusive();
   }
+
+  /* These requests take a descriptor that need not be open. */
+  if (fcntl_req == F_CLOSEM)
+	return closem(fd);
+  if (fcntl_req == F_MAXFD)
+	return maxfd();
 
   /* Is the file descriptor valid? */
   locktype = (fcntl_req == F_FREESP) ? VNODE_WRITE : VNODE_READ;

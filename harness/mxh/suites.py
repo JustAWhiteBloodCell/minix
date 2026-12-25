@@ -1087,6 +1087,12 @@ LIBS_CHECKS = [
      "-Wl,-rpath,/usr/X11R7/lib -lxkbcommon -lxkbcommon-x11 -lxcb-xkb -lxcb "
      "-lXau -lXdmcp",
      "./xkbcommon"),
+    ("GLib 2.90 (port): main loop, poll, thread pool, GObject, GRegex, GIO "
+     "and child processes",
+     "test -f /usr/X11R7/lib/pkgconfig/glib-2.0.pc && L=/usr/X11R7/lib && "
+     "cc -o glib glib.c -I/usr/X11R7/include/glib-2.0 -I$L/glib-2.0/include "
+     "-L$L -Wl,-rpath,$L -Wl,-rpath-link,$L -lgio-2.0 -lgobject-2.0 -lglib-2.0",
+     "./glib"),
 ]
 
 # The checks of the himem suite. Each needs more than 4 GB of memory.
@@ -1101,6 +1107,9 @@ REGRESS_CHECKS = [
     ("mkdir and mkfifo give EEXIST on a mount point (devfs, procfs), \".\" "
      "and \"..\"",
      "cc -o mkdir_mountpoint mkdir_mountpoint.c", "./mkdir_mountpoint"),
+    ("fcntl(F_CLOSEM) and closefrom() close the descriptors from one that is "
+     "not open, F_MAXFD gives the highest open descriptor",
+     "cc -o fcntl_closem fcntl_closem.c", "./fcntl_closem"),
     ("FIONREAD has the NetBSD value and works on a pseudo terminal, a pipe, "
      "a file and a UNIX socket",
      "cc -o fionread fionread.c -lutil", "./fionread"),
@@ -4884,7 +4893,7 @@ SUITES = {
     "zfs": "Check the ZFS service, zdb and ztest, and exchange pools with Linux (amd64).",
     "dtrace": "Run the DTrace checks of harness/guest/dtrace.",
     "bash": "Run the checks of GNU bash in harness/guest/bash.",
-    "libs": "Run the checks of the libraries for LXQt in harness/guest/libs (amd64).",
+    "libs": "Run the checks of the libraries for LXQt in harness/guest/libs (amd64), with the ports installed.",
     "fbsdkpi": "Run the checks of the FreeBSD driver shim in harness/guest/fbsdkpi (amd64).",
     "fbsd": "Run FreeBSD programs (harness/guest/fbsd, compiled on the host against "
             "FreeBSD 15) with the FreeBSD binary shim; downloads base.txz of FreeBSD "
@@ -6382,6 +6391,8 @@ def run_tests(cfg: Config, node: Node, suite: str, only: str | None,
         elif suite == "bash":
             status = _guest_checks(cfg, node, log, "bash", BASH_CHECKS)
         elif suite == "libs":
+            # GLib is a port.
+            _install_ports(cfg, node, log)
             status = _guest_checks(cfg, node, log, "libs", LIBS_CHECKS)
         elif suite == "fbsdkpi":
             status = _fbsdkpi(cfg, node, log)

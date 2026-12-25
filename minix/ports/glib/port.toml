@@ -1,0 +1,18 @@
+# glib: the GLib, GObject and GIO libraries of GNOME. D-Bus, Qt and the
+# LXQt desktop need them.
+version = "2.90.3"
+url = "https://download.gnome.org/sources/glib/2.90/glib-{version}.tar.xz"
+sha256 = "03210c169b2e5f122fd7e12070c7423f4fbf9139cecdeb9c6a11ef4d46773574"
+build = "meson"
+depends = ["pcre2"]
+options = [
+    "-Dtests=false",
+    "-Dintrospection=disabled",
+    "-Dman-pages=disabled",
+    "-Ddocumentation=false",
+    "-Dselinux=disabled",
+    "-Dxattr=false",
+    "-Dlibmount=disabled",
+    "-Dsysprof=disabled",
+    "-Dnls=disabled",
+]
