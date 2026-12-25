@@ -127,4 +127,17 @@
 #define _MINIX_IOCTL_SIZE_BIG(i)        (((i) >> IOCPARM_SHIFT_BIG) & IOCPARM_MASK_BIG)
 #endif /* defined(__minix) */
 
+#if defined(__minix) && !defined(_KERNEL) && !defined(_STANDALONE)
+/*
+ * FreeBSD declares ioctl(2) in <sys/ioccom.h>: FreeBSD programs that
+ * include only a header with ioctl numbers (for example <dev/evdev/input.h>)
+ * call ioctl() without <sys/ioctl.h>.
+ */
+#include <sys/cdefs.h>
+
+__BEGIN_DECLS
+int	ioctl(int, unsigned long, ...);
+__END_DECLS
+#endif /* defined(__minix) && !defined(_KERNEL) && !defined(_STANDALONE) */
+
 #endif /* !_SYS_IOCCOM_H_ */

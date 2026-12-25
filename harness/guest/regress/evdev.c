@@ -22,6 +22,11 @@
  *   event gives EINVAL.
  * - EVIOCSCLOCKID takes CLOCK_MONOTONIC and refuses other clocks.
  * - A write of EV_LED events is accepted.
+ * - The evdev device of a slot without a driver does not open (ENXIO), as
+ *   the other device of the slot (/dev/kbdN, /dev/psmN). Root cause: the
+ *   devfs nodes of all slots are always there, and evdev_open() accepted
+ *   each slot. libudev then gave 10 keyboards and mice that are not there
+ *   to the X server, and EVIOCGNAME gave "MINIX-CS  keyboard" (no driver).
  */
 #include <sys/ioctl.h>
 #include <sys/time.h>
@@ -174,12 +179,57 @@ check_mouse(void)
 	close(fd);
 }
 
+/*
+ * Compare the open of each evdev device with the open of the other device
+ * of its slot: the second to fourth keyboard (event1 to event3, kbd1 to
+ * kbd3) and the second to fourth mouse (event5 to event7, psm1 to psm3).
+ */
+static void
+check_empty_slots(void)
+{
+	static const struct {
+		const char *evdev, *other;
+	} slots[] = {
+		{ "/dev/input/event1", "/dev/kbd1" },
+		{ "/dev/input/event2", "/dev/kbd2" },
+		{ "/dev/input/event3", "/dev/kbd3" },
+		{ "/dev/input/event5", "/dev/psm1" },
+		{ "/dev/input/event6", "/dev/psm2" },
+		{ "/dev/input/event7", "/dev/psm3" },
+	};
+	unsigned int i, empty = 0;
+	int fd, other_errno, evdev_errno;
+
+	for (i = 0; i < sizeof(slots) / sizeof(slots[0]); i++) {
+		errno = 0;
+		if ((fd = open(slots[i].other, O_RDONLY | O_NONBLOCK)) >= 0)
+			close(fd);
+		other_errno = fd < 0 ? errno : 0;
+		errno = 0;
+		if ((fd = open(slots[i].evdev, O_RDONLY | O_NONBLOCK)) >= 0)
+			close(fd);
+		evdev_errno = fd < 0 ? errno : 0;
+		if (other_errno == ENXIO) {
+			empty++;
+			CHECK(evdev_errno == ENXIO, "%s (no driver, %s gives "
+			    "ENXIO): open gives %s", slots[i].evdev,
+			    slots[i].other, evdev_errno == 0 ? "success" :
+			    strerror(evdev_errno));
+		} else
+			CHECK(evdev_errno != ENXIO, "%s: ENXIO, but %s opens "
+			    "(%s)", slots[i].evdev, slots[i].other,
+			    other_errno == 0 ? "success" : strerror(other_errno));
+	}
+	CHECK(empty > 0, "each slot has a driver: no empty slot to check");
+}
+
 int
 main(void)
 {
 	alarm(30);
 	check_keyboard();
 	check_mouse();
+	check_empty_slots();
 	if (failures == 0)
 		printf("evdev: all checks pass\n");
 	return failures != 0;

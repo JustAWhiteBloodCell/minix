@@ -96,6 +96,10 @@ struct sockaddr_dl {
 /* We do arithmetic directly with these, so keep them char instead of void */
 #define LLADDR(s) ((char *)((s)->sdl_data + (s)->sdl_nlen))
 #define CLLADDR(s) ((const char *)((s)->sdl_data + (s)->sdl_nlen))
+#if defined(__minix)
+/* The interface index of the address, as in FreeBSD. */
+#define LLINDEX(s) ((s)->sdl_index)
+#endif /* defined(__minix) */
 
 #ifdef _KERNEL
 uint8_t sockaddr_dl_measure(uint8_t, uint8_t);

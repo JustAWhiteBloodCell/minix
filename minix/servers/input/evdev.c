@@ -140,6 +140,10 @@ evdev_open(devminor_t minor)
 {
 	struct evdev *ev = &evdevs[minor - EVDEV0_MINOR];
 
+	/* A slot without a driver is not a device (as the other input
+	 * devices): libudev and the X server find only the real devices. */
+	if (evdev_slot(minor - EVDEV0_MINOR)->owner == NONE)
+		return ENXIO;
 	if (ev->opened)
 		return EBUSY;
 

@@ -2,7 +2,7 @@
 
 INCSDIR= /usr/include/net
 
-INCS=	bpf.h bpfdesc.h bpfjit.h dlt.h ethertypes.h if.h if_arp.h \
+INCS=	bpf.h bpfdesc.h bpfjit.h dlt.h ethernet.h ethertypes.h if.h if_arp.h \
 	if_dl.h if_ether.h \
 	if_ieee1394.h if_media.h \
 	if_tun.h \

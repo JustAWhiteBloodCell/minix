@@ -1,0 +1,11 @@
+# libudev-devd: a libudev of FreeBSD that has no udev daemon. It finds the
+# devices in /dev (the evdev devices /dev/input/eventN and the DRM devices
+# /dev/dri/cardN) and gets their properties with ioctls. The X server uses
+# it to add the input devices and the graphics devices by itself (no
+# InputDevice and Device sections in xorg.conf), and libinput uses it too.
+# The license is BSD-2-Clause (the GPL part is off: -Denable-gpl=false).
+version = "0.7.0"
+url = "https://github.com/wulf7/libudev-devd/archive/refs/tags/v{version}.tar.gz"
+sha256 = "a3a64de87ea1affb2485dac625c8d47714a766717315ffe0443be1f240206815"
+build = "meson"
+options = ["-Denable-gpl=false"]

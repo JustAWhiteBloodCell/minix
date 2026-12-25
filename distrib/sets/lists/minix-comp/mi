@@ -2489,6 +2489,7 @@
 ./usr/include/net/bpfdesc.h                             minix-comp
 ./usr/include/net/bpfjit.h                              minix-comp
 ./usr/include/net/dlt.h                                 minix-comp
+./usr/include/net/ethernet.h                            minix-comp
 ./usr/include/net/ethertypes.h                          minix-comp
 ./usr/include/net/gen                                   minix-comp
 ./usr/include/net/gen/arp_io.h                          minix-comp

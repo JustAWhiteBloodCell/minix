@@ -435,6 +435,7 @@ def build_ports(cfg: Config, names: list[str], smp: bool = True) -> Path:
             print(f"mxh: port {port.name} {port.version} is up to date")
         else:
             print(f"mxh: building port {port.name} {port.version}")
+            old_files = _files(dest)
             shutil.rmtree(dest, ignore_errors=True)
             dest.mkdir(parents=True)
             log = work / "logs" / f"{port.name}.log"
@@ -446,6 +447,11 @@ def build_ports(cfg: Config, names: list[str], smp: bool = True) -> Path:
                 log=log, containerfile_dir=containerfile_dir(cfg))
             check_dest(port, dest)
             install_files(port, dest)
+            # The files of the earlier build that are not in the new build
+            # also go from the sysroot and the stage.
+            for rel in old_files - _files(dest):
+                for target in (root, stage):
+                    (target / rel).unlink(missing_ok=True)
             stamp.write_text(key)
         # The port goes into the sysroot for the ports that depend on it,
         # and into the stage for the nodes.
@@ -455,6 +461,14 @@ def build_ports(cfg: Config, names: list[str], smp: bool = True) -> Path:
                                          f"{dest}/", f"{target}/"]))
         check_needed(port, dest, root)
     return stage
+
+
+def _files(dest: Path) -> set[Path]:
+    """The paths of the files and links in dest, relative to dest."""
+    if not dest.is_dir():
+        return set()
+    return {path.relative_to(dest) for path in dest.rglob("*")
+            if (path.is_file() or path.is_symlink()) and path.name != ".mxh-port"}
 
 
 def install_files(port: Port, dest: Path) -> None:
