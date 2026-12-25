@@ -1490,6 +1490,10 @@ REGRESS_CHECKS = [
     ("the system holds 2500 processes at the same time (the process tables had "
      "1024 slots)",
      "cc -o procs_many procs_many.c", "./procs_many"),
+    ("a service starts with threads when root uses all process slots that it "
+     "can get (root could take all slots)",
+     "cc -static -D_MINIX_SYSTEM=1 -o svc_threads svc_threads.c -lsys "
+     "-lpthread && cc -o procs_full procs_full.c", "./procs_full $PWD"),
     ("stop signals stop a process, and SIGCONT continues it",
      "cc -o job_stop job_stop.c", "./job_stop"),
     ("poll(2) of a pseudo-terminal reports POLLIN only with data (VFS "

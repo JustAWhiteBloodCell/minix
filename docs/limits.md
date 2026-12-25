@@ -115,6 +115,10 @@ is not changed yet.
   square of the value. The endpoint layout permits approximately 32000
   slots.
 
+  PM keeps the last 64 slots for the system processes and their threads
+  (`SYS_FEW`), and the 16 slots before them for root (`LAST_FEW`). Thus
+  many forks of root do not stop RS and the services.
+
   The steps to more slots with less memory:
 
   1. Give the signal actions (`mpsigact`, `mpsigorigin`) only to the
@@ -125,8 +129,5 @@ is not changed yet.
 * lwIP: the number of TCP, UDP and raw sockets is fixed when the system
   is built. The memory pools of lwIP grow with the number of TCP sockets.
 * hgfs and vbfs (libsffs) have a fixed table of inodes.
-* PM keeps the last 2 process slots for root only (`LAST_FEW`). When root
-  uses all slots, for example with many forks, the system services cannot
-  start new processes or threads, and the system stops to answer.
 * The sizes of the PTY, UDS, SHMFS and IPC tables are fixed when
   the system is built.

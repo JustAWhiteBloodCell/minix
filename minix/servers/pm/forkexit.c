@@ -29,7 +29,12 @@
 #include <signal.h>
 #include "mproc.h"
 
-#define LAST_FEW            2	/* last few slots reserved for superuser */
+/* The last slots of the process table are for the system processes and their
+ * threads only, and the slots before them for the superuser. Thus many forks
+ * of the superuser leave slots for RS and the services.
+ */
+#define SYS_FEW		64	/* slots only for system processes */
+#define LAST_FEW	16	/* slots only for root and system processes */
 
 static void zombify(struct mproc *rmp);
 static void check_parent(struct mproc *child, int try_cleanup);
@@ -48,14 +53,19 @@ int
 get_free_slot(struct mproc *caller)
 {
 /* Find a free slot for a new process or thread. Return the slot number, or
- * -1 if the table is full. The last few slots are for the superuser.
+ * -1 if the table is full for the caller (see SYS_FEW and LAST_FEW).
  */
   static unsigned int next_child = 0;
-  int n = 0;
+  int n = 0, limit;
 
-  if ((procs_in_use == NR_PROCS) ||
-  		(procs_in_use >= NR_PROCS-LAST_FEW && caller->mp_effuid != 0))
-  {
+  if (caller->mp_flags & PRIV_PROC)
+	limit = NR_PROCS;
+  else if (caller->mp_effuid == SUPER_USER)
+	limit = NR_PROCS - SYS_FEW;
+  else
+	limit = NR_PROCS - SYS_FEW - LAST_FEW;
+
+  if (procs_in_use >= limit) {
   	printf("PM: warning, process table is full!\n");
   	return(-1);
   }
