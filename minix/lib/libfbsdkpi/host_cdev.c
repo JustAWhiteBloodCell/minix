@@ -538,14 +538,14 @@ host_user_map(int memobj, int user, unsigned long long off,
 }
 
 static int
-host_newfd(int user, int minor, int cloexec)
+host_newfd(int user, int minor, int cloexec, off_t size)
 {
 
 	/* The driver loop accepts the requests of the new file. */
 	chardriver_open_minor(minor);
 	/* The errors of a system process are negative. */
-	return copyfd(user, minor,
-	    COPYFD_NEWCDEV | (cloexec ? COPYFD_CLOEXEC : 0));
+	return copyfd_newcdev(user, minor, cloexec ? COPYFD_CLOEXEC : 0,
+	    size);
 }
 
 static int

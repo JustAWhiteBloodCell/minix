@@ -55,6 +55,7 @@
 #include <sys/selinfo.h>
 #include <sys/stat.h>
 #include <sys/uio.h>
+#include <sys/unistd.h>
 #include <sys/vnode.h>
 
 #include <sys/pctrie.h>
@@ -1097,7 +1098,9 @@ fbsdkpi_cdev_copy(const void *uaddr, void *kaddr, unsigned long len, int to,
  * a minor of its own, as an open file. finstall() then makes a file of that
  * minor in the user process (COPYFD_NEWCDEV of copyfd(2)): the requests of
  * the descriptor go to the file, and the last close of the descriptor
- * releases the reference of the descriptor. fget() finds the file of a
+ * releases the reference of the descriptor. A file that can seek (a dma-buf)
+ * gives VFS its size: lseek(2) with SEEK_END then gives the size, as
+ * fo_seek() of the file does. fget() finds the file of a
  * descriptor by its minor (COPYFD_CDEVMINOR): the descriptor must be a file
  * of the device of the process.
  */
@@ -1124,6 +1127,23 @@ _falloc_noinstall(struct thread *td __unused, struct file **resultfp,
 	return (0);
 }
 
+/* The size of a file that can seek (fo_seek() to the end), or 0. */
+static off_t
+cdev_file_size(struct file *fp)
+{
+	struct thread *td = curthread;
+	off_t offset;
+
+	if ((fp->f_ops->fo_flags & DFLAG_SEEKABLE) == 0 ||
+	    fp->f_ops->fo_seek == NULL)
+		return (0);
+	offset = fp->f_offset;
+	if (fp->f_ops->fo_seek(fp, 0, SEEK_END, td) != 0)
+		return (0);
+	fp->f_offset = offset;
+	return (td->td_retval[0]);
+}
+
 /* Install the file with a new reference: give the descriptor. */
 int
 finstall(struct thread *td __unused, struct file *fp, int *resultfd,
@@ -1136,7 +1156,8 @@ finstall(struct thread *td __unused, struct file *fp, int *resultfd,
 	if (!fhold(fp))
 		return (EBADF);
 	minor = cdev_file_add(fp);
-	fd = cdev_host->newfd(user, minor, (flags & O_CLOEXEC) != 0);
+	fd = cdev_host->newfd(user, minor, (flags & O_CLOEXEC) != 0,
+	    cdev_file_size(fp));
 	if (fd < 0) {
 		cdev_file_remove(minor);
 		fdrop(fp, curthread);

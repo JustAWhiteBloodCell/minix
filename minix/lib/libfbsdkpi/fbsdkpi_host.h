@@ -254,10 +254,11 @@ struct fbsdkpi_cdev_host {
 		    unsigned long len, int prot, unsigned long *addr);
 	/*
 	 * The files of the device in process 'user' (copyfd(2)): make a file
-	 * of the minor and give its descriptor; give the minor of the file
-	 * 'fd'; close the file 'fd'. Give the result or -error.
+	 * of the minor and give its descriptor ('size' is the size of the
+	 * file for lseek(2) with SEEK_END); give the minor of the file 'fd';
+	 * close the file 'fd'. Give the result or -error.
 	 */
-	int	(*newfd)(int user, int minor, int cloexec);
+	int	(*newfd)(int user, int minor, int cloexec, off_t size);
 	int	(*fdminor)(int user, int fd);
 	int	(*closefd)(int user, int fd);
 	/*

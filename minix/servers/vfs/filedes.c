@@ -734,15 +734,16 @@ close_filp(struct filp * f, int may_suspend)
 }
 
 /*===========================================================================*
- *				copyfd_newcdev				     *
+ *				newcdev_fd				     *
  *===========================================================================*/
-static int copyfd_newcdev(struct fproc *rfp, devmajor_t major,
-	devminor_t minor, int flags)
+static int newcdev_fd(struct fproc *rfp, devmajor_t major,
+	devminor_t minor, int flags, off_t size)
 {
 /* Give the process 'rfp' a new file descriptor of the character device
  * (major, minor), as an open of a cloned device does (cdev_clone()). The
  * driver of the device has the minor open already; the last close of the
- * file sends CDEV_CLOSE.
+ * file sends CDEV_CLOSE. 'size' is the size of the file for lseek(2) with
+ * SEEK_END: a dma-buf has a fixed size, and programs get it that way.
  */
   struct vmnt *vmp;
   struct vnode *vp;
@@ -780,11 +781,11 @@ static int copyfd_newcdev(struct fproc *rfp, devmajor_t major,
   set_vnode_inode(vp, res.fs_e, res.inode_nr);
   vp->v_mode = res.fmode;
   vp->v_sdev = dev;
+  vp->v_size = (size > 0) ? size : 0;
   vp->v_fs_count = 1;
   vp->v_ref_count = 1;
   vp->v_vmnt = NULL;
   vp->v_dev = NO_DEV;
-  vp->v_size = 0;
 
   filp->filp_vno = vp;
   filp->filp_flags = O_RDWR;
@@ -828,7 +829,8 @@ static struct dmap *get_dmap_by_caller(void)
 /*===========================================================================*
  *				copyfd_cdev				     *
  *===========================================================================*/
-static int copyfd_cdev(struct fproc *rfp, int fd, int what, int flags)
+static int copyfd_cdev(struct fproc *rfp, int fd, int what, int flags,
+	off_t size)
 {
 /* The calls of copyfd() for the files of the caller's own character device.
  * The caller must be the driver of a major, or a thread of it.
@@ -851,7 +853,7 @@ static int copyfd_cdev(struct fproc *rfp, int fd, int what, int flags)
   major = (devmajor_t)(dp - dmap);
 
   if (what == COPYFD_NEWCDEV)
-	return(copyfd_newcdev(rfp, major, fd, flags));
+	return(newcdev_fd(rfp, major, fd, flags, size));
 
   if ((rfilp = get_filp2(rfp, fd, VNODE_NONE)) == NULL)
 	return(err_code);
@@ -925,9 +927,10 @@ int do_copyfd(void)
    * without other permission.
    */
   if (what == COPYFD_NEWCDEV || what == COPYFD_CDEVMINOR)
-	return(copyfd_cdev(rfp, fd, what, flags));
+	return(copyfd_cdev(rfp, fd, what, flags,
+	    job_m_in.m_lsys_vfs_copyfd.size));
   if (what == COPYFD_CLOSE && get_dmap_by_caller() != NULL &&
-	(r = copyfd_cdev(rfp, fd, what, flags)) != EBADF)
+	(r = copyfd_cdev(rfp, fd, what, flags, 0)) != EBADF)
 	return(r);
 
   /* This should be replaced with an ACL check. */

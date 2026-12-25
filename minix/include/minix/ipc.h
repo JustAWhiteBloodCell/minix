@@ -1506,6 +1506,7 @@ typedef struct {
 	endpoint_t endpt;
 	int fd;
 	int what;
+	off_t size;	/* COPYFD_NEWCDEV: the size of the file (SEEK_END) */
 } mess_lsys_vfs_copyfd;
 _ASSERT_MSG_SIZE(mess_lsys_vfs_copyfd);
 

@@ -301,6 +301,7 @@ int socketpath(endpoint_t endpt, const char *path, size_t size, int what,
 #define SPATH_CHECK	0	/* check user permissions on socket path */
 #define SPATH_CREATE	1	/* create socket file at given path */
 int copyfd(endpoint_t endpt, int fd, int what);
+int copyfd_newcdev(endpoint_t endpt, int minor, int flags, off_t size);
 #define COPYFD_FROM	0	/* copy file descriptor from remote process */
 #define COPYFD_TO	1	/* copy file descriptor to remote process */
 #define COPYFD_CLOSE	2	/* close file descriptor in remote process */

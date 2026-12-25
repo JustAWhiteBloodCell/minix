@@ -634,6 +634,13 @@ def _xorg_mesa(cfg: Config, node: Node, log, env: str) -> int:
     checks.append(("libdrm: the render node of /dev/dri/card0 is /dev/dri/renderD128 "
                    "(the name that DRI3Open of the X server opens)",
                    "drmnames: all checks pass" in result.output, result))
+    node.push([cfg.repo / "harness" / "guest" / "xorg" / "dmabufsize.c"], "/tmp")
+    result = node.run("cd /tmp && cc -I/usr/X11R7/include -I/usr/X11R7/include/libdrm "
+                      "-o dmabufsize dmabufsize.c -L/usr/X11R7/lib "
+                      "-Wl,-rpath,/usr/X11R7/lib -ldrm && ./dmabufsize 2>&1")
+    checks.append(("dma-buf: lseek(SEEK_END) gives the size of the buffer (iris "
+                   "reserves that much GPU address space for an imported buffer)",
+                   "dmabufsize: all checks pass" in result.output, result))
     failures = 0
     for title, passed, res in checks:
         failures += not passed
