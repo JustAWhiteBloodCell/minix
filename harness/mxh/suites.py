@@ -1843,6 +1843,10 @@ UFS_CHECKS = [
     ("an unmount stops the UFS file server at once (the leader dropped the "
      "SIGTERM of RS, and RS killed the server after 3 s)",
      "true", "sh umount_stop.sh"),
+    ("the last unmount after a SIGTERM of the UFS service gets its reply "
+     "(the leader ended before the thread of the pool sent the reply, and "
+     "VFS wrote \"ignoring failed umount attempt\")",
+     "true", "sh umount_sigterm.sh"),
 ]
 
 # A check that deadlocks must not stop the guest agent: run the program in the

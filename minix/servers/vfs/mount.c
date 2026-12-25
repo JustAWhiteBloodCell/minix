@@ -601,8 +601,8 @@ int unmount(
 
   /* Tell FS to unmount */
   if ((r = req_unmount(vmp)) != OK)              /* Not recoverable. */
-	printf("VFS: ignoring failed umount attempt FS endpoint: %d (%d)\n",
-	       vmp->m_fs_e, r);
+	printf("VFS: ignoring failed umount attempt FS endpoint: %d %s (%d)\n",
+	       vmp->m_fs_e, vmp->m_label, r);
   cache_flush(vmp->m_fs_e);
 
   /* If the FS ended in the meantime, the vmnt has no device now. */

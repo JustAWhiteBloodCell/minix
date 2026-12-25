@@ -69,6 +69,8 @@ struct service_msg {
 static pthread_mutex_t msg_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t msg_done = PTHREAD_COND_INITIALIZER;
 static struct service_msg *msg_head, **msg_tail = &msg_head;
+/* The requests that the leader did for the pool, whose reply is not sent. */
+static int pool_replies;
 
 /*
  * The mount points: the files on which other file systems are mounted. A
@@ -727,6 +729,23 @@ request(const message *m, message *out)
 	pthread_rwlock_unlock(&mount_lock);
 }
 
+/*
+ * Send the reply of a request that the leader did for this thread. The
+ * leader does not end before the reply is sent: after SIGTERM, the last
+ * unmount ends the service.
+ */
+static void
+pool_reply(message *out)
+{
+
+	if (_ipc_pool_sendnb(VFS_PROC_NR, out) != OK)
+		to_leader(out, 0, MSG_REPLY);	/* VFS does not wait for it */
+	pthread_mutex_lock(&msg_lock);
+	pool_replies--;
+	pthread_mutex_unlock(&msg_lock);
+	(void)ipc_notify(leader_ep);
+}
+
 /* A thread of the pool. */
 void
 fbsdvfs_host_pool(void)
@@ -758,10 +777,12 @@ fbsdvfs_host_pool(void)
 			to_leader(&m, status, MSG_OTHER);
 			continue;
 		}
-		if (is_mount_request(&m))
+		if (is_mount_request(&m)) {
 			leader_call(&m, &out);
-		else
-			request(&m, &out);
+			pool_reply(&out);
+			continue;
+		}
+		request(&m, &out);
 		reply = TRUE;
 	}
 }
@@ -817,6 +838,7 @@ leader_queue(void)
 			request(&m, &msg->m);
 			pthread_mutex_lock(&msg_lock);
 			msg->done = TRUE;
+			pool_replies++;
 			pthread_cond_broadcast(&msg_done);
 			pthread_mutex_unlock(&msg_lock);
 			continue;		/* the thread has 'msg' */
@@ -843,6 +865,22 @@ fbsdvfs_signal(int signo)
 	sef_cancel();
 }
 
+/*
+ * The service ends after SIGTERM when it has no mount, and when no reply to
+ * VFS waits.
+ */
+static int
+service_done(void)
+{
+	int done;
+
+	pthread_mutex_lock(&msg_lock);
+	done = !running && nmounts == 0 && pool_replies == 0 &&
+	    msg_head == NULL;
+	pthread_mutex_unlock(&msg_lock);
+	return done;
+}
+
 static void
 service_run(void)
 {
@@ -863,11 +901,11 @@ service_run(void)
 		fbsdkpi_cdev_service();
 	fbsdvfs_pool_start(POOL_THREADS);
 
-	while (running || nmounts > 0) {
+	for (;;) {
 		leader_queue();
 		if (fs_named)
 			fbsdkpi_cdev_work();
-		if (!running && nmounts == 0)
+		if (service_done())
 			break;
 		if ((r = sef_receive_status(ANY, &m, &status)) != OK) {
 			if (r == EINTR)
