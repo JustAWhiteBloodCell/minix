@@ -1,0 +1,8 @@
+# xkbcomp: the XKB keymap compiler. The X server runs it to compile the
+# keymap of each keyboard, with the data of xkeyboard-config.
+version = "1.5.0"
+url = "https://www.x.org/releases/individual/app/xkbcomp-{version}.tar.xz"
+sha256 = "2ac31f26600776db6d9cd79b3fcd272263faebac7eb85fb2f33c7141b8486060"
+build = "meson"
+depends = ["libX11", "libxkbfile", "xkeyboard-config"]
+options = ["-Dxkb-config-root=/usr/X11R7/share/X11/xkb"]

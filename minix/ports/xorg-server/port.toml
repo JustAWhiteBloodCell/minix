@@ -16,7 +16,7 @@ sha256 = "c6733ccc95bef576112c8df23ad76284352e339fefbdf60758376522db835f1c"
 build = "meson"
 depends = ["xorgproto", "xtrans", "libXau", "libxcvt",
            "libXfont2", "libxkbfile", "pixman", "libdrm", "mesa",
-           "libepoxy", "libxshmfence"]
+           "libepoxy", "libxshmfence", "xkbcomp", "xkeyboard-config"]
 options = [
     "-Dxorg=true",
     "-Dxvfb=true",
@@ -42,7 +42,7 @@ options = [
     "-Dsha1=libc",
     "-Ddocs=false",
     "-Ddevel-docs=false",
-    "-Dxkb_dir=/usr/X11R7/lib/X11/xkb",
+    "-Dxkb_dir=/usr/X11R7/share/X11/xkb",
     "-Dxkb_bin_dir=/usr/X11R7/bin",
     "-Dxkb_output_dir=/var/db/xkb",
     "-Dlog_dir=/var/log",

@@ -562,6 +562,19 @@ def _xorg_server(cfg: Config, node: Node, log, env: str) -> int:
         log(node.run("tail -40 /tmp/Xorg.1.log; cat /tmp/Xorg.1.out").output + "\n")
         return failures
 
+    # The X server runs xkbcomp of the ports with the data of
+    # xkeyboard-config. The xkbcomp of the base system does not know the
+    # key symbols of the X server 26.1 (for example XF86TouchpadOn).
+    # Warnings about keys with two definitions come from the data and are
+    # not errors.
+    result = node.run("grep -e 'Error:' -e 'Internal error:' -e keysym /tmp/Xorg.1.out; "
+                      "DISPLAY=:1 /usr/X11R7/bin/setxkbmap -print")
+    passed = "rror:" not in result.output and "keysym" not in result.output \
+        and "evdev" in result.output
+    failures += not passed
+    log(f"{'PASS' if passed else 'FAIL'}  xkbcomp compiles the evdev keymap with no "
+        f"errors\n{result.output}\n")
+
     result = node.run("DISPLAY=:1 /usr/X11R7/bin/xsetroot -solid '#3060a0' && sleep 2 && "
                       "DISPLAY=:1 /usr/X11R7/bin/xrandr | head -3")
     with tempfile.TemporaryDirectory() as tmp:
