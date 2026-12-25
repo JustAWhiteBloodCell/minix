@@ -30,6 +30,9 @@ descriptor limits of a process.
 | Descriptors of a process, hard limit | 65536 | `vfs_nofile_max` (256 to 65536) | `kern.maxfilesperproc` | 4096 to 524288 |
 | kqueues of all processes | 512 | `vfs_kqueues` (16 to 16384) | no fixed limit | no fixed limit (epoll) |
 | kqueue events of all kqueues | 16384 | `vfs_knotes` (256 to 1048576) | no fixed limit | `max_user_watches`, from the memory |
+| inotify descriptors | 512 | `vfs_inotify` (16 to 16384) | `vfs.inotify.max_user_instances` | `max_user_instances`, 128 for each user |
+| inotify watches of all descriptors | 65536 | `vfs_in_watches` (1024 to 1048576) | `vfs.inotify.max_user_watches` | `max_user_watches`, 8192 to 1048576 from the memory |
+| Open files in watched directories (inotify entries) | 4096 | `vfs_in_parents` (256 to 1048576) | no fixed limit | no fixed limit |
 | `FD_SETSIZE` (select(2) of a program) | 1024 | none | 1024 | 1024 |
 | Pipes and sockets of all processes (PFS inodes) | 16384 | `pfs_inodes` (64 to 1048576) | from the memory | `fs.file-max` |
 | Files in use and cached in an MFS file system (MFS inodes) | 8192 | `mfs_inodes` (64 to 1048576) | not applicable | not applicable |

@@ -14,6 +14,7 @@
  *   inotify_file:		an event of an open file
  *   inotify_filp_close:	the last close of an open file
  *   inotify_unmount:		a file system unmounts
+ *   init_inotify:		allocate the tables at the start
  *
  * An inotify descriptor is a filp with a character special vnode of PFS
  * that has no device, as a kqueue is; 'filp_inotify' tells that the filp is
@@ -38,6 +39,12 @@
  *
  * A VFS call in shared mode can make events: the functions that change the
  * state of this file take exclusive mode first.
+ *
+ * VFS allocates the tables of descriptors, watches and directory entries at
+ * the start (init_inotify()), with the sizes of boot parameters. A new
+ * watch is the free one with the lowest index, and no watch at or above
+ * 'watch_top' was ever in use: a search of the watches stops there.
+ * A descriptor allocates its buffer of events when it opens.
  */
 
 #include "fs.h"
@@ -66,7 +73,7 @@ struct inotify {
   size_t in_len;		/* the bytes of events in 'in_q' */
   size_t in_last;		/* the offset of the last event, or none */
   int in_overflow;		/* IN_Q_OVERFLOW is in the buffer */
-  char in_q[IN_QSIZE];		/* the events */
+  char *in_q;			/* the events, IN_QSIZE bytes */
 };
 
 struct in_watch {
@@ -83,9 +90,12 @@ struct in_parent {
   char p_name[NAME_MAX + 1];	/* the entry of the file in 'p_dirp' */
 };
 
-static struct inotify inotifies[NR_INOTIFY];
-static struct in_watch watches[NR_IN_WATCHES];
-static struct in_parent parents[NR_IN_PARENTS];
+static struct inotify *inotifies;
+static int nr_inotify;
+static struct in_watch *watches;
+static int nr_in_watches, watch_top;
+static struct in_parent *parents;
+static int nr_in_parents;
 static int nr_watches;		/* watches in use */
 static uint32_t next_cookie;	/* the cookie of the next rename */
 
@@ -235,7 +245,7 @@ void inotify_vnode(struct vnode *vp, uint32_t mask)
   if (vp == NULL || nr_watches == 0 || vp->v_inotify == 0) return;
   (void) thread_exclusive();
 
-  for (w = &watches[0]; w < &watches[NR_IN_WATCHES]; w++)
+  for (w = &watches[0]; w < &watches[watch_top]; w++)
 	if (w->w_in_use && w->w_vp == vp)
 		watch_hit(w, mask, vnode_flags(vp), 0, NULL);
 }
@@ -259,7 +269,7 @@ void inotify_entry(struct vnode *dirp, const char *name, uint32_t mask,
   /* The event has the last component of a path. */
   if ((p = strrchr(name, '/')) != NULL) name = p + 1;
 
-  for (w = &watches[0]; w < &watches[NR_IN_WATCHES]; w++)
+  for (w = &watches[0]; w < &watches[watch_top]; w++)
 	if (w->w_in_use && w->w_vp == dirp)
 		watch_hit(w, mask, flags, cookie, name);
 }
@@ -288,7 +298,7 @@ void inotify_removed(struct vnode *vp)
   if (vp == NULL || nr_watches == 0 || vp->v_inotify == 0) return;
   (void) thread_exclusive();
 
-  for (w = &watches[0]; w < &watches[NR_IN_WATCHES]; w++) {
+  for (w = &watches[0]; w < &watches[watch_top]; w++) {
 	if (!w->w_in_use || w->w_vp != vp) continue;
 	if (w->w_mask & IN_DELETE_SELF)
 		queue_event(w->w_in, w->w_wd, IN_DELETE_SELF, 0, NULL);
@@ -365,10 +375,10 @@ void inotify_open(struct filp *f, const char *path)
   if (dirp->v_inotify > 0 && f->filp_count > 0 &&
       f->filp_in_parent == NULL && strlen(fullpath) <= NAME_MAX &&
       strchr(fullpath, '/') == NULL) {
-	for (p = &parents[0]; p < &parents[NR_IN_PARENTS]; p++)
+	for (p = &parents[0]; p < &parents[nr_in_parents]; p++)
 		if (p->p_refs == 0)
 			break;
-	if (p < &parents[NR_IN_PARENTS]) {
+	if (p < &parents[nr_in_parents]) {
 		p->p_refs = 1;
 		p->p_dirp = dirp;
 		strlcpy(p->p_name, fullpath, sizeof(p->p_name));
@@ -443,7 +453,7 @@ void inotify_unmount(struct vmnt *vmp)
 	parent_put(p);
   }
 
-  for (w = &watches[0]; w < &watches[NR_IN_WATCHES]; w++) {
+  for (w = &watches[0]; w < &watches[watch_top]; w++) {
 	if (!w->w_in_use || w->w_vp->v_vmnt != vmp) continue;
 	queue_event(w->w_in, w->w_wd, IN_UNMOUNT, 0, NULL);
 	queue_event(w->w_in, w->w_wd, IN_IGNORED, 0, NULL);
@@ -478,21 +488,32 @@ static int in_init(int flags)
 /* Make an inotify descriptor, and give its file descriptor. */
   struct inotify *in;
   struct filp *filp;
+  char *q;
   int r, fd;
 
   if (flags & ~(O_CLOEXEC | O_NONBLOCK))
 	return(EINVAL);
 
-  for (in = &inotifies[0]; in < &inotifies[NR_INOTIFY]; in++)
+  (void) thread_exclusive();	/* malloc() */
+
+  for (in = &inotifies[0]; in < &inotifies[nr_inotify]; in++)
 	if (!in->in_in_use)
 		break;
-  if (in >= &inotifies[NR_INOTIFY])
+  if (in >= &inotifies[nr_inotify])
 	return(EMFILE);
 
-  if ((r = get_pfs_fd(flags, &fd, &filp)) != OK)
-	return(r);
+  if ((q = malloc(IN_QSIZE)) == NULL)
+	return(ENOMEM);
 
+  /* get_pfs_fd() can block: take the entry first. */
   in->in_in_use = TRUE;
+  if ((r = get_pfs_fd(flags, &fd, &filp)) != OK) {
+	in->in_in_use = FALSE;
+	free(q);
+	return(r);
+  }
+
+  in->in_q = q;
   in->in_filp = filp;
   in->in_next_wd = 1;
   in->in_len = 0;
@@ -562,7 +583,7 @@ static int in_add_watch(int fd, vir_bytes name, size_t len,
   }
 
   free_w = NULL;
-  for (w = &watches[0]; w < &watches[NR_IN_WATCHES]; w++) {
+  for (w = &watches[0]; w < &watches[watch_top]; w++) {
 	if (!w->w_in_use) {
 		if (free_w == NULL) free_w = w;
 		continue;
@@ -580,6 +601,8 @@ static int in_add_watch(int fd, vir_bytes name, size_t len,
 	return(w->w_wd);
   }
 
+  if (free_w == NULL && watch_top < nr_in_watches)
+	free_w = &watches[watch_top++];
   if (free_w == NULL) {
 	put_vnode(vp);
 	return(ENOSPC);
@@ -611,7 +634,7 @@ static int in_rm_watch(int fd, int wd)
 
   (void) thread_exclusive();
 
-  for (w = &watches[0]; w < &watches[NR_IN_WATCHES]; w++) {
+  for (w = &watches[0]; w < &watches[watch_top]; w++) {
 	if (!w->w_in_use || w->w_in != in || w->w_wd != wd) continue;
 	queue_event(in, wd, IN_IGNORED, 0, NULL);
 	watch_drop(w);
@@ -731,8 +754,33 @@ void inotify_close(struct filp *f)
   inotify_wake(in);
   in->in_in_use = FALSE;
   f->filp_inotify = NULL;
+  free(in->in_q);
+  in->in_q = NULL;
 
-  for (w = &watches[0]; w < &watches[NR_IN_WATCHES]; w++)
+  for (w = &watches[0]; w < &watches[watch_top]; w++)
 	if (w->w_in_use && w->w_in == in)
 		watch_drop(w);
+}
+
+/*===========================================================================*
+ *				init_inotify				     *
+ *===========================================================================*/
+void init_inotify(void)
+{
+/* Allocate the tables of inotify descriptors, watches and directory
+ * entries.
+ */
+
+  nr_inotify = env_table_size(INOTIFY_PARAM, INOTIFY_DEFAULT, INOTIFY_MIN,
+	INOTIFY_MAX, TRUE);
+  nr_in_watches = env_table_size(IN_WATCHES_PARAM, IN_WATCHES_DEFAULT,
+	IN_WATCHES_MIN, IN_WATCHES_MAX, TRUE);
+  nr_in_parents = env_table_size(IN_PARENTS_PARAM, IN_PARENTS_DEFAULT,
+	IN_PARENTS_MIN, IN_PARENTS_MAX, TRUE);
+  inotifies = calloc(nr_inotify, sizeof(inotifies[0]));
+  watches = calloc(nr_in_watches, sizeof(watches[0]));
+  parents = calloc(nr_in_parents, sizeof(parents[0]));
+  if (inotifies == NULL || watches == NULL || parents == NULL)
+	panic("no memory for %d inotify descriptors and %d watches",
+		nr_inotify, nr_in_watches);
 }

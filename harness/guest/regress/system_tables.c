@@ -6,8 +6,11 @@
  * VFS 2048 vnodes (files in use) and 8 fcntl(2) locks, PFS 512 pipes, PTY 32
  * pseudo terminals, UDS 256 UNIX domain sockets, SHMFS 256 POSIX shared
  * memory objects, IPC 10 semaphore sets, 40 message queues and 128 POSIX
- * semaphores, VFS 64 kqueues and 1024 kqueue events. A program that made one more object got ENFILE, ENOLCK,
- * EAGAIN or ENOSPC. FreeBSD and Linux have limits that are 10 to 1000 times
+ * semaphores, VFS 64 kqueues and 1024 kqueue events, and VFS 64 inotify
+ * descriptors, 1024 watches and 256 open files in watched directories. A
+ * program that made one more object got ENFILE, ENOLCK, EAGAIN, EMFILE or
+ * ENOSPC, and a file opened after the 256th in a watched directory gave no
+ * events to the watch of the directory. FreeBSD and Linux have limits that are 10 to 1000 times
  * larger, or no fixed limit.
  *
  * Each check makes more objects than the old table had. Because a process can
@@ -16,6 +19,7 @@
  * made, and keeps them until the parent ends it.
  */
 #include <sys/event.h>
+#include <sys/inotify.h>
 #include <sys/ipc.h>
 #include <sys/mman.h>
 #include <sys/msg.h>
@@ -381,6 +385,89 @@ check_kqueues(void)
 		close(kqs[i]);
 }
 
+/* More inotify descriptors (64), watches (1024) and open files in watched
+ * directories (256) than the old tables of VFS had.
+ */
+static void
+check_inotify(void)
+{
+	enum { NIN = 200, NDIR = 20, NOPEN = 300 };
+	static int ins[NIN], fds[NOPEN];
+	char path[64], buf[4096];
+	struct inotify_event *ev;
+	int i, j, n, watches = 0, nfd, len, seen;
+
+	(void)mkdir(DIR, 0755);
+	for (j = 0; j < NDIR; j++) {
+		snprintf(path, sizeof(path), DIR "/in%d", j);
+		(void)mkdir(path, 0755);
+	}
+	for (n = 0; n < NIN; n++)
+		if ((ins[n] = inotify_init1(IN_NONBLOCK)) < 0)
+			break;
+	if (n != NIN)
+		fail("inotify descriptors", n, NIN);
+	for (i = 0; i < n; i++) {
+		for (j = 0; j < NDIR; j++) {
+			snprintf(path, sizeof(path), DIR "/in%d", j);
+			if (inotify_add_watch(ins[i], path, IN_MODIFY) < 0)
+				break;
+			watches++;
+		}
+		if (j != NDIR)
+			break;
+	}
+	if (watches != n * NDIR)
+		fail("inotify watches", watches, n * NDIR);
+	for (i = 0; i < n; i++)
+		close(ins[i]);
+
+	/* A write to the last of many open files of a watched directory
+	 * gives an event with its name to the watch of the directory.
+	 */
+	if ((ins[0] = inotify_init1(IN_NONBLOCK)) < 0 ||
+	    inotify_add_watch(ins[0], DIR "/in0", IN_MODIFY) < 0) {
+		fail("inotify watch of a directory", 0, 1);
+		return;
+	}
+	for (nfd = 0; nfd < NOPEN; nfd++) {
+		snprintf(path, sizeof(path), DIR "/in0/f%d", nfd);
+		if ((fds[nfd] = open(path, O_RDWR | O_CREAT, 0644)) < 0)
+			break;
+	}
+	if (nfd != NOPEN)
+		fail("open files in a watched directory", nfd, NOPEN);
+	seen = 0;
+	if (nfd > 0) {
+		/* The creations gave no event: the watch takes IN_MODIFY. */
+		while (read(ins[0], buf, sizeof(buf)) > 0)
+			;
+		(void)write(fds[nfd - 1], "x", 1);
+		len = (int)read(ins[0], buf, sizeof(buf));
+		snprintf(path, sizeof(path), "f%d", nfd - 1);
+		for (i = 0; i + (int)sizeof(*ev) <= len;
+		    i += (int)sizeof(*ev) + ev->len) {
+			ev = (struct inotify_event *)&buf[i];
+			if ((ev->mask & IN_MODIFY) && ev->len > 0 &&
+			    strcmp(ev->name, path) == 0)
+				seen = 1;
+		}
+		if (!seen)
+			fail("IN_MODIFY of the last open file of a watched "
+			    "directory", 0, 1);
+	}
+	for (i = 0; i < nfd; i++) {
+		close(fds[i]);
+		snprintf(path, sizeof(path), DIR "/in0/f%d", i);
+		unlink(path);
+	}
+	close(ins[0]);
+	for (j = 0; j < NDIR; j++) {
+		snprintf(path, sizeof(path), DIR "/in%d", j);
+		rmdir(path);
+	}
+}
+
 int
 main(void)
 {
@@ -394,6 +481,7 @@ main(void)
 	check_shm();
 	check_ipc();
 	check_kqueues();
+	check_inotify();
 	rmdir(DIR);
 
 	if (failures == 0)

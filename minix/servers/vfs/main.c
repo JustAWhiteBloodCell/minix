@@ -575,6 +575,7 @@ static int sef_cb_init_fresh(int UNUSED(type), sef_init_info_t *info)
   init_cache();			/* init the name and attribute caches */
   init_vmnts();			/* init vmnt structures */
   init_kqueue();		/* init kqueue() structures */
+  init_inotify();	/* init inotify(7) structures */
   init_select();		/* init select() structures; after init_kqueue() */
   init_filps();			/* Init filp structures */
   cpf_prealloc(NR_GRANTS);	/* No growth of the grant table in a call */

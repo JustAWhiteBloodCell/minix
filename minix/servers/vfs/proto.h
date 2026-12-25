@@ -492,6 +492,7 @@ void kevent_unpause(void);
 /* inotify.c */
 struct inotify;
 int do_inotify(void);
+void init_inotify(void);
 int inotify_wanted(void);
 void inotify_vnode(struct vnode *vp, uint32_t mask);
 void inotify_entry(struct vnode *dirp, const char *name, uint32_t mask,

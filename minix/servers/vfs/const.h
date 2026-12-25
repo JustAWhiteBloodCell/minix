@@ -2,9 +2,6 @@
 #define __VFS_CONST_H__
 
 /* Tables sizes */
-#define NR_INOTIFY	64	/* # inotify descriptors */
-#define NR_IN_WATCHES	1024	/* # watches of all inotify descriptors */
-#define NR_IN_PARENTS	256	/* # open files in watched directories */
 #define NR_MNTS	FS_MAX_MOUNTS	/* # slots in mount table (<minix/vfsif.h>) */
 #define NR_SRV_WTHREADS	   8	/* # worker threads only for services */
 #define NR_WTHREADS	  (8 + NR_SRV_WTHREADS) /* # slots in worker thread table */
@@ -36,6 +33,18 @@
 #define KNOTES_DEFAULT	16384
 #define KNOTES_MIN	256
 #define KNOTES_MAX	(1 << 20)
+#define INOTIFY_PARAM	"vfs_inotify"	/* inotify descriptors */
+#define INOTIFY_DEFAULT	512
+#define INOTIFY_MIN	16
+#define INOTIFY_MAX	16384
+#define IN_WATCHES_PARAM "vfs_in_watches" /* watches of all inotify descriptors */
+#define IN_WATCHES_DEFAULT 65536
+#define IN_WATCHES_MIN	1024
+#define IN_WATCHES_MAX	(1 << 20)
+#define IN_PARENTS_PARAM "vfs_in_parents" /* open files in watched directories */
+#define IN_PARENTS_DEFAULT 4096
+#define IN_PARENTS_MIN	256
+#define IN_PARENTS_MAX	(1 << 20)
 
 /* RLIMIT_NOFILE: the descriptors of a process. The boot parameters
  * vfs_nofile and vfs_nofile_max set the soft limit and the hard limit of
