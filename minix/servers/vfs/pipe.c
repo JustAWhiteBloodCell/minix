@@ -10,6 +10,8 @@
  *   suspend:	  suspend a process that cannot do a requested read or write
  *   release:	  check to see if a suspended process can be released and do
  *                it
+ *   pipe_hangup: tell if the other end of a pipe is closed (POLLHUP)
+ *   release_hangup: the other end of a pipe closes: tell the poll calls
  *   revive:	  mark a suspended process as able to run again
  *   unsuspend_by_endpt: revive all processes blocking on a given process
  *   do_unpause:  a signal has been sent to a process; see if it suspended
@@ -355,6 +357,57 @@ void unsuspend_by_endpt(endpoint_t proc_e)
   return;
 }
 
+
+/*===========================================================================*
+ *				pipe_hangup				     *
+ *===========================================================================*/
+int pipe_hangup(struct filp *f)
+{
+/* Tell if the pipe of filp 'f' has a hang-up for poll(2) (POLLHUP): no
+ * process has the other end open. The write end of a pipe or a FIFO has a
+ * hang-up when there is no reader. The read end of a pipe of pipe(2) has a
+ * hang-up when there is no writer. The read end of a FIFO does not: a reader
+ * that waits with poll for the first writer of the FIFO must not get a
+ * hang-up before that writer comes.
+ */
+  struct vnode *vp = f->filp_vno;
+
+  if (f->filp_mode & W_BIT)
+	return(find_filp(vp, R_BIT) == NULL);
+  if (vp->v_fs_e != PFS_PROC_NR)
+	return(FALSE);
+  return(find_filp(vp, W_BIT) == NULL);
+}
+
+/*===========================================================================*
+ *				release_hangup				     *
+ *===========================================================================*/
+void release_hangup(struct vnode *vp, int op)
+{
+/* The last reader (op VFS_WRITE) or the last writer (op VFS_READ) of pipe
+ * 'vp' closes. Tell the select and poll calls on the other end: the write
+ * end becomes writable (the next write gives EPIPE), the read end becomes
+ * readable (the end of the file), and the end has a hang-up. The pipe of a
+ * FIFO has no hang-up of its read end (pipe_hangup()). release() then
+ * revives the processes that wait in a read or a write.
+ */
+  struct filp *f;
+  int selop, ops;
+
+  selop = (op == VFS_READ) ? SEL_RD : SEL_WR;
+  if (op == VFS_WRITE || vp->v_fs_e == PFS_PROC_NR)
+	selop |= SEL_HUP;
+
+  for (f = &filp[0]; f < &filp[filp_top]; f++) {
+	if (f->filp_count < 1 || f->filp_vno != vp ||
+	    !(ops = (f->filp_pipe_select_ops & selop)))
+		continue;
+
+	select_callback(f, selop);
+
+	f->filp_pipe_select_ops &= ~ops;
+  }
+}
 
 /*===========================================================================*
  *				release					     *

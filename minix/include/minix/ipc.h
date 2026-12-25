@@ -847,8 +847,9 @@ typedef struct {
 	fd_set *writefds;
 	fd_set *errorfds;
 	vir_bytes timeout;	/* user-provided 'struct timeval *' */
-	int flags;		/* VFS_SELECT_SIGCOUNT */
+	int flags;		/* VFS_SELECT_SIGCOUNT, VFS_SELECT_HUP */
 	unsigned int sigcount;	/* see VFS_SELECT_SIGCOUNT */
+	fd_set *hupfds;		/* see VFS_SELECT_HUP */
 } mess_lc_vfs_select;
 _ASSERT_MSG_SIZE(mess_lc_vfs_select);
 
@@ -857,6 +858,13 @@ _ASSERT_MSG_SIZE(mess_lc_vfs_select);
  * interrupted the slot since then, select returns EINTR at once.
  */
 #define VFS_SELECT_SIGCOUNT	0x1
+
+/* poll(2): 'hupfds' is a set of descriptors to watch for a hang-up, and on
+ * return the descriptors that have one (POLLHUP): a pipe whose other end
+ * is closed. A hang-up ends the call also for a descriptor that is in no
+ * other set.
+ */
+#define VFS_SELECT_HUP		0x2
 
 /* VFS_PM_KQSIGNALS: the signals that the kqueues of process 'endpt' watch. */
 typedef struct {

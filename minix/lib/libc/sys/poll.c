@@ -48,7 +48,7 @@
 int _sys_poll(struct pollfd *, nfds_t, int);
 int _sys___pollts50(struct pollfd *, nfds_t, const struct timespec *,
 	const sigset_t *);
-int __minix_pselect(int, fd_set *, fd_set *, fd_set *,
+int __minix_pollselect(int, fd_set *, fd_set *, fd_set *, fd_set *,
 	const struct timeval *, const sigset_t *);
 
 #ifdef __weak_alias
@@ -65,13 +65,16 @@ __weak_alias(__pollts50, _sys___pollts50)
  * after EBADF, poll_select runs again with 'check_open': it sets POLLNVAL
  * for each descriptor that is not open, and does not wait if there is
  * one.
+ *
+ * VFS watches each descriptor for a hang-up (POLLHUP) also when 'events'
+ * has no bits: poll always reports POLLHUP.
  */
 static int
 poll_select(struct pollfd *p, nfds_t nfds, const struct timeval *tv,
 	const sigset_t *mask, int check_open)
 {
 	static const struct timeval zero = { 0, 0 };
-	fd_set sets[3], *rd, *wr, *except;
+	fd_set sets[4], *rd, *wr, *except, *hup;
 	nfds_t i;
 	size_t setsize;
 	int highfd, rval, nval = 0;
@@ -89,17 +92,14 @@ poll_select(struct pollfd *p, nfds_t nfds, const struct timeval *tv,
 		setsize = sizeof(fd_set);
 	} else {
 		setsize = howmany(highfd + 1, __NFDBITS) * sizeof(__fd_mask);
-		if ((rd = malloc(3 * setsize)) == NULL)
+		if ((rd = malloc(4 * setsize)) == NULL)
 			return -1;
 	}
 	wr = (fd_set *)((char *)rd + setsize);
 	except = (fd_set *)((char *)rd + 2 * setsize);
-	memset(rd, 0, 3 * setsize);
+	hup = (fd_set *)((char *)rd + 3 * setsize);
+	memset(rd, 0, 4 * setsize);
 
-	/*
-	 * select cannot tell us much wrt POLL*BAND, POLLPRI, POLLHUP or
-	 * POLLNVAL.
-	 */
 	highfd = -1;
 	for (i = 0; i < nfds; i++) {
 		p[i].revents = 0;
@@ -114,6 +114,7 @@ poll_select(struct pollfd *p, nfds_t nfds, const struct timeval *tv,
 		if (p[i].fd > highfd)
 			highfd = p[i].fd;
 
+		FD_SET(p[i].fd, hup);
 		if (p[i].events & (POLLIN|POLLRDNORM))
 			FD_SET(p[i].fd, rd);
 		if (p[i].events & (POLLOUT|POLLWRNORM|POLLWRBAND))
@@ -124,7 +125,7 @@ poll_select(struct pollfd *p, nfds_t nfds, const struct timeval *tv,
 
 	if (nval > 0)
 		tv = &zero;
-	rval = __minix_pselect(highfd + 1, rd, wr, except, tv, mask);
+	rval = __minix_pollselect(highfd + 1, rd, wr, except, hup, tv, mask);
 	if (rval < 0 && errno == EBADF && !check_open) {
 		if (rd != &sets[0])
 			free(rd);
@@ -147,7 +148,10 @@ poll_select(struct pollfd *p, nfds_t nfds, const struct timeval *tv,
 			    p[i].events & (POLLOUT|POLLWRNORM|POLLWRBAND);
 		if (FD_ISSET(p[i].fd, except))
 			p[i].revents |= p[i].events & (POLLRDBAND|POLLPRI);
-		/* XXX: POLLERR/POLLHUP/POLLNVAL? */
+		/* POLLHUP and POLLOUT do not come together (POSIX). */
+		if (FD_ISSET(p[i].fd, hup))
+			p[i].revents = (p[i].revents &
+			    ~(POLLOUT|POLLWRNORM|POLLWRBAND)) | POLLHUP;
 		if (p[i].revents != 0)
 			rval++;
 	}

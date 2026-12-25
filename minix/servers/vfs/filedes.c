@@ -704,6 +704,7 @@ close_filp(struct filp * f, int may_suspend)
 	bits = (f->filp_mode & R_BIT) ? R_BIT : W_BIT;
 	if (f->filp_count == 1 && !other_filp(vp, f, bits)) {
 		rw = (bits == R_BIT) ? VFS_WRITE : VFS_READ;
+		release_hangup(vp, rw);
 		release(vp, rw, susp_count);
 	}
   }

@@ -46,7 +46,7 @@
  */
 #define SELECT_FDS	128
 #define SELECT_WORDS	howmany(SELECT_FDS, __NFDBITS)
-#define SELECT_NSETS	8	/* the descriptor sets of a slot */
+#define SELECT_NSETS	10	/* the descriptor sets of a slot */
 #define FROM_PROC 0
 #define TO_PROC   1
 
@@ -61,7 +61,8 @@ struct selectentry {
   fd_set *readfds, *writefds, *errorfds;
   fd_set *ready_readfds, *ready_writefds, *ready_errorfds;
   fd_set *emptyfds, *ready_emptyfds;	/* SEL_EMPTY: the slot of a kqueue */
-  ixfer_fd_set_ptr vir_readfds, vir_writefds, vir_errorfds;
+  fd_set *hupfds, *ready_hupfds;	/* SEL_HUP: poll(2) */
+  ixfer_fd_set_ptr vir_readfds, vir_writefds, vir_errorfds, vir_hupfds;
   struct filp **filps;		/* the filp of each descriptor, or NULL */
   int *type;			/* the index in fdtypes of each descriptor */
   int cap;			/* the number of descriptors of the arrays */
@@ -183,6 +184,8 @@ int do_select(void)
   se->vir_readfds = job_m_in.m_lc_vfs_select.readfds;
   se->vir_writefds = job_m_in.m_lc_vfs_select.writefds;
   se->vir_errorfds = job_m_in.m_lc_vfs_select.errorfds;
+  se->vir_hupfds = (job_m_in.m_lc_vfs_select.flags & VFS_SELECT_HUP) ?
+	job_m_in.m_lc_vfs_select.hupfds : NULL;
 
   /* Copy fdsets from the process */
   if ((r = select_size(se, nfds)) != OK ||
@@ -315,6 +318,9 @@ int do_select(void)
 		ops2tab(SEL_RD | SEL_WR, fd, se);
 		continue;
 	}
+	/* Only pipes give a hang-up. */
+	if (!is_pipe(f) && !(ops &= ~SEL_HUP))
+		continue;
 	if ((ops & SEL_RD) && !(f->filp_mode & R_BIT)) {
 		ops2tab(SEL_RD, fd, se);
 		ops &= ~SEL_RD;
@@ -686,6 +692,9 @@ static int select_request_pipe(struct filp *f, int *ops, int block,
 		r |= SEL_ERR;
   }
 
+  if ((*ops & SEL_HUP) && pipe_hangup(f))
+	r |= SEL_HUP;
+
   /* Some options we collected might not be requested. */
   *ops = r & orig_ops;
 
@@ -735,6 +744,7 @@ static int tab2ops(int fd, struct selectentry *e)
   if (FD_ISSET(fd, e->writefds)) ops |= SEL_WR;
   if (FD_ISSET(fd, e->errorfds)) ops |= SEL_ERR;
   if (e->kq != NULL && FD_ISSET(fd, e->emptyfds)) ops |= SEL_EMPTY;
+  if (e->vir_hupfds && FD_ISSET(fd, e->hupfds)) ops |= SEL_HUP;
 
   return(ops);
 }
@@ -768,6 +778,12 @@ static void ops2tab(int ops, int fd, struct selectentry *e)
 	FD_SET(fd, e->ready_emptyfds);
 	e->nreadyfds++;
   }
+
+  if ((ops & SEL_HUP) && e->vir_hupfds && FD_ISSET(fd, e->hupfds) &&
+      !FD_ISSET(fd, e->ready_hupfds)) {
+	FD_SET(fd, e->ready_hupfds);
+	e->nreadyfds++;
+  }
 }
 
 
@@ -794,6 +810,7 @@ static int copy_fdsets(struct selectentry *se, int nfds, int direction,
 	{ se->vir_readfds, se->readfds, se->ready_readfds },
 	{ se->vir_writefds, se->writefds, se->ready_writefds },
 	{ se->vir_errorfds, se->errorfds, se->ready_errorfds },
+	{ se->vir_hupfds, se->hupfds, se->ready_hupfds },
   };
 
   if (nfds < 0 || nfds > se->cap)
@@ -1578,6 +1595,9 @@ static void wipe_select(struct selectentry *se)
   se->ready_errorfds = (fd_set *) se->inl.sets[5];
   se->emptyfds = (fd_set *) se->inl.sets[6];
   se->ready_emptyfds = (fd_set *) se->inl.sets[7];
+  se->hupfds = (fd_set *) se->inl.sets[8];
+  se->ready_hupfds = (fd_set *) se->inl.sets[9];
+  se->vir_hupfds = NULL;
   se->filps = se->inl.filps;
   se->type = se->inl.type;
   se->cap = SELECT_FDS;
@@ -1617,6 +1637,8 @@ static int select_size(struct selectentry *se, int nfds)
   sets[5] = se->ready_errorfds;
   sets[6] = se->emptyfds;
   sets[7] = se->ready_emptyfds;
+  sets[8] = se->hupfds;
+  sets[9] = se->ready_hupfds;
   for (i = 0; i < SELECT_NSETS; i++)
 	memcpy(buf + i * nsetsize, sets[i], setsize);
   memcpy(buf + SELECT_NSETS * nsetsize, se->filps, se->cap * sizeof(se->filps[0]));
@@ -1641,6 +1663,8 @@ static int select_size(struct selectentry *se, int nfds)
   se->ready_errorfds = (fd_set *) (buf + 5 * nsetsize);
   se->emptyfds = (fd_set *) (buf + 6 * nsetsize);
   se->ready_emptyfds = (fd_set *) (buf + 7 * nsetsize);
+  se->hupfds = (fd_set *) (buf + 8 * nsetsize);
+  se->ready_hupfds = (fd_set *) (buf + 9 * nsetsize);
   se->filps = (struct filp **) (buf + SELECT_NSETS * nsetsize);
   se->type = (int *) (buf + SELECT_NSETS * nsetsize + cap * sizeof(se->filps[0]));
   se->cap = cap;

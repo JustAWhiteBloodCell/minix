@@ -212,6 +212,8 @@ void unpause(int restart);
 int pipe_check(struct filp *filp, int rw_flag, int oflags, int bytes,
 	int notouch);
 void release(struct vnode *vp, int op, int count);
+int pipe_hangup(struct filp *f);
+void release_hangup(struct vnode *vp, int op);
 void revive(endpoint_t proc_e, int returned);
 void suspend(int why);
 void pipe_suspend(int callnr, int fd, vir_bytes buf, size_t size,

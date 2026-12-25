@@ -1267,6 +1267,10 @@ REGRESS_CHECKS = [
     ("memory below 16 MB stays free for ISA DMA after the boot (the floppy "
      "driver needs 128 KB of it)",
      "cc -o lower16m lower16m.c", "./lower16m"),
+    ("poll(2) reports POLLHUP on a pipe whose other end is closed, also with "
+     "events 0 and while poll waits (libc made poll with select, which has no "
+     "hang-up)",
+     "cc -o poll_hup poll_hup.c -lpthread", "./poll_hup"),
     ("fsck repairs an ext2 file system that is not clean, with the type "
      "\"ext2\" of /etc/fstab",
      "true", "sh fsck_ext2.sh"),

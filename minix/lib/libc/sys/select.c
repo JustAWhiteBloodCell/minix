@@ -14,6 +14,8 @@ int _sys___pselect50(int, fd_set *, fd_set *, fd_set *,
 	const struct timespec *, const sigset_t *);
 int __minix_pselect(int, fd_set *, fd_set *, fd_set *,
 	const struct timeval *, const sigset_t *);
+int __minix_pollselect(int, fd_set *, fd_set *, fd_set *, fd_set *,
+	const struct timeval *, const sigset_t *);
 
 #ifdef __weak_alias
 __weak_alias(__select50, _sys___select50)
@@ -48,14 +50,40 @@ int
 __minix_pselect(int nfds, fd_set *readfds, fd_set *writefds,
 	fd_set *errorfds, const struct timeval *timeout, const sigset_t *mask)
 {
+  return __minix_pollselect(nfds, readfds, writefds, errorfds, NULL,
+	timeout, mask);
+}
+
+/*
+ * __minix_pselect() for poll(2): if 'hupfds' is not NULL, VFS also watches
+ * its descriptors for a hang-up (POLLHUP), and on return 'hupfds' has the
+ * descriptors that have one.
+ */
+int
+__minix_pollselect(int nfds, fd_set *readfds, fd_set *writefds,
+	fd_set *errorfds, fd_set *hupfds, const struct timeval *timeout,
+	const sigset_t *mask)
+{
   message m;
   sigset_t oldmask;
   unsigned int sigcount;
   int r, saved_errno;
 
-  if (mask == NULL)
+  if (mask == NULL && hupfds == NULL)
 	return _sys___select50(nfds, readfds, writefds, errorfds,
 	    (struct timeval *)timeout);
+
+  if (mask == NULL) {
+	memset(&m, 0, sizeof(m));
+	m.m_lc_vfs_select.nfds = nfds;
+	m.m_lc_vfs_select.readfds = readfds;
+	m.m_lc_vfs_select.writefds = writefds;
+	m.m_lc_vfs_select.errorfds = errorfds;
+	m.m_lc_vfs_select.timeout = (vir_bytes)timeout;
+	m.m_lc_vfs_select.flags = VFS_SELECT_HUP;
+	m.m_lc_vfs_select.hupfds = hupfds;
+	return (_syscall(VFS_PROC_NR, VFS_SELECT, &m));
+  }
 
   memset(&m, 0, sizeof(m));
   m.m_lc_pm_sigset.how = SIG_SETMASK;
@@ -73,6 +101,10 @@ __minix_pselect(int nfds, fd_set *readfds, fd_set *writefds,
   m.m_lc_vfs_select.timeout = (vir_bytes)timeout;
   m.m_lc_vfs_select.flags = VFS_SELECT_SIGCOUNT;
   m.m_lc_vfs_select.sigcount = sigcount;
+  if (hupfds != NULL) {
+	m.m_lc_vfs_select.flags |= VFS_SELECT_HUP;
+	m.m_lc_vfs_select.hupfds = hupfds;
+  }
   r = _syscall(VFS_PROC_NR, VFS_SELECT, &m);
 
   saved_errno = errno;
