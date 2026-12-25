@@ -294,6 +294,12 @@ checkfs(const char *vfst, const char *spec, const char *mntpt, void *auxarg,
 
 	if (!strcmp(vfstype, "ufs"))
 		vfstype = MOUNT_UFS;
+#if defined(__minix)
+	/* MINIX calls the ext2 file system "ext2" (the name of its server);
+	 * the checker is fsck_ext2fs. */
+	if (!strcmp(vfstype, "ext2"))
+		vfstype = MOUNT_EXT2FS;
+#endif /* defined(__minix) */
 
 	optb = NULL;
 	if (options)

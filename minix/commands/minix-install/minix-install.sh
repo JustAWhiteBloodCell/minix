@@ -626,7 +626,10 @@ configure()
 	done
 
 	{
-		echo "/dev/${disk}s1	/boot	ext2	rw,noauto	0	0"
+		# fsck -p at the start of the system also checks /boot (pass
+		# 2): after a power cut while /boot was mounted, the ext2 server
+		# does not mount it until fsck marks it clean.
+		echo "/dev/${disk}s1	/boot	ext2	rw,noauto	0	2"
 		[ $home_mb -eq 0 ] ||
 		    echo "/dev/${disk}s3	/home	ufs	rw		0	2"
 		grep '^none[ 	]' /etc/fstab

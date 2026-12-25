@@ -1151,6 +1151,9 @@ HIMEM_CHECKS = [
 # The checks of harness/guest/regress. Each check shows the root cause of an
 # issue that was found and fixed. The commands run as root.
 REGRESS_CHECKS = [
+    ("fsck repairs an ext2 file system that is not clean, with the type "
+     "\"ext2\" of /etc/fstab",
+     "true", "sh fsck_ext2.sh"),
     ("/proc/interrupts shows the IRQ hooks of the kernel with the label of "
      "each service",
      "cc -o proc_interrupts proc_interrupts.c", "./proc_interrupts"),
@@ -6500,10 +6503,28 @@ def _install_on(name: str, image: Path, tmp: Path, results: dict[str, bool], x11
                     check("pkg has the signed repository of MINIX-CS", ok)
                 if packages and updates:
                     _check_updates(vm, updates[1], check)
+                if name == "virtio":
+                    # The power goes off while /boot is mounted (for example
+                    # during an update of the kernel). The ext2 file system
+                    # is then not clean, and the ext2 server does not mount
+                    # it: fsck -p at the start of the system must repair it.
+                    # The soft updates of UFS write their dependencies in
+                    # more than one pass of the syncer: wait for them, so
+                    # that only /boot is not clean after the power cut.
+                    ok, _ = _command(vm, f"mount /boot && echo {token} >/boot/persist && "
+                                        "sync && sleep 5 && sync && sleep 5", 60)
+                    check("files are written on /boot", ok)
+                    finish(vm, boot)
+                    vm.cut_power()
+                    continue
             else:
                 ok, _ = _command(vm, f"grep {token} /root/persist && "
                                     f"grep {token} /home/persist")
                 check("the files of the first boot are there", ok)
+                if name == "virtio":
+                    ok, _ = _command(vm, f"mount /boot && grep {token} /boot/persist && "
+                                        "umount /boot")
+                    check("/boot mounts after a power cut while it was mounted", ok)
                 if x11:
                     _check_x11(vm, tmp.parent / "results" / f"install-x11-{name}.ppm",
                                check, log)
