@@ -98,6 +98,7 @@ static void fsgsbase_init(void)
 #define XCR0_SSE		0x2
 #define XCR0_AVX		0x4
 #define XSTATE_BV_OFFSET	512	/* the parts that the XSAVE image has */
+#define XSAVE_YMM_OFFSET	576	/* the upper halves of the YMM registers */
 #define FPU_CW_DEFAULT		0x037f	/* the x87 control word after FNINIT */
 #define FPU_MXCSR_DEFAULT	0x1f80	/* all SIMD exceptions masked */
 
@@ -196,7 +197,9 @@ static void xsave_fill_legacy(char *state)
 	}
 	if (!(*xstate_bv & XCR0_SSE))
 		memset(xfp->fp_xreg_word, 0, sizeof(xfp->fp_xreg_word));
-	*xstate_bv |= XCR0_X87 | XCR0_SSE;
+	if (!(*xstate_bv & XCR0_AVX))
+		memset(state + XSAVE_YMM_OFFSET, 0, FPU_EXT_YMM_SIZE);
+	*xstate_bv |= XCR0_X87 | XCR0_SSE | XCR0_AVX;
 }
 
 void save_local_fpu(struct proc *pr, int retain)
@@ -221,8 +224,75 @@ void save_local_fpu(struct proc *pr, int retain)
 }
 
 /*
+ * The number of bytes that a signal frame needs below it for the AVX part of
+ * the FPU state (see struct fpu_ext), or 0 without AVX.
+ */
+size_t fpu_sigframe_ext_size(void)
+{
+	return fpu_xsave ? FPU_EXT_YMM_SIZE : 0;
+}
+
+/*
+ * Copy the AVX part of the saved FPU state of process 'rp' to address 'addr'
+ * of the process, and tell where it is in the FXSAVE part of the signal
+ * context 'sc'. With 'addr' 0 the context gets no AVX part.
+ */
+int fpu_sigframe_ext_save(struct proc *caller, struct proc *rp,
+	union fpu_state_u *sc, vir_bytes addr)
+{
+	struct fpu_ext *ext = (struct fpu_ext *) sc->xfp_regs.fp_sw_reserved;
+	int r;
+
+	memset(sc->xfp_regs.fp_sw_reserved, 0,
+	    sizeof(sc->xfp_regs.fp_sw_reserved));
+	if (!fpu_xsave || addr == 0)
+		return OK;
+
+	if ((r = data_copy_vmcheck(caller, KERNEL,
+	    (vir_bytes) rp->p_seg.fpu_state + XSAVE_YMM_OFFSET,
+	    rp->p_endpoint, addr, FPU_EXT_YMM_SIZE)) != OK)
+		return r;
+	ext->fe_magic = FPU_EXT_MAGIC;
+	ext->fe_size = FPU_EXT_YMM_SIZE;
+	ext->fe_addr = addr;
+	return OK;
+}
+
+/*
+ * Load the FPU state of process 'rp' from signal context 'sc': the FXSAVE
+ * part, and the AVX part from the address that the context gives.  A
+ * context without an AVX part keeps the AVX part of the saved state.
+ */
+int fpu_write_sigcontext(struct proc *caller, struct proc *rp,
+	const union fpu_state_u *sc)
+{
+	const struct fpu_ext *ext =
+	    (const struct fpu_ext *) sc->xfp_regs.fp_sw_reserved;
+	char ymm[FPU_EXT_YMM_SIZE];
+	int r, have_ymm = 0;
+
+	if (fpu_xsave && ext->fe_magic == FPU_EXT_MAGIC &&
+	    ext->fe_size == FPU_EXT_YMM_SIZE) {
+		if ((r = data_copy_vmcheck(caller, rp->p_endpoint,
+		    (vir_bytes) ext->fe_addr, KERNEL, (vir_bytes) ymm,
+		    sizeof(ymm))) != OK)
+			return r;
+		have_ymm = 1;
+	}
+
+	fpu_write_legacy(rp, sc);
+	if (have_ymm) {
+		memcpy(rp->p_seg.fpu_state + XSAVE_YMM_OFFSET, ymm,
+		    sizeof(ymm));
+		*(u64_t *) (rp->p_seg.fpu_state + XSTATE_BV_OFFSET) |=
+		    XCR0_AVX;
+	}
+	return OK;
+}
+
+/*
  * Write the FXSAVE part (x87 and SSE) of the FPU state of process 'pr', for
- * example from a signal context. The AVX part does not change.
+ * example from an mcontext. The AVX part does not change.
  */
 void fpu_write_legacy(struct proc *pr, const void *src)
 {

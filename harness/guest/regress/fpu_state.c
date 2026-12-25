@@ -14,13 +14,21 @@
  * 3. More processes than CPUs use all 16 YMM registers and spin, so that
  *    the clock switches between them: each keeps its own values, because
  *    the kernel saves and loads the full 256 bits of each register.
+ * 4. The same with a timer signal whose handler writes other values into
+ *    all YMM registers and spins: after sigreturn(2) the interrupted code
+ *    has its own YMM registers again. The signal context had only the
+ *    FXSAVE part, and sigreturn(2) kept the upper halves of the YMM
+ *    registers of the last saved state: the values of the handler when
+ *    the clock switched to another process during the handler.
  *
  * The parent writes a pattern into xmm15 and a different MXCSR, then starts
  * itself again with exec(2) in a child. The child reads xmm15 and MXCSR
  * before anything else uses them.
  */
+#include <sys/time.h>
 #include <sys/wait.h>
 #include <cpuid.h>
+#include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -150,6 +158,34 @@ ymm_round(const uint64_t in[16][4], uint64_t out[16][4])
 	      "xmm15");
 }
 
+/* Write other values into all YMM registers, and spin. */
+static void
+ymm_handler(int sig)
+{
+	static uint64_t junk[4] __attribute__((aligned(32))) =
+	    { 0xdeadbeefdeadbeefULL, 0xfeedfacefeedfaceULL,
+	      0x0badf00d0badf00dULL, 0xcafebabecafebabeULL };
+
+	(void)sig;
+	__asm__ volatile (
+	    "vmovdqa (%0), %%ymm0\n\t"
+	    "vmovdqa %%ymm0, %%ymm1\n\t"  "vmovdqa %%ymm0, %%ymm2\n\t"
+	    "vmovdqa %%ymm0, %%ymm3\n\t"  "vmovdqa %%ymm0, %%ymm4\n\t"
+	    "vmovdqa %%ymm0, %%ymm5\n\t"  "vmovdqa %%ymm0, %%ymm6\n\t"
+	    "vmovdqa %%ymm0, %%ymm7\n\t"  "vmovdqa %%ymm0, %%ymm8\n\t"
+	    "vmovdqa %%ymm0, %%ymm9\n\t"  "vmovdqa %%ymm0, %%ymm10\n\t"
+	    "vmovdqa %%ymm0, %%ymm11\n\t" "vmovdqa %%ymm0, %%ymm12\n\t"
+	    "vmovdqa %%ymm0, %%ymm13\n\t" "vmovdqa %%ymm0, %%ymm14\n\t"
+	    "vmovdqa %%ymm0, %%ymm15\n\t"
+	    "movl %1, %%eax\n\t"
+	    "1: decl %%eax\n\t"
+	    "jnz 1b\n\t"
+	    : : "r" (junk), "i" (SPIN) : "rax", "memory", "cc",
+	      "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7",
+	      "xmm8", "xmm9", "xmm10", "xmm11", "xmm12", "xmm13", "xmm14",
+	      "xmm15");
+}
+
 /* Return the number of rounds in which a YMM register changed. */
 static int
 ymm_worker(uint64_t seed)
@@ -171,7 +207,7 @@ ymm_worker(uint64_t seed)
 }
 
 static void
-check_ymm_switch(void)
+check_ymm_switch(int with_signals)
 {
 	pid_t pid[WORKERS];
 	int i, status, bad = 0;
@@ -180,6 +216,15 @@ check_ymm_switch(void)
 		pid[i] = fork();
 		if (pid[i] == 0) {
 			alarm(120);
+			if (with_signals) {
+				struct itimerval it;
+
+				signal(SIGPROF, ymm_handler);
+				it.it_interval.tv_sec = 0;
+				it.it_interval.tv_usec = 3000;
+				it.it_value = it.it_interval;
+				setitimer(ITIMER_PROF, &it, NULL);
+			}
 			_exit(ymm_worker(0x5a5a5a5a5a5a5a5aULL *
 			    (uint64_t)(i + 1)) != 0);
 		}
@@ -190,11 +235,12 @@ check_ymm_switch(void)
 			bad++;
 	if (bad != 0) {
 		printf("FAIL: %d of %d processes lost the value of a YMM "
-		    "register over a context switch\n", bad, WORKERS);
+		    "register over a context switch%s\n", bad, WORKERS,
+		    with_signals ? " with signals" : "");
 		failures++;
 	} else
-		printf("%d processes kept their YMM registers in %d rounds\n",
-		    WORKERS, ROUNDS_YMM);
+		printf("%d processes kept their YMM registers in %d rounds%s\n",
+		    WORKERS, ROUNDS_YMM, with_signals ? " with signals" : "");
 }
 
 int
@@ -205,8 +251,10 @@ main(int argc, char **argv)
 
 	alarm(300);
 	check_new_process(argv[0][0] == '/' ? argv[0] : "./fpu_state");
-	if (avx_on())
-		check_ymm_switch();
+	if (avx_on()) {
+		check_ymm_switch(0);
+		check_ymm_switch(1);
+	}
 
 	return failures != 0;
 }

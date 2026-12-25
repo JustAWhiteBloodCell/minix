@@ -25,6 +25,9 @@ int do_sigsend(struct proc * caller, message * m_ptr)
   register struct proc *rp;
   struct sigframe_sigcontext fr, *frp;
   int proc_nr, r;
+#if defined(__x86_64__)
+  vir_bytes ext_addr;
+#endif
 #if defined(__i386__)
   reg_t new_fp;
 #endif
@@ -96,11 +99,16 @@ int do_sigsend(struct proc * caller, message * m_ptr)
       smsg.sm_stkptr > smsg.sm_altstack_hi))
 	smsg.sm_stkptr = smsg.sm_altstack_hi & ~(vir_bytes) 15;
 #if defined(__x86_64__)
-  /* Do not use the red zone of the ABI below the stack pointer, and align
+  /* Do not use the red zone of the ABI below the stack pointer. The AVX part
+   * of the FPU state goes first (see struct fpu_ext), then the frame. Align
    * the frame (see struct sigframe_sigcontext).
    */
-  frp = (struct sigframe_sigcontext *) (((smsg.sm_stkptr - X86_64_RED_ZONE) &
-	~(vir_bytes) 15) - sizeof(struct sigframe_sigcontext));
+  ext_addr = ((smsg.sm_stkptr - X86_64_RED_ZONE) & ~(vir_bytes) 63) -
+	fpu_sigframe_ext_size();
+  frp = (struct sigframe_sigcontext *) ((ext_addr & ~(vir_bytes) 15) -
+	sizeof(struct sigframe_sigcontext));
+  if (fpu_sigframe_ext_size() == 0)
+	ext_addr = 0;
 #else
   frp = (struct sigframe_sigcontext *) smsg.sm_stkptr - 1;
 #endif
@@ -183,6 +191,9 @@ int do_sigsend(struct proc * caller, message * m_ptr)
 	/* save the FPU context before saving it to the sig context */
 	save_fpu(rp);
 	memcpy(&fr.sf_sc.sc_fpu_state, rp->p_seg.fpu_state, FPU_XFP_SIZE);
+	if ((r = fpu_sigframe_ext_save(caller, rp, &fr.sf_sc.sc_fpu_state,
+	    ext_addr)) != OK)
+		return r;
   }
 #endif
 

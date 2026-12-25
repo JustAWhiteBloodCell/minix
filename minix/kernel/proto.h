@@ -73,6 +73,13 @@ int restore_fpu(struct proc *);
 void save_fpu(struct proc *);
 void save_local_fpu(struct proc *, int retain);
 void fpu_write_legacy(struct proc *pr, const void *src);
+#if defined(__x86_64__)
+size_t fpu_sigframe_ext_size(void);
+int fpu_sigframe_ext_save(struct proc *caller, struct proc *rp,
+	union fpu_state_u *sc, vir_bytes addr);
+int fpu_write_sigcontext(struct proc *caller, struct proc *rp,
+	const union fpu_state_u *sc);
+#endif
 void fpu_sigcontext(struct proc *, struct sigframe_sigcontext *fr, struct
 	sigcontext *sc);
 
