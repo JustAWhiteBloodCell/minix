@@ -3,6 +3,7 @@
 #include <assert.h>
 #include <minix/acpi.h>
 #include <minix/rmib.h>
+#include <minix/chardriver.h>
 
 #include "pci.h"
 #include "power.h"
@@ -110,6 +111,9 @@ static int sef_cb_init_fresh(int type, sef_init_info_t *info)
 
 	init_acpi();
 
+	/* /dev/acpi. Without ACPI, it has no batteries. */
+	chardriver_announce();
+
 	/* Let SEF know about ACPI special cache word. */
 	r = sef_llvm_add_special_mem_region((void*)0xCACACACA, 1,
 	    "%MMAP_CACHE_WORD");
@@ -154,6 +158,12 @@ int main(void)
 		/* sysctl calls for hw.acpi. rmib_process() sends the reply. */
 		if (m.m_source == MIB_PROC_NR) {
 			rmib_process(&m, ipc_status);
+			continue;
+		}
+
+		/* Requests for /dev/acpi. libchardriver sends the reply. */
+		if (IS_CDEV_RQ(m.m_type)) {
+			battery_cdev_process(&m, ipc_status);
 			continue;
 		}
 

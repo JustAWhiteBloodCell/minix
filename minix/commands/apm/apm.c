@@ -8,7 +8,7 @@
 #include <sys/types.h>
 #include <sys/sysctl.h>
 
-#include <minix/acpi.h>
+#include <minix/acpiio.h>
 
 #include <err.h>
 #include <stdio.h>

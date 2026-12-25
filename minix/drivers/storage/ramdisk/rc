@@ -17,7 +17,7 @@ start_disk_driver()
 if [ X`sysenv arch` = Xi386 ]
 then	if [ -e $ACPI -a -n "`sysenv acpi`" ]
 	then
-		minix-service -c up $ACPI
+		minix-service -c up $ACPI -dev /dev/acpi
 	fi
 	minix-service -c up /service/pci -dev /dev/pci
 

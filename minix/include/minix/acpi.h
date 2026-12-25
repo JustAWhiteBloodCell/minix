@@ -1,5 +1,6 @@
 #include <sys/types.h>
 #include <minix/ipc.h>
+#include <minix/acpiio.h>
 
 #define ACPI_REQ_GET_IRQ			1
 #define ACPI_REQ_MAP_BRIDGE			2
@@ -18,14 +19,6 @@
 #define HW_ACPI_BATTERY_UNITS		4	/* number of batteries */
 #define HW_ACPI_BATTERY_RATE		5	/* discharge rate, mW */
 #define HW_ACPI_BATTERY_INFO_EXPIRE	6	/* cache time, seconds */
-
-/* The bits of hw.acpi.battery.state (the bits of _BST). */
-#define ACPI_BATT_STAT_DISCHARG		0x0001
-#define ACPI_BATT_STAT_CHARGING		0x0002
-#define ACPI_BATT_STAT_CRITICAL		0x0004
-#define ACPI_BATT_STAT_BST_MASK		0x0007
-/* No battery is present. */
-#define ACPI_BATT_STAT_NOT_PRESENT	ACPI_BATT_STAT_BST_MASK
 
 struct acpi_request_hdr {
 	endpoint_t 	m_source; /* message header */

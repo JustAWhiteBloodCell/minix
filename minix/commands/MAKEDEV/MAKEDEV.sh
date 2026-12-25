@@ -14,6 +14,7 @@ EXIT=0
 # console => lp tty log
 # boot    => kmem mem null ram zero
 RAMDISK_DEVICES="
+	acpi
 	boot
 	console
 	input
@@ -129,6 +130,7 @@ Where key is one of the following:
   ttyc1 ... ttyc7         # Virtual consoles
   tty00 ... tty03         # Make serial lines
   ttyp0 ... ttyq0 ...     # Make tty, pty pairs
+  acpi                    # Make /dev/acpi
   audio mixer		  # Make audio devices of the MINIX audio drivers
   audio0		  # Make sound0 audio0 audioctl0 mixer0 (NetBSD audio)
   bpf                     # Make /dev/bpf
@@ -409,6 +411,10 @@ do
 				${uname} ${gname} 666
 			minor=`expr ${minor} + 4`
 		done
+		;;
+	acpi)
+		# ACPI service: the batteries and the AC adapter
+		makedev acpi c 143 0 ${uname} ${gname} 644
 		;;
 	pci)
 		# PCI server, manages PCI buses

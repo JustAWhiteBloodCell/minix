@@ -93,6 +93,7 @@ const struct rule rules[] = {
 	C(INPUT_MAJOR, 139, 0600, ROOT, WHEEL, "input/event11"),
 
 	C(PCI_MAJOR, 0, 0600, ROOT, WHEEL, "pci"),
+	C(ACPI_MAJOR, 0, 0644, ROOT, WHEEL, "acpi"),
 	C(MQUEUE_MAJOR, 0, 0666, ROOT, WHEEL, "mqueue"),
 	C(EVENTFD_MAJOR, 0, 0666, ROOT, WHEEL, "eventfd"),
 	C(DTRACE_MAJOR, 0, 0600, ROOT, WHEEL, "dtrace/dtrace"),

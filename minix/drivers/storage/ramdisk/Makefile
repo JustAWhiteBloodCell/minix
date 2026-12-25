@@ -238,7 +238,8 @@ etc/master.passwd: ${NETBSDSRCDIR}/etc/master.passwd
 	${INSTALL} $> $@
 	${TOOL_PWD_MKDB} -V 0 -p -d . etc/master.passwd
 
-proto.dev.mtree:
+# The device nodes come from MAKEDEV: make them again when it changes.
+proto.dev.mtree: ${NETBSDSRCDIR}/minix/commands/MAKEDEV/MAKEDEV.sh
 	@echo ". type=dir uname=root gname=wheel mode=0755" \
 		>${.TARGET}.tmp && \
 	echo "./dev type=dir uname=root gname=wheel mode=0755" \

@@ -86,8 +86,9 @@
 #define DRM_MAJOR		 140	/* 140 = /dev/dri/card0 (DRM drivers) */
 #define ZFS_MAJOR		 141	/* 141 = /dev/zfs (zfs)            */
 #define EVENTFD_MAJOR		 142	/* 142 = /dev/eventfd (eventfd) */
+#define ACPI_MAJOR		 143	/* 143 = /dev/acpi (acpi)          */
 
-#define NR_DEVICES   		 143	/* number of (major) devices */
+#define NR_DEVICES   		 144	/* number of (major) devices */
 
 /* Minor device numbers for memory driver. */
 #  define RAM_DEV_OLD  		   0	/* minor device for /dev/ram */
