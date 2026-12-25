@@ -10,7 +10,9 @@
  * __SIGQUEUE_TID): the thread gets the value, and objects that two
  * processes share: a process-shared mutex, condition variable and rwlock
  * (UMTX_OP_SHM, and WAITADDR and WAKEADDR of the kernel) and the time from
- * a sem_post(3) of a different process to the end of a sem_wait(3).
+ * a sem_post(3) of a different process to the end of a sem_wait(3), and
+ * that the page of a process-shared object goes away after the end of the
+ * process (the pages filled /dev/shm, and pthread_*_init(3) then failed).
  *
  * Root causes that it shows if it fails: the thread calls and _umtx_op of
  * the shim (minix/compat/fbsdshim/sys_thr.c). The join stops if the shim
@@ -20,6 +22,7 @@
  * It writes a FAIL: line for each failure and exits with status 1 if a
  * check fails.
  */
+#include <dirent.h>
 #include <errno.h>
 #include <pthread.h>
 #include <pthread_np.h>
@@ -378,6 +381,60 @@ pshared(void)
 	munmap(sh, sizeof(*sh));
 }
 
+/* The number of pages of UMTX_OP_SHM in /dev/shm. */
+static int
+shm_pages(void)
+{
+	struct dirent *d;
+	DIR *dir;
+	int n = 0;
+
+	if ((dir = opendir("/dev/shm")) == NULL)
+		return -1;
+	while ((d = readdir(dir)) != NULL)
+		if (strncmp(d->d_name, ".umtx.", 6) == 0)
+			n++;
+	closedir(dir);
+	return n;
+}
+
+#define PSHARED_PROCS	20
+
+/* Processes that make a process-shared mutex in their own memory and exit
+ * without pthread_mutex_destroy(3). The next process-shared object removes
+ * their pages.
+ */
+static void
+pshared_pages(void)
+{
+	pthread_mutexattr_t ma;
+	pthread_mutex_t m;
+	pid_t pid;
+	int i, before, after, status;
+
+	stage("pshared pages");
+	before = shm_pages();
+	for (i = 0; i < PSHARED_PROCS; i++) {
+		if ((pid = fork()) == 0) {
+			pthread_mutexattr_init(&ma);
+			pthread_mutexattr_setpshared(&ma,
+			    PTHREAD_PROCESS_SHARED);
+			_exit(pthread_mutex_init(&m, &ma) == 0 ? 0 : 1);
+		}
+		CHECK(pid > 0 && waitpid(pid, &status, 0) == pid &&
+		    WIFEXITED(status) && WEXITSTATUS(status) == 0,
+		    "a process-shared mutex in child %d", i);
+	}
+	pthread_mutexattr_init(&ma);
+	pthread_mutexattr_setpshared(&ma, PTHREAD_PROCESS_SHARED);
+	CHECK(pthread_mutex_init(&m, &ma) == 0, "a process-shared mutex");
+	after = shm_pages();
+	CHECK(before >= 0 && after <= before + 1,
+	    "%d pages of process-shared objects stay after the end of %d "
+	    "processes (%d before)", after, PSHARED_PROCS, before);
+	pthread_mutex_destroy(&m);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -459,6 +516,7 @@ main(int argc, char **argv)
 	more();
 	queued();
 	pshared();
+	pshared_pages();
 
 	printf("%s: %s\n", argv[0], fail ? "FAIL" : "PASS");
 	return fail;

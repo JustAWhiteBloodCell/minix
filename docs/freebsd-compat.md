@@ -631,7 +631,11 @@ data in a page that `UMTX_OP_SHM` gives. The shim makes the page a file in
 kernel: a SipHash of the physical address of the object, thus all
 processes that map the object find the same file, and the name does not
 tell the physical address. The file has the mode 0600: only processes of
-the same user share such an object.
+the same user share such an object. FreeBSD frees the page when the memory
+of the object goes away. The shim removes a page file when no process uses
+it: at each `UMTX_SHM_CREAT`, it removes the files whose only open file is
+its own descriptor (`fcntl` `F_OPEN_FILES` of VFS). Each mapping of a file
+keeps an open file in VM, thus a page that a process maps stays.
 
 The FreeBSD libc ATF tests (`/usr/tests/lib/libc` of `tests.txz`) run
 with the shim. For them, the shim and MINIX-CS have:

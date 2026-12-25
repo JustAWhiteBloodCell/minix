@@ -28,6 +28,7 @@
 #include <minix/ipc.h>
 
 #include <errno.h>
+#include <fcntl.h>
 #include <time.h>
 
 /* struct thr_param of FreeBSD. */
@@ -923,16 +924,104 @@ cv_timeout_in(const struct fbsd_ucond *cv, uint64_t flags, uint64_t addr,
 #define UMTX_SHM_DESTROY	0x0004
 #define UMTX_SHM_ALIVE		0x0008
 
-#define UMTX_SHM_DIR		"/dev/shm/.umtx."
+#define UMTX_SHM_DIRNAME	"/dev/shm"
+#define UMTX_SHM_PREFIX		".umtx."
+#define UMTX_SHM_DIR		UMTX_SHM_DIRNAME "/" UMTX_SHM_PREFIX
 #define UMTX_SHM_SIZE		4096	/* PAGE_SIZE of FreeBSD */
+
+static void
+umtx_shm_close(int fd)
+{
+	struct shim_frame cf;
+
+	memset(&cf, 0, sizeof(cf));
+	cf.rdi = (uint64_t) fd;
+	(void) sys_close(&cf);
+}
+
+/* Remove the page file 'name' in UMTX_SHM_DIRNAME if no process uses it.
+ * A process that uses the page has it mapped (libthr keeps the mapping of
+ * a shared object), or has a descriptor of it. Each mapping keeps an open
+ * file in VM. Thus if the descriptor of this function is the only open file
+ * of the page, the shared object at the key of the page does not exist any
+ * more. A new object at the same key gets a new page.
+ */
+static void
+umtx_shm_remove_unused(const char *name, size_t len)
+{
+	char path[sizeof(UMTX_SHM_DIR) + 16];
+	struct shim_frame of;
+	uint64_t refs;
+	int fd;
+
+	if (len != sizeof(UMTX_SHM_PREFIX) - 1 + 16)
+		return;
+	memcpy(path, UMTX_SHM_DIRNAME "/", sizeof(UMTX_SHM_DIRNAME));
+	memcpy(path + sizeof(UMTX_SHM_DIRNAME), name, len);
+	path[sizeof(UMTX_SHM_DIRNAME) + len] = '\0';
+
+	memset(&of, 0, sizeof(of));
+	of.rdi = (uint64_t) path;
+	of.rsi = FBSD_O_RDWR | FBSD_O_NOFOLLOW | FBSD_O_CLOEXEC;
+	if (sys_open(&of) != 0)
+		return;
+	fd = (int) of.result;
+	if (vfs_fcntl(fd, F_OPEN_FILES, 0, 0, &refs) == 0 && refs == 1) {
+		memset(&of, 0, sizeof(of));
+		of.rdi = (uint64_t) path;
+		(void) sys_unlink(&of);
+	}
+	umtx_shm_close(fd);
+}
+
+/* Remove the pages of UMTX_OP_SHM that no process uses. The pages of
+ * objects in memory that is free again stay otherwise, and fill
+ * UMTX_SHM_DIRNAME.
+ */
+static void
+umtx_shm_collect(void)
+{
+	char buf[2048];
+	struct shim_frame of;
+	const struct fbsd_dirent *d;
+	size_t off;
+	int fd;
+
+	memset(&of, 0, sizeof(of));
+	of.rdi = (uint64_t) UMTX_SHM_DIRNAME;
+	of.rsi = FBSD_O_DIRECTORY | FBSD_O_CLOEXEC;
+	if (sys_open(&of) != 0)
+		return;
+	fd = (int) of.result;
+	for (;;) {
+		memset(&of, 0, sizeof(of));
+		of.rdi = (uint64_t) fd;
+		of.rsi = (uint64_t) buf;
+		of.rdx = sizeof(buf);
+		if (sys_getdirentries(&of) != 0 || of.result == 0)
+			break;
+		for (off = 0; off < of.result; off += d->d_reclen) {
+			d = (const struct fbsd_dirent *) (buf + off);
+			if (d->d_reclen == 0)
+				break;
+			if (d->d_namlen > sizeof(UMTX_SHM_PREFIX) - 1 &&
+			    strncmp(d->d_name, UMTX_SHM_PREFIX,
+			    sizeof(UMTX_SHM_PREFIX) - 1) == 0)
+				umtx_shm_remove_unused(d->d_name,
+				    d->d_namlen);
+		}
+	}
+	umtx_shm_close(fd);
+}
 
 /* UMTX_OP_SHM: a page of shared memory for the shared object at 'key',
  * for example the data of a process-shared mutex of libthr. The page is a
  * file in /dev/shm with the key of ADDRKEY in its name: all processes that
  * map the memory at 'key' find the same file. CREAT and LOOKUP give a
- * descriptor of the page, DESTROY removes it. ALIVE always gives 0: a
- * page stays until DESTROY. The file has the mode 0600, thus only
- * processes of the same user share the object.
+ * descriptor of the page, DESTROY removes it. ALIVE always gives 0. A
+ * page that no process uses goes away at a later CREAT (see
+ * umtx_shm_collect()). The file has the mode 0600, thus only processes of
+ * the same user share the object.
  */
 static int
 umtx_shm(uint64_t flags, vir_bytes key, uint64_t *result)
@@ -978,6 +1067,8 @@ umtx_shm(uint64_t flags, vir_bytes key, uint64_t *result)
 		r = sys_unlink(&of);
 		return r == FBSD_ENOENT ? FBSD_ESRCH : r;
 	}
+	if (flags == UMTX_SHM_CREAT)
+		umtx_shm_collect();
 	of.rsi = FBSD_O_RDWR | FBSD_O_NOFOLLOW | FBSD_O_CLOEXEC |
 	    (flags == UMTX_SHM_CREAT ? FBSD_O_CREAT : 0);
 	of.rdx = 0600;
@@ -992,9 +1083,7 @@ umtx_shm(uint64_t flags, vir_bytes key, uint64_t *result)
 	of.rdi = (uint64_t) fd;
 	of.rsi = UMTX_SHM_SIZE;
 	if ((r = sys_ftruncate(&of)) != 0) {
-		memset(&of, 0, sizeof(of));
-		of.rdi = (uint64_t) fd;
-		(void) sys_close(&of);
+		umtx_shm_close(fd);
 		return r;
 	}
 	*result = (uint64_t) fd;

@@ -39,6 +39,21 @@ typedef int (*shim_handler_t)(struct shim_frame *f);
 #define FBSD_O_CREAT		0x0200
 #define FBSD_O_EXCL		0x0800
 #define FBSD_O_CLOEXEC		0x00100000
+#define FBSD_O_DIRECTORY	0x00020000
+
+/* The struct dirent of FreeBSD 12 and later. */
+struct fbsd_dirent {
+	uint64_t d_fileno;
+	int64_t d_off;
+	uint16_t d_reclen;
+	uint8_t d_type;
+	uint8_t d_pad0;
+	uint16_t d_namlen;
+	uint16_t d_pad1;
+	char d_name[256];
+};
+
+#define FBSD_DIRENT_HDR		24	/* offsetof(struct fbsd_dirent, d_name) */
 
 /* The FreeBSD clocks that the shim uses itself. */
 #define FBSD_CLOCK_REALTIME	0

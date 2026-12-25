@@ -397,6 +397,14 @@ int do_fcntl(void)
     case F_LIMIT_ACCESS:
 	r = limit_access(fd, f, fcntl_argx);
 	break;
+    case F_OPEN_FILES:
+	/* The number of open files (filps) of the file. Each mapping of the
+	 * file keeps an open file in VM. Thus 1 tells that only the caller
+	 * uses the file: the FreeBSD shim then removes an unused page of
+	 * UMTX_OP_SHM.
+	 */
+	r = f->filp_vno->v_ref_count;
+	break;
     case F_FLUSH_FS_CACHE:
     {
 	struct vnode *vn = f->filp_vno;

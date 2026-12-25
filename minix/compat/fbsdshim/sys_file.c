@@ -30,7 +30,6 @@
 	O_EXLOCK | O_ASYNC | O_SYNC | O_NOFOLLOW | O_CREAT | O_TRUNC | O_EXCL | \
 	O_NOCTTY)
 #define FBSD_O_DIRECT		0x00010000
-#define FBSD_O_DIRECTORY	0x00020000
 #define FBSD_O_EXEC		0x00040000
 #define FBSD_O_TTY_INIT		0x00080000
 #define FBSD_O_VERIFY		0x00200000
@@ -938,19 +937,6 @@ sys_pipe2(struct shim_frame *f)
 	return 0;
 }
 
-/* The struct dirent of FreeBSD 12 and later. */
-struct fbsd_dirent {
-	uint64_t d_fileno;
-	int64_t d_off;
-	uint16_t d_reclen;
-	uint8_t d_type;
-	uint8_t d_pad0;
-	uint16_t d_namlen;
-	uint16_t d_pad1;
-	char d_name[256];
-};
-
-#define FBSD_DIRENT_HDR		24	/* offsetof(struct fbsd_dirent, d_name) */
 
 /* getdirentries(int fd, char *buf, size_t nbytes, off_t *basep). A FreeBSD
  * entry is at most twice as long as the MINIX entry for the same name (16
