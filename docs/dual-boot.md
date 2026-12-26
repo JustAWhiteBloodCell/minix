@@ -7,7 +7,7 @@ space.
 
 ## Where we are
 
-* The disk drivers read only MBR partition tables (`drvlib.c` of
+* The disk drivers read MBR partition tables (`drvlib.c` of
   libblockdriver): four primary partitions (`p0` to `p3`, the devfs names
   `s1` to `s4`), the four MINIX sub-partitions of each (`s1a` to `s1d`), and
   the logical partitions of an extended partition.
