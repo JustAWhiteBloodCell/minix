@@ -5,18 +5,21 @@
  *   (_MC_HASFPXSTATE, mc_xfpustate and mc_xfpustate_len), with the upper
  *   half of %ymm0 of the interrupted code;
  * - a handler that changes %ymm0 does not change it for the interrupted
- *   code.
- * A change of mc_xfpustate in the handler does not go to the interrupted
- * code: the kernel loads the YMM state that it saved when it sent the
- * signal (docs/freebsd-compat.md).
+ *   code;
+ * - a change of the upper half of %ymm0 in mc_xfpustate goes to the
+ *   interrupted code, as on FreeBSD.
+ * Each check runs ROUNDS times: the first root cause below showed only in
+ * some signals.
  * Without AVX (CPUID shows no OSXSAVE or XCR0 has no AVX), it only prints
  * that it skips the checks. The harness nodes have AVX with
  * --qemu-arg=-cpu --qemu-arg=host.
  *
- * Root cause that it shows if it fails: the kernel gives only the FXSAVE
- * part of the FPU state in the MINIX sigcontext, and the shim gave only
- * that part in the FreeBSD frame: a handler did not see the AVX state of
- * the interrupted code.
+ * Root causes that it shows if it fails:
+ * - The shim took the AVX state with XSAVE when the handler started. The
+ *   handler starts with a clean FPU: when the kernel had loaded it, XSAVE
+ *   gave zeros and not the state of the interrupted code. The kernel gives
+ *   the AVX state on the stack (struct fpu_ext): the shim must use it.
+ * - The shim did not copy mc_xfpustate back at sigreturn.
  *
  * It writes a FAIL: line for each failure and exits with status 1 if a
  * check fails.
@@ -50,7 +53,9 @@ static uint64_t other[4] __attribute__((aligned(32))) = {
 	0x7777777777777777ULL, 0x8888888888888888ULL };
 static uint64_t result[4] __attribute__((aligned(32)));
 
-static volatile int seen, has_x, x_ok;
+#define ROUNDS	200
+
+static volatile int seen, has_x, x_ok, set_x;
 
 static void
 handler(int sig, siginfo_t *si, void *ctx)
@@ -70,6 +75,11 @@ handler(int sig, siginfo_t *si, void *ctx)
 		 */
 		ymmh = (const uint64_t *) (uc->uc_mcontext.mc_xfpustate + 64);
 		x_ok = ymmh[0] == pattern[2] && ymmh[1] == pattern[3];
+		if (set_x) {
+			/* Change the interrupted code. */
+			((uint64_t *) ymmh)[0] = other[2];
+			((uint64_t *) ymmh)[1] = other[3];
+		}
 	}
 	/* Change %ymm0 in the handler. */
 	__asm__ volatile("vmovdqa %0, %%ymm0" : : "m" (other) : "xmm0");
@@ -100,7 +110,8 @@ main(void)
 {
 	struct sigaction sa;
 	u_int regs[4];
-	uint64_t xcr0;
+	uint64_t xcr0, want[4];
+	int i, nseen = 0, nx = 0, nxok = 0, nsame = 0, nset = 0;
 
 	do_cpuid(1, regs);
 	if (!(regs[2] & (1U << 27))) {
@@ -121,14 +132,40 @@ main(void)
 	sigaction(SIGUSR1, &sa, NULL);
 
 	/* The handler sees the state, and its change stays in it. */
-	run();
-	CHECK(seen, "no signal");
-	CHECK(has_x, "no extended FPU state in the ucontext");
-	CHECK(x_ok, "mc_xfpustate does not have the upper half of %%ymm0");
-	CHECK(memcmp(result, pattern, sizeof(result)) == 0,
-	    "the handler changed %%ymm0: %#jx %#jx %#jx %#jx",
-	    (uintmax_t) result[0], (uintmax_t) result[1],
-	    (uintmax_t) result[2], (uintmax_t) result[3]);
+	for (i = 0; i < ROUNDS; i++) {
+		seen = has_x = x_ok = 0;
+		memset(result, 0, sizeof(result));
+		run();
+		nseen += seen;
+		nx += has_x;
+		nxok += x_ok;
+		nsame += memcmp(result, pattern, sizeof(result)) == 0;
+	}
+	CHECK(nseen == ROUNDS, "no signal in %d of %d rounds",
+	    ROUNDS - nseen, ROUNDS);
+	CHECK(nx == ROUNDS, "no extended FPU state in the ucontext in %d of "
+	    "%d rounds", ROUNDS - nx, ROUNDS);
+	CHECK(nxok == ROUNDS, "mc_xfpustate does not have the upper half of "
+	    "%%ymm0 in %d of %d rounds", ROUNDS - nxok, ROUNDS);
+	CHECK(nsame == ROUNDS, "the handler changed %%ymm0 in %d of %d rounds",
+	    ROUNDS - nsame, ROUNDS);
+
+	/* A change of mc_xfpustate goes to the interrupted code. */
+	want[0] = pattern[0];
+	want[1] = pattern[1];
+	want[2] = other[2];
+	want[3] = other[3];
+	set_x = 1;
+	for (i = 0; i < ROUNDS; i++) {
+		memset(result, 0, sizeof(result));
+		run();
+		nset += memcmp(result, want, sizeof(result)) == 0;
+	}
+	CHECK(nset == ROUNDS, "a change of mc_xfpustate did not go to the "
+	    "interrupted code in %d of %d rounds (last %%ymm0: %#jx %#jx %#jx "
+	    "%#jx)", ROUNDS - nset, ROUNDS, (uintmax_t) result[0],
+	    (uintmax_t) result[1], (uintmax_t) result[2],
+	    (uintmax_t) result[3]);
 
 	if (!fail)
 		printf("avx: all checks passed\n");

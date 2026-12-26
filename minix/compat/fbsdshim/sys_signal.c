@@ -120,68 +120,70 @@ struct fbsd_sigframe {
 	struct fbsd_siginfo sf_si;
 };
 
-/* The extended FPU state of a signal frame: the XSAVE area after its
- * FXSAVE part (the XSAVE header and the upper halves of the YMM
- * registers), as mc_xfpustate of FreeBSD points to it. The kernel gives
- * only the FXSAVE part in the MINIX sigcontext; the shim saves the rest
- * with XSAVE when the handler starts (the shim does not use the YMM
- * registers itself). At sigreturn, the kernel loads the YMM part of the
- * FPU image that it saved last, thus a change of mc_xfpustate has no
- * effect (docs/freebsd-compat.md).
+/* The extended FPU state of a signal frame: an XSAVE area without its
+ * FXSAVE part, as mc_xfpustate of FreeBSD points to it: the XSAVE header,
+ * then the upper halves of the 16 YMM registers (the AVX component, at
+ * its standard offset). The kernel puts the upper halves on the stack
+ * below the MINIX signal frame and gives their address in the FXSAVE
+ * image (struct fpu_ext). The handler starts with a clean FPU, thus the
+ * shim must take the state from there and not from the registers. At
+ * sigreturn, the shim copies the upper halves back, so that a change of
+ * mc_xfpustate goes to the interrupted code, as on FreeBSD.
  */
-#define XSAVE_MAX	1024	/* bytes of the XSAVE area of a process */
-#define XSAVE_LEGACY	512	/* the FXSAVE part */
 #define XSAVE_HDR	64	/* the XSAVE header */
-#define XFEATURE_AVX	0x4
+#define XSAVE_YMM_LEN	FPU_EXT_YMM_SIZE /* the AVX component */
+#define XSAVE_X87_SSE_AVX 0x7	/* the components in XSTATE_BV */
 
 struct shim_sigframe {
 	struct fbsd_sigframe sf;
-	uint8_t xarea[XSAVE_MAX] __aligned(64);
+	uint8_t xarea[XSAVE_HDR + XSAVE_YMM_LEN] __aligned(64);
 };
 
-static int xsave_len = -1;	/* the XSAVE area size with AVX, or 0 */
-
-/* Give the size of the XSAVE area if the kernel lets processes use AVX
- * (CR4.OSXSAVE and the AVX bit of XCR0), else 0.
- */
-static int
-xsave_size(void)
+/* Give the AVX part of MINIX sigcontext 'sc', or NULL if it has none. */
+static struct fpu_ext *
+fpu_ext_of(struct sigcontext *sc)
 {
-	uint32_t a, b, c, d, lo, hi;
+	struct fpu_ext *fe;
 
-	if (xsave_len >= 0)
-		return xsave_len;
-	xsave_len = 0;
-	__asm__ volatile("cpuid" : "=a"(a), "=b"(b), "=c"(c), "=d"(d) :
-	    "a"(1), "c"(0));
-	if (!(c & (1U << 27)))		/* OSXSAVE */
-		return 0;
-	__asm__ volatile("xgetbv" : "=a"(lo), "=d"(hi) : "c"(0));
-	if (!(lo & XFEATURE_AVX))
-		return 0;
-	__asm__ volatile("cpuid" : "=a"(a), "=b"(b), "=c"(c), "=d"(d) :
-	    "a"(0xd), "c"(0));
-	if (b > XSAVE_LEGACY + XSAVE_HDR && b <= XSAVE_MAX)
-		xsave_len = (int) b;
-	return xsave_len;
+	fe = (struct fpu_ext *) sc->sc_fpu_state.xfp_regs.fp_sw_reserved;
+	if (fe->fe_magic != FPU_EXT_MAGIC || fe->fe_size != XSAVE_YMM_LEN ||
+	    fe->fe_addr == 0)
+		return NULL;
+	return fe;
 }
 
-/* Save the upper halves of the YMM registers into 'xarea' and point the
- * mcontext to the part after the FXSAVE part.
+/* Fill in 'xarea' from the AVX part of 'sc', and point the mcontext to
+ * it.
  */
 static void
-xstate_out(uint8_t *xarea, struct fbsd_mcontext *mc)
+xstate_out(struct sigcontext *sc, uint8_t *xarea, struct fbsd_mcontext *mc)
 {
-	int len = xsave_size();
+	struct fpu_ext *fe;
 
-	if (len == 0)
+	if ((fe = fpu_ext_of(sc)) == NULL)
 		return;
-	memset(xarea, 0, (size_t) len);
-	__asm__ volatile("xsave64 %0" : "+m" (*(uint8_t (*)[XSAVE_MAX]) xarea)
-	    : "a"(XFEATURE_AVX), "d"(0));
+	memset(xarea, 0, XSAVE_HDR);
+	*(uint64_t *) xarea = XSAVE_X87_SSE_AVX;
+	memcpy(xarea + XSAVE_HDR, (const void *) fe->fe_addr, XSAVE_YMM_LEN);
 	mc->mc_flags |= FBSD_MC_HASFPXSTATE;
-	mc->mc_xfpustate = (uint64_t) (xarea + XSAVE_LEGACY);
-	mc->mc_xfpustate_len = (uint64_t) (len - XSAVE_LEGACY);
+	mc->mc_xfpustate = (uint64_t) xarea;
+	mc->mc_xfpustate_len = XSAVE_HDR + XSAVE_YMM_LEN;
+}
+
+/* Copy the upper halves of the YMM registers from mcontext 'mc' back to
+ * the AVX part of 'sc'.
+ */
+static void
+xstate_in(const struct fbsd_mcontext *mc, struct sigcontext *sc)
+{
+	struct fpu_ext *fe;
+
+	if ((fe = fpu_ext_of(sc)) == NULL ||
+	    !(mc->mc_flags & FBSD_MC_HASFPXSTATE) || mc->mc_xfpustate == 0 ||
+	    mc->mc_xfpustate_len < XSAVE_HDR + XSAVE_YMM_LEN)
+		return;
+	memcpy((void *) fe->fe_addr,
+	    (const uint8_t *) mc->mc_xfpustate + XSAVE_HDR, XSAVE_YMM_LEN);
 }
 
 /* The page with the signal trampoline: just below the region of the
@@ -418,6 +420,7 @@ static void
 context_in(const struct fbsd_ucontext *uc, struct sigcontext *sc)
 {
 	const struct fbsd_mcontext *mc = &uc->uc_mcontext;
+	uint8_t fe_words[sizeof(((struct xfp_save *) 0)->fp_sw_reserved)];
 
 	sigset_in(uc->uc_sigmask, &sc->sc_mask);
 	sc->sc_rdi = mc->mc_rdi;
@@ -439,9 +442,16 @@ context_in(const struct fbsd_ucontext *uc, struct sigcontext *sc)
 	sc->sc_rsp = mc->mc_rsp;
 	/* Only the arithmetic flags, the direction flag and the trap flag. */
 	sc->sc_rflags = (sc->sc_rflags & ~0xcd5UL) | (mc->mc_rflags & 0xcd5UL);
-	if (mc->mc_fpformat == FBSD_MC_FPFMT_XMM)
+	if (mc->mc_fpformat == FBSD_MC_FPFMT_XMM) {
+		/* The words for software keep the AVX part of the kernel. */
+		memcpy(fe_words, sc->sc_fpu_state.xfp_regs.fp_sw_reserved,
+		    sizeof(fe_words));
 		memcpy(&sc->sc_fpu_state, mc->mc_fpstate,
 		    sizeof(sc->sc_fpu_state));
+		memcpy(sc->sc_fpu_state.xfp_regs.fp_sw_reserved, fe_words,
+		    sizeof(fe_words));
+	}
+	xstate_in(mc, sc);
 }
 
 static void __dead
@@ -584,7 +594,7 @@ shim_sighandler(int sig, siginfo_t *msi, struct sigcontext *scp)
 		/* The action changed after the signal came. */
 		minix_sigreturn(scp);
 	}
-	xstate_out(ssf.xarea, &sfp->sf_uc.uc_mcontext);
+	xstate_out(scp, ssf.xarea, &sfp->sf_uc.uc_mcontext);
 	sfp->sf_ahu = act.handler;
 	sfp->sf_pad = 0;
 	/* The trampoline starts with %rsp at the frame: the extended state

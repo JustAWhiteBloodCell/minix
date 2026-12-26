@@ -626,17 +626,17 @@ are 64 descriptors, 1024 watches in all and 16 KiB of events for each
 descriptor (`NR_INOTIFY`, `NR_IN_WATCHES` in `const.h` of VFS). The
 programs `inotify` of the `regress` and `fbsd` suites check it.
 
-**AVX in signal frames.** The MINIX sigcontext has only the FXSAVE part
-of the FPU state. When the kernel lets processes use AVX, the shim saves
-the rest of the XSAVE area (the header and the upper halves of the YMM
-registers) with `XSAVE` when a handler starts, and the FreeBSD frame
-points to it (`_MC_HASFPXSTATE`, `mc_xfpustate`, `mc_xfpustate_len`). At
-`sigreturn`, the kernel loads the YMM part of the FPU image that it saved
-last: usually the state at the signal, but the state of the handler if
-the kernel saved the FPU state again while the handler ran. Thus a change
-of `mc_xfpustate` in the handler has no effect, and a handler that uses
-AVX can change the YMM upper halves of the interrupted code. The
-program `avx` of the `fbsd` suite checks it; it skips its checks on a
+**AVX in signal frames.** The MINIX sigcontext has the FXSAVE part of the
+FPU state. When processes can use AVX, the kernel also puts the upper
+halves of the YMM registers on the stack below the signal frame, and
+gives their address in the FXSAVE image (`struct fpu_ext` in
+`<machine/fpu.h>`). The handler starts with a clean FPU. The shim copies
+the upper halves into the FreeBSD frame after an XSAVE header
+(`_MC_HASFPXSTATE`, `mc_xfpustate`, `mc_xfpustate_len`). At `sigreturn`,
+it copies them back, and the kernel loads them: a change of
+`mc_xfpustate` in the handler goes to the interrupted code, and a handler
+that uses AVX does not change the YMM registers of the interrupted code.
+The program `avx` of the `fbsd` suite checks it; it skips its checks on a
 node without AVX (use `--qemu-arg=-cpu --qemu-arg=host`).
 
 More calls of group 2 are done (the program `calls` in the `fbsd`
