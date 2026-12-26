@@ -71,7 +71,7 @@ void	 fbsdvfs_host_pool(void) __attribute__((__noreturn__));
  * one thread calls fbsdvfs_mount() and fbsdvfs_unmount().
  */
 #define FBSDVFS_INO_BITS	48
-#define FBSDVFS_MOUNTS		257	/* 0 to 256 */
+#define FBSDVFS_MOUNTS		4097	/* 0 to 4096 */
 
 struct fbsdvfs_cred {
 	unsigned int	uid;

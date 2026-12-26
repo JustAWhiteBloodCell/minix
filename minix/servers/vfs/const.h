@@ -2,13 +2,12 @@
 #define __VFS_CONST_H__
 
 /* Tables sizes */
-#define NR_MNTS	FS_MAX_MOUNTS	/* # slots in mount table (<minix/vfsif.h>) */
 #define NR_SRV_WTHREADS	   8	/* # worker threads only for services */
 #define NR_WTHREADS	  (8 + NR_SRV_WTHREADS) /* # slots in worker thread table */
 #define NR_GRANTS	 256	/* # memory grants at the start */
 #define NR_SOCKDEVS	   8	/* # slots in smap table */
 
-#define NR_NONEDEVS	NR_MNTS	/* # slots in nonedev bitmap */
+#define NR_NONEDEVS	FS_MAX_MOUNTS	/* # slots in nonedev bitmap */
 
 /* The sizes of the tables that VFS allocates at the start (env_table_size()). A
  * boot parameter can change each size, between its minimum and its maximum.
@@ -25,6 +24,10 @@
 #define LOCKS_DEFAULT	16384
 #define LOCKS_MIN	64
 #define LOCKS_MAX	(1 << 20)
+#define MNTS_PARAM	"vfs_mounts"	/* mounts (vmnt) */
+#define MNTS_DEFAULT	1024
+#define MNTS_MIN	64
+#define MNTS_MAX	FS_MAX_MOUNTS
 #define KQUEUES_PARAM	"vfs_kqueues"	/* kqueues of all processes */
 #define KQUEUES_DEFAULT	512
 #define KQUEUES_MIN	16

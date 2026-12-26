@@ -208,7 +208,8 @@ A pool has many datasets, and each one is a mount of the same service. VFS and
 * `libfsdriver` tells VFS with the `RES_MULTIMOUNT` flag that the server uses
   this format. `find_vmnt()` finds the mount from the endpoint and the inode
   number.
-* The mount table has 256 slots (`NR_MNTS`).
+* The mount table of VFS has 1024 slots at the start (boot option
+  `vfs_mounts`, at most `FS_MAX_MOUNTS`, 4096).
 * The service refuses a second mount of the same dataset.
 * Automatic snapshot directories (`.zfs/snapshot`) make mounts from the
   server. They come after the other steps.

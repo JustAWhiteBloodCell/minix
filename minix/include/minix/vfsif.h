@@ -46,7 +46,7 @@
  * A server with RES_MULTIMOUNT puts it in the upper 16 bits of each inode number
  * that it gives to VFS. Programs get the inode number without it.
  */
-#define FS_MAX_MOUNTS		256
+#define FS_MAX_MOUNTS		4096
 #define FS_INO_BITS		48
 #define FS_INO(mnt, ino)	((ino_t)(mnt) << FS_INO_BITS | (ino_t)(ino))
 #define FS_INO_MOUNT(ino)	((unsigned int)((uint64_t)(ino) >> FS_INO_BITS))

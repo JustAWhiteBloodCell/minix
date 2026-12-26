@@ -19,7 +19,8 @@ EXTERN struct vmnt {
   char m_mount_dev[PATH_MAX];	/* device from which vmnt is mounted */
   char m_fstype[FSTYPE_MAX];	/* file system type */
   struct statvfs_cache m_stats;	/* cached file system statistics */
-} vmnt[NR_MNTS];
+} *vmnt;
+EXTERN unsigned int nr_mnts;	/* the size of the vmnt table */
 
 /* All mounts are in the slots before this one. */
 EXTERN struct vmnt *vmnt_end;

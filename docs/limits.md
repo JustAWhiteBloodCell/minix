@@ -28,6 +28,7 @@ descriptor limits of a process.
 | fcntl(2) and flock(2) locks of all files | 16384 | `vfs_locks` (64 to 1048576) | no fixed limit | no fixed limit |
 | Descriptors of a process, soft limit | 1024 | `vfs_nofile` (64 to the hard limit) | `kern.maxfilesperproc` | 1024 |
 | Descriptors of a process, hard limit | 65536 | `vfs_nofile_max` (256 to 65536) | `kern.maxfilesperproc` | 4096 to 524288 |
+| Mounts | 1024 | `vfs_mounts` (64 to 4096) | no fixed limit | `fs.mount-max`, 100000 |
 | kqueues of all processes | 512 | `vfs_kqueues` (16 to 16384) | no fixed limit | no fixed limit (epoll) |
 | kqueue events of all kqueues | 16384 | `vfs_knotes` (256 to 1048576) | no fixed limit | `max_user_watches`, from the memory |
 | inotify descriptors | 512 | `vfs_inotify` (16 to 16384) | `vfs.inotify.max_user_instances` | `max_user_instances`, 128 for each user |
@@ -127,7 +128,5 @@ is not changed yet.
 * PM keeps the last 2 process slots for root only (`LAST_FEW`). When root
   uses all slots, for example with many forks, the system services cannot
   start new processes or threads, and the system stops to answer.
-* The mount table of VFS has 256 entries (`FS_MAX_MOUNTS`). Each ZFS
-  dataset with a mount uses one.
 * The sizes of the PTY, UDS, SHMFS and IPC tables are fixed when
   the system is built.

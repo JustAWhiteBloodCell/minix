@@ -45,7 +45,7 @@ void send_work(void)
   struct vmnt *vmp;
 
   if (sending == 0) return;
-  for (vmp = &vmnt[0]; vmp < &vmnt[NR_MNTS]; vmp++)
+  for (vmp = &vmnt[0]; vmp < &vmnt[nr_mnts]; vmp++)
 	fs_sendmore(vmp);
 }
 

@@ -414,10 +414,12 @@ main(int argc, char *argv[])
 {
 	static const char *dirs[] = { "a", "b", "c", "d" };
 	char dir[32];
-	int fd, i;
+	int fd, i, left;
 
-	if (argc != 4 || chdir(argv[2]) != 0)
+	if ((argc != 4 && argc != 5) || chdir(argv[2]) != 0)
 		return 2;
+	/* The optional fourth argument is the number of mounts for "leave". */
+	left = argc == 5 ? atoi(argv[4]) : LEFT;
 	alarm(55);
 	setvbuf(stdout, NULL, _IOLBF, 0);
 	type = argv[1];
@@ -432,7 +434,7 @@ main(int argc, char *argv[])
 			close(fd);
 			ERROR(minix_umount(dirs[i], 0), ENOTBLK);
 		}
-		for (i = 0; i < LEFT; i++) {
+		for (i = 0; i < left; i++) {
 			snprintf(dir, sizeof(dir), "m%d", i);
 			CHECK(rmdir(dir) == 0, "rmdir %s: %s", dir,
 			    strerror(errno));
@@ -455,10 +457,14 @@ main(int argc, char *argv[])
 	must_mount("three", "c");
 	if (strcmp(argv[3], "leave") == 0) {
 		must_mount("nested", "a/dir");
-		for (i = 0; i < LEFT; i++) {
+		for (i = 0; i < left; i++) {
 			snprintf(dir, sizeof(dir), "m%d", i);
 			(void)mkdir(dir, 0755);
 			must_mount(dir, dir);
+		}
+		if (left > 0) {
+			snprintf(dir, sizeof(dir), "m%d", left - 1);
+			CHECK(is_source(dir, dir), "statvfs %s", dir);
 		}
 		return failures != 0;
 	}

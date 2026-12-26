@@ -6,6 +6,7 @@
 #include "vmnt.h"
 #include "vnode.h"
 #include <assert.h>
+#include <stdlib.h>
 #include <string.h>
 
 /* For each process slot, a mount of the file server in it, or NULL. */
@@ -15,7 +16,7 @@ static int is_vmnt_locked(struct vmnt *vmp);
 static void clear_vmnt(struct vmnt *vmp);
 
 /* Is vmp pointer reasonable? */
-#define SANEVMP(v) ((((v) >= &vmnt[0] && (v) < &vmnt[NR_MNTS])))
+#define SANEVMP(v) ((((v) >= &vmnt[0] && (v) < &vmnt[nr_mnts])))
 #define BADVMP(v, f, l) printf("%s:%d: bad vmp %p\n", f, l, v)
 /* vp check that panics */
 #define ASSERTVMP(v) if(!SANEVMP(v)) { \
@@ -30,7 +31,7 @@ void check_vmnt_locks_by_me(struct fproc *rfp)
 /* Check whether this thread still has locks held on vmnts */
   struct vmnt *vmp;
 
-  for (vmp = &vmnt[0]; vmp < &vmnt[NR_MNTS]; vmp++) {
+  for (vmp = &vmnt[0]; vmp < &vmnt[nr_mnts]; vmp++) {
 	if (tll_locked_by_me(&vmp->m_lock))
 		panic("Thread %d still holds vmnt lock on vmp %p call_nr=%d\n",
 		      thread_id(), vmp, job_call_nr);
@@ -51,7 +52,7 @@ check_vmnt_locks(void)
   struct vmnt *vmp;
   int count = 0;
 
-  for (vmp = &vmnt[0]; vmp < &vmnt[NR_MNTS]; vmp++)
+  for (vmp = &vmnt[0]; vmp < &vmnt[nr_mnts]; vmp++)
 	if (is_vmnt_locked(vmp)) {
 		count++;
 		printf("vmnt %p is %s, fs_e=%d dev=%llx\n", vmp, (tll_islocked(&vmp->m_lock) ? "locked":"pending locked"), vmp->m_fs_e, (unsigned long long)vmp->m_dev);
@@ -145,7 +146,7 @@ struct vmnt *get_free_vmnt(dev_t dev)
 /* Take a free vmnt for the device. The caller can lock the vmnt without a wait. */
   struct vmnt *vmp;
 
-  for (vmp = &vmnt[0]; vmp < &vmnt[NR_MNTS]; ++vmp) {
+  for (vmp = &vmnt[0]; vmp < &vmnt[nr_mnts]; ++vmp) {
 	if (vmp->m_dev == NO_DEV && !is_vmnt_locked(vmp)) {
 		clear_vmnt(vmp);
 		vmp->m_dev = dev;
@@ -172,7 +173,7 @@ struct vmnt *find_vmnt(endpoint_t fs_e, ino_t ino)
 	return(vmp);
 
   number = FS_INO_MOUNT(ino);
-  if (number < 1 || number > NR_MNTS) return(NULL);
+  if (number < 1 || number > nr_mnts) return(NULL);
   vmp = &vmnt[number - 1];
   return(vmp->m_fs_e == fs_e ? vmp : NULL);
 }
@@ -243,7 +244,11 @@ void init_vmnts(void)
 /* Initialize vmnt table */
   struct vmnt *vmp;
 
-  for (vmp = &vmnt[0]; vmp < &vmnt[NR_MNTS]; vmp++) {
+  nr_mnts = env_table_size(MNTS_PARAM, MNTS_DEFAULT, MNTS_MIN, MNTS_MAX,
+	TRUE);
+  if ((vmnt = calloc(nr_mnts, sizeof(vmnt[0]))) == NULL)
+	panic("no memory for %u mounts", nr_mnts);
+  for (vmp = &vmnt[0]; vmp < &vmnt[nr_mnts]; vmp++) {
 	clear_vmnt(vmp);
 	tll_init(&vmp->m_lock);
   }
@@ -298,13 +303,22 @@ void vmnt_unmap_by_endpt(endpoint_t proc_e)
  * put_vnode(): this can wait, and a mount point can be a file of the server.
  */
   struct vmnt *vmp;
-  struct vnode *vnodes[2 * NR_MNTS];
-  int i, n = 0;
+  struct vnode **vnodes;
+  int i, n = 0, nmounts = 0;
 
   if (find_fs(proc_e) == NULL) return;
 
+  /* Each mount has at most two vnodes to put: the mount point and the root. */
+  (void) thread_exclusive();	/* malloc() */
+  for (vmp = &vmnt[0]; vmp < vmnt_end; vmp++)
+	if (vmp->m_fs_e == proc_e) nmounts++;
+  if (nmounts == 0) return;
+  if ((vnodes = malloc(2 * nmounts * sizeof(vnodes[0]))) == NULL)
+	panic("no memory for the vnodes of %d mounts", nmounts);
+
   while ((vmp = find_fs(proc_e)) != NULL) {
 	/* Else a mount or unmount is in progress, and it frees the device. */
+	assert(n + 2 <= 2 * nmounts);
 	if (vmp->m_flags & VMNT_CANSTAT) free_nonedev(vmp->m_dev);
 	mark_vmnt_free(vmp);
 	fs_cancel(vmp);
@@ -321,6 +335,7 @@ void vmnt_unmap_by_endpt(endpoint_t proc_e)
   invalidate_filp_by_endpt(proc_e);
   for (i = 0; i < n; i++)
 	put_vnode(vnodes[i]);
+  free(vnodes);
 }
 
 /*===========================================================================*
@@ -386,7 +401,7 @@ void fetch_vmnt_paths(void)
 
   cur_wd = fp->fp_wd;
 
-  for (vmp = &vmnt[0]; vmp < &vmnt[NR_MNTS]; vmp++) {
+  for (vmp = &vmnt[0]; vmp < &vmnt[nr_mnts]; vmp++) {
 	if (vmp->m_dev == NO_DEV)
 		continue;
 	if (vmp->m_fs_e == PFS_PROC_NR)

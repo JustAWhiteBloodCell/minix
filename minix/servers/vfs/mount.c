@@ -199,7 +199,7 @@ char mount_label[LABEL_MAX] )
 
   /* Scan vmnt table to see if dev already mounted. If not, find a free slot.*/
   found = FALSE;
-  for (i = 0; i < NR_MNTS; ++i) {
+  for (i = 0; i < nr_mnts; ++i) {
 	if (vmnt[i].m_dev == dev) found = TRUE;
   }
   if (found) {
@@ -545,7 +545,7 @@ int unmount(
   int count, locks, r;
 
   /* Find vmnt that is to be unmounted */
-  for (vmp_i = &vmnt[0]; vmp_i < &vmnt[NR_MNTS]; ++vmp_i) {
+  for (vmp_i = &vmnt[0]; vmp_i < &vmnt[nr_mnts]; ++vmp_i) {
 	  if (vmp_i->m_dev == dev) {
 		  if(vmp) panic("device mounted more than once: %llx", (unsigned long long)dev);
 		  vmp = vmp_i;
@@ -649,7 +649,7 @@ void unmount_all(int force)
   /* Now unmount the rest, until no unmount succeeds. */
   do {
 	found = FALSE;
-	for (vmp = &vmnt[0]; vmp < &vmnt[NR_MNTS]; vmp++) {
+	for (vmp = &vmnt[0]; vmp < &vmnt[nr_mnts]; vmp++) {
 		if (vmp->m_dev != NO_DEV && unmount(vmp->m_dev, NULL) == OK)
 			found = TRUE;
 	}
@@ -664,7 +664,7 @@ void unmount_all(int force)
   check_bsf_lock();
 
   /* Verify we succesfully unmounted all file systems */
-  for (vmp = &vmnt[0]; vmp < &vmnt[NR_MNTS]; vmp++) {
+  for (vmp = &vmnt[0]; vmp < &vmnt[nr_mnts]; vmp++) {
 	if (vmp->m_dev != NO_DEV) {
 		panic("vmp still mounted: %s %d %llx\n", vmp->m_label,
 			vmp->m_fs_e, (unsigned long long)vmp->m_dev);
