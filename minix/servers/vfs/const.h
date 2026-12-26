@@ -91,8 +91,12 @@
 #define SEL_ERR		CDEV_OP_ERR
 #define SEL_NOTIFY	CDEV_NOTIFY /* not a real select operation */
 #define SEL_EMPTY	SDEV_OP_EMPTY /* sockets: the send buffer is empty */
-#define SEL_ALL		(SEL_RD | SEL_WR | SEL_ERR | SEL_EMPTY)
-#define SEL_HUP		0x40	/* poll(2): hang-up; VFS only, not for drivers */
+#define SEL_RDHUP	SDEV_OP_RDHUP /* sockets: the end of receive (kqueue) */
+#define SEL_WRHUP	SDEV_OP_WRHUP /* sockets: the end of send (kqueue) */
+#define SEL_HUP		SDEV_OP_HUP /* poll(2): hang-up of a pipe or a socket */
+#define SEL_SOCK_HUPS	(SEL_RDHUP | SEL_WRHUP) /* for sockets only */
+#define SEL_ALL		(SEL_RD | SEL_WR | SEL_ERR | SEL_EMPTY | SEL_RDHUP | \
+			 SEL_WRHUP | SEL_HUP)
 /* If these constants diverge, VFS must be extended to perform mapping. */
 #if (CDEV_OP_RD != SDEV_OP_RD || CDEV_OP_WR != SDEV_OP_WR || \
     CDEV_OP_ERR != SDEV_OP_ERR || CDEV_NOTIFY != SDEV_NOTIFY)

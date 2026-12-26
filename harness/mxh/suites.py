@@ -1302,6 +1302,9 @@ REGRESS_CHECKS = [
      "events 0 and while poll waits (libc made poll with select, which has no "
      "hang-up)",
      "cc -o poll_hup poll_hup.c -lpthread", "./poll_hup"),
+    ("poll gives POLLHUP and kqueue gives EV_EOF on a socket whose peer has "
+     "gone (the socket drivers had no hang-up test)",
+     "cc -o sock_hup sock_hup.c -lpthread", "./sock_hup"),
     ("fsck repairs an ext2 file system that is not clean, with the type "
      "\"ext2\" of /etc/fstab",
      "true", "sh fsck_ext2.sh"),

@@ -28,8 +28,8 @@ timeval_in(const int64_t *ftv, struct timeval *tv)
  * come in the gap before the select waits.
  */
 static int
-vfs_select(int nfds, void *rd, void *wr, void *ex, struct timeval *tv,
-	const uint32_t *mask, uint64_t *result)
+vfs_select(int nfds, void *rd, void *wr, void *ex, void *hup,
+	struct timeval *tv, const uint32_t *mask, uint64_t *result)
 {
 	message m;
 	sigset_t old;
@@ -56,6 +56,10 @@ vfs_select(int nfds, void *rd, void *wr, void *ex, struct timeval *tv,
 		m.m_lc_vfs_select.flags = VFS_SELECT_SIGCOUNT;
 		m.m_lc_vfs_select.sigcount = sigcount;
 	}
+	if (hup != NULL) {
+		m.m_lc_vfs_select.flags |= VFS_SELECT_HUP;
+		m.m_lc_vfs_select.hupfds = hup;
+	}
 	r = shim_call(VFS_PROC_NR, VFS_SELECT, &m, result);
 	if (mask != NULL) {
 		memset(&m, 0, sizeof(m));
@@ -81,7 +85,7 @@ sys_select(struct shim_frame *f)
 	if (f->r8 != 0)
 		timeval_in((const int64_t *) f->r8, &tv);
 	return vfs_select((int) f->rdi, (void *) f->rsi, (void *) f->rdx,
-	    (void *) f->r10, f->r8 != 0 ? &tv : NULL, NULL, &f->result);
+	    (void *) f->r10, NULL, f->r8 != 0 ? &tv : NULL, NULL, &f->result);
 }
 
 /* struct pollfd has the same layout on FreeBSD and MINIX. */
@@ -98,6 +102,7 @@ struct fbsd_pollfd {
 #define FBSD_POLLWRNORM	FBSD_POLLOUT
 #define FBSD_POLLRDBAND	0x0080
 #define FBSD_POLLWRBAND	0x0100
+#define FBSD_POLLHUP	0x0010
 #define FBSD_POLLNVAL	0x0020
 
 #define POLL_READ	(FBSD_POLLIN | FBSD_POLLRDNORM)
@@ -113,13 +118,14 @@ poll_select(struct fbsd_pollfd *fds, unsigned int n, struct timeval *tvp,
 {
 	unsigned int i;
 	int nfds = 0, r;
-	fd_set rd, wr, ex;
+	fd_set rd, wr, ex, hup;
 	struct timeval tv;
 	uint64_t count = 0, res;
 
 	FD_ZERO(&rd);
 	FD_ZERO(&wr);
 	FD_ZERO(&ex);
+	FD_ZERO(&hup);
 	for (i = 0; i < n; i++) {
 		fds[i].revents = 0;
 		if (fds[i].fd < 0)
@@ -131,10 +137,11 @@ poll_select(struct fbsd_pollfd *fds, unsigned int n, struct timeval *tvp,
 		if (fds[i].events & POLL_WRITE)
 			FD_SET(fds[i].fd, &wr);
 		FD_SET(fds[i].fd, &ex);
+		FD_SET(fds[i].fd, &hup);
 		if (fds[i].fd >= nfds)
 			nfds = fds[i].fd + 1;
 	}
-	r = vfs_select(nfds, &rd, &wr, &ex, tvp, mask, &res);
+	r = vfs_select(nfds, &rd, &wr, &ex, &hup, tvp, mask, &res);
 	if (r == FBSD_EBADF) {
 		/* Find the bad descriptors one by one. */
 		for (i = 0; i < n; i++) {
@@ -143,8 +150,8 @@ poll_select(struct fbsd_pollfd *fds, unsigned int n, struct timeval *tvp,
 			FD_ZERO(&rd);
 			FD_SET(fds[i].fd, &rd);
 			tv.tv_sec = tv.tv_usec = 0;
-			if (vfs_select(fds[i].fd + 1, &rd, NULL, NULL, &tv,
-			    NULL, &res) == FBSD_EBADF) {
+			if (vfs_select(fds[i].fd + 1, &rd, NULL, NULL, NULL,
+			    &tv, NULL, &res) == FBSD_EBADF) {
 				fds[i].revents = FBSD_POLLNVAL;
 				count++;
 			}
@@ -163,6 +170,10 @@ poll_select(struct fbsd_pollfd *fds, unsigned int n, struct timeval *tvp,
 			fds[i].revents |= fds[i].events & POLL_WRITE;
 		if (FD_ISSET(fds[i].fd, &ex))
 			fds[i].revents |= fds[i].events & POLL_EXCEPT;
+		/* POLLHUP and POLLOUT do not come together (POSIX). */
+		if (FD_ISSET(fds[i].fd, &hup))
+			fds[i].revents = (fds[i].revents & ~POLL_WRITE) |
+			    FBSD_POLLHUP;
 		if (fds[i].revents != 0)
 			count++;
 	}
@@ -223,7 +234,7 @@ sleep_ns(int64_t ns, int64_t *rm)
 		(void) clock_ns(FBSD_CLOCK_MONOTONIC, &start);
 	tv.tv_sec = ns / NSEC;
 	tv.tv_usec = (suseconds_t) ((ns % NSEC + 999) / 1000);
-	r = vfs_select(0, NULL, NULL, NULL, &tv, NULL, &res);
+	r = vfs_select(0, NULL, NULL, NULL, NULL, &tv, NULL, &res);
 	if (r == FBSD_EINTR && rm != NULL) {
 		left = 0;
 		if (clock_ns(FBSD_CLOCK_MONOTONIC, &now) == 0 &&
@@ -388,7 +399,7 @@ sys_sched_yield(struct shim_frame *f)
 	uint64_t res;
 
 	f->result = 0;
-	(void) vfs_select(0, NULL, NULL, NULL, &tv, NULL, &res);
+	(void) vfs_select(0, NULL, NULL, NULL, NULL, &tv, NULL, &res);
 	return 0;
 }
 
@@ -536,8 +547,8 @@ sys_pselect(struct shim_frame *f)
 	if (f->r8 != 0 && (r = timespec_tv((const int64_t *) f->r8, &tv)) != 0)
 		return r;
 	return vfs_select((int) f->rdi, (void *) f->rsi, (void *) f->rdx,
-	    (void *) f->r10, f->r8 != 0 ? &tv : NULL, (const uint32_t *) f->r9,
-	    &f->result);
+	    (void *) f->r10, NULL, f->r8 != 0 ? &tv : NULL,
+	    (const uint32_t *) f->r9, &f->result);
 }
 
 /* ppoll(struct pollfd *fds, u_int nfds, const struct timespec *ts,

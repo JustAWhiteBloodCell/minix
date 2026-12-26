@@ -602,6 +602,14 @@ shim changes the chunk of FreeBSD to the `SCM_CREDS` chunk of MINIX-CS on
 send, and the `struct sockcred` (with `sc_pid`) to a `struct cmsgcred` on
 receive.
 
+**The end of a connection.** `poll(2)` gives `POLLHUP` on a socket that
+can neither receive nor send, for example when the peer has closed. A
+kqueue gives `EV_EOF` on `EVFILT_READ` when the socket can receive no more
+data, and on `EVFILT_WRITE` when it can send no more data. VFS asks the
+socket driver for these states with the select operations
+`SDEV_OP_HUP`, `SDEV_OP_RDHUP` and `SDEV_OP_WRHUP`, and libsockevent tests
+them. The shim gives `POLLHUP` to FreeBSD programs as MINIX-CS libc does.
+
 **inotify.** GIO of FreeBSD 15 does not use libinotify: it uses the
 inotify of the kernel. The FreeBSD libc makes an inotify descriptor with
 `__specialfd(SPECIALFD_INOTIFY)` and adds watches with the system calls
@@ -788,8 +796,9 @@ The owner of the project selected these on 2026-12-24:
   different process and its last close ends the process.
 * Collection of UNIX sockets that are in flight in a cycle: such sockets
   stay open until UDS closes them.
-* `NOTE_LOWAT` of `EVFILT_READ` and `EVFILT_WRITE`, and `EV_EOF` of
-  `EVFILT_WRITE` on a socket when the peer closes. libinotify uses
+* `POLLRDHUP` of `poll(2)`. VFS and the socket drivers have the
+  operation (`SDEV_OP_RDHUP`), but `poll` does not ask for it.
+* `NOTE_LOWAT` of `EVFILT_READ` and `EVFILT_WRITE`. libinotify uses
   `EVFILT_WRITE` with `NOTE_LOWAT` to see the close of its inotify
   descriptor; without it, the worker thread stays after the close.
 

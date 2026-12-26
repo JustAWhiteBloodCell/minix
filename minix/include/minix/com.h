@@ -1195,6 +1195,10 @@
 #  define SDEV_OP_ERR		0x04	/* selected for error operation */
 #  define SDEV_NOTIFY		0x08	/* notification requested */
 #  define SDEV_OP_EMPTY		0x10	/* selected for an empty send buffer */
+#  define SDEV_OP_RDHUP		0x20	/* selected for the end of receive */
+#  define SDEV_OP_HUP		0x40	/* selected for the end of receive
+					 * and send (POLLHUP) */
+#  define SDEV_OP_WRHUP		0x80	/* selected for the end of send */
 
 /*===========================================================================*
  *			Messages for network devices			     *

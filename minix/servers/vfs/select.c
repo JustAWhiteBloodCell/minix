@@ -46,7 +46,7 @@
  */
 #define SELECT_FDS	128
 #define SELECT_WORDS	howmany(SELECT_FDS, __NFDBITS)
-#define SELECT_NSETS	10	/* the descriptor sets of a slot */
+#define SELECT_NSETS	14	/* the descriptor sets of a slot */
 #define FROM_PROC 0
 #define TO_PROC   1
 
@@ -62,6 +62,8 @@ struct selectentry {
   fd_set *ready_readfds, *ready_writefds, *ready_errorfds;
   fd_set *emptyfds, *ready_emptyfds;	/* SEL_EMPTY: the slot of a kqueue */
   fd_set *hupfds, *ready_hupfds;	/* SEL_HUP: poll(2) */
+  fd_set *rdhupfds, *ready_rdhupfds;	/* SEL_RDHUP: the slot of a kqueue */
+  fd_set *wrhupfds, *ready_wrhupfds;	/* SEL_WRHUP: the slot of a kqueue */
   ixfer_fd_set_ptr vir_readfds, vir_writefds, vir_errorfds, vir_hupfds;
   struct filp **filps;		/* the filp of each descriptor, or NULL */
   int *type;			/* the index in fdtypes of each descriptor */
@@ -318,8 +320,8 @@ int do_select(void)
 		ops2tab(SEL_RD | SEL_WR, fd, se);
 		continue;
 	}
-	/* Only pipes give a hang-up. */
-	if (!is_pipe(f) && !(ops &= ~SEL_HUP))
+	/* Only pipes and sockets give a hang-up. */
+	if (!is_pipe(f) && !is_sock_device(f) && !(ops &= ~SEL_HUP))
 		continue;
 	if ((ops & SEL_RD) && !(f->filp_mode & R_BIT)) {
 		ops2tab(SEL_RD, fd, se);
@@ -745,6 +747,8 @@ static int tab2ops(int fd, struct selectentry *e)
   if (FD_ISSET(fd, e->errorfds)) ops |= SEL_ERR;
   if (e->kq != NULL && FD_ISSET(fd, e->emptyfds)) ops |= SEL_EMPTY;
   if (e->vir_hupfds && FD_ISSET(fd, e->hupfds)) ops |= SEL_HUP;
+  if (e->kq != NULL && FD_ISSET(fd, e->rdhupfds)) ops |= SEL_RDHUP;
+  if (e->kq != NULL && FD_ISSET(fd, e->wrhupfds)) ops |= SEL_WRHUP;
 
   return(ops);
 }
@@ -782,6 +786,18 @@ static void ops2tab(int ops, int fd, struct selectentry *e)
   if ((ops & SEL_HUP) && e->vir_hupfds && FD_ISSET(fd, e->hupfds) &&
       !FD_ISSET(fd, e->ready_hupfds)) {
 	FD_SET(fd, e->ready_hupfds);
+	e->nreadyfds++;
+  }
+
+  if ((ops & SEL_RDHUP) && e->kq != NULL && FD_ISSET(fd, e->rdhupfds) &&
+      !FD_ISSET(fd, e->ready_rdhupfds)) {
+	FD_SET(fd, e->ready_rdhupfds);
+	e->nreadyfds++;
+  }
+
+  if ((ops & SEL_WRHUP) && e->kq != NULL && FD_ISSET(fd, e->wrhupfds) &&
+      !FD_ISSET(fd, e->ready_wrhupfds)) {
+	FD_SET(fd, e->ready_wrhupfds);
 	e->nreadyfds++;
   }
 }
@@ -1597,6 +1613,10 @@ static void wipe_select(struct selectentry *se)
   se->ready_emptyfds = (fd_set *) se->inl.sets[7];
   se->hupfds = (fd_set *) se->inl.sets[8];
   se->ready_hupfds = (fd_set *) se->inl.sets[9];
+  se->rdhupfds = (fd_set *) se->inl.sets[10];
+  se->ready_rdhupfds = (fd_set *) se->inl.sets[11];
+  se->wrhupfds = (fd_set *) se->inl.sets[12];
+  se->ready_wrhupfds = (fd_set *) se->inl.sets[13];
   se->vir_hupfds = NULL;
   se->filps = se->inl.filps;
   se->type = se->inl.type;
@@ -1639,6 +1659,10 @@ static int select_size(struct selectentry *se, int nfds)
   sets[7] = se->ready_emptyfds;
   sets[8] = se->hupfds;
   sets[9] = se->ready_hupfds;
+  sets[10] = se->rdhupfds;
+  sets[11] = se->ready_rdhupfds;
+  sets[12] = se->wrhupfds;
+  sets[13] = se->ready_wrhupfds;
   for (i = 0; i < SELECT_NSETS; i++)
 	memcpy(buf + i * nsetsize, sets[i], setsize);
   memcpy(buf + SELECT_NSETS * nsetsize, se->filps, se->cap * sizeof(se->filps[0]));
@@ -1665,6 +1689,10 @@ static int select_size(struct selectentry *se, int nfds)
   se->ready_emptyfds = (fd_set *) (buf + 7 * nsetsize);
   se->hupfds = (fd_set *) (buf + 8 * nsetsize);
   se->ready_hupfds = (fd_set *) (buf + 9 * nsetsize);
+  se->rdhupfds = (fd_set *) (buf + 10 * nsetsize);
+  se->ready_rdhupfds = (fd_set *) (buf + 11 * nsetsize);
+  se->wrhupfds = (fd_set *) (buf + 12 * nsetsize);
+  se->ready_wrhupfds = (fd_set *) (buf + 13 * nsetsize);
   se->filps = (struct filp **) (buf + SELECT_NSETS * nsetsize);
   se->type = (int *) (buf + SELECT_NSETS * nsetsize + cap * sizeof(se->filps[0]));
   se->cap = cap;
@@ -1813,10 +1841,15 @@ int select_kq_add(int s, int fd, int ops)
 	if (fd >= se->nfds) se->nfds = fd + 1;
   }
 
+  /* Only socket drivers report the end of receive and of send. */
+  if (!is_sock_device(se->filps[fd])) ops &= ~SEL_SOCK_HUPS;
+
   if (ops & SEL_RD) FD_SET(fd, se->readfds);
   if (ops & SEL_WR) FD_SET(fd, se->writefds);
   if (ops & SEL_ERR) FD_SET(fd, se->errorfds);
   if (ops & SEL_EMPTY) FD_SET(fd, se->emptyfds);
+  if (ops & SEL_RDHUP) FD_SET(fd, se->rdhupfds);
+  if (ops & SEL_WRHUP) FD_SET(fd, se->wrhupfds);
 
   return select_kq_arm(s, fd, ops);
 }
@@ -1848,6 +1881,14 @@ void select_kq_clear(int s, int fd, int ops)
 	FD_CLR(fd, se->ready_emptyfds);
 	se->nreadyfds--;
   }
+  if ((ops & SEL_RDHUP) && FD_ISSET(fd, se->ready_rdhupfds)) {
+	FD_CLR(fd, se->ready_rdhupfds);
+	se->nreadyfds--;
+  }
+  if ((ops & SEL_WRHUP) && FD_ISSET(fd, se->ready_wrhupfds)) {
+	FD_CLR(fd, se->ready_wrhupfds);
+	se->nreadyfds--;
+  }
 }
 
 /*===========================================================================*
@@ -1869,6 +1910,8 @@ void select_kq_del(int s, int fd, int ops)
   if (ops & SEL_WR) FD_CLR(fd, se->writefds);
   if (ops & SEL_ERR) FD_CLR(fd, se->errorfds);
   if (ops & SEL_EMPTY) FD_CLR(fd, se->emptyfds);
+  if (ops & SEL_RDHUP) FD_CLR(fd, se->rdhupfds);
+  if (ops & SEL_WRHUP) FD_CLR(fd, se->wrhupfds);
 
   if (tab2ops(fd, se) == 0) {
 	se->filps[fd] = NULL;
@@ -1892,6 +1935,8 @@ int select_kq_ready(int s, int fd)
   if (FD_ISSET(fd, se->ready_writefds)) ops |= SEL_WR;
   if (FD_ISSET(fd, se->ready_errorfds)) ops |= SEL_ERR;
   if (FD_ISSET(fd, se->ready_emptyfds)) ops |= SEL_EMPTY;
+  if (FD_ISSET(fd, se->ready_rdhupfds)) ops |= SEL_RDHUP;
+  if (FD_ISSET(fd, se->ready_wrhupfds)) ops |= SEL_WRHUP;
   return(ops);
 }
 

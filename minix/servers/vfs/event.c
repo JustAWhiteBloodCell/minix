@@ -281,11 +281,14 @@ void kqueue_fd_close(struct fdtable *fdt, int fd)
  *===========================================================================*/
 static int knote_ops(const struct knote *kn)
 {
-/* Give the select operation of an event on a file descriptor, or 0. */
+/* Give the select operations of an event on a file descriptor, or 0. For a
+ * socket, EVFILT_READ and EVFILT_WRITE also watch the end of receive and of
+ * send (EV_EOF); select_kq_add() removes these operations for other files.
+ */
 
   switch (kn->kn_filter) {
-  case EVFILT_READ:	return(SEL_RD);
-  case EVFILT_WRITE:	return(SEL_WR);
+  case EVFILT_READ:	return(SEL_RD | SEL_RDHUP);
+  case EVFILT_WRITE:	return(SEL_WR | SEL_WRHUP);
   case EVFILT_EMPTY:	return(SEL_EMPTY);
   default:		return(0);
   }
@@ -676,7 +679,7 @@ static int knote_report(struct knote *kn, struct kevent *kev)
  */
   struct filp *f;
   struct vnode *vp;
-  int ops, ready;
+  int ops, ready, rd;
 
   if (!knote_ready(kn)) return(FALSE);
 
@@ -687,6 +690,7 @@ static int knote_report(struct knote *kn, struct kevent *kev)
   kev->udata = kn->kn_udata;
 
   if ((ops = knote_ops(kn)) != 0) {
+	rd = (kn->kn_filter == EVFILT_READ);
 	ready = select_kq_ready(kn->kn_kq->kq_slot, (int) kn->kn_ident);
 	select_kq_clear(kn->kn_kq->kq_slot, (int) kn->kn_ident,
 	    ops | SEL_ERR);
@@ -702,10 +706,10 @@ static int knote_report(struct knote *kn, struct kevent *kev)
 		kev->flags |= EV_EOF;
 	} else if (S_ISREG(vp->v_mode)) {
 		/* Bytes after the file position. */
-		if (ops == SEL_RD && vp->v_size > f->filp_pos)
+		if (rd && vp->v_size > f->filp_pos)
 			kev->data = vp->v_size - f->filp_pos;
 	} else if (S_ISFIFO(vp->v_mode)) {
-		if (ops == SEL_RD) {
+		if (rd) {
 			kev->data = vp->v_size;
 			if (find_filp(vp, W_BIT) == NULL)
 				kev->flags |= EV_EOF;
@@ -721,7 +725,7 @@ static int knote_report(struct knote *kn, struct kevent *kev)
 		/* The drivers do not give a count. */
 		kev->data = 1;
 	}
-	if (ready & SEL_ERR)
+	if (ready & (SEL_ERR | (rd ? SEL_RDHUP : SEL_WRHUP)))
 		kev->flags |= EV_EOF;
   } else if (kn->kn_filter == EVFILT_VNODE) {
 	kev->fflags = kn->kn_fflags;

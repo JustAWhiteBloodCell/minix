@@ -747,6 +747,51 @@ sockevent_test_empty(struct sock * sock)
 }
 
 /*
+ * Test whether the socket will receive no more data: a shutdown for reading,
+ * a pending error, or the end of the data of a connection whose peer has
+ * gone.  Data that stays in the receive buffer comes first: the test gives
+ * TRUE only after the receiver takes it.
+ */
+static int
+sockevent_test_rdhup(struct sock * sock)
+{
+
+	if (sock->sock_flags & SFL_SHUT_RD)
+		return TRUE;
+
+	if (sock->sock_err != OK)
+		return TRUE;
+
+	if ((sock->sock_opt & SO_ACCEPTCONN) ||
+	    sock->sock_ops->sop_test_recv == NULL)
+		return FALSE;
+
+	return (sock->sock_ops->sop_test_recv(sock, 1, NULL) ==
+	    SOCKEVENT_EOF);
+}
+
+/*
+ * Test whether the socket can send no more data: a shutdown for writing, a
+ * pending error, or a connection whose peer has gone (a send gives EPIPE).
+ */
+static int
+sockevent_test_wrhup(struct sock * sock)
+{
+
+	if (sock->sock_flags & SFL_SHUT_WR)
+		return TRUE;
+
+	if (sock->sock_err != OK)
+		return TRUE;
+
+	if ((sock->sock_opt & SO_ACCEPTCONN) ||
+	    sock->sock_ops->sop_test_send == NULL)
+		return FALSE;
+
+	return (sock->sock_ops->sop_test_send(sock, 1) == EPIPE);
+}
+
+/*
  * Test whether any of the given select operations are ready on the given
  * socket.  Return the subset of ready operations; zero if none.
  */
@@ -756,7 +801,7 @@ sockevent_test_select(struct sock * sock, unsigned int ops)
 	unsigned int ready_ops;
 
 	assert(!(ops & ~(SDEV_OP_RD | SDEV_OP_WR | SDEV_OP_ERR |
-	    SDEV_OP_EMPTY)));
+	    SDEV_OP_EMPTY | SDEV_OP_RDHUP | SDEV_OP_WRHUP | SDEV_OP_HUP)));
 
 	/*
 	 * We do not support the "bind in progress" case here.  If a blocking
@@ -776,6 +821,17 @@ sockevent_test_select(struct sock * sock, unsigned int ops)
 
 	if ((ops & SDEV_OP_EMPTY) && sockevent_test_empty(sock))
 		ready_ops |= SDEV_OP_EMPTY;
+
+	if ((ops & SDEV_OP_RDHUP) && sockevent_test_rdhup(sock))
+		ready_ops |= SDEV_OP_RDHUP;
+
+	if ((ops & SDEV_OP_WRHUP) && sockevent_test_wrhup(sock))
+		ready_ops |= SDEV_OP_WRHUP;
+
+	/* A hang-up of poll(2): the socket can neither receive nor send. */
+	if ((ops & SDEV_OP_HUP) && sockevent_test_rdhup(sock) &&
+	    sockevent_test_wrhup(sock))
+		ready_ops |= SDEV_OP_HUP;
 
 	/* TODO: OOB receive support. */
 
@@ -832,9 +888,11 @@ sockevent_fire(struct sock * sock, unsigned int mask)
 		 */
 		ops = sock->sock_selops;
 		if (!(mask & (SEV_ACCEPT | SEV_RECV)))
-			ops &= ~SDEV_OP_RD;
+			ops &= ~(SDEV_OP_RD | SDEV_OP_RDHUP);
 		if (!(mask & SEV_SEND))
-			ops &= ~(SDEV_OP_WR | SDEV_OP_EMPTY);
+			ops &= ~(SDEV_OP_WR | SDEV_OP_EMPTY | SDEV_OP_WRHUP);
+		if (!(mask & (SEV_RECV | SEV_SEND)))
+			ops &= ~SDEV_OP_HUP;
 		if (!(0))			/* TODO: OOB receive support */
 			ops &= ~SDEV_OP_ERR;
 
@@ -2501,7 +2559,8 @@ sockevent_select(sockid_t id, unsigned int ops,
 		return EINVAL;
 
 	notify = (ops & SDEV_NOTIFY);
-	ops &= (SDEV_OP_RD | SDEV_OP_WR | SDEV_OP_ERR | SDEV_OP_EMPTY);
+	ops &= (SDEV_OP_RD | SDEV_OP_WR | SDEV_OP_ERR | SDEV_OP_EMPTY |
+	    SDEV_OP_RDHUP | SDEV_OP_WRHUP | SDEV_OP_HUP);
 
 	/*
 	 * See if any of the requested select operations can be satisfied
