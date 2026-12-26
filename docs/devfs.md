@@ -98,7 +98,10 @@ The nodes of a major come from two sources:
 | kernel log | `klog` | `klog` |
 
 The slices of a disk are the four MBR partitions (`s1` to `s4`). The
-MINIX sub-partitions in a slice are the BSD partitions `a` to `d`.
+MINIX sub-partitions in a slice are the BSD partitions `a` to `d`. A disk
+with a GUID partition table has the partitions `p1` to `p20` (`vtbd0p1`),
+as on FreeBSD: the driver gives the partitions 1 to 4 the devices of the
+slices, and the partitions 5 to 20 the devices of the sub-partitions.
 
 devfs does not have the MINIX names, other than the links in
 `/dev/minix`. Programs and scripts use the FreeBSD names. devfs does not

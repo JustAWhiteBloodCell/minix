@@ -11,6 +11,9 @@
 /* Extended partition? */
 #define ext_part(s)	((s) == 0x05 || (s) == 0x0F)
 
+/* The partition of a protective MBR: the disk has a GUID partition table. */
+#define GPT_PART	0xEE
+
 static void parse_part_table(struct blockdriver *bdp, int device,
 	int style, int atapi, u8_t *tmp_buf);
 
@@ -21,6 +24,9 @@ static int get_part_table(struct blockdriver *bdp, int device,
 	unsigned long offset, struct part_entry *table, u8_t *tmp_buf);
 
 static void sort(struct part_entry *table);
+
+static void gpt_partition(struct blockdriver *bdp, int device,
+	unsigned long base, unsigned long limit, u8_t *tmp_buf);
 
 /*============================================================================*
  *				partition				      *
@@ -84,6 +90,16 @@ static void parse_part_table(
   /* Read the partition table for the device. */
   if(!get_part_table(bdp, device, 0L, table, tmp_buf)) {
 	  return;
+  }
+
+  /* A protective MBR: the partitions are in the GUID partition table. */
+  if (style == P_PRIMARY) {
+	for (par = 0; par < NR_PARTITIONS; par++) {
+		if (table[par].sysind == GPT_PART) {
+			gpt_partition(bdp, device, base, limit, tmp_buf);
+			return;
+		}
+	}
   }
 
   /* Compute the device number of the first partition. */
@@ -231,4 +247,147 @@ static void sort(struct part_entry *table)
 		}
 	}
   } while (--n > 0);
+}
+
+/*
+ * GUID partition table (UEFI specification, chapter 5). The header is in the
+ * second sector of the disk. The partitions 1 to 4 of the table get the
+ * devices of the primary partitions, and the partitions 5 to GPT_DEVICES get
+ * the devices of the sub-partitions, which a disk with a GPT does not use.
+ */
+#define GPT_DEVICES	(NR_PARTITIONS + SUB_PER_DRIVE)
+#define GPT_SIGNATURE	"EFI PART"
+#define GPT_HEADER_MIN	92		/* bytes of the header in version 1.0 */
+#define GPT_MAX_ENTRIES	4096		/* more is not a table of a real disk */
+
+static u32_t crc32_add(u32_t crc, const u8_t *p, size_t len)
+{
+/* Add bytes to a CRC-32 of the GPT (the CRC of IEEE 802.3, as zlib computes
+ * it). A CRC starts with 0xFFFFFFFF, and its value is the complement.
+ */
+  int i;
+
+  while (len-- > 0) {
+	crc ^= *p++;
+	for (i = 0; i < 8; i++)
+		crc = (crc >> 1) ^ (0xEDB88320 & -(crc & 1));
+  }
+  return crc;
+}
+
+static u32_t get32(const u8_t *p)
+{
+  return p[0] | (p[1] << 8) | (p[2] << 16) | ((u32_t) p[3] << 24);
+}
+
+static u64_t get64(const u8_t *p)
+{
+  return get32(p) | ((u64_t) get32(p + 4) << 32);
+}
+
+/* Read the sector 'sector' of the device to 'buf'. */
+static int read_sector(struct blockdriver *bdp, int device, u64_t sector,
+	u8_t *tmp_buf, u8_t *buf)
+{
+  iovec_t iovec1;
+
+  iovec1.iov_addr = (vir_bytes) tmp_buf;
+  iovec1.iov_size = CD_SECTOR_SIZE;
+  if ((*bdp->bdr_transfer)(device, FALSE /*do_write*/, sector * SECTOR_SIZE,
+	SELF, &iovec1, 1, BDEV_NOFLAGS) != CD_SECTOR_SIZE)
+	return 0;
+  memcpy(buf, tmp_buf, SECTOR_SIZE);
+  return 1;
+}
+
+/* Give the device of the partition with index 'n' (0 is partition 1). */
+static struct device *gpt_device(struct blockdriver *bdp, int device, int n)
+{
+  int disk = device / DEV_PER_DRIVE;
+
+  if (n < NR_PARTITIONS)
+	return (*bdp->bdr_part)(device + 1 + n);
+  return (*bdp->bdr_part)(MINOR_d0p0s0 + disk * SUB_PER_DRIVE +
+	n - NR_PARTITIONS);
+}
+
+static void gpt_partition(
+	struct blockdriver *bdp,
+	int device,			/* the drive */
+	unsigned long base,		/* the first sector of the drive */
+	unsigned long limit,		/* the sector after the drive */
+	u8_t *tmp_buf)			/* temporary buffer */
+{
+  u8_t header[SECTOR_SIZE], sector[SECTOR_SIZE], *entry;
+  u8_t zero[16];
+  u32_t header_size, entries, entry_size, crc, entries_crc;
+  u64_t entries_lba, first, last, cur = (u64_t) -1;
+  u64_t pos;
+  struct device *dv;
+  int n;
+
+  /* Without a valid table, the drive has no partitions. */
+  for (n = 0; n < GPT_DEVICES; n++) {
+	if ((dv = gpt_device(bdp, device, n)) != NULL) {
+		dv->dv_base = (u64_t) base * SECTOR_SIZE;
+		dv->dv_size = 0;
+	}
+  }
+
+  if (!read_sector(bdp, device, 1, tmp_buf, header) ||
+	memcmp(header, GPT_SIGNATURE, 8) != 0)
+	return;
+  header_size = get32(header + 12);
+  if (header_size < GPT_HEADER_MIN || header_size > SECTOR_SIZE)
+	return;
+  crc = get32(header + 16);
+  memset(header + 16, 0, 4);
+  if (~crc32_add(0xFFFFFFFF, header, header_size) != crc)
+	return;
+  entries_lba = get64(header + 72);
+  entries = get32(header + 80);
+  entry_size = get32(header + 84);
+  entries_crc = get32(header + 88);
+  if (entries > GPT_MAX_ENTRIES || entry_size < 128 ||
+	entry_size > SECTOR_SIZE ||
+	SECTOR_SIZE % entry_size != 0 || entries_lba < 2 ||
+	entries_lba >= limit - base)
+	return;
+
+  /* The CRC covers all entries of the table, also the ones without a
+   * device.
+   */
+  crc = 0xFFFFFFFF;
+  for (pos = 0; pos < (u64_t) entries * entry_size; pos += SECTOR_SIZE) {
+	size_t len = MIN(SECTOR_SIZE, (u64_t) entries * entry_size - pos);
+
+	if (!read_sector(bdp, device, entries_lba + pos / SECTOR_SIZE,
+		tmp_buf, sector))
+		return;
+	crc = crc32_add(crc, sector, len);
+  }
+  if (~crc != entries_crc)
+	return;
+
+  memset(zero, 0, sizeof(zero));
+  for (n = 0; n < GPT_DEVICES && (u32_t) n < entries; n++) {
+	pos = (u64_t) n * entry_size;
+	if (pos / SECTOR_SIZE != cur) {
+		cur = pos / SECTOR_SIZE;
+		if (!read_sector(bdp, device, entries_lba + cur, tmp_buf,
+			sector))
+			return;
+	}
+	entry = sector + pos % SECTOR_SIZE;
+	if (memcmp(entry, zero, 16) == 0)
+		continue;		/* an unused entry */
+	first = get64(entry + 32);
+	last = get64(entry + 40);
+	if (last < first || base + last >= limit)
+		continue;
+	if ((dv = gpt_device(bdp, device, n)) == NULL)
+		continue;
+	dv->dv_base = (base + first) * SECTOR_SIZE;
+	dv->dv_size = (last - first + 1) * SECTOR_SIZE;
+  }
 }

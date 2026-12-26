@@ -234,8 +234,9 @@ bdev_cmp(const void *a, const void *b)
 
 /*
  * Return the length of the name of the parent of a device: "vtbd0s1a" has
- * the parent "vtbd0s1", and "vtbd0s1" has the parent "vtbd0". Return 0 if
- * the name is not the name of a partition.
+ * the parent "vtbd0s1", and "vtbd0s1" and "vtbd0p1" (a partition of a GUID
+ * partition table) have the parent "vtbd0". Return 0 if the name is not the
+ * name of a partition.
  */
 static size_t
 parent_len(const char *name)
@@ -254,11 +255,11 @@ parent_len(const char *name)
 		}
 		return 0;
 	}
-	/* A slice: a disk name, "s" and a number. */
+	/* A slice or a GPT partition: a disk name, "s" or "p" and a number. */
 	i = len;
 	while (i > 0 && isdigit((unsigned char)name[i - 1]))
 		i--;
-	if (i == len || i < 2 || name[i - 1] != 's' ||
+	if (i == len || i < 2 || (name[i - 1] != 's' && name[i - 1] != 'p') ||
 	    !isdigit((unsigned char)name[i - 2]))
 		return 0;
 	return i - 1;

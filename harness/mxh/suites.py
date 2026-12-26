@@ -2650,6 +2650,72 @@ def _ufs_disk_power_cut(node: Node, log) -> int:
     return failures
 
 
+# The partitions of the GPT of _gpt_disk(): the number, the first sector and
+# the number of sectors. The entry 4 is empty, and there is a hole after 3.
+GPT_PARTS = [(1, 2048, 20480), (2, 22528, 8192), (3, 30720, 4096),
+             (5, 65536, 16384), (6, 81920, 8192), (7, 131072, 131072)]
+
+
+def _gpt_disk(node: Node, log) -> int:
+    """Check that the disk drivers read a GUID partition table.
+
+    The host makes the table with sfdisk. The node must show each partition
+    with the FreeBSD name (nda0p1, nda0p7) and its size, and no node for the
+    empty entry 4. A UFS file system on partition 7 (a device of a
+    sub-partition) must work, and the data of partition 6 must not change.
+    Return the number of failures.
+    """
+    image = node.machine.run_dir / "gpt.img"
+    with open(image, "wb") as f:
+        f.truncate(160 << 20)
+    # sfdisk gives the numbers in order: make entry 4, then remove it.
+    table = "label: gpt\n" + "".join(
+        f"start={first}, size={size}, type=L\n"
+        for _, first, size in sorted(GPT_PARTS + [(4, 40960, 2048)]))
+    subprocess.run(["sfdisk", "-q", str(image)], input=table.encode(), check=True)
+    subprocess.run(["sfdisk", "-q", "--delete", str(image), "4"], check=True)
+    pattern = secrets.token_bytes(8192 * 512)
+    with open(image, "r+b") as f:
+        f.seek(81920 * 512)
+        f.write(pattern)
+    extra = ["-drive", f"file={image},if=none,id=gpt,format=raw",
+             "-device", "nvme,drive=gpt,serial=gpt"]
+    failures = 0
+
+    def result(title: str, ok: bool, output: str = "") -> None:
+        nonlocal failures
+        failures += not ok
+        log(f"{'PASS' if ok else 'FAIL'}  {title}\n{output.rstrip()}\n")
+
+    node.machine.stop()
+    try:
+        node.start(extra=extra)
+        run = node.run("lsblk -b -n -l -o NAME,SIZE /dev/nda0; ls /dev | grep '^nda0'")
+        sizes = dict(re.findall(r"^(nda0p\d+)\s+(\d+)", run.output, re.M))
+        expected = {f"nda0p{n}": str(size * 512) for n, _, size in GPT_PARTS}
+        result("the drivers read a GUID partition table: lsblk shows the "
+               "partitions 1 to 7 with their sizes, and not the empty entry 4",
+               sizes == expected and "nda0p4" not in run.output, run.output)
+        run = node.run("newfs /dev/nda0p7 >/dev/null && mkdir -p /mnt/gpt && "
+                       "mount -t ufs /dev/nda0p7 /mnt/gpt && "
+                       "cp -R /etc /mnt/gpt/etc && umount /mnt/gpt && "
+                       "fsck_ffs -n -f /dev/nda0p7 && echo gpt-ok")
+        result("UFS on partition 7 of a GPT (a device of a sub-partition)",
+               "gpt-ok" in run.output, run.output)
+    finally:
+        node.machine.stop()
+        node.start()
+    with open(image, "rb") as f:
+        f.seek(81920 * 512)
+        same = f.read(len(pattern)) == pattern
+    check = subprocess.run(["sfdisk", "--verify", str(image)], capture_output=True,
+                           text=True)
+    result("the data of partition 6 did not change, and the table is valid",
+           same and check.returncode == 0, check.stdout + check.stderr)
+    image.unlink(missing_ok=True)
+    return failures
+
+
 def _service_cpu_option(node: Node, log) -> int:
     """Check that the boot option svc_cpu puts system services on its CPUs.
 
@@ -7151,6 +7217,7 @@ def run_tests(cfg: Config, node: Node, suite: str, only: str | None,
                                    UFS_CHECK_SECONDS)
             status += _ufs_root_power_cut(node, log)
             status += _ufs_disk_power_cut(node, log)
+            status += _gpt_disk(node, log)
         elif suite == "zfs":
             status = _zfs(cfg, node, log)
         elif suite == "dtrace":

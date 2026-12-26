@@ -85,6 +85,55 @@ add_disk(int major, int minor, const char *name, const char *minix_name)
 }
 
 /*
+ * Tell if a drive has a GUID partition table: its MBR is a protective MBR,
+ * with a partition of type 0xEE.
+ */
+static int
+has_gpt(dev_t dev)
+{
+	static char mbr[512];
+	int i;
+
+	if (bdev_read(dev, 0, mbr, sizeof(mbr), BDEV_NOFLAGS) != sizeof(mbr) ||
+	    (u8_t)mbr[510] != 0x55 || (u8_t)mbr[511] != 0xAA)
+		return 0;
+	for (i = 0; i < NR_PARTITIONS; i++)
+		if ((u8_t)mbr[PART_TABLE_OFF + i * 16 + 4] == 0xEE)
+			return 1;
+	return 0;
+}
+
+/*
+ * Add the nodes of the partitions of a drive with a GUID partition table,
+ * with the FreeBSD names "ada0p1" and up. The driver gives the partitions 1
+ * to 4 the devices of the primary partitions, and the partitions 5 to 20 the
+ * devices of the sub-partitions (libblockdriver, gpt_partition()).
+ */
+static void
+probe_gpt(int major, int d, const char *name)
+{
+	char pname[NAME_MAX + 1], mname[NAME_MAX + 1];
+	int n, minor;
+
+	for (n = 0; n < NR_PARTITIONS + SUB_PER_DRIVE; n++) {
+		if (n < NR_PARTITIONS) {
+			minor = d * DEV_PER_DRIVE + 1 + n;
+			snprintf(mname, sizeof(mname), "d%dp%d", d, n);
+		} else {
+			minor = MINOR_d0p0s0 + d * SUB_PER_DRIVE +
+			    n - NR_PARTITIONS;
+			snprintf(mname, sizeof(mname), "d%dp%ds%d", d,
+			    (n - NR_PARTITIONS) / NR_PARTITIONS,
+			    (n - NR_PARTITIONS) % NR_PARTITIONS);
+		}
+		if (!exists(makedev(major, minor)))
+			continue;
+		snprintf(pname, sizeof(pname), "%sp%d", name, n + 1);
+		add_disk(major, minor, pname, mname);
+	}
+}
+
+/*
  * Add the nodes of drive d of the disk driver of a major, and of the
  * partitions of the drive.
  */
@@ -104,6 +153,12 @@ probe_drive(int major, int d)
 	    drivers[major].dd_first_unit + d);
 	snprintf(mname, sizeof(mname), "d%d", d);
 	add_disk(major, minor, name, mname);
+
+	if (has_gpt(makedev(major, minor))) {
+		probe_gpt(major, d, name);
+		(void)bdev_close(makedev(major, minor));
+		return;
+	}
 
 	for (p = 0; p < NR_PARTITIONS; p++) {
 		minor = d * DEV_PER_DRIVE + 1 + p;
@@ -198,7 +253,8 @@ disk_lookup(const char *name)
 			    drivers[major].dd_first_unit + d);
 			len = strlen(drive);
 			if (!strncmp(name, drive, len) &&
-			    (name[len] == '\0' || name[len] == 's')) {
+			    (name[len] == '\0' || name[len] == 's' ||
+			    name[len] == 'p')) {
 				probe_drive(major, d);
 				return;
 			}
